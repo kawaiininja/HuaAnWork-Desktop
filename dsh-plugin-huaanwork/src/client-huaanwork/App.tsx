@@ -19,7 +19,7 @@ import HistoryDetailPane, {
   type SessionDetailRecord,
   type SessionLogView,
 } from "./HistoryDetailPane.tsx";
-import KnowledgeBaseView from "./KnowledgeBaseView.tsx";
+import KnowledgeBaseView, { type KnowledgeEventPayload } from "./KnowledgeBaseView.tsx";
 import MarketView from "./MarketView.tsx";
 import ProjectsPanel, { ProjectCreateModal, createAndOpen } from "./ProjectsPanel.tsx";
 import Settings, {
@@ -41,6 +41,7 @@ import {
   type GuardMode,
 } from "./logic/guardMode.ts";
 import { clampLeftWidth, clampRightWidth, resolveColumnWidths } from "./logic/columnResize.ts";
+import { detectDesktopPlatform } from "./logic/knowledgeLogic.ts";
 import AtAgentMenu from "./AtAgentMenu.tsx";
 import SkillConfirmCardView from "./SkillConfirmCard.tsx";
 import SkillSuccessCard from "./SkillSuccessCard.tsx";
@@ -648,6 +649,10 @@ export default function App() {
   const [expertTeamChangeSignal, setExpertTeamChangeSignal] = useState(0);
   /** 技能创建/变更事件计数：技能页与 `/` 补全用它刷新，不再借用智能体信号。 */
   const [skillChangeSignal, setSkillChangeSignal] = useState(0);
+  /** 知识库摘要变更事件计数：知识库页据此重拉 knowledge.list。 */
+  const [knowledgeChangeSignal, setKnowledgeChangeSignal] = useState(0);
+  /** 最近一条知识库事件推送：只交给知识库页并入事件列表，不写聊天条目。 */
+  const [latestKnowledgeEvent, setLatestKnowledgeEvent] = useState<KnowledgeEventPayload | undefined>(undefined);
   /** 技能页挂载时打开的标签：“前往我的技能”置 mine，普通导航留在技能中心。 */
   const [skillsInitialTab, setSkillsInitialTab] = useState<SkillTab>("center");
   const [atCursor, setAtCursor] = useState(0);
@@ -2303,6 +2308,16 @@ export default function App() {
           .catch(() => {
             // 目录暂不可读时保留旧补全数据
           });
+        return;
+      }
+      if (event.event === "knowledge/changed") {
+        // 库摘要变更没有会话归属：自动化运行期间也要刷新维护页（与 agent/changed 同款顺序契约）。
+        setKnowledgeChangeSignal((prev) => prev + 1);
+        return;
+      }
+      if (event.event === "knowledge/event") {
+        // 已落盘的整理/同步事件：只交给知识库页按所属库并入列表，不写对话条目。
+        setLatestKnowledgeEvent({ kbId: event.kbId, record: event.record });
         return;
       }
           // 事件路由（review A4）：自动化运行会话（huaanwork-auto- / huaanwork-chat-auto- 前缀）
@@ -4816,7 +4831,17 @@ export default function App() {
           ) : view === "teams" ? (
             <ExpertTeamsView refreshSignal={expertTeamChangeSignal} onDirtyChange={setExpertTeamDraftDirty} />
           ) : view === "knowledge" ? (
-            <KnowledgeBaseView />
+            <KnowledgeBaseView
+              platform={detectDesktopPlatform(navigator.userAgent)}
+              knowledgeChangeSignal={knowledgeChangeSignal}
+              latestKnowledgeEvent={latestKnowledgeEvent}
+              onGoToChat={() => {
+                // 对话区优先级高于历史详情：清掉导航残留，提问入口才真正可见。
+                setSelectedTaskId(null);
+                setHistoryView(null);
+                setView("main");
+              }}
+            />
           ) : view === "market" ? (
             <MarketView />
           ) : historyView ? (
