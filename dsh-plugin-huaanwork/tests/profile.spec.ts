@@ -1482,6 +1482,7 @@ virtualStoreDirMaxLength: 60
       'huaanwork-host',
       'huaanwork-model',
       'huaanwork-thinking-prompt',
+      'huaanwork-knowledge-prompt',
       'huaanwork-policy',
       'huaanwork-sandbox-cwd',
       'huaanwork-git',

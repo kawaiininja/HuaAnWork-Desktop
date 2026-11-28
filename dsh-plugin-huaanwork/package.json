@@ -108,6 +108,10 @@
       "types": "./lib/types/huaanwork-guardrails/thinking-prompt.d.ts",
       "default": "./lib/huaanwork-guardrails/thinking-prompt.js"
     },
+    "./huaanwork-guardrails/knowledge-prompt": {
+      "types": "./lib/types/huaanwork-guardrails/knowledge-prompt.d.ts",
+      "default": "./lib/huaanwork-guardrails/knowledge-prompt.js"
+    },
     "./huaanwork-guardrails/git": {
       "types": "./lib/types/huaanwork-guardrails/git.d.ts",
       "default": "./lib/huaanwork-guardrails/git.js"

@@ -44,6 +44,7 @@ export default defineConfig([
       'huaanwork-guardrails/question-answerer': 'src/huaanwork-guardrails/question-answerer.ts',
       'huaanwork-guardrails/model': 'src/huaanwork-guardrails/huaanwork-model.ts',
       'huaanwork-guardrails/thinking-prompt': 'src/huaanwork-guardrails/thinking-prompt.ts',
+      'huaanwork-guardrails/knowledge-prompt': 'src/huaanwork-guardrails/knowledge-prompt.ts',
       'huaanwork-guardrails/git': 'src/huaanwork-guardrails/git.ts',
       'huaanwork-guardrails/web': 'src/huaanwork-guardrails/web.ts',
       'huaanwork-guardrails/skills': 'src/huaanwork-guardrails/skills.ts',

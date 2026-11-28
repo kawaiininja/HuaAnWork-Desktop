@@ -1,3 +1,5 @@
+import { KB_QUERY_TOOLS } from "../huaanwork-host/knowledge/tool-names.ts";
+
 export type AttachmentMaps = {
   sessionHostTools: Map<string, Set<string>>;
   sessionAgentTools: Map<string, Set<string>>;
@@ -36,7 +38,10 @@ export function agentPackageChildAttachmentNames(
   mcpNames: readonly string[] = [],
 ): string[] {
   const enabled = AGENT_PACKAGE_CHILD_TOOLS.filter((name) => allow.includes(name))
-  return [...new Set<string>([...enabled, ...mcpNames])]
+  // M1-3:知识库只读工具只在本回合 allow 已并入 KB_QUERY_TOOLS 时随附件挂载;
+  // 无库回合的 allow 不含它们,包儿童不会因此获得检索面。
+  const knowledge = KB_QUERY_TOOLS.filter((name) => allow.includes(name))
+  return [...new Set<string>([...enabled, ...knowledge, ...mcpNames])]
 }
 
 export function emptyAttachments(): AttachmentMaps {

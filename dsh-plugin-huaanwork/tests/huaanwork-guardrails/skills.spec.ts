@@ -2340,12 +2340,13 @@ test("disposed system-skill children are not re-restricted on later tools/change
   });
 
   await harness.invokeSubagent(harness.parent, first);
-  assert.equal(exploreRestrictCalls, 1);
+  // applyKind 一次 + subagent/start 为知识库血缘重跑一次(动态白名单)。
+  assert.equal(exploreRestrictCalls, 2);
 
   disposed = true;
   harness.emit("agent/disposed", { agent: first });
   harness.emit("tools/change", {});
-  assert.equal(exploreRestrictCalls, 1);
+  assert.equal(exploreRestrictCalls, 2);
 
   const second = harness.addAgent({
     id: "child-after-dispose",

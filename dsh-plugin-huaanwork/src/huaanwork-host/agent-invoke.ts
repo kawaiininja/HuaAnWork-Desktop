@@ -1,13 +1,21 @@
 import { randomUUID } from "node:crypto";
 
-import { attachHostTool, detachHostTool, type AttachmentMaps } from "../huaanwork-guardrails/agent-attachments.ts";
+import {
+  attachAgentTools,
+  attachHostTool,
+  detachAgentTools,
+  detachHostTool,
+  type AttachmentMaps,
+} from "../huaanwork-guardrails/agent-attachments.ts";
 import { mountSessionMcp } from "../huaanwork-guardrails/agent-mcp.ts";
+import { refreshAgentRestrict } from "../huaanwork-guardrails/present-as.ts";
 import { filterAgentAllow } from "@huaanwork/policy/agent-catalog";
 import type { SubagentCleanupWarning } from "../client-huaanwork/rpc-types.ts";
 import { acceptanceCleanupTimeoutMs } from "./acceptance-hooks.ts";
 import type { AgentPackageDetail, AgentPackageSubagentRequest } from "./agent-package/types.ts";
 import { ACTIVATION_CLEANUP_TIMEOUT_MS, type AgentPackageDispatchResult } from "./agent-package/host.ts";
 import type { ChildTurnKnowledge, FrozenTurnKnowledge } from "./knowledge/freeze.ts";
+import { KB_QUERY_TOOLS } from "./knowledge/tool-names.ts";
 import { disposeActivationWithTimeout, waitResultWithBudget } from "./subagent-cleanup.ts";
 import type { TurnAnchorStore } from "./turn-anchors.ts";
 import type { AgentsHost } from "./agents-host.ts";
@@ -76,6 +84,13 @@ export type AgentPackageRuntimeFace = {
     remainder: string;
     /** 发起本次 @ 的用户消息 id;包 dispatch 用它建唯一一张运行卡。 */
     clientMessageId?: string;
+    /**
+     * 本次派发独立的回合 id(M1-3)。它**不复用** `clientMessageId`(后者只锚本地卡片,
+     * 可以缺省);子会话冻结上下文与引用归属都以它为准。
+     */
+    followupId?: string;
+    /** 本次 @ 定稿的冻结知识库快照;空集也传对象,绝不让子会话回落到父会话旧快照。 */
+    turnKnowledge?: FrozenTurnKnowledge;
     resolveParent?: () => Promise<unknown>;
   }): Promise<AgentPackageDispatchResult>;
 };
@@ -132,6 +147,17 @@ export async function dispatchAt(opts: {
   remainder: string;
   /** 发起本次 @ 的用户消息 id;只随 legacy run 投影原样返回,不参与身份或权限判断。 */
   clientMessageId?: string;
+  /**
+   * 本次派发独立的回合 id(M1-3)。`sessions.ts` 恒传确定值;legacy 子会话的
+   * `ChildTurnKnowledge.clientMessageId` 与引用归属只认它,不读可缺省的
+   * `clientMessageId` 或尚未覆盖的父回合锚点。
+   */
+  followupId?: string;
+  /**
+   * 本次发送定稿的冻结知识库快照(M1-3)。空集也传 `{ kbIds: [], kbs: [] }`:
+   * 子代理 Step 1 据此精确命中空集,绝不回落到父会话尚未更新的旧冻结对象。
+   */
+  turnKnowledge?: FrozenTurnKnowledge;
   /** 解析当前会话的 agent，作为 @agent 子代理的 parent。
    *  仅 agent 分支在 startActivation 之前调用；http/mcp 分支不触发。 */
   resolveParent?: () => Promise<unknown>;
@@ -150,6 +176,10 @@ export async function dispatchAt(opts: {
         // run 由包 dispatch 在启动校验前创建:这里只透传锚定用的消息 id,
         // 保证一次显式 @ 只有一张卡。
         ...(opts.clientMessageId === undefined ? {} : { clientMessageId: opts.clientMessageId }),
+        // M1-3:followupId / turnKnowledge 是独立字段(不复用 clientMessageId),
+        // 条件展开满足 exactOptionalPropertyTypes。
+        ...(opts.followupId === undefined ? {} : { followupId: opts.followupId }),
+        ...(opts.turnKnowledge === undefined ? {} : { turnKnowledge: opts.turnKnowledge }),
         ...(opts.resolveParent === undefined ? {} : { resolveParent: opts.resolveParent }),
       });
       return { ...dispatched, parentText: parentSubagentText(opts.name, dispatched.text) };
@@ -248,7 +278,61 @@ export async function dispatchAt(opts: {
     // 靠 cleanupPromise 汇合到唯一的清理实现。
     const controller = new AbortController();
     const reservedChildId = randomUUID();
+    /**
+     * 本次 legacy 派发的子会话冻结上下文(M1-3)。`turnKnowledge` 确定传入时,
+     * 空集也写条目(Step 1 精确命中空集);只有非空集才挂 `KB_QUERY_TOOLS`。
+     */
+    const childKnowledge: ChildTurnKnowledge | undefined = opts.turnKnowledge === undefined
+      ? undefined
+      : {
+          rootSessionId: opts.sessionId,
+          clientMessageId: opts.followupId,
+          knowledge: opts.turnKnowledge,
+        };
+    const knowledgeMounted = childKnowledge !== undefined && childKnowledge.knowledge.kbIds.length > 0;
+    if (childKnowledge !== undefined) {
+      opts.ctx.huaanworkChildTurnKnowledge?.set(reservedChildId, childKnowledge);
+    }
+    if (knowledgeMounted && opts.ctx.huaanworkAttachments !== undefined) {
+      attachAgentTools(opts.ctx.huaanworkAttachments, reservedChildId, KB_QUERY_TOOLS);
+    }
     let activation: SubagentActivationHandle | undefined;
+    // 把预挂/预写的知识库绑定搬到 provider 实际 childId;`subagent/start` 已提前
+    // 重键时这里全部是幂等 no-op。
+    const rekeyChildKnowledge = (actualChildId: string | undefined): void => {
+      if (childKnowledge === undefined || actualChildId === undefined || actualChildId === reservedChildId) return;
+      const table = opts.ctx.huaanworkChildTurnKnowledge;
+      if (table !== undefined) {
+        const current = table.get(actualChildId);
+        if (current !== childKnowledge && table.get(reservedChildId) === childKnowledge) {
+          table.delete(reservedChildId);
+          table.set(actualChildId, childKnowledge);
+        }
+      }
+      if (knowledgeMounted && opts.ctx.huaanworkAttachments !== undefined) {
+        detachAgentTools(opts.ctx.huaanworkAttachments, reservedChildId, KB_QUERY_TOOLS);
+        attachAgentTools(opts.ctx.huaanworkAttachments, actualChildId, KB_QUERY_TOOLS);
+      }
+      refreshAgentRestrict(opts.ctx as never, actualChildId);
+    };
+    // 取消/启动失败/正常收尾的唯一知识库清理:预留 id、handle 实际 id 与本次条目
+    // 的对象引用三路都清(覆盖 subagent/start 之后才取消的窗口)。
+    const cleanupChildKnowledge = (): void => {
+      if (childKnowledge === undefined) return;
+      const ids = new Set<string>([reservedChildId]);
+      const actualChildId = activation?.childId;
+      if (typeof actualChildId === "string" && actualChildId.length > 0) ids.add(actualChildId);
+      const table = opts.ctx.huaanworkChildTurnKnowledge;
+      if (table !== undefined) {
+        for (const [sessionId, entry] of [...table]) {
+          if (entry !== childKnowledge) continue;
+          ids.add(sessionId);
+          table.delete(sessionId);
+        }
+      }
+      if (opts.ctx.huaanworkAttachments === undefined) return;
+      for (const sessionId of ids) detachAgentTools(opts.ctx.huaanworkAttachments, sessionId, KB_QUERY_TOOLS);
+    };
     let legacyRequest: LegacyAgentRequest | undefined;
     /** 定向取消已受理:启动视为被取消,不再继续执行。 */
     let cancelRequested = false;
@@ -313,6 +397,7 @@ export async function dispatchAt(opts: {
             subagentRuns.confirmCleanup(runId, { ok, warnings });
           } finally {
             clearLegacyRequest(opts.ctx, legacyRequest);
+            cleanupChildKnowledge();
           }
           // dispose 已成功而权威 result 还没结算时,执行终结后补一次确认:stopped 只在
           // 「执行终结 + 清理确认」同时成立时发布,registry 的确认与告警都幂等。
@@ -369,9 +454,12 @@ export async function dispatchAt(opts: {
       }
       // 请求对象同时写入全局容器(旧运行时/旧包装的回落)和 activation spec 的符号键;
       // 包装按 spec 的调用级标记归属请求,重叠的 activation 不会互相认领。
+      // M1-3:目录 detail.allow 与 filterAgentAllow 都不改;只有本回合冻结集非空时,
+      // 运行时 allow 在既有过滤结果上追加 KB_QUERY_TOOLS。
+      const catalogAllow = filterAgentAllow(detail?.allow);
       const request: LegacyAgentRequest = {
         name: opts.name,
-        allow: filterAgentAllow(detail?.allow),
+        allow: knowledgeMounted ? [...catalogAllow, ...KB_QUERY_TOOLS] : catalogAllow,
         persona,
       };
       legacyRequest = request;
@@ -400,6 +488,11 @@ export async function dispatchAt(opts: {
       const handle = await startActivation(spec);
       activation = handle;
       subagentRuns.bindActivation(runId, { childId: handle.childId });
+      // provider 忽略预留 id:主路径已由 subagent/start 提前重键,这里保留幂等
+      // 补挂与 restrict 刷新(适配不派发 subagent/start 的测试桩)。
+      rekeyChildKnowledge(
+        typeof handle.childId === "string" && handle.childId.length > 0 ? handle.childId : undefined,
+      );
       observeResult(handle);
       if (cancelRequested) {
         // 晚到 activation:绑定并观察 result 后立即释放,不再继续执行。取消已在启动中

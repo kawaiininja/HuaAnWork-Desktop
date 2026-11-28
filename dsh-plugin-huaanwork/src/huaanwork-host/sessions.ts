@@ -63,7 +63,7 @@ import type { ExpertTeamStore } from './expert-team/types.ts'
 import { disposeExpertTeamObservers } from './expert-team/observer.ts'
 import type { ExpertTeamCoordinator } from './expert-team/coordinator.ts'
 import { sampleFrozenTurnKnowledge } from './knowledge/claimed-hook.ts'
-import type { ChildTurnKnowledge, FrozenTurnKnowledge } from './knowledge/freeze.ts'
+import type { ChildTurnKnowledge, FrozenKbRef, FrozenTurnKnowledge } from './knowledge/freeze.ts'
 import { getKnowledgeHost } from './knowledge/host-ref.ts'
 import type { SessionKnowledgeMount } from './knowledge/session-store.ts'
 import { KB_QUERY_TOOLS } from './knowledge/tool-names.ts'
@@ -554,10 +554,17 @@ export async function sendToAgent(
       })
     }
     // 排队期间不采样名称,这里才与当前存活库求交;快照只属于本次 followupId。
+    // M1-3:即使没有 pending holder,dispatchAt 也收到确定的空快照对象——子代理
+    // Step 1 必须精确命中本回合的空集,绝不回落到父会话尚未更新的旧冻结对象。
     const pendingTurns = ctx.huaanworkPendingTurnKb
+    let turnKnowledge: FrozenTurnKnowledge = Object.freeze({
+      kbIds: Object.freeze([]) as readonly string[],
+      kbs: Object.freeze([]) as readonly FrozenKbRef[],
+    })
     if (pendingTurns !== undefined) {
       const kbIds = admission?.kbIds ?? ctx.huaanworkSessionKnowledge?.get(sessionId)?.kbIds ?? []
       const snapshot = sampleFrozenTurnKnowledge(kbIds)
+      turnKnowledge = snapshot
       const bySession = pendingTurns.get(sessionId) ?? new Map<string, FrozenTurnKnowledge>()
       if (!pendingTurns.has(sessionId)) pendingTurns.set(sessionId, bySession)
       bySession.set(followupId, snapshot)
@@ -612,6 +619,9 @@ export async function sendToAgent(
         // 客户端在 session.send 时用顶层 clientMessageId / at.clientMessageId 锚定运行卡片;
         // Host 只把它随 run 投影原样返回。两者都缺席时锚到本次 followupId。
         clientMessageId: dispatchClientMessageId,
+        // M1-3:本次派发独立的回合 id 与本回合定稿的冻结快照(空集也是对象)。
+        followupId,
+        turnKnowledge,
         // `@slug` 先认本地包:目录快照里没有的 slug 也必须在 agentsHost 查找前分流。
         ...(packageHost === undefined ? {} : { packageHost, packageRuntime: packageHost }),
       })

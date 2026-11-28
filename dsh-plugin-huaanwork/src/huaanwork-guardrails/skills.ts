@@ -22,9 +22,13 @@ import {
   AGENT_PACKAGE_CHILD_TOOLS,
   agentPackageChildAttachmentNames,
   attachAgentTools,
+  detachAgentTools,
   type AttachmentMaps,
 } from "./agent-attachments.ts";
 import { isInactiveContextError, refreshAgentRestrict } from "./present-as.ts";
+import { resolveMountedKnowledgeContext } from "../huaanwork-host/knowledge/query-tools.ts";
+import { KB_QUERY_TOOLS } from "../huaanwork-host/knowledge/tool-names.ts";
+import type { ChildTurnKnowledge, FrozenTurnKnowledge } from "../huaanwork-host/knowledge/freeze.ts";
 import type { AgentPackageSubagentRequest, AgentPackageTeamRequests } from "../huaanwork-host/agent-package/types.ts";
 import type { SubagentRunRegistry } from "../huaanwork-host/subagent-runs.ts";
 import type { TurnAnchorStore } from "../huaanwork-host/turn-anchors.ts";
@@ -133,6 +137,10 @@ type Context = { // 上游未导出;已逐字比对 0.1.6-alpha.2:Cordis ctx 跨
   huaanworkTurnAnchors?: Pick<TurnAnchorStore, "current">;
   /** 会话工具附件表;包运行时工具与 MCP 名字按子会话挂载。 */
   huaanworkAttachments?: AttachmentMaps;
+  /** 子会话 → 本次派发的冻结上下文(M1-3);`subagent/start` 据此复制/重键。 */
+  huaanworkChildTurnKnowledge?: Map<string, ChildTurnKnowledge>;
+  /** 父会话 → 当前回合冻结知识库(M1-3);无子条目时按父链回落到根。 */
+  huaanworkFrozenTurnKb?: Map<string, FrozenTurnKnowledge>;
   /** 包回合血缘允许表(C2):孙代收窄继承读父条目、写同引用条目(C4)。 */
   huaanworkPackageChildAllow?: Map<string, readonly string[]>;
   /** 宿主创建的会话模型绑定表(Task 6 登记);这里只在子会话开始/结束时复制与删除。 */
@@ -152,9 +160,10 @@ type Context = { // 上游未导出;已逐字比对 0.1.6-alpha.2:Cordis ctx 跨
       | "agent/disposed"
       | "subagent/start"
       | "subagent/end"
+      | "session/disposed"
       | "tools/change",
     listener: (...args: never[]) => unknown,
-    prepend?: boolean,
+    options?: boolean | { global?: boolean },
   ): void;
 };
 
@@ -197,6 +206,39 @@ export function testFixAllowList(existing: readonly string[], platform = process
 
 export function wantedTools(kind: SkillKind, platform = process.platform): readonly string[] {
   return kind === "explore" ? EXPLORE_TOOLS : [...TEST_FIX_BASE_TOOLS, shellToolName(platform)];
+}
+
+/** 动态白名单读取的 holder 面(与 `knowledge/query-tools.ts` 的解析器同形)。 */
+export type SkillKnowledgeHolders = {
+  huaanworkChildTurnKnowledge?: Map<string, ChildTurnKnowledge>;
+  huaanworkFrozenTurnKb?: Map<string, FrozenTurnKnowledge>;
+  huaanworkTurnAnchors?: Pick<TurnAnchorStore, "current">;
+};
+
+/**
+ * 按会话当前冻结集计算技能类型允许的工具(M1-3)。
+ *
+ * `applyKind` 不再在注册时拍快照:explore/test-fix 子代理的冻结集在
+ * `subagent/start` 才可见(agent/created 更早),注册时的静态集合会永久遮住
+ * `kb_*`。冻结集非空时在基础白名单上追加 `KB_QUERY_TOOLS`;解析沿父链上溯到
+ * 根会话,与检索工具执行侧使用同一解析器。
+ *
+ * @param ctx - 承载知识库 holder 的上下文
+ * @param sessionId - 被审查的会话;缺席时只返回基础白名单
+ * @param kind - 技能类型
+ * @param platform - shell 工具名来源(测试可注入)
+ * @returns 该会话本次允许的工具名
+ */
+export function wantedToolsForSession(
+  ctx: SkillKnowledgeHolders,
+  sessionId: string | undefined,
+  kind: SkillKind,
+  platform = process.platform,
+): readonly string[] {
+  const base = wantedTools(kind, platform);
+  if (sessionId === undefined) return base;
+  const mounted = resolveMountedKnowledgeContext(ctx, sessionId);
+  return mounted.knowledge.kbIds.length > 0 ? [...base, ...KB_QUERY_TOOLS] : base;
 }
 
 let bundledSkillContext: Context | null = null;
@@ -281,6 +323,10 @@ export function apply(ctx: Context): void {
   const startRun = new AsyncLocalStorage<string | undefined>();
   // 显式 `@agent`/`@slug`（或带 legacy 请求）由宿主直接启动，绝不消费系统技能兼容槽 `pendingSpawn`。
   const startHostManaged = new AsyncLocalStorage<boolean>();
+  // 本次宿主派发预留的子会话 id(M1-3 G4-I1)。provider 忽略预留 id 时,
+  // `subagent/start` 在 consumePendingSpawn 之前把知识库条目/附件从预留 id 搬到实际 id;
+  // 非宿主派发(嵌套激活)显式覆盖为 undefined,不得偷用外层预留 id。
+  const startReservedChildId = new AsyncLocalStorage<string | undefined>();
 
   ctx.skills.register(loadSkill("explore.md"));
   ctx.skills.register(loadSkill("test-fix.md"));
@@ -337,7 +383,10 @@ export function apply(ctx: Context): void {
     if (!tools) return;
     lifted.get(agent)?.();
     const existing = (tools.schemas?.() ?? []).flatMap((schema) => (schema.name ? [schema.name] : []));
-    const allow = kind === "explore" ? exploreAllowList(existing) : testFixAllowList(existing);
+    // M1-3:动态冻结集(含 kb_*)与现有 schema 求交,不在注册时拍静态集合。
+    const allow = wantedToolsForSession(ctx as never, sessionIdOf(agent), kind).filter((name) =>
+      existing.includes(name),
+    );
     if (allow.length === 0) return;
     try {
       lifted.set(agent, tools.restrict?.({ allow }) ?? (() => undefined));
@@ -358,8 +407,13 @@ export function apply(ctx: Context): void {
     try {
       restrictKind(agent, kind);
       const tools = agent.ctx?.get?.("tools");
-      const allowed = new Set(wantedTools(kind));
-      tools?.guard?.((execution) => (allowed.has(execution.name) ? undefined : `huaanwork-${kind}`));
+      // 调用时判定,不缓存 `wantedTools(kind)` 的 Set:子会话冻结集在
+      // `subagent/start` 才可见,静态集合会永久拒绝 kb_*。
+      tools?.guard?.((execution) =>
+        wantedToolsForSession(ctx as never, sessionIdOf(agent), kind).includes(execution.name)
+          ? undefined
+          : `huaanwork-${kind}`,
+      );
     } catch (error) {
       if (isInactiveContextError(error)) {
         forget(agent);
@@ -438,7 +492,7 @@ export function apply(ctx: Context): void {
       }
       // 已收窄的子代理(explore/test-fix)先拒绝越权工具,再考虑生成派发槽。
       const kind = skillKindOf(execution.agent);
-      if (kind && !wantedTools(kind).includes(execution.name)) {
+      if (kind && !wantedToolsForSession(ctx as never, sessionIdOf(execution.agent), kind).includes(execution.name)) {
         return { kind: "deny", reason: `huaanwork-${kind}` };
       }
       rememberSubagentSpawn(execution);
@@ -492,6 +546,73 @@ export function apply(ctx: Context): void {
     true,
   );
 
+  /** 按子会话挂载 `KB_QUERY_TOOLS` 并刷新 present-as;空冻结集不挂。 */
+  const attachChildKnowledge = (sessionId: string, entry: ChildTurnKnowledge): void => {
+    if (entry.knowledge.kbIds.length === 0) return;
+    if (ctx.huaanworkAttachments !== undefined) {
+      attachAgentTools(ctx.huaanworkAttachments, sessionId, KB_QUERY_TOOLS);
+    }
+    refreshAgentRestrict(ctx as never, sessionId);
+  };
+
+  /**
+   * `subagent/start` 的知识库血缘(M1-3),必须在 `consumePendingSpawn` 之前完成:
+   * 上游在 `startActivation` 返回前就 materialize 并跑子代理 Step 1。
+   *
+   * 1. 预留 id 提前重键(G4-I1):provider 忽略预留 id 时,把同一条目对象搬到实际
+   *    id,并把 `KB_QUERY_TOOLS` 从预留 id 迁到实际 id;
+   * 2. 父级条目已存在(深度 2 孙代):复制同一对象引用;父会话在包血缘表中时,
+   *    只有继承 allow 含 `KB_QUERY_TOOLS` 才挂载;
+   * 3. 无父级条目且父会话不是包儿童(explore / test-fix / 普通嵌套):按父链/根
+   *    冻结集现场合成条目并挂载。
+   */
+  const adoptChildTurnKnowledge = (childId: string, parentId: string | undefined): void => {
+    const table = ctx.huaanworkChildTurnKnowledge;
+    if (table === undefined) return;
+    const reservedId = startReservedChildId.getStore();
+    if (reservedId !== undefined && reservedId !== childId) {
+      const reservedEntry = table.get(reservedId);
+      if (reservedEntry !== undefined && (parentId === undefined || reservedEntry.rootSessionId === parentId)) {
+        if (table.get(reservedId) === reservedEntry) table.delete(reservedId);
+        table.set(childId, reservedEntry);
+        if (reservedEntry.knowledge.kbIds.length > 0) {
+          if (ctx.huaanworkAttachments !== undefined) {
+            detachAgentTools(ctx.huaanworkAttachments, reservedId, KB_QUERY_TOOLS);
+          }
+          attachChildKnowledge(childId, reservedEntry);
+        }
+        return;
+      }
+    }
+    const existing = table.get(childId);
+    if (existing !== undefined) {
+      // 宿主已按实际 id 写/挂过:幂等补挂。
+      attachChildKnowledge(childId, existing);
+      return;
+    }
+    const parentAllow = parentId === undefined ? undefined : ctx.huaanworkPackageChildAllow?.get(parentId);
+    const parentEntry = parentId === undefined ? undefined : table.get(parentId);
+    if (parentEntry !== undefined) {
+      table.set(childId, parentEntry);
+      // 旧的无库包儿童 allow 不含 kb_*:不得吃进父会话后来的知识库。
+      const allowCarriesKnowledge =
+        parentAllow === undefined || KB_QUERY_TOOLS.every((name) => parentAllow.includes(name));
+      if (allowCarriesKnowledge) attachChildKnowledge(childId, parentEntry);
+      return;
+    }
+    // 包儿童但父条目缺席(旧回合/装配早于本任务):不从根会话合成,避免越权继承。
+    if (parentId === undefined || parentAllow !== undefined) return;
+    const mounted = resolveMountedKnowledgeContext(ctx as never, parentId);
+    if (mounted.knowledge.kbIds.length === 0) return;
+    const entry: ChildTurnKnowledge = {
+      rootSessionId: mounted.rootSessionId,
+      clientMessageId: mounted.clientMessageId,
+      knowledge: mounted.knowledge,
+    };
+    table.set(childId, entry);
+    attachChildKnowledge(childId, entry);
+  };
+
   ctx.on("agent/created", (({ agent }: { agent: Agent }) => {
     consumePendingSpawn(agent);
   }) as never);
@@ -534,6 +655,21 @@ export function apply(ctx: Context): void {
       // present-as 识别,靠这里(及后续 tools/change)关闭创建期的 `skill` 泄漏窗口。
       refreshAgentRestrict(ctx as never, info.id);
     }
+    // M1-3:知识库血缘必须在 consumePendingSpawn 之前落好(Step 1 已在本监听返回前组装)。
+    // 先摘掉技能类型自己的 restrict 层:present-as 只从 `tools.schemas()` 取可见
+    // 事实,旧层会把新挂的 `kb_*` 挡在 schema 交集之外;挂载并 refresh 后由下面的
+    // `restrictKind` 按同一冻结集重新收窄。
+    const childKind = child === undefined ? undefined : kinds.get(child);
+    if (child !== undefined && childKind !== undefined) {
+      lifted.get(child)?.();
+      lifted.delete(child);
+    }
+    adoptChildTurnKnowledge(info.id, parentId);
+    if (child !== undefined && childKind !== undefined) {
+      // 动态白名单:applyKind 已在 agent/created 注册了 guard/restrict;知识库挂载后
+      // 按同一会话冻结集重跑一次 restrict,让 kb_* 进入可见集(单层覆盖式 restrict)。
+      restrictKind(child, childKind);
+    }
     if (child) consumePendingSpawn(child, parentId);
   }) as never);
 
@@ -552,8 +688,31 @@ export function apply(ctx: Context): void {
       forgetChildSession(info.id);
       ctx.huaanworkSessionModels?.delete(info.id);
       ctx.huaanworkSessionRoots?.delete(info.id);
+      // M1-3:子会话结束即摘掉本会话的只读检索附件与冻结上下文条目。
+      if (ctx.huaanworkAttachments !== undefined) {
+        detachAgentTools(ctx.huaanworkAttachments, info.id, KB_QUERY_TOOLS);
+      }
+      ctx.huaanworkChildTurnKnowledge?.delete(info.id);
     }
   }) as never);
+
+  // M1-3:`session/disposed` 按会话作用域分发,必须 `{ global: true }` 才是全局监听。
+  // 只清该 sessionId 的内存态:默认挂载表与 `session-knowledge.json` 不在这里删
+  // (父会话彻底删除时的整树清扫归 Task 1 的 `releaseSessionRuntime`)。
+  ctx.on(
+    "session/disposed",
+    ((session: { id?: string }) => {
+      const sessionId = session?.id;
+      if (typeof sessionId !== "string" || sessionId.length === 0) return;
+      if (ctx.huaanworkAttachments !== undefined) {
+        detachAgentTools(ctx.huaanworkAttachments, sessionId, KB_QUERY_TOOLS);
+      }
+      // 按子会话键删除:不按 `entry.rootSessionId` 反向匹配,避免误删兄弟条目。
+      ctx.huaanworkChildTurnKnowledge?.delete(sessionId);
+      forgetChildSession(sessionId);
+    }) as never,
+    { global: true },
+  );
 
   ctx.on("tools/change", (() => {
     if (restricting) return;
@@ -593,8 +752,12 @@ export function apply(ctx: Context): void {
         const packageApplies =
           pkg !== undefined && pkg !== null && parentFromCall !== undefined && pkg.parentSessionId === parentFromCall;
         const hostManaged = legacyApplies || packageApplies;
-        const run: any = await startHostManaged.run(hostManaged, () =>
-          startParent.run(parentFromCall, () => original(...args)),
+        // 旧 start 签名没有 childId(M1-3):显式覆盖为 undefined,嵌套派发不得
+        // 继承外层 startActivation 的预留子会话 id。
+        const run: any = await startReservedChildId.run(undefined, () =>
+          startHostManaged.run(hostManaged, () =>
+            startParent.run(parentFromCall, () => original(...args)),
+          ),
         );
         let packageApplied = false;
         if (legacyApplies && current && run?.localAgent) {
@@ -603,6 +766,24 @@ export function apply(ctx: Context): void {
           const existing = schemas.flatMap((s: { name?: string }) => (s.name ? [s.name] : []));
           const allow = current.allow.filter((name) => existing.includes(name));
           tools?.restrict?.({ allow });
+          // M1-3:只挂 `current.allow ∩ KB_QUERY_TOOLS`,且该子会话冻结集非空;
+          // 未挂库的 legacy 回合不获得检索面。
+          const childSessionId =
+            sessionIdOf(run.localAgent.session?.header ?? run.localAgent) ?? sessionIdOf(run.localAgent);
+          const frozenChild =
+            childSessionId === undefined ? undefined : ctx.huaanworkChildTurnKnowledge?.get(childSessionId);
+          const knowledgeAllow = allow.filter((name) => (KB_QUERY_TOOLS as readonly string[]).includes(name));
+          if (
+            childSessionId !== undefined &&
+            frozenChild !== undefined &&
+            frozenChild.knowledge.kbIds.length > 0 &&
+            knowledgeAllow.length > 0
+          ) {
+            if (ctx.huaanworkAttachments !== undefined) {
+              attachAgentTools(ctx.huaanworkAttachments, childSessionId, knowledgeAllow);
+            }
+            refreshAgentRestrict(ctx as never, childSessionId);
+          }
         }
         // Package requests are keyed to the session that dispatched them: a subagent
         // started by any other session while this turn is in flight keeps its own tools
@@ -826,12 +1007,18 @@ export function apply(ctx: Context): void {
 
       try {
         const hostManaged = hostRunId !== undefined || legacy !== undefined;
+        // 只有宿主直接派发且带非空预留 id 才把预留 id 传给 subagent/start;嵌套派发
+        // 显式覆盖为 undefined,不得偷用外层调用的预留 id。
+        const reservedForListener =
+          hostManaged && typeof specChildId === "string" && specChildId.length > 0 ? specChildId : undefined;
         const activationArgs = (
           system === undefined ? args : withSystemSkillAbortSignal(args, controller.signal)
         ) as never[];
         const run = await startHostManaged.run(hostManaged, () =>
-          startRun.run(effectiveRunId, () =>
-            startParent.run(parentFromCall, () => originalActivation(...activationArgs)),
+          startReservedChildId.run(reservedForListener, () =>
+            startRun.run(effectiveRunId, () =>
+              startParent.run(parentFromCall, () => originalActivation(...activationArgs)),
+            ),
           ),
         );
         // fail closed:激活的父会话与登记表里的 run parent 必须是同一个。三方 parent
@@ -949,6 +1136,22 @@ export function apply(ctx: Context): void {
           const existing = schemas.flatMap((schema) => (schema.name ? [schema.name] : []));
           const allow = legacy.allow.filter((name) => existing.includes(name));
           tools?.restrict?.({ allow });
+          // M1-3:与旧 start 包装同形,只挂 `legacy.allow ∩ KB_QUERY_TOOLS`,且该
+          // 子会话冻结集非空。无库 legacy 回合不获得检索面。
+          const frozenChild =
+            childSessionId === undefined ? undefined : ctx.huaanworkChildTurnKnowledge?.get(childSessionId);
+          const knowledgeAllow = allow.filter((name) => (KB_QUERY_TOOLS as readonly string[]).includes(name));
+          if (
+            childSessionId !== undefined &&
+            frozenChild !== undefined &&
+            frozenChild.knowledge.kbIds.length > 0 &&
+            knowledgeAllow.length > 0
+          ) {
+            if (ctx.huaanworkAttachments !== undefined) {
+              attachAgentTools(ctx.huaanworkAttachments, childSessionId, knowledgeAllow);
+            }
+            refreshAgentRestrict(ctx as never, childSessionId);
+          }
         }
         // 血缘分支(C4):本次 activation 未命中包请求与 legacy,且父会话在血缘表中
         // ⇒ 孙代按 继承allow ∩ schemas 收窄,并写同引用条目供曾孙代继续继承。
