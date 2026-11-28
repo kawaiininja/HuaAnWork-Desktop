@@ -599,6 +599,22 @@ describe('knowledge.chunk four structured branches', () => {
       expect(configMismatch.currentExtractConfigHash).toBe(alpha.extractConfigHash)
       expect(configMismatch.currentExtractConfigHash).not.toBe('cfg-wrong')
 
+      // 正向：同 sha + 正确 cfg 必须 ok。缺这条时「透传了但取错源字段」（如把 expectedSha256
+      // 当 cfg 传下去）会因 cfg≠sha 恒 mismatch 而存活。
+      const configMatch = await callGet<{ status: string; chunks: unknown[] }>(
+        'knowledge.chunk',
+        harness.routeCtx,
+        {
+          id: harness.kbId,
+          docId: alpha.docId,
+          ordinal: '0',
+          expectedSha256: alpha.sha256,
+          expectedExtractConfigHash: alpha.extractConfigHash,
+        },
+      )
+      expect(configMatch.status).toBe('ok')
+      expect(configMatch.chunks.length).toBeGreaterThan(0)
+
       const missing = await callGet<{ status: string }>('knowledge.chunk', harness.routeCtx, {
         id: harness.kbId,
         docId: alpha.docId,
