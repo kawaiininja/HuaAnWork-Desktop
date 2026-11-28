@@ -26,7 +26,7 @@ import {
   type AttachmentMaps,
 } from "./agent-attachments.ts";
 import { isInactiveContextError, refreshAgentRestrict } from "./present-as.ts";
-import { resolveMountedKnowledgeContext } from "../huaanwork-host/knowledge/query-tools.ts";
+import { resolveMountedKnowledgeContext } from "../huaanwork-host/knowledge/mounted-context.ts";
 import { KB_QUERY_TOOLS } from "../huaanwork-host/knowledge/tool-names.ts";
 import type { ChildTurnKnowledge, FrozenTurnKnowledge } from "../huaanwork-host/knowledge/freeze.ts";
 import type { AgentPackageSubagentRequest, AgentPackageTeamRequests } from "../huaanwork-host/agent-package/types.ts";
