@@ -62,6 +62,9 @@ import {
 import type { ExpertTeamStore } from './expert-team/types.ts'
 import { disposeExpertTeamObservers } from './expert-team/observer.ts'
 import type { ExpertTeamCoordinator } from './expert-team/coordinator.ts'
+import type { ChildTurnKnowledge, FrozenTurnKnowledge } from './knowledge/freeze.ts'
+import type { SessionKnowledgeMount } from './knowledge/session-store.ts'
+import { KB_QUERY_TOOLS } from './knowledge/tool-names.ts'
 import { isKbOrganizeSessionId } from './knowledge/session-ids.ts'
 import { readHuaanworkSettings } from './settings.ts'
 import { resolveSessionModel } from './session-models.ts'
@@ -167,6 +170,23 @@ export type SessionRuntimeContext = {
    * 普通 `@智能体` 仍走单槽 `huaanworkAgentPackageRequest`。
    */
   huaanworkAgentPackageTeamRequests?: AgentPackageTeamRequests
+  /**
+   * 会话 → 默认挂载(M1-3,holders.ts 注入)。`releaseSessionRuntime` 同步清该会话条目,
+   * 持久化删键由注入的清理队列异步完成。
+   */
+  huaanworkSessionKnowledge?: Map<string, SessionKnowledgeMount>
+  /**
+   * 会话 → followupId → 本回合预写快照(M1-3)。会话删除时连同后代 id 一起清掉,
+   * 防止同 sessionId 重建后继承旧回合并消费旧知识库。
+   */
+  huaanworkPendingTurnKb?: Map<string, Map<string, FrozenTurnKnowledge>>
+  /** 会话 → 当前回合已冻结的知识库集合(M1-3);缺失时按无知识库处理。 */
+  huaanworkFrozenTurnKb?: Map<string, FrozenTurnKnowledge>
+  /**
+   * 子会话 → 本次派发的冻结上下文(M1-3)。删除根会话时按
+   * `entry.rootSessionId === sessionId`(含后代 id)与其自身键整树清除。
+   */
+  huaanworkChildTurnKnowledge?: Map<string, ChildTurnKnowledge>
 }
 
 /** 一次已准入的用户回合:根与模型由 `sessionSend`/出队复检算好。 */
@@ -958,7 +978,30 @@ export function releaseSessionRuntime(ctx: SessionRuntimeContext | undefined, se
       // session/disposed 同一契约;两处都幂等)。
       releaseSystemSkillLease(ctx, id, { clearGoal: true })
     }
+    // M1-3:删除会话是知识库挂载/冻结状态的终止路径。内存态必须同步清掉(同 sessionId
+    // 重建不得继承旧挂载或旧冻结集),删盘只投递宿主注入的串行清理队列。
+    ctx.huaanworkSessionKnowledge?.delete(sessionId)
+    const doomedSessionIds = new Set([sessionId, ...descendants])
+    for (const id of doomedSessionIds) {
+      ctx.huaanworkPendingTurnKb?.delete(id)
+      ctx.huaanworkFrozenTurnKb?.delete(id)
+      // KB_QUERY_TOOLS 只属于本回合的冻结集:会话销毁后不得随同 id 重建继承。
+      if (ctx.huaanworkAttachments !== undefined) {
+        detachAgentTools(ctx.huaanworkAttachments, id, KB_QUERY_TOOLS)
+      }
+    }
+    const childTurnKnowledge = ctx.huaanworkChildTurnKnowledge
+    if (childTurnKnowledge !== undefined) {
+      for (const [childSessionId, entry] of [...childTurnKnowledge]) {
+        // 根会话整树(含深度 2 孙代)与「键就是被删会话」两种归属都要清。
+        if (doomedSessionIds.has(childSessionId) || doomedSessionIds.has(entry.rootSessionId)) {
+          childTurnKnowledge.delete(childSessionId)
+        }
+      }
+    }
   }
+  // 删盘异步投递;精简测试桩未注入 cleaner 时降级 no-op(规格 §9.1)。
+  postSessionKnowledgeCleanup(sessionId)
 }
 
 /**
@@ -1219,6 +1262,43 @@ let reevaluateKbOrganize: (() => void) | undefined
 /** Task 6 在 index.ts 注入整理槽重评估函数;传 undefined 恢复空实现。 */
 export function setReevaluateKbOrganize(fn: (() => void) | undefined): void {
   reevaluateKbOrganize = fn
+}
+
+/**
+ * 会话知识库的异步删盘入口(M1-3)。`releaseSessionRuntime` 保持同步 `void`,只投递
+ * 宿主注入的串行清理队列;精简测试桩/第三方 Host 未注入时降级 no-op。
+ */
+let sessionKnowledgeCleaner: ((sessionId: string) => void | Promise<void>) | undefined
+
+/**
+ * 注入清理队列(对齐 `setReevaluateDueAutomations` 的注入方式)。返回按函数身份校验的
+ * disposer:旧知识库 effect 的晚到退场不得摘掉新 effect 刚注入的 cleaner(与
+ * `setKnowledgeHost` 同因,M-5 类竞态)。
+ */
+export function setSessionKnowledgeCleaner(
+  cleaner: ((sessionId: string) => void | Promise<void>) | undefined,
+): () => void {
+  sessionKnowledgeCleaner = cleaner
+  let disposed = false
+  return () => {
+    if (disposed) return
+    disposed = true
+    if (sessionKnowledgeCleaner === cleaner) sessionKnowledgeCleaner = undefined
+  }
+}
+
+/** 投递异步删盘:同步抛错与意外 rejection 都不得中断删除会话或制造 unhandled rejection。 */
+function postSessionKnowledgeCleanup(sessionId: string): void {
+  const cleaner = sessionKnowledgeCleaner
+  if (cleaner === undefined) return
+  try {
+    const pending = cleaner(sessionId)
+    if (pending !== undefined) {
+      void pending.catch(() => undefined)
+    }
+  } catch {
+    // 清理队列同步构造失败(非法 id 等):删除主流程照常完成,写盘失败由队列自己记日志。
+  }
 }
 
 /**

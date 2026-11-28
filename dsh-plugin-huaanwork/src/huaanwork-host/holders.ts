@@ -11,6 +11,8 @@ import type { HuaanworkEventHub } from './events.ts'
 import type { ExpertTeamRunRegistry } from './expert-team/runs.ts'
 import type { ExpertTeamCoordinator } from './expert-team/coordinator.ts'
 import type { ExpertTeamStore } from './expert-team/types.ts'
+import type { ChildTurnKnowledge, FrozenTurnKnowledge } from './knowledge/freeze.ts'
+import type { SessionKnowledgeMount } from './knowledge/session-store.ts'
 import type { RouteContext } from './routes.ts'
 import type { SessionRuntimeContext } from './sessions.ts'
 import type { SubagentRunRegistry } from './subagent-runs.ts'
@@ -95,6 +97,17 @@ declare module '@deepseek-ai/cordis' {
     /** 会话 → 当前回合锚点(设计「回合归属」);pre-step 钩子与后续进度投影共读同一实例。 */
     huaanworkTurnAnchors: TurnAnchorStore
     /**
+     * 会话 → 默认挂载(M1-3)。内存镜像,持久化在 `session-knowledge.json`;
+     * `version` 是内存态单调版本,每次成功的 `session.knowledge.set` 加 1(Task 2 仲裁)。
+     */
+    huaanworkSessionKnowledge: Map<string, SessionKnowledgeMount>
+    /** 会话 → followupId → 本回合预写快照(M1-3):准入解析时写入,claim 时消费。 */
+    huaanworkPendingTurnKb: Map<string, Map<string, FrozenTurnKnowledge>>
+    /** 会话 → 当前回合已冻结的知识库集合(M1-3):`agent/inbox/claimed` 边界写入。 */
+    huaanworkFrozenTurnKb: Map<string, FrozenTurnKnowledge>
+    /** 子会话 → 本次派发的冻结上下文(M1-3):五类子代理只读透传共用一张表。 */
+    huaanworkChildTurnKnowledge: Map<string, ChildTurnKnowledge>
+    /**
      * 系统技能回合租约(`explore` / `test-fix` 在回合内把 `subagent` 挂进会话附件)。
      * 实例随宿主生命周期;guardrails 侧与 sessions/bridge 读同一引用。
      */
@@ -133,6 +146,10 @@ export const HUAANWORK_CONTEXT_PROPS = [
   'huaanworkSessionToolAllow',
   'huaanworkTurnScheduler',
   'huaanworkTurnAnchors',
+  'huaanworkSessionKnowledge',
+  'huaanworkPendingTurnKb',
+  'huaanworkFrozenTurnKb',
+  'huaanworkChildTurnKnowledge',
   'huaanworkSystemSkillLeases',
   'huaanworkRegisterSystemSkillLeaseInvalidation',
 ] as const
@@ -220,6 +237,12 @@ export function installHuaanworkHolders(
   ctx.huaanworkAgentCatalog = { current: { items: [] } }
   ctx.huaanworkEmit = emit
   ctx.huaanworkTurnAnchors = createTurnAnchorStore()
+  // M1-3 知识库四个 holder:挂载镜像、逐发送 pending 快照、回合冻结集与子会话专属冻结
+  // 上下文。会话删除时 releaseSessionRuntime 同步清内存;持久化/删盘由注入的清理队列负责。
+  ctx.huaanworkSessionKnowledge = new Map()
+  ctx.huaanworkPendingTurnKb = new Map()
+  ctx.huaanworkFrozenTurnKb = new Map()
+  ctx.huaanworkChildTurnKnowledge = new Map()
   // 系统技能租约在其余 holder 之后创建:store 捕获同一批容器(无人值守/附件/血缘/锚点)。
   ctx.huaanworkSystemSkillLeases = createSystemSkillLeaseStore(ctx)
   // guardrails 的失效清理在此刻注册,避免 skills apply 先于 store 创建时漏挂 onInvalidate。

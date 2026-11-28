@@ -137,8 +137,11 @@ export interface KnowledgeHost {
   onSystemResume(listener: () => void): () => void
   /** M1-2 注入：维护/删库/退场时取消该库在途整理并 await 单槽释放。 */
   setOrganizerHooks(hooks: KnowledgeOrganizerHooks): void
-  /** M1-3 注入：删库已提交后的 best-effort 清理钩子（如会话挂载清理），异常仅记告警不撤销删库。 */
-  setRemovalHook(hook: (kbId: string) => Promise<void>): void
+  /**
+   * M1-3 注入：删库已提交后的 best-effort 清理钩子（如会话挂载清理），异常仅记告警不撤销删库。
+   * 返回按函数身份校验的 disposer：旧 effect 的晚到退场不得摘除新 effect 注册的钩子。
+   */
+  setRemovalHook(hook: (kbId: string) => Promise<void>): () => void
   /** 已登记且不在删除中的知识库 id 副本；调用方 mutate 不影响 Host 注册表。 */
   getRegisteredKnowledgeBaseIds(): ReadonlySet<string>
   /** 手动整理前置校验：未知/删除/维护/recovery 相位拒绝；不检查 autoOrganize。 */
@@ -1055,8 +1058,18 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
     }
   }
 
-  function setRemovalHook(hook: (kbId: string) => Promise<void>): void {
+  /**
+   * 注册删库后的清理钩子。返回所有权校验的 disposer（对齐 `setKnowledgeHost`）：
+   * 仅当当前钩子仍是本次注册的 `hook` 时才清空，旧 effect 的晚到退场不会摘除新钩子。
+   */
+  function setRemovalHook(hook: (kbId: string) => Promise<void>): () => void {
     removalHook = hook
+    let disposed = false
+    return () => {
+      if (disposed) return
+      disposed = true
+      if (removalHook === hook) removalHook = undefined
+    }
   }
 
   function isWorkersRunning(): boolean {

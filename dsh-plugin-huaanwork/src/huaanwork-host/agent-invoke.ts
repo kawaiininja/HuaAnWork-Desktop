@@ -7,7 +7,9 @@ import type { SubagentCleanupWarning } from "../client-huaanwork/rpc-types.ts";
 import { acceptanceCleanupTimeoutMs } from "./acceptance-hooks.ts";
 import type { AgentPackageDetail, AgentPackageSubagentRequest } from "./agent-package/types.ts";
 import { ACTIVATION_CLEANUP_TIMEOUT_MS, type AgentPackageDispatchResult } from "./agent-package/host.ts";
+import type { ChildTurnKnowledge, FrozenTurnKnowledge } from "./knowledge/freeze.ts";
 import { disposeActivationWithTimeout, waitResultWithBudget } from "./subagent-cleanup.ts";
+import type { TurnAnchorStore } from "./turn-anchors.ts";
 import type { AgentsHost } from "./agents-host.ts";
 import {
   HUAANWORK_LEGACY_AGENT_REQUEST,
@@ -44,6 +46,14 @@ export type AgentInvokeContext = {
   huaanworkWorkspaceRoot?: { current: string };
   /** 子代理 run 权威状态机(index.ts 注入);@ 执行链登记与取消闭包绑定读同一实例。 */
   huaanworkSubagentRuns?: SubagentRunRegistry;
+  /**
+   * M1-3 知识库 holder(holders.ts 注入,均可能缺席)。`@slug` / legacy `@agent` 派发
+   * 以 `dispatchAt` 显式传入的冻结快照为准;这三项供 Task 4 写入子会话专属冻结上下文
+   * 与回落本次派发的 `clientMessageId`。
+   */
+  huaanworkFrozenTurnKb?: Map<string, FrozenTurnKnowledge>;
+  huaanworkChildTurnKnowledge?: Map<string, ChildTurnKnowledge>;
+  huaanworkTurnAnchors?: TurnAnchorStore;
   /** 全局服务查找:`sandbox`,以及 `subagents` 在直接属性缺席时的回落路径。 */
   get?: (name: string) => unknown;
   subagents?: {

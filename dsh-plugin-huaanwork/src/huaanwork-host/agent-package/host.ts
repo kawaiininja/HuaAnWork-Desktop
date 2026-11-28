@@ -26,12 +26,14 @@ import {
   type TeamMemberDispatchResult,
 } from '../expert-team/dispatch.ts'
 import { renderMemberOutput } from '../expert-team/text-protocol.ts'
+import type { ChildTurnKnowledge, FrozenTurnKnowledge } from '../knowledge/freeze.ts'
 import {
   resolveSubagents,
   type SubagentActivationHandle,
   type SubagentsService,
 } from '../subagents-service.ts'
 import type { SubagentRunRegistry } from '../subagent-runs.ts'
+import type { TurnAnchorStore } from '../turn-anchors.ts'
 import { AGENT_PACKAGE_VERIFY_FAILURE, recoverCatalogPackageInstalls } from './catalog-install.ts'
 import { agentPackageRevokedMessage, type AgentCatalogSecurity } from './catalog-security.ts'
 import {
@@ -101,6 +103,14 @@ export type AgentPackageDispatchContext = {
    * 共用的实例;缺席时 `dispatch()` 响亮拒绝,不产生不可见、不可取消的回合。
    */
   huaanworkSubagentRuns?: SubagentRunRegistry
+  /**
+   * M1-3 知识库 holder(holders.ts 注入,均可缺席)。`dispatch()` / `dispatchTeamMember()`
+   * 据此写入子会话专属冻结上下文;缺席时按无知识库处理(不挂 `kb_*`、不写伪快照)。
+   */
+  huaanworkFrozenTurnKb?: Map<string, FrozenTurnKnowledge>
+  huaanworkChildTurnKnowledge?: Map<string, ChildTurnKnowledge>
+  /** 本次派发的回合锚点:团队派工回落 `clientMessageId` 时读父会话当前锚点。 */
+  huaanworkTurnAnchors?: TurnAnchorStore
 }
 
 export type AgentPackageDispatchInput = {

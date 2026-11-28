@@ -27,6 +27,7 @@ import {
   setAgentsDirectory,
   setReevaluateDueAutomations,
   setReevaluateKbOrganize,
+  setSessionKnowledgeCleaner,
   releaseAndDrain,
   type SessionRuntimeContext,
 } from './sessions.ts'
@@ -54,6 +55,11 @@ import { createKnowledgeHost } from './knowledge/host.ts'
 import { setKnowledgeHost } from './knowledge/host-ref.ts'
 import { createKnowledgeOrganizer } from './knowledge/organizer.ts'
 import { registerKnowledgeOrgTools } from './knowledge/org-tools.ts'
+import {
+  createSessionKnowledgeCleanupQueue,
+  pruneDeletedKbFromSessions,
+  pruneOrphanSessionKnowledge,
+} from './knowledge/session-store.ts'
 import { setRegisteredKnowledgeBaseIdsProvider } from './writable-root.ts'
 import { registerCallHostTool } from '../huaanwork-guardrails/agent-tool.ts'
 import {
@@ -290,6 +296,27 @@ export async function apply(ctx: Context, config: HuaanworkHostConfig): Promise<
   } catch (cause) {
     routeCtx.logger(`[sessions] project legacy sweep failed: ${cause instanceof Error ? cause.message : String(cause)}`)
   }
+  // M1-3:会话挂载的启动剪枝与水合。顺序是硬约束(R2-5):
+  //   1. 必须在既有 session-sweep await 之后(清扫删掉的会话才能被识别为孤儿);
+  //   2. 必须先 await pruneOrphanSessionKnowledge,再水合 `ctx.huaanworkSessionKnowledge`;
+  //   3. 同步 `ctx.effect` 里 fire-and-forget 会让首个 session.send / session.knowledge.set
+  //      抢跑,或被晚到的水合覆盖,因此这里在 async apply() 内直接 await。
+  // 失败只记日志,不阻断桌面其余部分启动。
+  try {
+    const sessionMounts = await pruneOrphanSessionKnowledge(
+      config.profileDir,
+      join(config.dshHome, 'sessions'),
+      routeCtx.logger,
+    )
+    for (const [sessionId, kbIds] of Object.entries(sessionMounts)) {
+      // 水合会话的版本从 1 起(与首个 session.knowledge.set 之后一致)。
+      ctx.huaanworkSessionKnowledge.set(sessionId, { kbIds: Object.freeze([...kbIds]), version: 1 })
+    }
+  } catch (cause) {
+    routeCtx.logger(
+      `[knowledge] session mount pruning/hydration failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+    )
+  }
   // ticker 不是 TCP/UDP listener,不进 post-boot listener 门禁。
   // effect 在 compose 之后首次执行,与 gates 的 listener 基线窗口错开。
   ctx.effect(() => {
@@ -342,6 +369,31 @@ export async function apply(ctx: Context, config: HuaanworkHostConfig): Promise<
         routeCtx.logger(`[knowledge] organize evaluation failed: ${String(error)}`),
       )
     })
+    // M1-3:会话挂载/引用的删盘队列与删库清理钩子。两者都返回按身份校验的 disposer,
+    // 退场时显式卸下:旧 effect 的晚到退场不得摘掉新 effect 刚注册的入口。
+    const unregisterSessionKnowledgeCleaner = setSessionKnowledgeCleaner(
+      createSessionKnowledgeCleanupQueue(config.profileDir, routeCtx.logger),
+    )
+    const unregisterRemovalHook = knowledgeHost.setRemovalHook(async (kbId) => {
+      // 先改内存:删库已提交,任何后续回合边界/工具执行都不得再看到该库。
+      for (const [sessionId, entry] of [...ctx.huaanworkSessionKnowledge]) {
+        if (!entry.kbIds.includes(kbId)) continue
+        const kbIds = entry.kbIds.filter(id => id !== kbId)
+        if (kbIds.length === 0) {
+          ctx.huaanworkSessionKnowledge.delete(sessionId)
+        } else {
+          // 版本递增:排队中的旧默认挂载写回不得把刚删掉的库写回去。
+          ctx.huaanworkSessionKnowledge.set(sessionId, { kbIds, version: entry.version + 1 })
+        }
+      }
+      try {
+        await pruneDeletedKbFromSessions(config.profileDir, kbId, routeCtx.logger)
+      } catch (cause) {
+        routeCtx.logger(
+          `[knowledge] session mount prune failed for ${kbId}: ${cause instanceof Error ? cause.message : String(cause)}`,
+        )
+      }
+    })
     void knowledgeHost.start().catch((cause: unknown) => {
       routeCtx.logger(
         `[knowledge] host start failed: ${cause instanceof Error ? cause.message : String(cause)}`,
@@ -378,6 +430,8 @@ export async function apply(ctx: Context, config: HuaanworkHostConfig): Promise<
         await knowledgeHost.dispose()
       } finally {
         setReevaluateKbOrganize(undefined)
+        unregisterRemovalHook()
+        unregisterSessionKnowledgeCleaner()
       }
     }
   }, 'huaanwork: knowledge host')
