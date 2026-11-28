@@ -155,6 +155,17 @@ export interface ArtifactNativeCapability {
   prepareArtifactFrame(input: { surface: 'main' | 'artifact'; frameName: string }): Promise<void>
 }
 
+/**
+ * 知识库「在文件夹中显示」的窄原生能力（Host 经 RPC 声明式调用）。
+ *
+ * 与 Artifact 能力同构：既有测试桩无需实现，由 huaanwork-host 检查后注入
+ * RouteContext；无头装配返回明确错误，绝不回落打开文件或浏览器。
+ */
+export interface KnowledgeNativeCapability {
+  /** 只在系统文件管理器中定位该文件；绝不打开文件内容。 */
+  revealInFolder(path: string): Promise<void>
+}
+
 /** Profile identity needed to open the packaged DSH command environment. */
 export interface DesktopTerminalSpec {
   /** DSH profile selected by the desktop launcher. */

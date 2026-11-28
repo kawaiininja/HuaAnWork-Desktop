@@ -64,8 +64,8 @@ const WIKI_RESET_PENDING_FILENAME = 'wiki-reset.pending'
 const PRIVATE_FILE_MODE = 0o600
 const PRIVATE_DIR_MODE = 0o700
 
-/** 存储 schema 版本（`PRAGMA user_version`）。 */
-export const KNOWLEDGE_DB_SCHEMA_VERSION = 1
+/** 存储 schema 版本（`PRAGMA user_version`）。v2 增加 `parsed_pages` / `total_pages`。 */
+export const KNOWLEDGE_DB_SCHEMA_VERSION = 2
 /** `listDocs` 缺省行数（规格 §7.2）。 */
 export const LIST_DOCS_DEFAULT_LIMIT = 50
 /** `listDocs` 硬上限（规格 §7.2）。 */
@@ -120,7 +120,9 @@ const SCHEMA_STATEMENTS: readonly string[] = [
     organize_attempts INTEGER NOT NULL DEFAULT 0,
     organize_retry_after INTEGER,
     last_organize_error TEXT,
-    updated_at INTEGER NOT NULL
+    updated_at INTEGER NOT NULL,
+    parsed_pages INTEGER,
+    total_pages INTEGER
   )`,
   'CREATE INDEX IF NOT EXISTS idx_documents_norm_path ON documents(norm_path)',
   `CREATE TABLE IF NOT EXISTS organize_tombstones (
@@ -539,9 +541,25 @@ function applyConnectionPragmas(db: DatabaseSync): void {
   for (const pragma of CONNECTION_PRAGMAS) db.exec(pragma)
 }
 
+/**
+ * v1 → v2 迁移：只补两列可空页数（`documents` 旧行保持 NULL）。不重建 FTS、
+ * 不改 `status_reason`、不写任何编码进相位；`CREATE TABLE IF NOT EXISTS` 的新库
+ * 已含两列，这里按 `PRAGMA table_info` 判定是否仍需 `ALTER TABLE`。
+ */
+function migrateSchema(db: DatabaseSync): void {
+  const version = integer(db.prepare('PRAGMA user_version').get()?.['user_version'])
+  if (version >= KNOWLEDGE_DB_SCHEMA_VERSION) return
+  const columns = new Set(
+    db.prepare('PRAGMA table_info(documents)').all().map(row => text(row['name'])),
+  )
+  if (!columns.has('parsed_pages')) db.exec('ALTER TABLE documents ADD COLUMN parsed_pages INTEGER')
+  if (!columns.has('total_pages')) db.exec('ALTER TABLE documents ADD COLUMN total_pages INTEGER')
+  db.exec(`PRAGMA user_version = ${String(KNOWLEDGE_DB_SCHEMA_VERSION)}`)
+}
+
 function initializeSchema(db: DatabaseSync): void {
   for (const statement of SCHEMA_STATEMENTS) db.exec(statement)
-  db.exec(`PRAGMA user_version = ${String(KNOWLEDGE_DB_SCHEMA_VERSION)}`)
+  migrateSchema(db)
 }
 
 /** `PRAGMA quick_check` 必须返回 `ok`，否则按损坏处理（绝不抛出到调用方）。 */
@@ -744,25 +762,26 @@ function writeDocument(
         `UPDATE documents SET rel_path = ?, norm_path = ?, sha256 = ?, size = ?, mtime_ms = ?,
            format = ?, extract_mode = ?, extract_config_hash = ?, status = ?, status_reason = ?,
            wiki_note_path = ?, organized_sha256 = ?, organize_attempts = ?, organize_retry_after = ?,
-           last_organize_error = ?, updated_at = ?
+           last_organize_error = ?, updated_at = ?, parsed_pages = ?, total_pages = ?
          WHERE doc_id = ?`,
       ).run(
         input.relPath, input.normPath, input.sha256, input.size, input.mtimeMs,
         input.format, input.extractMode, input.extractConfigHash, status, statusReason,
         plan.wikiNotePath, plan.organizedSha256, plan.organizeAttempts, plan.organizeRetryAfter,
-        plan.lastOrganizeError, now, plan.docId,
+        plan.lastOrganizeError, now, input.parsedPages ?? null, input.totalPages ?? null, plan.docId,
       )
     } else {
       db.prepare(
         `INSERT INTO documents (doc_id, rel_path, norm_path, sha256, size, mtime_ms, format,
            extract_mode, extract_config_hash, status, status_reason, wiki_note_path,
-           organized_sha256, organize_attempts, organize_retry_after, last_organize_error, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           organized_sha256, organize_attempts, organize_retry_after, last_organize_error, updated_at,
+           parsed_pages, total_pages)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         plan.docId, input.relPath, input.normPath, input.sha256, input.size, input.mtimeMs,
         input.format, input.extractMode, input.extractConfigHash, status, statusReason,
         plan.wikiNotePath, plan.organizedSha256, plan.organizeAttempts, plan.organizeRetryAfter,
-        plan.lastOrganizeError, now,
+        plan.lastOrganizeError, now, input.parsedPages ?? null, input.totalPages ?? null,
       )
     }
 
@@ -878,7 +897,25 @@ function documentSummary(row: Record<string, SQLOutputValue>): DocumentRecordSum
     lastOrganizeError: textOrNull(row['last_organize_error']),
     updatedAt: integer(row['updated_at']),
     chunkCount: integer(row['chunk_count']),
+    totalPages: integerOrNull(row['total_pages']),
+    parsedPages: integerOrNull(row['parsed_pages']),
   }
+}
+
+/** 文档行 + 切片计数的统一 SELECT 列（`listDocs` 与 `getDoc` 共用，避免投影漂移）。 */
+const DOCUMENT_SUMMARY_COLUMNS = `d.doc_id, d.rel_path, d.norm_path, d.sha256, d.size, d.mtime_ms,
+  d.format, d.extract_mode, d.extract_config_hash, d.status, d.status_reason, d.wiki_note_path,
+  d.organized_sha256, d.organize_attempts, d.organize_retry_after, d.last_organize_error, d.updated_at,
+  d.parsed_pages, d.total_pages,
+  (SELECT COUNT(*) FROM chunks c WHERE c.doc_id = d.doc_id) AS chunk_count`
+
+/**
+ * 按 `(kbId, docId)` 读取单条文档记录（`knowledge.reveal` 的 `getDoc` 查询）。
+ * 文档不存在返回 `null`；库连接未打开由 Worker 统一报 `index-error`。
+ */
+export function getDoc(db: DatabaseSync, docId: string): DocumentRecordSummary | null {
+  const row = db.prepare(`SELECT ${DOCUMENT_SUMMARY_COLUMNS} FROM documents d WHERE d.doc_id = ?`).get(docId)
+  return row === undefined ? null : documentSummary(row)
 }
 
 /**
@@ -916,10 +953,7 @@ export function listDocs(db: DatabaseSync, filter?: ListDocsFilter): ListDocsRes
   const limit = clampInteger(filter?.limit, LIST_DOCS_DEFAULT_LIMIT, 1, LIST_DOCS_MAX_LIMIT)
   const offset = clampInteger(filter?.offset, 0, 0, Number.MAX_SAFE_INTEGER)
   const rows = db.prepare(
-    `SELECT d.doc_id, d.rel_path, d.norm_path, d.sha256, d.size, d.mtime_ms, d.format, d.extract_mode,
-            d.extract_config_hash, d.status, d.status_reason, d.wiki_note_path, d.organized_sha256,
-            d.organize_attempts, d.organize_retry_after, d.last_organize_error, d.updated_at,
-            (SELECT COUNT(*) FROM chunks c WHERE c.doc_id = d.doc_id) AS chunk_count
+    `SELECT ${DOCUMENT_SUMMARY_COLUMNS}
        FROM documents d${whereSql}
       ORDER BY d.rel_path ASC
       LIMIT ? OFFSET ?`,

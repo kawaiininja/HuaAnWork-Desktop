@@ -5,7 +5,7 @@ import { ROUTE_TABLE, type RouteTableEntry } from '../../src/huaanwork-host/rout
 /**
  * 路由契约跨端交叉测试 (M3 评审 D6):
  * 验证客户端 ROUTES (src/client-huaanwork/api.ts) 与
- * 宿主侧 ROUTE_TABLE (src/huaanwork-host/routes.ts) 之间的 92 个方法在
+ * 宿主侧 ROUTE_TABLE (src/huaanwork-host/routes.ts) 之间的 108 个方法在
  * HTTP Method、Path 与返回载荷键集上的严格双向一致性。
  */
 
@@ -43,6 +43,21 @@ export const OPTIONAL_KEYS_WHITELIST: Record<string, string[]> = {
   // 写路径成功带 team,字段/重名失败只带 fieldErrors。
   'expertTeam.create': ['team', 'fieldErrors'],
   'expertTeam.update': ['team', 'fieldErrors'],
+  // 只成功分支带正文/标题;哈希不符 200 只带 versionMismatch;sourceUnavailable 恒回传。
+  'knowledge.wikiFile': ['body', 'title', 'sourceUnavailable', 'versionMismatch'],
+  // 四分支结构化 status:只有 ok 分支带切片与版本指纹字段。
+  'knowledge.chunk': [
+    'kbName',
+    'chunks',
+    'relPath',
+    'sha256',
+    'extractConfigHash',
+    'stale',
+    'sourceUnavailable',
+    'targetOrdinal',
+    'currentSha256',
+    'currentExtractConfigHash',
+  ],
 }
 
 /**
@@ -80,10 +95,10 @@ export const TARGET_BUSINESS_REQUIRED_KEYS: Record<string, string[]> = {
   'automation.pruneSessions': ['removed', 'tasksRemoved', 'failed'],
 }
 
-/** 92 个方法中仍处于 501 notImplemented 的方法。Task 6 之后为零。 */
+/** 108 个方法中仍处于 501 notImplemented 的方法。Task 6 之后为零。 */
 export const METHODS_501 = new Set<string>([])
 
-/** 客户端 92 个方法调用期望的真实必选字段集合 (包含 16 个 501 路由的真实业务期望键)。 */
+/** 客户端 108 个方法调用期望的真实必选字段集合 (包含 16 个 501 路由的真实业务期望键)。 */
 export const CLIENT_REQUIRED_KEYS: Record<string, string[]> = {
   // workspace
   'workspace.open': ['workspaceRoot'],
@@ -236,6 +251,24 @@ export const CLIENT_REQUIRED_KEYS: Record<string, string[]> = {
   'expertTeam.invocableList': ['teams'],
   'expertTeam.runList': ['generation', 'revision', 'runs'],
   'expertTeam.cancel': ['status', 'teamRunId'],
+
+  // 知识库(规格 §9.3):客户端必含键 = handler 成功返回值的顶层键。
+  'knowledge.list': ['knowledgeBases'],
+  'knowledge.create': ['knowledgeBase'],
+  'knowledge.update': ['knowledgeBase'],
+  'knowledge.remove': ['removed'],
+  'knowledge.sync': ['accepted'],
+  'knowledge.rebuild': ['accepted'],
+  'knowledge.organize': ['accepted', 'id'],
+  'knowledge.organizeCancel': ['accepted', 'id'],
+  'knowledge.docs': ['docs', 'total'],
+  'knowledge.wikiTree': ['nodes'],
+  'knowledge.wikiFile': ['wikiSha256'],
+  'knowledge.events': ['events'],
+  'knowledge.chunk': ['status', 'kbId', 'docId'],
+  'knowledge.reveal': ['ok'],
+  'session.knowledge.get': ['kbIds', 'citations', 'version'],
+  'session.knowledge.set': ['kbIds', 'version'],
 }
 
 /**
@@ -403,6 +436,38 @@ export const SERVER_EXPECTED_KEYS: Record<string, string[]> = {
   'expertTeam.invocableList': ['teams'],
   'expertTeam.runList': ['generation', 'revision', 'runs'],
   'expertTeam.cancel': ['status', 'teamRunId'],
+
+  // 知识库(规格 §9.3):顶层响应键;库记录内部进度/相位不算顶层键。
+  'knowledge.list': ['knowledgeBases'],
+  'knowledge.create': ['knowledgeBase'],
+  'knowledge.update': ['knowledgeBase'],
+  'knowledge.remove': ['removed'],
+  'knowledge.sync': ['accepted'],
+  'knowledge.rebuild': ['accepted'],
+  'knowledge.organize': ['accepted', 'id'],
+  'knowledge.organizeCancel': ['accepted', 'id'],
+  'knowledge.docs': ['docs', 'total'],
+  'knowledge.wikiTree': ['nodes'],
+  'knowledge.wikiFile': ['wikiSha256', 'body', 'title', 'sourceUnavailable', 'versionMismatch'],
+  'knowledge.events': ['events'],
+  'knowledge.chunk': [
+    'status',
+    'kbId',
+    'docId',
+    'kbName',
+    'chunks',
+    'relPath',
+    'sha256',
+    'extractConfigHash',
+    'stale',
+    'sourceUnavailable',
+    'targetOrdinal',
+    'currentSha256',
+    'currentExtractConfigHash',
+  ],
+  'knowledge.reveal': ['ok'],
+  'session.knowledge.get': ['kbIds', 'citations', 'version'],
+  'session.knowledge.set': ['kbIds', 'version'],
 }
 
 /** 契约对比核心函数: 严格断言 HTTP 动词、Path 以及双端必含键集合双向严格相等。 */
@@ -444,16 +509,16 @@ export function verifyMethodContract(
 }
 
 describe('Route Contract Cross-Test (D6)', () => {
-  test('双端方法总数恰好 92 且集合完全一致', () => {
+  test('双端方法总数恰好 108 且集合完全一致', () => {
     const clientMethods = Object.keys(ROUTES).sort()
     const serverMethods = ROUTE_TABLE.map((r) => r.method).sort()
 
-    expect(clientMethods.length).toBe(92)
-    expect(serverMethods.length).toBe(92)
+    expect(clientMethods.length).toBe(108)
+    expect(serverMethods.length).toBe(108)
     expect(clientMethods).toEqual(serverMethods)
   })
 
-  test('92 条已实现路由逐方法比对: HTTP 动词、Path 与必含键集合严格双向相等 (Set 严格相等 + 可选键白名单)', () => {
+  test('108 条已实现路由逐方法比对: HTTP 动词、Path 与必含键集合严格双向相等 (Set 严格相等 + 可选键白名单)', () => {
     const serverRouteMap = new Map(ROUTE_TABLE.map((r) => [r.method, r]))
 
     for (const [method, clientRoute] of Object.entries(ROUTES)) {

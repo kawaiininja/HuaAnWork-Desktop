@@ -7,9 +7,11 @@ import {
   abortRebuildStaging,
   beginRebuildStaging,
   CHUNK_WINDOW_MAX_CHUNKS,
+  KNOWLEDGE_DB_SCHEMA_VERSION,
   commitRebuildStaging,
   deleteDocument,
   getChunkWithWindow,
+  getDoc,
   getDocChunks,
   getPendingOrganizeBatch,
   getStats,
@@ -133,6 +135,84 @@ describe('knowledge SQLite storage, rebuild commit-point, and Storage Worker', (
     const tombs = db.prepare('SELECT doc_id, wiki_note_path FROM organize_tombstones').all() as Array<{ doc_id: string; wiki_note_path: string | null }>
     expect(tombs).toEqual([{ doc_id: first.docId, wiki_note_path: `docs/${first.docId}.md` }])
     db.close()
+  })
+
+  it('migrates a v1 database to schema v2 by adding nullable page columns to existing rows', () => {
+    const kbDir = makeStorageTempDir('kb-schema-v2-')
+    const opened = openKnowledgeDb(kbDir)
+    expect(opened.ok).toBe(true)
+    if (!opened.ok) return
+    // v2 库先写入一条旧文档，再把两列删掉并回退 user_version，还原 v1 库形状。
+    const legacy = upsertDocumentWithChunks(opened.db, {
+      relPath: 'legacy.md', normPath: 'legacy.md', sha256: 'sha-legacy', size: 12, mtimeMs: 1,
+      format: 'md', extractMode: 'text', extractConfigHash: 'c1', status: 'indexed',
+      chunks: [sampleChunk(0, '旧文档')],
+    })
+    opened.db.exec('ALTER TABLE documents DROP COLUMN parsed_pages')
+    opened.db.exec('ALTER TABLE documents DROP COLUMN total_pages')
+    opened.db.exec('PRAGMA user_version = 1')
+    const v1Columns = opened.db.prepare('PRAGMA table_info(documents)').all() as Array<{ name: string }>
+    expect(v1Columns.map(column => column.name)).not.toContain('parsed_pages')
+    opened.db.close()
+
+    const upgraded = openKnowledgeDb(kbDir)
+    expect(upgraded.ok).toBe(true)
+    if (!upgraded.ok) return
+    try {
+      const { db } = upgraded
+      expect(db.prepare('PRAGMA user_version').get()?.['user_version']).toBe(KNOWLEDGE_DB_SCHEMA_VERSION)
+      expect(KNOWLEDGE_DB_SCHEMA_VERSION).toBe(2)
+      const columns = (db.prepare('PRAGMA table_info(documents)').all() as Array<{ name: string }>)
+        .map(column => column.name)
+      expect(columns).toContain('parsed_pages')
+      expect(columns).toContain('total_pages')
+      // 旧行保留，新增两列为 NULL；单文档查询与列表投影都暴露可空页数。
+      expect(getDoc(db, legacy.docId)).toMatchObject({ relPath: 'legacy.md', parsedPages: null, totalPages: null })
+      expect(listDocs(db, { limit: 10 }).docs).toEqual([
+        expect.objectContaining({ relPath: 'legacy.md', parsedPages: null, totalPages: null }),
+      ])
+      expect(getDoc(db, 'missing-doc')).toBeNull()
+    } finally {
+      upgraded.db.close()
+    }
+  })
+
+  it('persists PDF page counts through both the regular upsert and the rebuild staging path', () => {
+    const kbDir = makeStorageTempDir('kb-page-counts-')
+    const opened = openKnowledgeDb(kbDir)
+    expect(opened.ok).toBe(true)
+    if (!opened.ok) return
+    const regular = upsertDocumentWithChunks(opened.db, {
+      relPath: 'report.pdf', normPath: 'report.pdf', sha256: 'sha-report', size: 42, mtimeMs: 1,
+      format: 'pdf', extractMode: 'text', extractConfigHash: 'c1', status: 'partial',
+      parsedPages: 50, totalPages: 182,
+      chunks: [sampleChunk(0, '前 50 页已解析')],
+    })
+    expect(getDoc(opened.db, regular.docId)).toMatchObject({ parsedPages: 50, totalPages: 182 })
+    expect(listDocs(opened.db, { limit: 10 }).docs[0]).toMatchObject({ parsedPages: 50, totalPages: 182 })
+    opened.db.close()
+
+    // 重建路径经 staging.upsert → commitRebuildStaging，同样透传页数。
+    const staging = beginRebuildStaging(kbDir)
+    const rebuilt = staging.upsert({
+      relPath: 'report.pdf', normPath: 'report.pdf', sha256: 'sha-report-2', size: 48, mtimeMs: 2,
+      format: 'pdf', extractMode: 'text', extractConfigHash: 'c1', status: 'partial',
+      parsedPages: 3, totalPages: 9,
+      chunks: [sampleChunk(0, '重建后解析 3/9 页')],
+    })
+    expect(rebuilt.docId).toBe(regular.docId)
+    const committed = commitRebuildStaging(kbDir, staging)
+    expect(committed.ok).toBe(true)
+
+    const reopened = openCommittedKnowledgeDb(kbDir)
+    expect(reopened.ok).toBe(true)
+    if (!reopened.ok) return
+    try {
+      expect(getDoc(reopened.db, regular.docId)).toMatchObject({ parsedPages: 3, totalPages: 9 })
+      expect(listDocs(reopened.db, { limit: 10 }).docs[0]).toMatchObject({ parsedPages: 3, totalPages: 9 })
+    } finally {
+      reopened.db.close()
+    }
   })
 
   it('defaults listDocs to 50 rows and clamps limit above 200', () => {

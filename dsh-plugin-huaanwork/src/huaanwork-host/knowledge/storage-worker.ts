@@ -28,6 +28,7 @@ import {
   dbPath,
   deleteDocument,
   getChunkWithWindow,
+  getDoc,
   getDocChunks,
   getPendingOrganizeBatch,
   getStats,
@@ -191,6 +192,8 @@ async function dispatch(message: StorageWorkerRequest): Promise<StorageResultMap
       return deleteDocument(requireEntry(message.kbId).db, message.relPath)
     case 'listDocs':
       return listDocs(requireEntry(message.kbId).db, message.filter)
+    case 'getDoc':
+      return getDoc(requireEntry(message.kbId).db, message.docId)
     case 'searchFts':
       return searchFts(requireEntry(message.kbId).db, {
         kbId: message.kbId,

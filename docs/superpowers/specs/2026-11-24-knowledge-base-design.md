@@ -308,6 +308,8 @@ flowchart LR
 
 一个长期 Storage Worker 串行执行全部 `node:sqlite` 调用（`DatabaseSync` 是同步 API）。Host 只发命令和收结果。`PRAGMA journal_mode = WAL`、`foreign_keys = ON`、`busy_timeout = 5000`、`journal_size_limit = 33554432`、`wal_autocheckpoint = 1000`。`user_version` 管迁移。打包冒烟在 `ELECTRON_RUN_AS_NODE=1` 下检查 Worker、`node:sqlite` 和 FTS5。
 
+Schema v2（M1-3）在 `documents` 上追加两列可空整型 `parsed_pages` / `total_pages`：打开旧库时 `user_version` 1→2 按 `PRAGMA table_info` 补 `ALTER TABLE ... ADD COLUMN`，旧行保持 NULL；不做 FTS 重建、不把任何编码写进 `status_reason`。常规对账 `upsertDocument` 与重建 `upsertRebuildDocument` 两条路径都透传 PDF 提取结果的页数字段，`knowledge.docs` 以可空 `parsedPages` / `totalPages` 暴露给「已解析前 50/182 页」的展示。
+
 ```sql
 CREATE TABLE documents (
   doc_id TEXT PRIMARY KEY,
@@ -326,7 +328,9 @@ CREATE TABLE documents (
   organize_attempts INTEGER NOT NULL DEFAULT 0,
   organize_retry_after INTEGER,
   last_organize_error TEXT,
-  updated_at INTEGER NOT NULL
+  updated_at INTEGER NOT NULL,
+  parsed_pages INTEGER,                    -- schema v2：可空，非 PDF 为 NULL
+  total_pages INTEGER                      -- schema v2：可空，非 PDF 为 NULL
 );
 CREATE INDEX idx_documents_norm_path ON documents(norm_path);
 
@@ -440,7 +444,8 @@ CREATE INDEX idx_chunk_embeddings_model ON chunk_embeddings(model_key);
 - `events.jsonl` 种类：`sync_started`、`sync_completed`、`file_indexed`、`file_renamed`、`file_deleted`、`file_skipped`、`file_error`、`source_rebound`、`rebuild_completed`、`rebuild_failed`、`wiki_reset_failed`、`organize_started`、`organize_completed`、`organize_failed`、`organize_cancelled`、`source_unavailable`、`source_restored`。
 - 超过 5 个文件的一批同步写一条 `sync_completed` 汇总；超限写一条汇总告警。单文件明细在「文档与索引」里看。少量变更和错误仍逐条记。
 - 推送 `knowledge/changed`、`knowledge/event` 与 `knowledge/citation`（携带 `{ sessionId, citation }`，供进行中对话实时汇总父/子会话产生的溯源芯片）。列表字段包含阶段：`watching`、`syncing`、`rebuilding`、`watch-paused`、`watch-failed`、`source-unavailable`、`index-error`、`wiki-reset-pending`、`waiting-turn-slot`、`organizing`、`blocked-no-model`、`blocked-network`、`quarantined-errors`。
-- 里程碑切分（2026-11-26）：`organize_started` / `organize_completed` / `organize_failed` / `organize_cancelled` 写入 `events.jsonl`，以及列表相位 `organizing` / `waiting-turn-slot` / `blocked-no-model` / `blocked-network`，归 M1-2。`knowledge/changed` 与 `knowledge/event` 的实时推送归 M1-3；M1-2 不注册这两条路由，路由表长度保持 92。
+- `quarantined-errors` 是展示派生相位：仅当底座相位为常态空闲 `watching` 且 `stats.failedOrganizeDocs > 0` 时才派生，绝不覆写 `source-unavailable`、`index-error`、`wiki-reset-pending`、`watch-paused`、`watch-failed`、`waiting-turn-slot`、`blocked-*` 或同步/重建/整理态。`knowledge.changed` 在宿主内按库短窗口（200 ms）合并，一批文件同步只发一帧最新摘要；`knowledge.event` 只携带已落盘的那条事件；两条都不带 `sessionId`。
+- 里程碑切分（2026-11-26）：`organize_started` / `organize_completed` / `organize_failed` / `organize_cancelled` 写入 `events.jsonl`，以及列表相位 `organizing` / `waiting-turn-slot` / `blocked-no-model` / `blocked-network`，归 M1-2。`knowledge/changed` 与 `knowledge/event` 的实时推送归 M1-3；M1-3 一并注册 16 条知识库路由，路由表长度从 92 变为 108（`route-contract.spec.ts` 双向集合长度同步为 108）。
 
 ---
 
@@ -450,7 +455,7 @@ CREATE INDEX idx_chunk_embeddings_model ON chunk_embeddings(model_key);
 
 - 持久化在 `<profileDir>/session-knowledge.json`（`Record<string, string[]>`），镜像到 `ctx.huaanworkSessionKnowledge`。同时按根父会话持久化结构化引用文件 `<profileDir>/session-citations/<sessionId>.json`（`writeFileAtomic + 0o600`），实时归集父会话及本回合派生的 `@智能体` / 专家团 / 普通子代理调用检索工具产出的溯源条目：
   - **记录格式**（区分切片引用与 Wiki 引用，不把 `chunkId` 作为历史定位主键，且保存生成时的版本指纹以识别「同位置的新内容」）：
-    - 切片引用（来自 `kb_search` / `kb_read_chunk`）：`{ kind: 'chunk', clientMessageId, childSessionId?, kbId, kbName, docId, relPath, sha256, extractConfigHash, ordinal, locator, excerpt, searchMode, stale, sourceUnavailable }`，去重键 `clientMessageId + 'chunk' + kbId + docId + ordinal`（同键只保留最后一条）；
+    - 切片引用（来自 `kb_search` / `kb_read_chunk`）：`{ kind: 'chunk', clientMessageId, childSessionId?, kbId, kbName, docId, relPath, sha256, extractConfigHash, ordinal, locator, excerpt, searchMode, stale, sourceUnavailable }`，去重键 `clientMessageId + 'chunk' + kbId + docId + ordinal`（同键只保留最后一条）；`searchMode` 线缆枚举为 `'fts' | 'fts-backfilling' | 'fts-fallback' | 'hybrid' | 'chunk'`，其中 `kb_read_chunk` 不是检索，固定写 `'chunk'`（M1-3 口径第 5 条）；
     - Wiki 引用（来自 `kb_read_wiki`）：`{ kind: 'wiki', clientMessageId, childSessionId?, kbId, kbName, wikiPath, wikiSha256, title?, excerpt, sourceUnavailable }`，去重键 `clientMessageId + 'wiki' + kbId + wikiPath`（同键只保留最后一条）。
   - **写入、推送与上限**：仅在检索工具成功返回时追加；单文件上限 **200 条且 ≤ 256 KB**，超出按时间顺序丢弃最旧条目；写盘失败仅记日志，绝不中断或取消当前对话回合。每次追加成功后通过 `knowledge/citation` 事件向客户端实时推送 `{ sessionId: rootParentSessionId, citation }`（对齐 `artifact/created` 的实时推送模式），使进行中回合无需等到历史重开即可展示父/子会话产出的引用芯片。
   - **历史预览与版本指纹校验**：点击切片引用一律实时调 `knowledge.chunk`（携带 `id + docId + ordinal + expectedSha256 + expectedExtractConfigHash`），点击 Wiki 引用一律实时调 `knowledge.wikiFile`（携带 `id + wikiPath + expectedSha256`）。当原库已删（`kb-removed`）、文档/切片已不存在（`chunk-missing`），或同 `(docId, ordinal)` 对应的当前文档 `sha256` / `extract_config_hash` 与引用不一致（`version-mismatch`）时，**绝不静默展示新内容**，而是明确提示原因并优雅回落展示当时保存的 `excerpt`（`version-mismatch` 仍提供定位当前源文件按钮）。Wiki 引用若库删、文件删或 `wikiSha256` 已变，同样回落展示当时 `excerpt` 并提示原因（`wikiSha256` 变更时附带「查看最新知识视图」切换按钮）。

@@ -42,6 +42,7 @@ import type {
   DocumentRecordSummary,
   KnowledgeBaseRecord,
   KnowledgeErrorCode,
+  KnowledgeEventRecord,
   KnowledgeOrganizerPhase,
   KnowledgePhase,
   UpsertDocumentInput,
@@ -116,6 +117,11 @@ export interface KnowledgeSyncEngineOptions {
    * 都只在事件写完、相位落定且 epoch 仍有效时调用；失败对账与 epoch 失效的中途返回不调用。
    */
   readonly onIndexCommitted?: (kbId: string) => void
+  /**
+   * 事件落盘提交后的实时监听（`knowledge/event` 推送）。异常只告警：事件已写入，
+   * 监听失败不得回滚同步主流程。
+   */
+  readonly onEventCommitted?: (kbId: string, event: KnowledgeEventRecord) => void
   readonly afterCommitBeforeReopenForTest?: () => void
   readonly failWikiResetOnceForTest?: () => void
 }
@@ -128,6 +134,8 @@ export interface KnowledgeRuntimeState {
   readonly watching: boolean
   readonly lastSyncedAt?: string
   readonly lastError?: string
+  /** `syncing` / `rebuilding` 期间的已完成/总数进度；其它相位不出现。 */
+  readonly progress?: { readonly completed: number; readonly total: number }
 }
 
 export interface SyncEngineMetrics {
@@ -202,6 +210,8 @@ interface Runtime {
   stableCancels: Set<() => void>
   lastSyncedAt?: string
   lastError?: string
+  /** `syncing` / `rebuilding` 期间的已完成/总数进度；相位落定后清除。 */
+  progress?: { completed: number; total: number }
   chain: Promise<void>
   epoch: number
   maintaining: boolean
@@ -312,6 +322,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
   const probeCloud = opts.detectCloudPlaceholder ?? ((filePath: string) => detectCloudPlaceholder(filePath))
   const cancelOrganizerForKb = opts.cancelOrganizerForKb
   const onIndexCommitted = opts.onIndexCommitted
+  const onEventCommitted = opts.onEventCommitted
 
   const runtimes = new Map<string, Runtime>()
   const startInFlight = new Map<string, Promise<void>>()
@@ -324,6 +335,14 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
 
   function kbDirOf(kbId: string): string {
     return neutralKnowledgeRootPath(profileDir, kbId)
+  }
+
+  /** 事件监听按库归属：只认仍存活的 runtime，已停机/删除的库不推送。 */
+  function kbIdOfDir(kbDir: string): string | undefined {
+    for (const kbId of runtimes.keys()) {
+      if (kbDirOf(kbId) === kbDir) return kbId
+    }
+    return undefined
   }
 
   function idlePhase(runtime: Runtime): KnowledgePhase {
@@ -339,6 +358,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
     // 整理相位由 organizer 的 Host/SyncEngine 窄接口维护，对账结束不得刷回空闲相位。
     if (isOrganizerPhase(runtime.phase)) return
     runtime.phase = idlePhase(runtime)
+    delete runtime.progress
   }
 
   /**
@@ -378,7 +398,10 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
 
   async function appendEvent(kbDir: string, input: AppendKnowledgeEventInput): Promise<void> {
     try {
-      await appendKnowledgeEvent(kbDir, input)
+      const record = await appendKnowledgeEvent(kbDir, input)
+      const kbId = kbIdOfDir(kbDir)
+      // 已停机/已删库的晚到事件仍落盘，但不再对外推送（fail closed）。
+      if (kbId !== undefined) onEventCommitted?.(kbId, record)
     } catch {
       // 事件日志写失败绝不阻断同步主流程。
     }
@@ -808,6 +831,8 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
       extractConfigHash: extracted.doc.extractConfigHash,
       status: extracted.doc.status,
       ...(extracted.doc.statusReason === undefined ? {} : { statusReason: extracted.doc.statusReason }),
+      ...(extracted.doc.parsedPages === undefined ? {} : { parsedPages: extracted.doc.parsedPages }),
+      ...(extracted.doc.totalPages === undefined ? {} : { totalPages: extracted.doc.totalPages }),
       chunks: extracted.chunks,
     }
     await storage.upsertDocument(kbId, input)
@@ -1009,6 +1034,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
 
     const plan = await planReconcile(runtime, opts, docs, walked.files, report, epoch)
     if (runtime.epoch !== epoch || !isRuntimeLive(runtime)) return
+    runtime.progress = { completed: 0, total: plan.deletes.length + plan.upserts.length + plan.caseRenames.length }
 
     if (plan.capSkipped > 0) {
       report.alertEvents.push({
@@ -1059,6 +1085,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
         toRelPath: entry.file.relPath,
         toNormPath: normalizeRelPath(runtime, entry.file.relPath),
       })
+      if (runtime.progress !== undefined) runtime.progress.completed += 1
       if (renamed.renamed) {
         report.changeCount += 1
         report.infoEvents.push({
@@ -1088,6 +1115,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
     for (const doc of plan.deletes) {
       if (runtime.epoch !== epoch || !isRuntimeLive(runtime)) return
       const deleted = await storage.deleteDocument(kbId, doc.relPath)
+      if (runtime.progress !== undefined) runtime.progress.completed += 1
       if (!deleted.deleted) continue
       report.changeCount += 1
       report.infoEvents.push({
@@ -1101,6 +1129,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
     for (const entry of plan.upserts) {
       if (runtime.epoch !== epoch || !isRuntimeLive(runtime)) return
       const outcome = await prepareFile(runtime, entry.file, entry.existing, report, epoch)
+      if (runtime.progress !== undefined) runtime.progress.completed += 1
       if (outcome.kind === 'aborted') return
       if (outcome.kind === 'short-circuit') continue
       if (outcome.kind === 'indexed') {
@@ -1597,10 +1626,12 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
         let skippedFiles = capSkipped
         let failedFiles = 0
         let probeLogged = false
+        runtime.progress = { completed: 0, total: files.length }
         for (const file of files) {
           if (!isRuntimeLive(runtime)) {
             throw new KnowledgeSyncError('rebuild-failed', 'knowledge sync engine disposed during rebuild')
           }
+          if (runtime.progress !== undefined) runtime.progress.completed += 1
           const probe = probeCloud(file.absPath)
           if (probe === 'dehydrated') {
             await storage.upsertRebuildDocument(kbId, skippedInput(runtime, file, CLOUD_DEHYDRATED_REASON))
@@ -1686,6 +1717,8 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
             extractConfigHash: extracted.doc.extractConfigHash,
             status: extracted.doc.status,
             ...(extracted.doc.statusReason === undefined ? {} : { statusReason: extracted.doc.statusReason }),
+            ...(extracted.doc.parsedPages === undefined ? {} : { parsedPages: extracted.doc.parsedPages }),
+            ...(extracted.doc.totalPages === undefined ? {} : { totalPages: extracted.doc.totalPages }),
             chunks: extracted.chunks,
           })
           rebuilt += 1
@@ -1883,6 +1916,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
         watching: runtime.watcher !== undefined,
         ...(runtime.lastSyncedAt === undefined ? {} : { lastSyncedAt: runtime.lastSyncedAt }),
         ...(runtime.lastError === undefined ? {} : { lastError: runtime.lastError }),
+        ...(runtime.progress === undefined ? {} : { progress: { ...runtime.progress } }),
       }
     },
     getMetricsForTest(kbId: string): SyncEngineMetrics {

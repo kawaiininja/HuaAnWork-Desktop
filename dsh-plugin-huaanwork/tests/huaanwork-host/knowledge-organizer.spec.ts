@@ -1351,7 +1351,8 @@ describe('isolation guarantees', () => {
     expect(source).not.toContain('session_projcache')
     expect(source).not.toContain('huaanworkUnattended')
     expect(source).not.toContain('knowledge/changed')
-    expect(source).not.toContain('knowledge/event')
+    // M1-3：整理事件经注入的 `onEventCommitted` 上报，整理器本身绝不直连 websocket/路由。
+    expect(source).toContain('deps.onEventCommitted?.(')
 
     const harness = createHarness()
     harness.host.setDocs('kb1', [{ docId: 'd1' }])
@@ -1437,8 +1438,8 @@ describe('events and phases', () => {
     expect(harness.host.phases.has('kb1')).toBe(false)
   })
 
-  it('does not register knowledge/changed or knowledge/event and leaves ROUTE_TABLE at 92', () => {
-    expect(ROUTE_TABLE).toHaveLength(92)
+  it('registers the 16 knowledge routes and leaves ROUTE_TABLE at 108', () => {
+    expect(ROUTE_TABLE).toHaveLength(108)
   })
 })
 

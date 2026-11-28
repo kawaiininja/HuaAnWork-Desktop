@@ -12,7 +12,7 @@ import type {
   RpcEvent,
   RunSummary,
 } from '../client-huaanwork/rpc-types.ts'
-import type { ArtifactNativeCapability } from '../runtime.ts'
+import type { ArtifactNativeCapability, KnowledgeNativeCapability } from '../runtime.ts'
 import { isArtifactFrameName } from '../artifact-window.ts'
 import { readCachedCatalogPackages, refreshCatalogPackageCache, type AgentPackageSummary } from './agent-package/catalog-client.ts'
 import {
@@ -133,6 +133,7 @@ import {
 import { automationRunSessionId } from './automation-session-ids.ts'
 import { inFlightRuns } from './automation-inflight.ts'
 import { expertTeamRoutes } from './expert-team-routes.ts'
+import { knowledgeRoutes } from './knowledge-routes.ts'
 import { errorRoute, RouteError } from './route-errors.ts'
 import {
   assertAutomationNotDeleting,
@@ -176,6 +177,11 @@ export interface RouteContext {
    * ctx.desktopRuntime 窄化注入;缺席时相关路由报 artifact-native-unavailable。
    */
   artifactNative?: ArtifactNativeCapability
+  /**
+   * 知识库「在文件夹中显示」的窄原生能力(index.ts 从 ctx.desktopRuntime 窄化注入);
+   * 缺席(无头装配)时 knowledge.reveal 报 knowledge-native-unavailable。
+   */
+  knowledgeNative?: KnowledgeNativeCapability
 }
 
 export type RouteHandler = (req: RouteRequest, ctx: RouteContext) => Promise<unknown>
@@ -1815,6 +1821,10 @@ export const ROUTE_TABLE: readonly RouteTableEntry[] = [
 
   // 专家团(设计 §14):定义 CRUD/可用性与当前 Host generation 的运行投影。
   ...expertTeamRoutes,
+
+  // 知识库(规格 §9.3):16 条表内路由。经 getKnowledgeHost()/organizer 门面取实例,
+  // 不捕获 knowledge effect 局部变量。
+  ...knowledgeRoutes,
 ]
 
 export const NATIVE_ROUTES: readonly NativeRouteEntry[] = [

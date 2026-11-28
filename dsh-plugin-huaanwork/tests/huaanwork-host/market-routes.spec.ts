@@ -231,9 +231,14 @@ describe('HUAANWORK_MARKET_ROUTES 枚举清单(round3 R19)', () => {
     }
   })
 
-  test('ROUTE_TABLE 不受影响(表外注册,92 不破)', async () => {
+  test('ROUTE_TABLE 不受影响(表外注册,长度不因市场注册改变)', async () => {
     const { ROUTE_TABLE } = await import('../../src/huaanwork-host/routes.ts')
-    expect(ROUTE_TABLE).toHaveLength(92)
+    const before = ROUTE_TABLE.length
+    expect(before).toBeGreaterThanOrEqual(108)
+    const { ctx } = fakeCtx()
+    registerMarketRoutes(ctx, depsFor('/tmp/nope', 'http://127.0.0.1:1'))
+    const { ROUTE_TABLE: after } = await import('../../src/huaanwork-host/routes.ts')
+    expect(after.length).toBe(before)
   })
 })
 

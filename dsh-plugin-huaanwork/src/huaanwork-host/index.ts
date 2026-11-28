@@ -2,7 +2,7 @@ import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-host-webserver'
-import { narrowArtifactNativeCapability, type ConfirmedRestartRuntime, type SystemResumeRuntime } from '../host-runtime-bridge.ts'
+import { narrowArtifactNativeCapability, narrowKnowledgeNativeCapability, type ConfirmedRestartRuntime, type SystemResumeRuntime } from '../host-runtime-bridge.ts'
 import { sweepLegacyChatAutoSessions } from './automation-sweep.ts'
 import { createHuaanworkEventHub, HUAANWORK_EVENTS_PATH } from './events.ts'
 import { installHuaanworkHolders } from './holders.ts'
@@ -54,6 +54,7 @@ import { listProjects, listTasks, runsDir } from './stores.ts'
 import { clearPendingWorkspaceRoot, neutralAutomationsBaseDir, neutralKnowledgeBaseDir, neutralSessionsBaseDir, neutralWorkspaceRoot } from './workspace-state.ts'
 import { createKnowledgeHost } from './knowledge/host.ts'
 import { setKnowledgeHost } from './knowledge/host-ref.ts'
+import { setKnowledgeOrganizer } from './knowledge/organizer-ref.ts'
 import { makeKnowledgeAttachmentClaimed } from './knowledge/claimed-hook.ts'
 import { createKnowledgeOrganizer } from './knowledge/organizer.ts'
 import { registerKnowledgeOrgTools } from './knowledge/org-tools.ts'
@@ -209,6 +210,9 @@ export async function apply(ctx: Context, config: HuaanworkHostConfig): Promise<
   // 路由明确报 artifact-native-unavailable,而不是在调用点抛裸 TypeError。
   const artifactNative = narrowArtifactNativeCapability(ctx.desktopRuntime)
   if (artifactNative !== undefined) routeCtx.artifactNative = artifactNative
+  // 知识库原生定位同样是窄接口:缺失时 knowledge.reveal 明确报错,绝不回落打开文件。
+  const knowledgeNative = narrowKnowledgeNativeCapability(ctx.desktopRuntime)
+  if (knowledgeNative !== undefined) routeCtx.knowledgeNative = knowledgeNative
   // 共享回合锚点:holders 注入实例,这里挂 pre-step 写锚点与 session/disposed 清理。
   installTurnAnchorHooks(ctx)
   // result_present 的会话附件切换:claim 早于 prompt assembly,通知处理器必须同步完成
@@ -352,9 +356,16 @@ export async function apply(ctx: Context, config: HuaanworkHostConfig): Promise<
         releaseAndDrain(routeCtx.runtimeCtx ?? (ctx as unknown as SessionRuntimeContext), routeCtx, sessionId),
       now: () => Date.now(),
       timeoutMs: () => readHuaanworkSettingsSync(config.profileDir).automation_timeout_ms,
+      // 整理事件落盘后实时推送已提交的那条记录；异常只告警，不回滚结算。
+      onEventCommitted: (kbId, record) => {
+        routeCtx.emit({ event: 'knowledge/event', kbId, record })
+      },
     })
     // provider 保存实时 getter：注册/删库后下一次可写根推导立即反映。
     const unregisterKnowledgeHost = setKnowledgeHost(knowledgeHost)
+    // 整理门面同样按身份注销：knowledge.organize/organizeCancel 路由与列表进度
+    // 经 getKnowledgeOrganizer() 读取，不捕获本 effect 的局部实例。
+    const unregisterKnowledgeOrganizer = setKnowledgeOrganizer(organizer)
     const unregisterKnowledgeIds = setRegisteredKnowledgeBaseIdsProvider(
       () => knowledgeHost.getRegisteredKnowledgeBaseIds(),
     )
@@ -369,6 +380,15 @@ export async function apply(ctx: Context, config: HuaanworkHostConfig): Promise<
           routeCtx.logger(`[knowledge] organize evaluation failed: ${String(error)}`),
         )
       },
+      getProgress: kbId => organizer.getOrganizeProgress(kbId),
+    })
+    // M1-3:列表变更与事件推送。`changed` 在宿主内按库短窗口合并后只发一帧；
+    // 两条都不带 sessionId（规格 §8.3）。
+    const unsubscribeKnowledgeChanged = knowledgeHost.onChanged(summary => {
+      routeCtx.emit({ event: 'knowledge/changed', knowledgeBase: summary })
+    })
+    const unsubscribeKnowledgeEvent = knowledgeHost.onEvent((kbId, record) => {
+      routeCtx.emit({ event: 'knowledge/event', kbId, record })
     })
     // 用户队列排空后的整理槽重评估（sessions.ts 在到期自动化评估之后调用）。
     setReevaluateKbOrganize(() => {
@@ -389,12 +409,10 @@ export async function apply(ctx: Context, config: HuaanworkHostConfig): Promise<
       for (const [sessionId, entry] of [...ctx.huaanworkSessionKnowledge]) {
         if (!entry.kbIds.includes(kbId)) continue
         const kbIds = entry.kbIds.filter(id => id !== kbId)
-        if (kbIds.length === 0) {
-          ctx.huaanworkSessionKnowledge.delete(sessionId)
-        } else {
-          // 版本递增:排队中的旧默认挂载写回不得把刚删掉的库写回去。
-          ctx.huaanworkSessionKnowledge.set(sessionId, { kbIds, version: entry.version + 1 })
-        }
+        // 版本递增:排队中的旧默认挂载写回不得把刚删掉的库写回去。清空到 `[]` 时
+        // 保留空条目(不删键):版本号必须单调,否则删库后的新一轮 set 会从 1 重来,
+        // 让 Task 2 的写回闸门 `current.version === kbSetVersion` 误通过。
+        ctx.huaanworkSessionKnowledge.set(sessionId, { kbIds, version: entry.version + 1 })
       }
       try {
         await pruneDeletedKbFromSessions(config.profileDir, kbId, routeCtx.logger)
@@ -435,7 +453,10 @@ export async function apply(ctx: Context, config: HuaanworkHostConfig): Promise<
         // 宿主侧退订失败不阻断随后的 host 退场。
       }
       try {
+        unsubscribeKnowledgeChanged()
+        unsubscribeKnowledgeEvent()
         unregisterKnowledgeIds()
+        unregisterKnowledgeOrganizer()
         unregisterKnowledgeHost()
         await knowledgeHost.dispose()
       } finally {

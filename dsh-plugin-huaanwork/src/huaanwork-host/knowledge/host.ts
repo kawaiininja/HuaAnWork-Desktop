@@ -16,7 +16,7 @@
 
 import { R_OK } from 'node:constants'
 import { randomUUID } from 'node:crypto'
-import { access, mkdir, rm, stat } from 'node:fs/promises'
+import { access, mkdir, readdir, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { readKnowledgeEvents } from './events.ts'
@@ -45,6 +45,8 @@ import type {
   KnowledgeBaseSummary,
   KnowledgeEventRecord,
   KnowledgeOrganizerPhase,
+  KnowledgeWikiTreeNode,
+  KnowledgeWikiTreeResult,
   ListDocsFilter,
   ListDocsResult,
   PendingOrganizeBatch,
@@ -62,6 +64,12 @@ const DEFAULT_GET_CHUNK_WINDOW = 1
 const SEARCH_FTS_LIMIT = 60
 /** 搜索建议摘录长度（字符）。 */
 const SEARCH_EXCERPT_MAX_CHARS = 200
+/** `knowledge/changed` 的按库合并窗口：窗口内多次提交只发一帧最新摘要。 */
+const CHANGED_COALESCE_MS = 200
+/** wiki 树最大递归深度（正常结构 `INDEX.md` + `docs/` + `topics/` 只有 2 层）。 */
+const WIKI_TREE_MAX_DEPTH = 4
+/** 未知 `docId` 的 Wiki 卡片显示名：绝不把 uuid 当标题。 */
+const UNKNOWN_WIKI_DOC_DISPLAY_NAME = '未登记文档'
 
 const ZERO_STATS: KnowledgeBaseStats = {
   totalDocs: 0,
@@ -148,6 +156,8 @@ export interface KnowledgeOrganizerHooks {
   cancelForKb(kbId: string): Promise<void>
   cancelAll(): Promise<void>
   notifyPending?(kbId: string): void
+  /** `organizing` 相位下只读批次进度；缺席时列表不展示 `organizeProgress`。 */
+  getProgress?(kbId: string): { currentBatch: number; totalBatches: number } | undefined
 }
 
 /** 一批整理结算：冻结快照 + 真正推进的文档 + 真正删除的墓碑行。 */
@@ -161,12 +171,22 @@ export interface KnowledgeHost {
   start(): Promise<void>
   list(): Promise<readonly KnowledgeBaseSummary[]>
   get(kbId: string): KnowledgeBaseSummary | undefined
+  /** 注册表加载后按 id 读原始记录（路由做 `sourceDir` 边界校验用）；未知库为 `undefined`。 */
+  getRecord(kbId: string): Promise<KnowledgeBaseRecord | undefined>
   create(input: { name: string; sourceDir: string; autoOrganize?: boolean }): Promise<KnowledgeBaseRecord>
   update(kbId: string, patch: { name?: string; sourceDir?: string; autoOrganize?: boolean; watchPaused?: boolean }): Promise<KnowledgeBaseRecord>
   remove(kbId: string): Promise<void>
   sync(kbId: string): Promise<void>
   rebuild(kbId: string): Promise<void>
   listDocs(kbId: string, filter?: ListDocsFilter): Promise<ListDocsResult>
+  /** 按 `(kbId, docId)` 读取单条文档记录（`knowledge.reveal` 用）；不存在为 `null`。 */
+  getDoc(kbId: string, docId: string): Promise<DocumentRecordSummary | null>
+  /**
+   * 扫描该库 `wiki/`（M1-3）：符号链接既不当作目录也不当作文件读入；
+   * `docs/<docId>.md` 经数据库映射成可读 `displayName`，绝不用 uuid 当标题。
+   * `wiki-reset-pending` 相位与已删库显式拒绝。
+   */
+  wikiTree(kbId: string): Promise<KnowledgeWikiTreeResult>
   search(input: { kbIds: readonly string[]; query: string; topK?: number }): Promise<readonly KnowledgeSearchHit[]>
   /** `window` 是半径（缺省 1，钳制 [0, 5]）；返回目标片前后各 radius 片，最多 11 片。 */
   getChunk(input: { kbId: string; docId: string; ordinal: number; window?: number; expectedSha256?: string; expectedExtractConfigHash?: string }): Promise<GetChunkResult>
@@ -181,6 +201,13 @@ export interface KnowledgeHost {
    */
   isSourceUnavailable(kbId: string): Promise<boolean>
   getEvents(kbId: string, opts?: { limit?: number; filter?: KnowledgeEventFilter }): Promise<readonly KnowledgeEventRecord[]>
+  /**
+   * 每库合并的列表变更推送（`knowledge/changed`）：短窗口内多次状态提交只送一帧
+   * 最新摘要，避免 2,000 个文件的对账把 websocket 刷满。返回退订函数。
+   */
+  onChanged(listener: (summary: KnowledgeBaseSummary) => void): () => void
+  /** 已落盘整理/同步事件的实时推送（`knowledge/event`）；不带 `sessionId`。 */
+  onEvent(listener: (kbId: string, event: KnowledgeEventRecord) => void): () => void
   handleSystemResume(): Promise<void>
   onSystemResume(listener: () => void): () => void
   /** M1-2 注入：维护/删库/退场时取消该库在途整理并 await 单槽释放。 */
@@ -275,6 +302,11 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
 
   let organizerHooks: KnowledgeOrganizerHooks | undefined
   let removalHook: ((kbId: string) => Promise<void>) | undefined
+  const changedListeners = new Set<(summary: KnowledgeBaseSummary) => void>()
+  const eventListeners = new Set<(kbId: string, event: KnowledgeEventRecord) => void>()
+  /** 合并窗口内待推送的库 id：同库多次提交只保留一帧最新摘要。 */
+  const pendingChangedKbIds = new Set<string>()
+  let changedTimer: NodeJS.Timeout | undefined
   let disposed = false
   let registryLoadedPromise: Promise<void> | undefined
   let startPromise: Promise<void> | undefined
@@ -297,6 +329,11 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
     // 阶段 1 提交后统一通知整理排期；钩子未注入时保持无副作用（Host 可独立使用）。
     onIndexCommitted: (kbId: string) => {
       notifyOrganizerPending(kbId)
+      // 对账提交点是对外推送的唯一时机：批次内多次文件写入合并成一帧。
+      notifyChanged(kbId)
+    },
+    onEventCommitted: (kbId: string, event: KnowledgeEventRecord) => {
+      notifyEvent(kbId, event)
     },
     ...(opts.debounceMs === undefined ? {} : { debounceMs: opts.debounceMs }),
     ...(opts.writeStableMs === undefined ? {} : { writeStableMs: opts.writeStableMs }),
@@ -376,15 +413,86 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
     return run
   }
 
+  /**
+   * 列表摘要：`phase` 只把常态空闲 `watching` 派生为 `quarantined-errors`
+   * （且 `stats.failedOrganizeDocs > 0`），绝不覆写任何同步/恢复/整理相位。
+   * 进度字段只在 `syncing` / `rebuilding` / `organizing` 时出现，空闲时省略。
+   */
   function composeSummary(record: KnowledgeBaseRecord): KnowledgeBaseSummary {
     const state = engine.getState(record.id)
     const stats = statsCache.get(record.id) ?? ZERO_STATS
+    const basePhase = state?.phase ?? (record.watchPaused ? 'watch-paused' : 'watching')
+    const phase = basePhase === 'watching' && stats.failedOrganizeDocs > 0
+      ? 'quarantined-errors'
+      : basePhase
+    const organizeProgress = basePhase === 'organizing' ? organizerHooks?.getProgress?.(record.id) : undefined
     return {
       ...record,
-      phase: state?.phase ?? (record.watchPaused ? 'watch-paused' : 'watching'),
+      phase,
       stats,
       ...(state?.lastSyncedAt === undefined ? {} : { lastSyncedAt: state.lastSyncedAt }),
       ...(state?.lastError === undefined ? {} : { lastError: state.lastError }),
+      ...(state?.progress === undefined || (basePhase !== 'syncing' && basePhase !== 'rebuilding')
+        ? {}
+        : { syncingProgress: { completed: state.progress.completed, total: state.progress.total } }),
+      ...(organizeProgress === undefined ? {} : { organizeProgress }),
+    }
+  }
+
+  /** 合并窗口后按库发一帧最新摘要；退场后的晚到提交不再推送。 */
+  async function flushChanged(): Promise<void> {
+    changedTimer = undefined
+    const kbIds = [...pendingChangedKbIds]
+    pendingChangedKbIds.clear()
+    for (const kbId of kbIds) {
+      const record = records.get(kbId)
+      if (record === undefined || deletingIds.has(kbId)) continue
+      // 推送帧必须带该次提交后的真实计数：统计失败时退回缓存，不抛给定时器。
+      await refreshStats(kbId)
+      const summary = composeSummary(record)
+      for (const listener of [...changedListeners]) {
+        try {
+          listener(summary)
+        } catch (error) {
+          console.warn(`[knowledge] changed listener failed for ${kbId}: ${String(error)}`)
+        }
+      }
+    }
+  }
+
+  function notifyChanged(kbId: string): void {
+    if (changedListeners.size === 0) return
+    pendingChangedKbIds.add(kbId)
+    if (changedTimer !== undefined) return
+    changedTimer = setTimeout(() => {
+      void flushChanged().catch((error: unknown) => {
+        console.warn(`[knowledge] changed flush failed: ${String(error)}`)
+      })
+    }, CHANGED_COALESCE_MS)
+    changedTimer.unref?.()
+  }
+
+  function notifyEvent(kbId: string, event: KnowledgeEventRecord): void {
+    for (const listener of [...eventListeners]) {
+      try {
+        listener(kbId, event)
+      } catch (error) {
+        console.warn(`[knowledge] event listener failed for ${kbId}: ${String(error)}`)
+      }
+    }
+  }
+
+  function onChanged(listener: (summary: KnowledgeBaseSummary) => void): () => void {
+    changedListeners.add(listener)
+    return () => {
+      changedListeners.delete(listener)
+    }
+  }
+
+  function onEvent(listener: (kbId: string, event: KnowledgeEventRecord) => void): () => void {
+    eventListeners.add(listener)
+    return () => {
+      eventListeners.delete(listener)
     }
   }
 
@@ -489,6 +597,11 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
     return record === undefined ? undefined : composeSummary(record)
   }
 
+  async function getRecord(kbId: string): Promise<KnowledgeBaseRecord | undefined> {
+    await waitRegistryLoaded()
+    return records.get(kbId)
+  }
+
   async function create(input: { name: string; sourceDir: string; autoOrganize?: boolean }): Promise<KnowledgeBaseRecord> {
     await waitRegistryLoaded()
     return serializeBinding(() => createInner(input))
@@ -550,6 +663,7 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
     // 注册表已提交：启动对账可能早于 commit 完成（当时本库还不是候选），
     // 这里补一次全局排期，保证 create 成功后必然评估阶段 2（R2-4）。
     notifyOrganizerPending(id)
+    notifyChanged(id)
     return record
   }
 
@@ -699,6 +813,7 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
       // 但失败（含重绑之外的后续步骤失败）一律不通知。`autoOrganize` 的
       // `false→true` 成功提交同样补偿一次，包括无重绑与暂停监听的库。
       if (updateSucceeded && (rebindSucceeded || autoOrganizeEnabled)) notifyOrganizerPending(kbId)
+      if (updateSucceeded) notifyChanged(kbId)
     }
   }
 
@@ -746,6 +861,7 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
           console.warn(`[knowledge] post-remove hook failed for ${kbId}: ${String(hookError)}`)
         }
       }
+      notifyChanged(kbId)
     } finally {
       release?.()
       deletingIds.delete(kbId)
@@ -760,6 +876,7 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
     assertNotMaintaining(kbId)
     await engine.syncNow(kbId)
     await refreshStats(kbId)
+    notifyChanged(kbId)
   }
 
   async function rebuild(kbId: string): Promise<void> {
@@ -783,6 +900,7 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
       if (phase !== 'wiki-reset-pending' && phase !== 'index-error') {
         notifyOrganizerPending(kbId)
       }
+      notifyChanged(kbId)
     }
   }
 
@@ -791,6 +909,79 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
     requireRecord(kbId)
     assertNotDeleting(kbId)
     return await storage.listDocs(kbId, filter)
+  }
+
+  async function getDoc(kbId: string, docId: string): Promise<DocumentRecordSummary | null> {
+    await waitRegistryLoaded()
+    requireRecord(kbId)
+    assertNotDeleting(kbId)
+    return await storage.getDoc(kbId, docId)
+  }
+
+  /**
+   * 扫描 `wiki/` 生成树。符号链接既不当作目录也不当作文件读入（`Dirent` 的
+   * `isSymbolicLink()` 在 `lstat` 语义下先于其它类型判断）；`docs/<docId>.md`
+   * 经 `getDoc` 映射成文档 `relPath`，未知卡片只显示固定占位名，不泄漏 uuid。
+   */
+  async function wikiTree(kbId: string): Promise<KnowledgeWikiTreeResult> {
+    await waitRegistryLoaded()
+    const record = records.get(kbId)
+    if (record === undefined || deletingIds.has(kbId)) return { status: 'kb-removed' }
+    if (engine.getState(kbId)?.phase === 'wiki-reset-pending') return { status: 'wiki-reset-pending' }
+    const lookupCache = new Map<string, Promise<DocumentRecordSummary | null>>()
+    const lookup = (docId: string): Promise<DocumentRecordSummary | null> => {
+      const cached = lookupCache.get(docId)
+      if (cached !== undefined) return cached
+      const pending = storage.getDoc(kbId, docId).catch(() => null)
+      lookupCache.set(docId, pending)
+      return pending
+    }
+    const nodes = await scanWikiDirectory(neutralKnowledgeWikiRootPath(profileDir, kbId), '', lookup, 0)
+    return { status: 'ok', nodes }
+  }
+
+  async function scanWikiDirectory(
+    absDir: string,
+    relDir: string,
+    lookup: (docId: string) => Promise<DocumentRecordSummary | null>,
+    depth: number,
+  ): Promise<KnowledgeWikiTreeNode[]> {
+    if (depth > WIKI_TREE_MAX_DEPTH) return []
+    let entries
+    try {
+      entries = await readdir(absDir, { withFileTypes: true })
+    } catch {
+      // 目录缺失/不可读：返回空子树，不把 I/O 错误升级为整棵树失败。
+      return []
+    }
+    // 码点序而非 `localeCompare`：树顺序不随运行机器 locale/ICU 数据漂移。
+    const sorted = [...entries].sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0))
+    const nodes: KnowledgeWikiTreeNode[] = []
+    for (const entry of sorted) {
+      if (entry.isSymbolicLink()) continue
+      const relPath = relDir === '' ? entry.name : `${relDir}/${entry.name}`
+      if (entry.isDirectory()) {
+        const children = await scanWikiDirectory(join(absDir, entry.name), relPath, lookup, depth + 1)
+        nodes.push({ name: entry.name, displayName: entry.name, relPath, isDir: true, children })
+        continue
+      }
+      if (!entry.isFile() || !entry.name.endsWith('.md')) continue
+      const displayName = await wikiDisplayName(relDir, entry.name, lookup)
+      nodes.push({ name: displayName, displayName, relPath, isDir: false })
+    }
+    return nodes
+  }
+
+  async function wikiDisplayName(
+    relDir: string,
+    fileName: string,
+    lookup: (docId: string) => Promise<DocumentRecordSummary | null>,
+  ): Promise<string> {
+    if (relDir !== 'docs') return fileName
+    const docId = fileName.slice(0, -'.md'.length)
+    if (docId === '') return fileName
+    const doc = await lookup(docId)
+    return doc === null ? UNKNOWN_WIKI_DOC_DISPLAY_NAME : doc.relPath
   }
 
   function getRegisteredKnowledgeBaseIds(): ReadonlySet<string> {
@@ -813,11 +1004,14 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
 
   /** 整理相位窄接口只做委托，状态机留在 SyncEngine。 */
   function setOrganizerPhase(kbId: string, phase: KnowledgeOrganizerPhase): boolean {
-    return engine.setOrganizerPhase(kbId, phase)
+    const applied = engine.setOrganizerPhase(kbId, phase)
+    if (applied) notifyChanged(kbId)
+    return applied
   }
 
   function clearOrganizerPhase(kbId: string): void {
     engine.clearOrganizerPhase(kbId)
+    notifyChanged(kbId)
   }
 
   /**
@@ -915,7 +1109,10 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
     assertNotDeleting(kbId)
     // 固定卡片路径；`markOrganizedAtomic` 仍只按 `doc_id = ? AND sha256 = ?` 原子推进。
     const result = await storage.markOrganizedAtomic(kbId, docId, sha256, `docs/${docId}.md`)
-    if (result.updated) openOrganizeBatches.get(kbId)?.organizedDocIds.add(docId)
+    if (result.updated) {
+      openOrganizeBatches.get(kbId)?.organizedDocIds.add(docId)
+      notifyChanged(kbId)
+    }
     return result
   }
 
@@ -928,6 +1125,7 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
     if (open !== undefined) {
       for (const docId of deleted) open.clearedTombstoneIds.add(docId)
     }
+    if (deleted.length > 0) notifyChanged(kbId)
     return deleted
   }
 
@@ -941,7 +1139,10 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
     await waitRegistryLoaded()
     requireRecord(kbId)
     assertNotDeleting(kbId)
-    return await storage.recordOrganizeFailure(kbId, docId, sha256, error, nowMs)
+    const result = await storage.recordOrganizeFailure(kbId, docId, sha256, error, nowMs)
+    // 失败计次提交后列表计数变化：按库合并推送，避免逐文档刷帧。
+    notifyChanged(kbId)
+    return result
   }
 
   async function resetOrganizeFailures(kbId: string, docId?: string): Promise<void> {
@@ -949,6 +1150,7 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
     requireRecord(kbId)
     assertNotDeleting(kbId)
     await storage.resetOrganizeFailures(kbId, docId)
+    notifyChanged(kbId)
   }
 
   async function search(input: {
@@ -1152,6 +1354,7 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
   async function handleSystemResume(): Promise<void> {
     if (disposed) return
     await engine.handleSystemResume()
+    for (const kbId of records.keys()) notifyChanged(kbId)
   }
 
   /** I-9 修复：直接委托给同步引擎，使 powerMonitor 与时钟跳变两条唤醒路径均触达监听者。 */
@@ -1197,6 +1400,13 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
   function dispose(): Promise<void> {
     if (disposePromise !== undefined) return disposePromise
     disposed = true
+    if (changedTimer !== undefined) {
+      clearTimeout(changedTimer)
+      changedTimer = undefined
+    }
+    pendingChangedKbIds.clear()
+    changedListeners.clear()
+    eventListeners.clear()
     const tasks: Array<Promise<unknown>> = []
     // 同步部分先置 disposing 并关闭全部 Watcher（engine.dispose 的首个同步段）。
     tasks.push(engine.dispose())
@@ -1226,17 +1436,22 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
     start,
     list,
     get,
+    getRecord,
     create,
     update,
     remove,
     sync,
     rebuild,
     listDocs,
+    getDoc,
+    wikiTree,
     search,
     getChunk,
     readWikiFile,
     isSourceUnavailable,
     getEvents,
+    onChanged,
+    onEvent,
     handleSystemResume,
     onSystemResume,
     setOrganizerHooks,

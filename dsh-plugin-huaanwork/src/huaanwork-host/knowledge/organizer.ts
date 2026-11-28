@@ -31,6 +31,7 @@ import { registerKnowledgeOrganizerActivity } from './organizer-activity.ts'
 import { kbOrganizeSessionId } from './session-ids.ts'
 import type {
   KnowledgeBaseRecord,
+  KnowledgeEventRecord,
   KnowledgeOrganizerPhase,
   PendingOrganizeBatch,
 } from './types.ts'
@@ -73,11 +74,29 @@ export interface KnowledgeOrganizerDeps {
   readonly releaseSlot: (sessionId: string) => void
   readonly now: () => number
   readonly timeoutMs: () => number
+  /**
+   * 整理事件落盘后的实时监听（`knowledge/event` 推送）。异常只告警：事件已写入，
+   * 监听失败不得回滚批次结算或名额释放。
+   */
+  readonly onEventCommitted?: (kbId: string, event: KnowledgeEventRecord) => void
 }
 
 export interface KnowledgeOrganizer {
   scheduleEvaluate(input?: { manualKbIds?: readonly string[] }): Promise<void>
   triggerManual(
+    kbId: string,
+    opts?: { docId?: string; retryFailed?: boolean },
+  ): Promise<void>
+  /**
+   * 非阻塞手动整理入口（Task 5）：同步 `assertOrganizeAllowed`、同步清 `user-stop`
+   * 闩并取本次代际号，然后把等待旧槽结算、代际/闩/允许态复核、失败计次重置
+   * 与评估排进**按库串行**的后台队列，立即返回该后台任务。
+   *
+   * HTTP 调用方只挂 `.catch(logger)` 后立刻回 `{ accepted: true, id }`：模型整理
+   * 仍合法运行时不能被 180 秒客户端预算判超时。后台绝不再清闩；代际失配或新的
+   * `user-stop` 闩出现时静默中止（不重置计数、不调 `scheduleEvaluate`）。
+   */
+  requestManual(
     kbId: string,
     opts?: { docId?: string; retryFailed?: boolean },
   ): Promise<void>
@@ -87,6 +106,8 @@ export interface KnowledgeOrganizer {
   ): Promise<void>
   cancelAll(): Promise<void>
   waitForKbSlotIdle(kbId: string): Promise<void>
+  /** 供列表 `organizeProgress` 的只读进度；无在途批次时为 `undefined`。 */
+  getOrganizeProgress(kbId: string): { currentBatch: number; totalBatches: number } | undefined
   noteSystemResume(): void
 }
 
@@ -114,6 +135,8 @@ interface Claim {
   readonly lifecycle: Promise<void>
   readonly resolveAdmitted: (value: boolean) => void
   readonly resolveLifecycle: () => void
+  /** 本次批次的进度所有权令牌；结算时只清自己的进度。 */
+  progressToken?: number
   started: boolean
 }
 
@@ -235,6 +258,12 @@ export function createKnowledgeOrganizer(deps: KnowledgeOrganizerDeps): Knowledg
    * 抢占、维护、退场不挂这道闩。
    */
   const userStopLatchByKb = new Set<string>()
+  /** 手动请求后台任务按库串行：后一轮请求只在前一轮彻底结束后才开始自己的等待段。 */
+  const manualBackgroundByKb = new Map<string, Promise<void>>()
+  /** 每库当前批次进度（`currentBatch / totalBatches`）与所有权令牌。 */
+  const organizeProgressByKb = new Map<string, { currentBatch: number; totalBatches: number }>()
+  const organizeProgressTokenByKb = new Map<string, number>()
+  let organizeProgressSeq = 0
   /** 当前批次的看门狗；`noteSystemResume()` 只刷新它。 */
   let activeIdleDeadline: IdleDeadline | undefined
   let disposed = false
@@ -288,6 +317,14 @@ export function createKnowledgeOrganizer(deps: KnowledgeOrganizerDeps): Knowledg
     }
     for (const kbId of [...userStopLatchByKb]) {
       if (!registered.has(kbId)) userStopLatchByKb.delete(kbId)
+    }
+    for (const kbId of [...organizeProgressByKb.keys()]) {
+      if (registered.has(kbId)) continue
+      organizeProgressByKb.delete(kbId)
+      organizeProgressTokenByKb.delete(kbId)
+    }
+    for (const kbId of [...manualBackgroundByKb.keys()]) {
+      if (!registered.has(kbId)) manualBackgroundByKb.delete(kbId)
     }
   }
 
@@ -394,11 +431,12 @@ export function createKnowledgeOrganizer(deps: KnowledgeOrganizerDeps): Knowledg
     summary: string,
   ): Promise<void> {
     try {
-      await appendKnowledgeEvent(neutralKnowledgeRootPath(deps.profileDir, kbId), {
+      const record = await appendKnowledgeEvent(neutralKnowledgeRootPath(deps.profileDir, kbId), {
         kind,
         level,
         summary,
       })
+      deps.onEventCommitted?.(kbId, record)
     } catch {
       // 事件日志写失败绝不阻断批次结算或名额释放。
     }
@@ -836,6 +874,11 @@ export function createKnowledgeOrganizer(deps: KnowledgeOrganizerDeps): Knowledg
         if (inFlightOrganizeByKb.get(claim.record.id) === claim.lifecycle) {
           inFlightOrganizeByKb.delete(claim.record.id)
         }
+        if (claim.progressToken !== undefined
+          && organizeProgressTokenByKb.get(claim.record.id) === claim.progressToken) {
+          organizeProgressTokenByKb.delete(claim.record.id)
+          organizeProgressByKb.delete(claim.record.id)
+        }
         if (!disposed) {
           if (action.backoffCount !== undefined) {
             armZeroProgressRetry(claim.record.id, action.backoffCount)
@@ -869,7 +912,14 @@ export function createKnowledgeOrganizer(deps: KnowledgeOrganizerDeps): Knowledg
       claims.push(createClaim(record))
     }
     try {
-      for (const claim of claims) {
+      for (const [index, claim] of claims.entries()) {
+        // 进度在准入前登记、结算时按令牌清理；相位尚为 `waiting-turn-slot` 时
+        // composeSummary 不读它，只有 `organizing` 才展示。
+        organizeProgressSeq += 1
+        const token = organizeProgressSeq
+        claim.progressToken = token
+        organizeProgressTokenByKb.set(claim.record.id, token)
+        organizeProgressByKb.set(claim.record.id, { currentBatch: index + 1, totalBatches: claims.length })
         startClaim(claim)
         await claim.admitted
       }
@@ -920,12 +970,78 @@ export function createKnowledgeOrganizer(deps: KnowledgeOrganizerDeps): Knowledg
     await scheduleEvaluate({ manualKbIds: [kbId] })
   }
 
+  /**
+   * 非阻塞手动整理（Task 5 路由契约）。
+   *
+   * 同步段与 `triggerManual` 完全一致（`assertOrganizeAllowed`、清 `user-stop` 闩、
+   * 取代际号、登记手动进行中）；等待/重置/复核/评估整段排进按库串行的后台队列，
+   * 返回该后台任务的完成 Promise，HTTP 调用方 `.catch(logger)` 后立刻回包。
+   *
+   * 后台段绝不再清闩：代际失配或新的 `user-stop` 闩出现时静默中止（不重置计数、
+   * 不 `scheduleEvaluate`）；同步段的 `assertOrganizeAllowed` 失败按原样抛出，由
+   * 调用方映射为路由错误。
+   */
+  function requestManual(
+    kbId: string,
+    opts?: { docId?: string; retryFailed?: boolean },
+  ): Promise<void> {
+    deps.host.assertOrganizeAllowed(kbId)
+    const gen = bumpManualRequestGen(kbId)
+    userStopLatchByKb.delete(kbId)
+    manualPendingByKb.set(kbId, gen)
+    const previous = manualBackgroundByKb.get(kbId) ?? Promise.resolve()
+    const run = previous.then(
+      () => runManualBackground(kbId, gen, opts),
+      () => runManualBackground(kbId, gen, opts),
+    )
+    const tracked = run.then(() => undefined, () => undefined)
+    manualBackgroundByKb.set(kbId, tracked)
+    void tracked.then(() => {
+      if (manualBackgroundByKb.get(kbId) === tracked) manualBackgroundByKb.delete(kbId)
+    })
+    return run
+  }
+
+  async function runManualBackground(
+    kbId: string,
+    gen: number,
+    opts: { docId?: string; retryFailed?: boolean } | undefined,
+  ): Promise<void> {
+    try {
+      await waitForKbSlotIdle(kbId)
+      // 等待期间库可能被取消/新请求取代：直接中止，不碰失败计次与当前闩。
+      if (!isManualRequestCurrent(kbId, gen)) return
+      deps.host.assertOrganizeAllowed(kbId)
+      if (opts?.docId !== undefined) {
+        await deps.host.resetOrganizeFailures(kbId, opts.docId)
+      } else if (opts?.retryFailed === true) {
+        await deps.host.resetOrganizeFailures(kbId)
+      }
+      // 重置也是异步窗口：之后必须再次复核代际、闩与相位。
+      if (!isManualRequestCurrent(kbId, gen)) return
+      deps.host.assertOrganizeAllowed(kbId)
+      clearZeroProgress(kbId)
+    } finally {
+      if (manualPendingByKb.get(kbId) === gen) manualPendingByKb.delete(kbId)
+    }
+    // 评估前最后一次复核：新的取消/手动请求已接管时绝不再开批。
+    if (!isManualRequestCurrent(kbId, gen)) return
+    await scheduleEvaluate({ manualKbIds: [kbId] })
+  }
+
+  /** 只读整理进度：仅 `organizing` 的库会真正被 UI 读到（Host 按相位筛选）。 */
+  function getOrganizeProgress(kbId: string): { currentBatch: number; totalBatches: number } | undefined {
+    return organizeProgressByKb.get(kbId)
+  }
+
   async function cancelForKb(kbId: string, reason: CancelReason): Promise<void> {
     // M-1 / D-1：代际号必须在 `inFlight === undefined` 早退之前同步递增，用于中止
     // 尚未启动的旧手动后台任务；`user-stop` 还必须在任何 `releaseSlot` 触发的重评估
     // 之前同步挂上抑制闩。抢占、维护、退场不挂这道闩。
     bumpManualRequestGen(kbId)
     manualPendingByKb.delete(kbId)
+    organizeProgressByKb.delete(kbId)
+    organizeProgressTokenByKb.delete(kbId)
     if (reason === 'user-stop') userStopLatchByKb.add(kbId)
     // 先清退避计时器：四类取消只清计时器、不增加零进展次数。
     clearBackoffTimerOnly(kbId)
@@ -946,6 +1062,9 @@ export function createKnowledgeOrganizer(deps: KnowledgeOrganizerDeps): Knowledg
     lastPendingSignatureByKb.clear()
     userStopLatchByKb.clear()
     manualPendingByKb.clear()
+    organizeProgressByKb.clear()
+    organizeProgressTokenByKb.clear()
+    manualBackgroundByKb.clear()
 
     const kbIds = new Set([
       ...activeAgentByKb.keys(),
@@ -973,9 +1092,11 @@ export function createKnowledgeOrganizer(deps: KnowledgeOrganizerDeps): Knowledg
   return {
     scheduleEvaluate,
     triggerManual,
+    requestManual,
     cancelForKb,
     cancelAll,
     waitForKbSlotIdle,
+    getOrganizeProgress,
     noteSystemResume() {
       activeIdleDeadline?.touch()
     },

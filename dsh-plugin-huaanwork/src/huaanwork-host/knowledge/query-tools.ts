@@ -57,13 +57,6 @@ const EMPTY_MOUNTED_KNOWLEDGE: FrozenTurnKnowledge = Object.freeze({
   kbs: Object.freeze([]) as readonly FrozenKbRef[],
 })
 
-/** `knowledge/citation` 推送载荷（该成员在 Task 5 并入 `RpcEvent`，形状保持一致）。 */
-export type KnowledgeCitationEvent = {
-  readonly event: 'knowledge/citation'
-  readonly sessionId: string
-  readonly citation: KnowledgeCitation
-}
-
 /** 会话侧解析用的 holder 集：全部可选，精简测试桩/B 面缺席时按无知识库处理。 */
 export type KnowledgeQueryHolders = {
   readonly huaanworkFrozenTurnKb?: Map<string, FrozenTurnKnowledge>
@@ -236,10 +229,8 @@ function emitCitation(
   citation: KnowledgeCitation,
 ): void {
   if (emit === undefined) return
-  // `knowledge/citation` 在 Task 5 并入 `RpcEvent`；当前两处运行时形状一致，
-  // 这里只做一次窄化，避免 Task 3 提前改客户端事件联合（不在本任务提交清单内）。
-  const push = emit as unknown as (event: KnowledgeCitationEvent) => void
-  push({ event: 'knowledge/citation', sessionId, citation })
+  // `knowledge/citation` 已并入 `RpcEvent`（Task 5）：直接按联合类型推送，不再做窄化。
+  emit({ event: 'knowledge/citation', sessionId, citation })
 }
 
 /** 追加切片引用并按根会话推送；`clientMessageId` 缺席（无回合锚）时只返回结果、不落盘不推送。 */

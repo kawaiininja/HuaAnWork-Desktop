@@ -20,6 +20,7 @@ import type {
 } from './storage-protocol.ts'
 import type {
   ChunkWindowItem,
+  DocumentRecordSummary,
   KnowledgeBaseStats,
   KnowledgeErrorCode,
   ListDocsFilter,
@@ -58,6 +59,7 @@ export interface KnowledgeStorageClient {
   renameDocument(kbId: string, input: { fromRelPath: string; toRelPath: string; toNormPath: string }): Promise<StorageResultMap['renameDocument']>
   deleteDocument(kbId: string, relPath: string): Promise<StorageResultMap['deleteDocument']>
   listDocs(kbId: string, filter?: ListDocsFilter): Promise<ListDocsResult>
+  getDoc(kbId: string, docId: string): Promise<DocumentRecordSummary | null>
   searchFts(kbId: string, kbName: string, query: string, limit?: number): Promise<readonly SingleKbCandidate[]>
   getChunk(kbId: string, query: { docId: string; ordinal: number; window: number; expectedSha256?: string; expectedExtractConfigHash?: string }): Promise<StorageGetChunkResult>
   beginRebuild(kbId: string, kbDir: string): Promise<StorageResultMap['beginRebuild']>
@@ -242,6 +244,12 @@ export function createKnowledgeStorageClient(opts?: { workerUrl?: URL }): Knowle
       op: 'listDocs',
       kbId,
       ...(filter === undefined ? {} : { filter }),
+    })),
+    getDoc: (kbId, docId) => request(id => ({
+      id,
+      op: 'getDoc',
+      kbId,
+      docId,
     })),
     searchFts: (kbId, kbName, query, limit) => request(id => ({
       id,
