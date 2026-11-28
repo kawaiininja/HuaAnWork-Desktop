@@ -73,7 +73,7 @@ export function runtimeSnapshot(runtime: DesktopRuntime): RuntimeSnapshot {
 export function createHostRuntime(
   rpc: HostRpc,
   snapshot: RuntimeSnapshot,
-): ConfirmedRestartRuntime & KeepAwakeRuntime & ArtifactNativeCapability & SystemResumeRuntime {
+): ConfirmedRestartRuntime & KeepAwakeRuntime & ArtifactNativeCapability & KnowledgeNativeCapability & SystemResumeRuntime {
   let sequence = 0
   let locale = snapshot.locale
   const calls = new Set<Promise<unknown>>()
@@ -112,10 +112,15 @@ export function createHostRuntime(
     saveArtifact: input => send('native:saveArtifact', [input]),
     prepareArtifactFrame: input => send('native:prepareArtifactFrame', [input]),
   }
-  const runtime: ConfirmedRestartRuntime & KeepAwakeRuntime & ArtifactNativeCapability & SystemResumeRuntime = {
+  // 知识库原生能力:默认隔离 Host 的唯一装配点;只转发,不加任何行为。
+  const knowledgeNativeMethods: KnowledgeNativeCapability = {
+    revealInFolder: path => send('native:revealKnowledgePath', [path]),
+  }
+  const runtime: ConfirmedRestartRuntime & KeepAwakeRuntime & ArtifactNativeCapability & KnowledgeNativeCapability & SystemResumeRuntime = {
     platform: snapshot.platform,
     get locale() { return locale },
     ...artifactNativeMethods,
+    ...knowledgeNativeMethods,
     updates: {
       ...snapshot.updates,
       request: async (url, init) => {

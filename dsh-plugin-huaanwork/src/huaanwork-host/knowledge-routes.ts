@@ -48,6 +48,22 @@ const DOC_STATUSES = new Set(['indexed', 'partial', 'skipped', 'error'])
 /** 文档清单的整理状态枚举。 */
 const ORGANIZE_STATES = new Set(['pending', 'organized', 'failed'])
 
+/**
+ * `session.knowledge.set` 的 per-session 串行许可：校验、版本读取、落盘与内存镜像
+ * 更新同在这条链上完成。重叠请求绝不读到同一个旧版本，落盘顺序与返回值一致。
+ */
+const sessionSetQueues = new Map<string, Promise<void>>()
+
+function enqueueSessionSet<T>(key: string, task: () => Promise<T>): Promise<T> {
+  const previous = sessionSetQueues.get(key) ?? Promise.resolve()
+  const next = previous.then(task, task)
+  const tail = next.then(() => undefined, () => undefined)
+  sessionSetQueues.set(key, tail)
+  return next.finally(() => {
+    if (sessionSetQueues.get(key) === tail) sessionSetQueues.delete(key)
+  })
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
@@ -515,29 +531,34 @@ export const knowledgeRoutes: readonly RouteTableEntry[] = [
       if (!Array.isArray(raw)) {
         throw new RouteError(400, 'bad-request', 'session.knowledge.set requires params.kbIds to be an array')
       }
-      const host = requireHost()
-      const deduped: string[] = []
-      for (const kbId of raw) {
-        if (typeof kbId !== 'string' || kbId.length === 0) {
-          throw new RouteError(400, 'bad-request', 'session.knowledge.set requires non-empty string kbIds')
-        }
-        if (deduped.includes(kbId)) continue
-        const record = await host.getRecord(kbId)
-        if (record === undefined) {
-          throw new RouteError(400, 'knowledge-base-not-found', `knowledge base ${kbId} is not registered`)
-        }
-        if (!host.getRegisteredKnowledgeBaseIds().has(kbId)) {
-          throw new RouteError(409, 'knowledge-base-deleting', `knowledge base ${kbId} is being deleted`)
-        }
-        deduped.push(kbId)
-      }
       const holder = ctx.runtimeCtx?.huaanworkSessionKnowledge
-      // 单调版本：每次成功 set 都 +1，包括清空到 `[]`（保留空条目而不是删键），
-      // 使 Task 2 的写回闸门 `current.version === kbSetVersion` 不能跨 set+清空窗口。
-      const version = (holder?.get(sessionId)?.version ?? 0) + 1
-      await setSessionKnowledge(ctx.profileDir, sessionId, deduped, ctx.logger)
-      holder?.set(sessionId, { kbIds: Object.freeze([...deduped]), version })
-      return { kbIds: Object.freeze([...deduped]), version }
+      // 整个「校验 + 读版本 + 落盘 + 更新内存」在同一 per-session 许可内完成：
+      // 重叠 set 各自拿到连续版本，写回闸门不会看到重复版本或被删除库重新写回。
+      const key = `${resolve(ctx.profileDir)}\u0000${sessionId}`
+      return await enqueueSessionSet(key, async () => {
+        const host = requireHost()
+        const deduped: string[] = []
+        for (const kbId of raw) {
+          if (typeof kbId !== 'string' || kbId.length === 0) {
+            throw new RouteError(400, 'bad-request', 'session.knowledge.set requires non-empty string kbIds')
+          }
+          if (deduped.includes(kbId)) continue
+          const record = await host.getRecord(kbId)
+          if (record === undefined) {
+            throw new RouteError(400, 'knowledge-base-not-found', `knowledge base ${kbId} is not registered`)
+          }
+          if (!host.getRegisteredKnowledgeBaseIds().has(kbId)) {
+            throw new RouteError(409, 'knowledge-base-deleting', `knowledge base ${kbId} is being deleted`)
+          }
+          deduped.push(kbId)
+        }
+        // 单调版本：每次成功 set 都 +1，包括清空到 `[]`（保留空条目而不是删键），
+        // 使 Task 2 的写回闸门 `current.version === kbSetVersion` 不能跨 set+清空窗口。
+        const version = (holder?.get(sessionId)?.version ?? 0) + 1
+        await setSessionKnowledge(ctx.profileDir, sessionId, deduped, ctx.logger)
+        holder?.set(sessionId, { kbIds: Object.freeze([...deduped]), version })
+        return { kbIds: Object.freeze([...deduped]), version }
+      })
     }),
   },
 ]

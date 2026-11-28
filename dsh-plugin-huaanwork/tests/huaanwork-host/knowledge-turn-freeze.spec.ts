@@ -151,7 +151,7 @@ type Harness = {
   scheduler: TurnScheduler
   events: RpcEvent[]
   followups: Followup[]
-  cancelCalls: { sessionId: string; cause: { kind: string; reason: string } }[]
+  cancelCalls: { sessionId: string; cause: { kind: string; reason?: string } }[]
   roots: Map<string, string>
   mounts: Map<string, SessionKnowledgeMount>
   pending: Map<string, Map<string, FrozenTurnKnowledge>>

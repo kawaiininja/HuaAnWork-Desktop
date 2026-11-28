@@ -42,13 +42,12 @@ import type {
 import type { SyncWatchFactory, SyncWatcherHandle } from '../../src/huaanwork-host/knowledge/sync-engine.ts'
 import {
   ROUTE_TABLE,
-  RouteError,
   type RouteContext,
 } from '../../src/huaanwork-host/routes.ts'
 import type { SessionRuntimeContext } from '../../src/huaanwork-host/sessions.ts'
 import { createTurnScheduler, type TurnScheduler } from '../../src/huaanwork-host/turn-scheduler.ts'
 import type { KnowledgeNativeCapability } from '../../src/runtime.ts'
-import { neutralKnowledgeRootPath, neutralKnowledgeWikiRootPath } from '../../src/huaanwork-host/workspace-state.ts'
+import { neutralKnowledgeWikiRootPath } from '../../src/huaanwork-host/workspace-state.ts'
 
 // ---------------------------------------------------------------------------
 // 夹具
@@ -912,6 +911,50 @@ describe('session knowledge mounts and knowledge push events', () => {
         400,
         'knowledge-base-not-found',
       )
+    } finally {
+      await harness.dispose()
+    }
+  })
+
+  it('serializes overlapping session.knowledge.set calls into consecutive versions with the last set winning', async () => {
+    const harness = await createHarness()
+    try {
+      const otherSource = join(harness.root, 'source-b')
+      mkdirSync(otherSource, { recursive: true })
+      writeFileSync(join(otherSource, 'gamma.md'), '# Gamma\n')
+      const other = await harness.host.create({ name: '第二知识库', sourceDir: otherSource, autoOrganize: false })
+      const holder = (harness.routeCtx.runtimeCtx as unknown as {
+        huaanworkSessionKnowledge: Map<string, { kbIds: readonly string[]; version: number }>
+      }).huaanworkSessionKnowledge
+
+      // 两个重叠请求：版本读取与落盘同在一个 per-session 许可里，绝不读到同一个旧版本。
+      const [first, second] = await Promise.all([
+        callPost<{ kbIds: string[]; version: number }>('session.knowledge.set', harness.routeCtx, {
+          sessionId: 'session-race',
+          kbIds: [harness.kbId],
+        }),
+        callPost<{ kbIds: string[]; version: number }>('session.knowledge.set', harness.routeCtx, {
+          sessionId: 'session-race',
+          kbIds: [other.id],
+        }),
+      ])
+      expect([first.version, second.version]).toEqual([1, 2])
+      expect(first.kbIds).toEqual([harness.kbId])
+      expect(second.kbIds).toEqual([other.id])
+      // 内存镜像落在最后一次 set 上，版本与返回值一致。
+      expect(holder.get('session-race')).toMatchObject({ kbIds: [other.id], version: 2 })
+      const read = await callGet<{ kbIds: string[]; version: number }>('session.knowledge.get', harness.routeCtx, {
+        sessionId: 'session-race',
+      })
+      expect(read.kbIds).toEqual([other.id])
+      expect(read.version).toBe(2)
+      // 串行化不改变校验语义：未知库仍 400。
+      await expectRouteError(
+        callPost('session.knowledge.set', harness.routeCtx, { sessionId: 'session-race', kbIds: ['missing-kb'] }),
+        400,
+        'knowledge-base-not-found',
+      )
+      expect(holder.get('session-race')).toMatchObject({ kbIds: [other.id], version: 2 })
     } finally {
       await harness.dispose()
     }
