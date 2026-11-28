@@ -66,8 +66,6 @@ type KnowledgeQueryToolContext = KnowledgeQueryHolders & {
   /** 会话级附件表：执行侧再判一次 `kb_*` 已挂载（纵深防御，policy 是第一道）。 */
   huaanworkAttachments?: AttachmentMaps
   huaanworkEmit?: (event: RpcEvent) => void
-  /** Host 根上下文；holder 已显式透传，不在执行期假设原型链可见性。 */
-  root?: unknown
 }
 
 type KnowledgeQueryContext = MountedKnowledgeContext & {

@@ -402,8 +402,9 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
       const kbId = kbIdOfDir(kbDir)
       // 已停机/已删库的晚到事件仍落盘，但不再对外推送（fail closed）。
       if (kbId !== undefined) onEventCommitted?.(kbId, record)
-    } catch {
+    } catch (error) {
       // 事件日志写失败绝不阻断同步主流程。
+      console.warn(`[knowledge] sync event append failed for ${kbDir}: ${String(error)}`)
     }
   }
 

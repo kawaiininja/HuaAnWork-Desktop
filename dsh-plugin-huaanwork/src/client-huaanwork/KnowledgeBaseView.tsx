@@ -341,6 +341,7 @@ export default function KnowledgeBaseView({
   const [createDir, setCreateDir] = useState("");
   const [createAuto, setCreateAuto] = useState(true);
   const [createBusy, setCreateBusy] = useState(false);
+  const [createPicking, setCreatePicking] = useState(false);
   const [createError, setCreateError] = useState("");
   const [createHint, setCreateHint] = useState("");
 
@@ -773,18 +774,27 @@ export default function KnowledgeBaseView({
   };
 
   const pickCreateDir = async (): Promise<void> => {
+    // 原生选择器期间重复点击会叠出第二个弹窗；与 `reselectSource` 同口径。
+    if (createPicking) return;
+    setCreatePicking(true);
     setCreateError("");
     setCreateHint("");
-    const outcome = await pickDirectoryDetailed();
-    if (!outcome.available) {
-      setCreateError("当前环境没有可用的文件夹选择器");
-      return;
+    try {
+      const outcome = await pickDirectoryDetailed();
+      if (!outcome.available) {
+        setCreateError("当前环境没有可用的文件夹选择器");
+        return;
+      }
+      if (outcome.path === null) {
+        setCreateHint("已取消选择文件夹");
+        return;
+      }
+      setCreateDir(outcome.path);
+    } catch (error) {
+      setCreateError(humanizeKnowledgeError(error));
+    } finally {
+      setCreatePicking(false);
     }
-    if (outcome.path === null) {
-      setCreateHint("已取消选择文件夹");
-      return;
-    }
-    setCreateDir(outcome.path);
   };
 
   const submitCreate = async (): Promise<void> => {
@@ -1334,8 +1344,13 @@ export default function KnowledgeBaseView({
                 placeholder="选择一个文件夹"
               />
             </label>
-            <button type="button" className="btn" disabled={createBusy} onClick={() => void pickCreateDir()}>
-              选择文件夹
+            <button
+              type="button"
+              className="btn"
+              disabled={createBusy || createPicking}
+              onClick={() => void pickCreateDir()}
+            >
+              {createPicking ? "选择中…" : "选择文件夹"}
             </button>
             <label className="kb-toggle">
               <input

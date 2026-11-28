@@ -1879,8 +1879,13 @@ export default function App() {
    * 随首条 `session.send` 的 `kbIds` 送出。回合进行中改选提示「下一条消息生效」。
    * 写入失败回到改选前的落点并显示原因。
    */
-  async function changeKnowledgeMount(tabId: string, kbIds: readonly string[]): Promise<void> {
+  async function changeKnowledgeMount(tabId: string, requestedKbIds: readonly string[]): Promise<void> {
     const tab = chatTabsRef.current.find((candidate) => candidate.id === tabId);
+    // 已删除的库不能写进选择或会话默认表：写前与实时目录求交；目录尚未加载或读取
+    // 失败时保留原值，由宿主按存活库兜底，不把「未知」当成删库。
+    const kbIds = knowledgeBasesError === "" && !knowledgeBasesLoading
+      ? pruneKbIdsToLive(requestedKbIds, knowledgeBases)
+      : requestedKbIds;
     const previous = kbPickByTab[tabId];
     setKbPickByTab((prev) => kbPickWithSelection(prev, tabId, kbIds));
     const action = knowledgeMountAction(tab, tabRunOf(tabId).running);
@@ -6056,6 +6061,15 @@ export function sameKbIds(left: readonly string[] | undefined, right: readonly s
   return right.every((id) => seen.has(id));
 }
 
+/** 写会话默认表前与实时目录求交：已删除的库留在选择里会让 `session.knowledge.set` 整体失败。 */
+export function pruneKbIdsToLive(
+  kbIds: readonly string[],
+  bases: readonly { id: string }[],
+): readonly string[] {
+  const live = new Set(bases.map((base) => base.id));
+  return kbIds.filter((id) => live.has(id));
+}
+
 /** 写一个标签的本地挂载选择；空列表是显式「取消全部挂载」，与「没有本地记录」不同。 */
 export function kbPickWithSelection(
   picks: Readonly<Record<string, readonly string[]>>,
@@ -6906,7 +6920,7 @@ export function KnowledgeMountChip({
       <button
         ref={buttonRef}
         type="button"
-        className={selected.length > 0 ? "chip pick kb-mount-chip" : "chip kb-mount-chip"}
+        className={checkedIds.length > 0 ? "chip pick kb-mount-chip" : "chip kb-mount-chip"}
         title="把知识库挂载到这次对话"
         aria-haspopup="dialog"
         aria-expanded={open}
@@ -6916,7 +6930,7 @@ export function KnowledgeMountChip({
           setOpen((prev) => !prev);
         }}
       >
-        知识库 ({selected.length})
+        知识库 ({checkedIds.length})
       </button>
       {open ? (
         <div ref={popRef} className="kb-picker-pop" role="dialog" aria-label="挂载知识库">

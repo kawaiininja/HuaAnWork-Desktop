@@ -34,6 +34,7 @@ import {
   kbIdsForSend,
   kbPickWithSelection,
   knowledgeMountAction,
+  pruneKbIdsToLive,
   resolveTabKbIds,
   restoreQueuedKbPick,
   sameKbIds,
@@ -234,6 +235,12 @@ describe("挂载选择何时落盘", () => {
     expect(sameKbIds(["kb-2", "kb-1"], ["kb-1", "kb-2"])).toBe(true);
     expect(kbPickWithSelection(picks, "t1", ["kb-2", "kb-1"])).toBe(picks);
     expect(kbPickWithSelection(picks, "t1", ["kb-1"])).toEqual({ t1: ["kb-1"] });
+  });
+
+  it("写会话默认表前与实时目录求交：已删除的库不复活", () => {
+    expect(pruneKbIdsToLive(["kb-1", "kb-gone"], [{ id: "kb-1" }])).toEqual(["kb-1"]);
+    expect(pruneKbIdsToLive([], [{ id: "kb-1" }])).toEqual([]);
+    expect(pruneKbIdsToLive(["kb-1"], [])).toEqual([]);
   });
 });
 
@@ -642,6 +649,29 @@ describe("composer 知识库选择器", () => {
       create!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
     expect(onCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it("芯片计数只算仍在目录里的库", async () => {
+    const view = await mount(
+      createElement(KnowledgeMountChip, {
+        bases: [knowledgeBase()],
+        selected: ["kb-1", "kb-gone"],
+        loading: false,
+        error: "",
+        onChange: vi.fn(),
+        onRefresh: vi.fn(),
+        onCreate: vi.fn(),
+      }),
+    );
+    // 已删除的 kb-gone 不再计入，也不会出现在勾选列表里。
+    expect(buttonByText(view, "知识库 (1)")).toBeDefined();
+    expect(buttonByText(view, "知识库 (2)")).toBeUndefined();
+    await act(async () => {
+      buttonByText(view, "知识库 (1)")!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    const boxes = [...view.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+    expect(boxes).toHaveLength(1);
+    expect(boxes[0]?.checked).toBe(true);
   });
 
   it("弹层说明只读透传给 @智能体 与专家团，勾选按整组回传", async () => {

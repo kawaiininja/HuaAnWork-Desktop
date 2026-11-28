@@ -654,7 +654,6 @@ export async function apply(ctx: Context, config: HuaanworkHostConfig): Promise<
           huaanworkOnToolResult: (listener: (exec: { callId?: string }) => void) =>
             (pc as unknown as { on(name: string, callback: (exec: { callId?: string }) => void): () => void })
               .on('tools/result', listener),
-          root: ctx.root,
         }
         let unregister = registerCallHostTool(toolCtx, agentsHost.snapshotForRuntime())
         const unregisterPackageTools = registerAgentPackageCreationTools(toolCtx, agentPackageHost)

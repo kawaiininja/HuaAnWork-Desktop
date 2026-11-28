@@ -11,7 +11,7 @@ import type { TurnAnchorStore } from '../turn-anchors.ts'
 import type { ChildTurnKnowledge, FrozenKbRef, FrozenTurnKnowledge } from './freeze.ts'
 
 /** 没有冻结集时的只读空快照：工具层据此 fail closed，不把「无回合」当成可检索。 */
-export const EMPTY_MOUNTED_KNOWLEDGE: FrozenTurnKnowledge = Object.freeze({
+const EMPTY_MOUNTED_KNOWLEDGE: FrozenTurnKnowledge = Object.freeze({
   kbIds: Object.freeze([]) as readonly string[],
   kbs: Object.freeze([]) as readonly FrozenKbRef[],
 })

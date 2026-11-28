@@ -240,6 +240,40 @@ describe("KnowledgeBaseView 三标签与占位退场", () => {
     expect(onGoToChat).toHaveBeenCalledTimes(1);
     list = summary();
   });
+
+  it("keeps a rejected picker failure readable and disables the picker while choosing", async () => {
+    stubRpc({
+      "knowledge.list": () => ({ knowledgeBases: [summary()] }),
+      "knowledge.wikiTree": () => ({ nodes: [] }),
+    });
+    const view = await mount();
+    await click(buttonByText(view, "新建知识库"));
+    const modal = view.querySelector(".confirm-modal") as ParentNode;
+    expect(modal).not.toBeNull();
+
+    let release!: (value: { available: boolean; path: string | null }) => void;
+    vi.mocked(pickDirectoryDetailed).mockReturnValueOnce(
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+    );
+    const picker = buttonByText(modal, "选择文件夹");
+    await click(picker);
+    // 原生选择器在途：按钮禁用，避免叠出第二个弹窗。
+    expect(picker?.disabled).toBe(true);
+    await act(async () => {
+      release({ available: true, path: "/Users/test/picked" });
+    });
+    await flush();
+    expect(modal.querySelector<HTMLInputElement>('input[aria-label="源文件夹"]')?.value).toBe(
+      "/Users/test/picked",
+    );
+
+    // 选择器请求本身失败：必须落成可读错误，而不是未处理的 Promise 拒绝。
+    vi.mocked(pickDirectoryDetailed).mockRejectedValueOnce(new Error("picker exploded"));
+    await click(buttonByText(modal, "选择文件夹"));
+    expect(view.textContent).toContain("picker exploded");
+  });
 });
 
 describe("KnowledgeBaseView 卡片状态行与异常", () => {

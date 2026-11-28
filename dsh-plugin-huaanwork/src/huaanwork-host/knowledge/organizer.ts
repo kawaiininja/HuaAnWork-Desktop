@@ -437,8 +437,9 @@ export function createKnowledgeOrganizer(deps: KnowledgeOrganizerDeps): Knowledg
         summary,
       })
       deps.onEventCommitted?.(kbId, record)
-    } catch {
+    } catch (error) {
       // 事件日志写失败绝不阻断批次结算或名额释放。
+      console.warn(`[knowledge] organize event append failed for ${kbId}: ${String(error)}`)
     }
   }
 
@@ -912,14 +913,18 @@ export function createKnowledgeOrganizer(deps: KnowledgeOrganizerDeps): Knowledg
       claims.push(createClaim(record))
     }
     try {
-      for (const [index, claim] of claims.entries()) {
-        // 进度在准入前登记、结算时按令牌清理；相位尚为 `waiting-turn-slot` 时
-        // composeSummary 不读它，只有 `organizing` 才展示。
-        organizeProgressSeq += 1
-        const token = organizeProgressSeq
-        claim.progressToken = token
-        organizeProgressTokenByKb.set(claim.record.id, token)
-        organizeProgressByKb.set(claim.record.id, { currentBatch: index + 1, totalBatches: claims.length })
+      for (const claim of claims) {
+        // M-1：一轮评估可能同时认领多个库，而每个库都从自己的第 1 批开始；逐库批次
+        // 总数在认领时无法廉价取得。多库同轮宁可不报进度，也不给出错误的分母
+        // （单库时本轮就是它的第 1/1 批）。进度在准入前登记、结算时按令牌清理；
+        // 相位尚为 `waiting-turn-slot` 时 composeSummary 不读它，只有 `organizing` 才展示。
+        if (claims.length === 1) {
+          organizeProgressSeq += 1
+          const token = organizeProgressSeq
+          claim.progressToken = token
+          organizeProgressTokenByKb.set(claim.record.id, token)
+          organizeProgressByKb.set(claim.record.id, { currentBatch: 1, totalBatches: 1 })
+        }
         startClaim(claim)
         await claim.admitted
       }
