@@ -611,7 +611,11 @@ describe("SubagentRunCard styles contract", () => {
     "utf8",
   );
   const start = css.indexOf("/* ---- 子代理运行卡");
-  const section = start >= 0 ? css.slice(start) : "";
+  // 断言只属于运行卡自己的规则块：从组件段头切到下一个顶层分段头。
+  // 切到文件尾会把之后新增的分段（如知识库样式）一并算进本卡，
+  // 「本卡只引用既有 token」就会被别的组件的字阶误伤。
+  const end = start >= 0 ? css.indexOf("\n/* ---- ", start + 1) : -1;
+  const section = start >= 0 ? css.slice(start, end > start ? end : undefined) : "";
 
   it("新增运行卡选择器全部存在", () => {
     expect(start).toBeGreaterThanOrEqual(0);
