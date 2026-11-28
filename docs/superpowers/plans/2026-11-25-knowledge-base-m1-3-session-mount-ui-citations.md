@@ -10,7 +10,7 @@
 
 **Tech Stack:** TypeScript、React 18、Cordis、`@deepseek-ai/dsh-client-ui-primitives`（`MarkdownText` + `MarkdownDelegateProvider`）、`mdast-util-from-markdown`、`@huaanwork/policy`、Vitest、Vite、Electron（仅 `knowledgeNative.revealInFolder` 与真机验收）。
 
-**Spec:** [`docs/superpowers/specs/2026-11-24-knowledge-base-design.md`](../specs/2026-11-24-knowledge-base-design.md)（v2.5 §4、§5.3、§8–§13）  
+**Spec:** [`docs/superpowers/specs/2026-11-24-knowledge-base-design.md`](../specs/2026-11-24-knowledge-base-design.md)（v2.5 §4、§5.3、§8–§13）
 **Prerequisite:** M1-1 与 M1-2 已合入。M1-2 评审的 M-1、D-1、D-3 与本计划锁定的 D-2 必须在 Task 0 关闭之后，才能实现 Task 5 的 `knowledge.organize`、`knowledge.organizeCancel`、`knowledge.update`。
 
 ---
