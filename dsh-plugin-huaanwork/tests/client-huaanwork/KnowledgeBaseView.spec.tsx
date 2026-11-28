@@ -349,7 +349,117 @@ describe("KnowledgeBaseView 文档与索引", () => {
     expect(text).toContain("整理：已整理");
     expect(text).toContain("整理失败：模型超时");
     expect(text).toContain("整理：失败");
-    expect(callsOf("knowledge.docs")[0]).toEqual([{ id: "kb-1", limit: 50 }]);
+    expect(callsOf("knowledge.docs")[0]).toEqual([{ id: "kb-1", limit: 200, offset: 0 }]);
+  });
+
+  it("pages past the 200-row ceiling with offset and appends until the total is reached", async () => {
+    const total = 450;
+    const rows = Array.from({ length: total }, (_, index) =>
+      doc({ docId: `doc-${index}`, relPath: `docs/${String(index).padStart(4, "0")}.md` }),
+    );
+    stubRpc({
+      "knowledge.list": () => ({ knowledgeBases: [summary()] }),
+      "knowledge.docs": (params) => {
+        const { limit = 0, offset = 0 } = params as { limit?: number; offset?: number };
+        const capped = Math.min(limit, 200);
+        return { docs: rows.slice(offset, offset + capped), total };
+      },
+    });
+    const view = await mount();
+    await click(buttonByText(view, "文档与索引"));
+    expect(view.querySelectorAll(".kb-doc")).toHaveLength(200);
+    expect(view.textContent).toContain("共 450 份");
+    expect(buttonByText(view, "加载更多")).not.toBeNull();
+
+    await click(buttonByText(view, "加载更多"));
+    expect(callsOf("knowledge.docs")[1]).toEqual([{ id: "kb-1", limit: 200, offset: 200 }]);
+    expect(view.querySelectorAll(".kb-doc")).toHaveLength(400);
+    expect(buttonByText(view, "加载更多")).not.toBeNull();
+
+    await click(buttonByText(view, "加载更多"));
+    expect(callsOf("knowledge.docs")[2]).toEqual([{ id: "kb-1", limit: 200, offset: 400 }]);
+    expect(view.querySelectorAll(".kb-doc")).toHaveLength(450);
+    expect(buttonByText(view, "加载更多")).toBeNull();
+  });
+
+  it("restarts paging from the first page when the search query changes", async () => {
+    const all = Array.from({ length: 450 }, (_, index) => doc({ docId: `doc-${index}`, relPath: `docs/${index}.md` }));
+    const quarterly = Array.from({ length: 30 }, (_, index) =>
+      doc({ docId: `doc-q-${index}`, relPath: `季度/${index}.md` }),
+    );
+    stubRpc({
+      "knowledge.list": () => ({ knowledgeBases: [summary()] }),
+      "knowledge.docs": (params) => {
+        const { limit = 0, offset = 0, pathQuery } = params as {
+          limit?: number;
+          offset?: number;
+          pathQuery?: string;
+        };
+        const source = pathQuery === "季度" ? quarterly : all;
+        return { docs: source.slice(offset, offset + Math.min(limit, 200)), total: source.length };
+      },
+    });
+    const view = await mount();
+    await click(buttonByText(view, "文档与索引"));
+    await click(buttonByText(view, "加载更多"));
+    expect(view.querySelectorAll(".kb-doc")).toHaveLength(400);
+
+    const search = view.querySelector<HTMLInputElement>('input[aria-label="搜索文档"]');
+    expect(search).not.toBeNull();
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+      setter?.call(search, "季度");
+      search?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click(buttonByText(view, "搜索"));
+    expect(callsOf("knowledge.docs").at(-1)).toEqual([{ id: "kb-1", limit: 200, offset: 0, pathQuery: "季度" }]);
+    expect(view.querySelectorAll(".kb-doc")).toHaveLength(30);
+    expect(buttonByText(view, "加载更多")).toBeNull();
+  });
+
+  it("drops a late load-more page when a newer filter request owns the list", async () => {
+    const pending: Array<(value: unknown) => void> = [];
+    const firstPage = Array.from({ length: 200 }, (_, index) =>
+      doc({ docId: `doc-${index}`, relPath: `docs/${index}.md` }),
+    );
+    stubRpc({
+      "knowledge.list": () => ({ knowledgeBases: [summary()] }),
+      "knowledge.docs": (params) => {
+        const { offset = 0, status } = params as { offset?: number; status?: string };
+        if (status === "skipped") {
+          return { docs: [doc({ docId: "doc-skip", relPath: "media/skip.mp4", status: "skipped" })], total: 1 };
+        }
+        if (offset === 0) return { docs: firstPage, total: 300 };
+        return new Promise((resolve) => {
+          pending.push(resolve);
+        });
+      },
+    });
+    const view = await mount();
+    await click(buttonByText(view, "文档与索引"));
+    await click(buttonByText(view, "加载更多"));
+    expect(callsOf("knowledge.docs")[1]).toEqual([{ id: "kb-1", limit: 200, offset: 200 }]);
+
+    const select = view.querySelector('select[aria-label="按状态筛选"]');
+    expect(select).not.toBeNull();
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set;
+      setter?.call(select, "skipped");
+      select?.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flush();
+    expect(view.querySelectorAll(".kb-doc")).toHaveLength(1);
+    expect(view.textContent).toContain("media/skip.mp4");
+
+    await act(async () => {
+      pending[0]?.({
+        docs: Array.from({ length: 100 }, (_, index) => doc({ docId: `doc-late-${index}`, relPath: `late/${index}.md` })),
+        total: 300,
+      });
+    });
+    await flush();
+    expect(view.querySelectorAll(".kb-doc")).toHaveLength(1);
+    expect(buttonByText(view, "加载更多")).toBeNull();
   });
 
   it("reveals a single document and retries its organize run", async () => {

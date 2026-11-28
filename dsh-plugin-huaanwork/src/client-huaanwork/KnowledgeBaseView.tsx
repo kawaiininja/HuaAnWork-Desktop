@@ -156,7 +156,8 @@ const INDEX_WARN_PHASES: ReadonlySet<KnowledgeBaseSummaryWire["phase"]> = new Se
   "quarantined-errors",
 ]);
 
-const DEFAULT_DOCS_LIMIT = 50;
+/** 文档分页大小；与宿主 `LIST_DOCS_MAX_LIMIT` 一致，超出部分由 `offset` 翻页读取。 */
+const DOCS_PAGE_SIZE = 200;
 
 /** 卡片索引行：同步/重建使用 `syncingProgress` 的「同步中 X/Y」。 */
 function indexLine(kb: KnowledgeBaseSummaryWire): string {
@@ -325,7 +326,6 @@ export default function KnowledgeBaseView({
   const [docQueryDraft, setDocQueryDraft] = useState("");
   const [docQueryApplied, setDocQueryApplied] = useState("");
   const [docStatus, setDocStatus] = useState<"" | DocStatus>("");
-  const [docsLimit, setDocsLimit] = useState(DEFAULT_DOCS_LIMIT);
 
   // 整理事件
   const [eventFilter, setEventFilter] = useState<KnowledgeEventFilter>("all");
@@ -380,7 +380,6 @@ export default function KnowledgeBaseView({
     setDocQueryDraft("");
     setDocQueryApplied("");
     setDocStatus("");
-    setDocsLimit(DEFAULT_DOCS_LIMIT);
     setEvents([]);
     setEventsError("");
     setEventFilter("all");
@@ -488,19 +487,31 @@ export default function KnowledgeBaseView({
     }
   }, []);
 
+  /**
+   * 文档分页读取：`offset` 定位当前页；`append=false` 时整页替换（搜索/筛选/切库），
+   * `append=true` 时接在既有列表之后（「加载更多」）。序号守卫保证慢响应被丢弃时
+   * 不会写入任何翻页结果。
+   */
   const loadDocs = useCallback(
-    async (id: string, pathQuery: string, status: "" | DocStatus, limit: number): Promise<void> => {
+    async (
+      id: string,
+      pathQuery: string,
+      status: "" | DocStatus,
+      offset: number,
+      append: boolean,
+    ): Promise<void> => {
       const seq = docsSeq.current + 1;
       docsSeq.current = seq;
       setDocsBusy(true);
       setDocsError("");
-      const params: Record<string, unknown> = { id, limit };
+      const params: Record<string, unknown> = { id, limit: DOCS_PAGE_SIZE, offset };
       if (pathQuery !== "") params.pathQuery = pathQuery;
       if (status !== "") params.status = status;
       try {
         const result = await rpcCall<{ docs: KnowledgeDocWire[]; total: number }>("knowledge.docs", params);
         if (seq !== docsSeq.current || activeIdRef.current !== id) return;
-        setDocs(Array.isArray(result.docs) ? result.docs : []);
+        const page = Array.isArray(result.docs) ? result.docs : [];
+        setDocs((prev) => (append ? [...prev, ...page] : page));
         setDocsTotal(typeof result.total === "number" ? result.total : 0);
       } catch (error) {
         if (seq === docsSeq.current && activeIdRef.current === id) setDocsError(humanizeKnowledgeError(error));
@@ -513,9 +524,9 @@ export default function KnowledgeBaseView({
 
   useEffect(() => {
     if (tab === "docs" && activeId !== null) {
-      void loadDocs(activeId, docQueryApplied, docStatus, docsLimit);
+      void loadDocs(activeId, docQueryApplied, docStatus, 0, false);
     }
-  }, [tab, activeId, docQueryApplied, docStatus, docsLimit, loadDocs]);
+  }, [tab, activeId, docQueryApplied, docStatus, loadDocs]);
 
   const loadEvents = useCallback(async (id: string, filter: KnowledgeEventFilter): Promise<void> => {
     const seq = eventsSeq.current + 1;
@@ -1115,7 +1126,6 @@ export default function KnowledgeBaseView({
                       onSubmit={(event) => {
                         event.preventDefault();
                         setDocQueryApplied(docQueryDraft.trim());
-                        setDocsLimit(DEFAULT_DOCS_LIMIT);
                       }}
                     >
                       <input
@@ -1131,7 +1141,6 @@ export default function KnowledgeBaseView({
                         value={docStatus}
                         onChange={(event) => {
                           setDocStatus(event.target.value as "" | DocStatus);
-                          setDocsLimit(DEFAULT_DOCS_LIMIT);
                         }}
                       >
                         {DOC_STATUS_OPTIONS.map((option) => (
@@ -1199,7 +1208,10 @@ export default function KnowledgeBaseView({
                         type="button"
                         className="btn"
                         disabled={docsBusy}
-                        onClick={() => setDocsLimit((prev) => prev + DEFAULT_DOCS_LIMIT)}
+                        onClick={() => {
+                          if (activeId === null) return;
+                          void loadDocs(activeId, docQueryApplied, docStatus, docs.length, true);
+                        }}
                       >
                         加载更多
                       </button>
