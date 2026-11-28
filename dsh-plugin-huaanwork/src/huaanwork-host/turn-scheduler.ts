@@ -17,12 +17,27 @@ export type QueueItem = {
   enqueuedAt: number
   /** 本次发送的持久回合锚(顶层 UUID / 自动化 runId);出队重建发送参数时原样带回。 */
   clientMessageId?: string
+  /**
+   * `clientMessageId` 是否来自请求顶层(而非 Host 为缺省发送生成)。只决定出队重建
+   * 参数时是否把它当作顶层 id 回放:Host 生成值不能顶掉客户端 `at.clientMessageId`
+   * 的旧卡片锚。不影响 followup 身份。
+   */
+  clientMessageIdFromRequest?: boolean
   skill?: string
   /**
    * `@` 调用目标。`kind: 'expert-team'` 是 typed 团队 token:排队出队必须原样
    * 保留,绝不回退成普通 `@<slug>` 智能体。
    */
   at?: { name: string; clientMessageId?: string; kind?: 'expert-team' }
+  /**
+   * 本次发送的不可变知识库快照(M1-3,规格 §9.1):入队时定稿,出队原样带回
+   * `AgentTurnAdmission`,绝不读取出队瞬间的会话默认挂载。
+   */
+  kbIds?: readonly string[]
+  /** `kbIds` 是否来自显式请求(含 `[]` 清空);空标签首回合默认挂载写回只认它。 */
+  explicitKbIds?: boolean
+  /** 入队时读到的会话默认挂载版本;写回前版本已变即放弃覆盖。 */
+  kbSetVersion?: number
 }
 
 export type AdmitUserResult =
@@ -65,9 +80,17 @@ export type TurnScheduler = {
     root: string
     /** 顶层回合锚;排队期间原样保存,出队后由 `startQueuedItem` 重建进发送参数。 */
     clientMessageId?: string
+    /** 见 {@link QueueItem.clientMessageIdFromRequest}。 */
+    clientMessageIdFromRequest?: boolean
     skill?: string
     /** 见 {@link QueueItem.at};`kind: 'expert-team'` 在排队期间不得丢失。 */
     at?: { name: string; clientMessageId?: string; kind?: 'expert-team' }
+    /** 见 {@link QueueItem.kbIds};排队期间定稿,出队原样交给 `startQueuedItem`。 */
+    kbIds?: readonly string[]
+    /** 见 {@link QueueItem.explicitKbIds}。 */
+    explicitKbIds?: boolean
+    /** 见 {@link QueueItem.kbSetVersion}。 */
+    kbSetVersion?: number
   }): AdmitUserResult
   /**
    * 整理回合准入:全局最多一个 `kb-organize` 写者,且它的可写根独占。
@@ -157,8 +180,12 @@ export function createTurnScheduler(options: {
     text: string
     modelId: string
     clientMessageId?: string
+    clientMessageIdFromRequest?: boolean
     skill?: string
     at?: { name: string; clientMessageId?: string; kind?: 'expert-team' }
+    kbIds?: readonly string[]
+    explicitKbIds?: boolean
+    kbSetVersion?: number
   }, root: string): QueueItem {
     const item: QueueItem = {
       queueItemId: createId(),
@@ -169,8 +196,14 @@ export function createTurnScheduler(options: {
       modelId: input.modelId,
       enqueuedAt: now(),
       ...(input.clientMessageId === undefined ? {} : { clientMessageId: input.clientMessageId }),
+      ...(input.clientMessageIdFromRequest === undefined
+        ? {}
+        : { clientMessageIdFromRequest: input.clientMessageIdFromRequest }),
       ...(input.skill === undefined ? {} : { skill: input.skill }),
       ...(input.at === undefined ? {} : { at: input.at }),
+      ...(input.kbIds === undefined ? {} : { kbIds: input.kbIds }),
+      ...(input.explicitKbIds === undefined ? {} : { explicitKbIds: input.explicitKbIds }),
+      ...(input.kbSetVersion === undefined ? {} : { kbSetVersion: input.kbSetVersion }),
     }
     queue.push(item)
     return item

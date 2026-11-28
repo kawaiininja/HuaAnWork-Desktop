@@ -38,7 +38,7 @@ const DEFAULT_LIMIT = 256
 
 type PendingTurn = { messageId: string; origin: TurnAnchor['origin'] }
 
-type TurnBoundary = { kind: 'goal' } | { kind: 'user'; id: string } | { kind: 'invalid' }
+export type TurnBoundary = { kind: 'goal' } | { kind: 'user'; id: string } | { kind: 'invalid' }
 
 export function createTurnAnchorStore(options: { limit?: number } = {}): TurnAnchorStore {
   const limit = options.limit ?? DEFAULT_LIMIT
@@ -146,7 +146,17 @@ function scanTurnBoundary(messages: readonly unknown[]): TurnBoundary | undefine
   return undefined
 }
 
-function turnBoundaryOf(raw: unknown): TurnBoundary | undefined {
+/**
+ * 单条消息是不是回合边界(供 `agent/inbox/claimed` 的回合级附件同步复用)。
+ *
+ * 与 `scanTurnBoundary` 同一判定:真实用户消息(`source.kind` 为 `'user'` 或缺失)与
+ * `goal` 续轮才是边界;系统注入消息返回 `undefined`;缺非空字符串 id 的真实用户消息
+ * 返回 `invalid`,调用方据此 fail closed。
+ *
+ * @param raw - `agent/inbox/claimed` 载荷里的单条消息
+ * @returns 回合边界类型;不是边界时 `undefined`
+ */
+export function turnBoundaryOf(raw: unknown): TurnBoundary | undefined {
   if (raw === null || typeof raw !== 'object') return undefined
   const message = raw as { role?: unknown; id?: unknown; source?: { kind?: unknown } }
   if (message.role !== 'user') return undefined

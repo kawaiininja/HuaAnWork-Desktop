@@ -62,7 +62,9 @@ import {
 import type { ExpertTeamStore } from './expert-team/types.ts'
 import { disposeExpertTeamObservers } from './expert-team/observer.ts'
 import type { ExpertTeamCoordinator } from './expert-team/coordinator.ts'
+import { sampleFrozenTurnKnowledge } from './knowledge/claimed-hook.ts'
 import type { ChildTurnKnowledge, FrozenTurnKnowledge } from './knowledge/freeze.ts'
+import { getKnowledgeHost } from './knowledge/host-ref.ts'
 import type { SessionKnowledgeMount } from './knowledge/session-store.ts'
 import { KB_QUERY_TOOLS } from './knowledge/tool-names.ts'
 import { isKbOrganizeSessionId } from './knowledge/session-ids.ts'
@@ -199,6 +201,20 @@ export type AgentTurnAdmission = {
   cancelled?: () => boolean
   /** followup 前中断且 `@` 激活已发布:名额归 idle 清理,调用方不得现在释放。 */
   deferRelease?: () => void
+  /**
+   * 本次发送唯一的 followup id(M1-3)。`sessionSend` 只解析一次并随排队项带到这里;
+   * 缺席时 `sendToAgent` 自行解析一次,绝不在已知 id 之后再次解析。
+   */
+  clientMessageId?: string
+  /**
+   * 本次发送的不可变知识库快照(M1-3,规格 §9.1)。缺席时回落当前会话默认挂载
+   * (仅无 admission 的测试路径与自动化);排队项上定的快照绝不在这里重读默认表。
+   */
+  kbIds?: readonly string[]
+  /** `kbIds` 是否来自显式请求(含 `[]` 清空);空标签首回合默认挂载写回只认它。 */
+  explicitKbIds?: boolean
+  /** 入队时读到的默认挂载版本;写回前版本已变即放弃覆盖。 */
+  kbSetVersion?: number
 }
 
 export type SendResult = {
@@ -222,7 +238,6 @@ export async function sendToAgent(
   // 顶层 clientMessageId 是新客户端的持久回合锚;旧客户端只有 at.clientMessageId,
   // 后者只用于把 @ 运行卡片锚定到本地条目,不能参与回合锚或 followup 消息 id。
   const topLevelClientMessageId = objectTopLevelClientMessageId(params)
-  const atClientMessageId = topLevelClientMessageId ?? objectAtClientMessageId(params)
   if (skillName && rawAtName) {
     routeCtx.logger('session.send: at overrides skill')
     skillName = undefined
@@ -234,9 +249,14 @@ export async function sendToAgent(
   if (!atName && !skillName && !text) {
     throw new Error('session.send requires params.text')
   }
-  // 本轮 followup 的唯一 id:在 dispatchAt/团队派发之前只计算一次,后续团队运行、
+  // 本轮 followup 的唯一 id:在 dispatchAt/团队派发之前只解析一次,后续团队运行、
   // turn anchor 与 `agent.followup` 必须复用它(设计 §11.3 / §12.1 / §17)。
-  const followupId = resolveFollowupClientMessageId(params)
+  // M1-3:准入方(`sessionSend` / `startQueuedItem`)已解析的 id 一律优先——此处再
+  // `randomUUID()` 会让 pending 快照键与真实 followup id 分裂(规格 §9.1)。
+  const followupId = admission?.clientMessageId ?? resolveFollowupClientMessageId(params)
+  // @ 运行卡片的锚定 id:顶层持久锚优先,旧客户端的 `at.clientMessageId` 次之;
+  // 两者都缺席时用本次 followupId 兜底,保证 run 卡片锚在真实用户消息上。
+  const dispatchClientMessageId = topLevelClientMessageId ?? objectAtClientMessageId(params) ?? followupId
 
   // 每一轮用户原句都记进宿主:同意门禁只认最近一轮,技能/@ 轮若旁路不记,
   // agent_commit / skill_commit 会读到更早那轮的「可以」(设计 §5)。创建门禁内的
@@ -498,6 +518,9 @@ export async function sendToAgent(
     // 准入绑定必须在 dispatchAt 之前可见:包运行时在解析父会话之前就读根表(会以该根
     // 启动 HTTP / MCP 子进程与脚本),子代理在 dispatchAt 内的 `subagent/start` 里同步
     // 复制父会话的模型与根。已登记的根是该会话的写者锁与沙箱根,不随新准入改写。
+    // M1-3:同一窗口里预写 `(sessionId, followupId)` 的知识库快照;未受理时与模型/根
+    // 一起按所有权守卫精确撤回。
+    const provisionalRestores: (() => void)[] = []
     if (admission !== undefined) {
       const models = ctx.huaanworkSessionModels
       const roots = ctx.huaanworkSessionRoots
@@ -506,12 +529,9 @@ export async function sendToAgent(
       const previousModel = models?.get(sessionId)
       const hadModel = models?.has(sessionId) === true
       const hadRoot = roots?.has(sessionId) === true
-      let restored = false
       models?.set(sessionId, admittedModelId)
       if (!hadRoot) roots?.set(sessionId, admittedRoot)
-      restoreProvisionalBindings = () => {
-        if (restored) return
-        restored = true
+      provisionalRestores.push(() => {
         // 所有权守卫:只撤回本次准入自己写下的值。`session.remove` 可能在本回合的
         // finally 之前清掉条目,无条件还原会复活一个已删除会话的旧模型;被别的写者
         // 改写过的条目也不属于本回合,不得覆盖。
@@ -531,6 +551,31 @@ export async function sendToAgent(
         ) {
           roots.delete(sessionId)
         }
+      })
+    }
+    // 排队期间不采样名称,这里才与当前存活库求交;快照只属于本次 followupId。
+    const pendingTurns = ctx.huaanworkPendingTurnKb
+    if (pendingTurns !== undefined) {
+      const kbIds = admission?.kbIds ?? ctx.huaanworkSessionKnowledge?.get(sessionId)?.kbIds ?? []
+      const snapshot = sampleFrozenTurnKnowledge(kbIds)
+      const bySession = pendingTurns.get(sessionId) ?? new Map<string, FrozenTurnKnowledge>()
+      if (!pendingTurns.has(sessionId)) pendingTurns.set(sessionId, bySession)
+      bySession.set(followupId, snapshot)
+      provisionalRestores.push(() => {
+        // 只删本次写入的那个对象;键已被后来的写入替换时不动(规格 §9.1)。
+        if (bySession.get(followupId) !== snapshot) return
+        bySession.delete(followupId)
+        if (bySession.size === 0 && pendingTurns.get(sessionId) === bySession) {
+          pendingTurns.delete(sessionId)
+        }
+      })
+    }
+    if (provisionalRestores.length > 0) {
+      let restored = false
+      restoreProvisionalBindings = () => {
+        if (restored) return
+        restored = true
+        for (const restore of provisionalRestores) restore()
       }
     }
 
@@ -564,9 +609,9 @@ export async function sendToAgent(
         name: atName,
         remainder,
         resolveParent: resolveAgent,
-        // 客户端在 session.send 时用 at.clientMessageId 带上本次用户消息 id;Host 只把
-        // 它随 run 投影原样返回,用于把运行卡片锚定到这条消息之后。
-        ...(atClientMessageId === undefined ? {} : { clientMessageId: atClientMessageId }),
+        // 客户端在 session.send 时用顶层 clientMessageId / at.clientMessageId 锚定运行卡片;
+        // Host 只把它随 run 投影原样返回。两者都缺席时锚到本次 followupId。
+        clientMessageId: dispatchClientMessageId,
         // `@slug` 先认本地包:目录快照里没有的 slug 也必须在 agentsHost 查找前分流。
         ...(packageHost === undefined ? {} : { packageHost, packageRuntime: packageHost }),
       })
@@ -1398,7 +1443,11 @@ async function startQueuedItem(
       {
         text: item.text,
         sessionId: item.sessionId,
-        ...(item.clientMessageId === undefined ? {} : { clientMessageId: item.clientMessageId }),
+        // Host 为缺省发送生成的 id 只走 admission,不冒充请求顶层锚(旧 @ 卡片锚由
+        // `at.clientMessageId` 保持);请求自带顶层 id 时照旧回放。
+        ...(item.clientMessageId === undefined || item.clientMessageIdFromRequest !== true
+          ? {}
+          : { clientMessageId: item.clientMessageId }),
         ...(item.skill === undefined ? {} : { skill: item.skill }),
         ...(item.at === undefined ? {} : { at: item.at }),
       },
@@ -1412,6 +1461,11 @@ async function startQueuedItem(
         deferRelease: () => {
           deferred = true
         },
+        // M1-3:入队时定稿的 followupId 与挂载快照原样带入,出队不重读默认表。
+        ...(item.clientMessageId === undefined ? {} : { clientMessageId: item.clientMessageId }),
+        ...(item.kbIds === undefined ? {} : { kbIds: item.kbIds }),
+        ...(item.explicitKbIds === undefined ? {} : { explicitKbIds: item.explicitKbIds }),
+        ...(item.kbSetVersion === undefined ? {} : { kbSetVersion: item.kbSetVersion }),
       },
     )
     if (!result.started) {
@@ -1426,8 +1480,13 @@ async function startQueuedItem(
       tabId: item.tabId,
       queueItemId: item.queueItemId,
     })
-    // 出队且 followup 受理后才写回任务模型(排队期间不写)。
+    // 出队且 followup 受理后才写回任务模型与空标签首回合的默认挂载(排队期间不写)。
     await rememberTaskModel(routeCtx, item.sessionId, item.modelId)
+    await rememberSessionKnowledgeMount(ctx, routeCtx, item.sessionId, {
+      ...(item.kbIds === undefined ? {} : { kbIds: item.kbIds }),
+      ...(item.explicitKbIds === undefined ? {} : { explicitKbIds: item.explicitKbIds }),
+      ...(item.kbSetVersion === undefined ? {} : { kbSetVersion: item.kbSetVersion }),
+    })
   } catch (error) {
     if (started) {
       // 回合已经在跑:失败的只是启动后的事件/写回,不能回收名额或补发 queue-fail。
@@ -1454,6 +1513,122 @@ async function rememberTaskModel(routeCtx: RouteContext, sessionId: string, mode
   } catch (error) {
     routeCtx.logger(`session.send: 子任务模型写回失败(${sessionId}):${error instanceof Error ? error.message : String(error)}`)
   }
+}
+
+/**
+ * 会话默认挂载的写回入口(M1-3)。`sessions.ts` 不反向 import `knowledge/session-store.ts`
+ * (它已经运行时引用本模块的 `sessionLogFiles`),写入口由知识库 effect 注入,缺席时只更新
+ * 内存镜像(规格 §9.1:写盘失败绝不取消回合)。
+ */
+export type SessionKnowledgeWriter = (
+  profileDir: string,
+  sessionId: string,
+  kbIds: readonly string[],
+  logger?: (message: string) => void,
+) => Promise<void>
+
+let sessionKnowledgeWriter: SessionKnowledgeWriter | undefined
+
+/**
+ * 注入挂载写回入口(对齐 `setSessionKnowledgeCleaner` 的注入方式)。返回按函数身份
+ * 校验的 disposer:旧知识库 effect 的晚到退场不得摘掉新 effect 刚注入的写入口。
+ */
+export function setSessionKnowledgeWriter(writer: SessionKnowledgeWriter | undefined): () => void {
+  sessionKnowledgeWriter = writer
+  let disposed = false
+  return () => {
+    if (disposed) return
+    disposed = true
+    if (sessionKnowledgeWriter === writer) sessionKnowledgeWriter = undefined
+  }
+}
+
+/** 空标签首回合默认挂载写回所需的准入切片。 */
+type KnowledgeMountWriteBack = Pick<AgentTurnAdmission, 'kbIds' | 'explicitKbIds' | 'kbSetVersion'>
+
+/**
+ * 空标签首条 `session.send({ kbIds })` 的默认挂载写回(规格 §9.1,对齐 `rememberTaskModel`)。
+ *
+ * 只在 `followupAccepted` 之后调用;已有挂载的后续改选走 `session.knowledge.set`,发送路径
+ * 绝不覆盖。写回前复查版本:排队/启动期间收到过 `set` 或删库时版本已变,放弃本次写回。
+ * 空标签没有挂载条目,删库钩子不会 bump 版本,因此写回还必须与仍存活的库求交。
+ * 内存镜像总是更新;落盘经宿主注入的写入口,失败只记日志。
+ */
+async function rememberSessionKnowledgeMount(
+  ctx: SessionRuntimeContext,
+  routeCtx: RouteContext,
+  sessionId: string,
+  admission: KnowledgeMountWriteBack,
+): Promise<void> {
+  if (admission.explicitKbIds !== true) return
+  const requested = admission.kbIds
+  if (requested === undefined || requested.length === 0) return
+  const holder = ctx.huaanworkSessionKnowledge
+  if (holder === undefined) return
+  const current = holder.get(sessionId)
+  // 空标签首回合:会话已有默认挂载时,本回合的显式集合只作用于这一回合。
+  if (current !== undefined && current.kbIds.length > 0) return
+  // 写回仲裁:版本已经变过说明期间有更新的 `session.knowledge.set`,不覆盖。
+  if ((current?.version ?? 0) !== (admission.kbSetVersion ?? 0)) return
+  // 删库竞态:与当前存活库求交,绝不把刚删掉的库写回挂载表。
+  const host = getKnowledgeHost()
+  if (host === undefined) return
+  const live = host.getRegisteredKnowledgeBaseIds()
+  const surviving = requested.filter((kbId) => live.has(kbId))
+  if (surviving.length === 0) return
+  const kbIds = Object.freeze([...surviving])
+  // 先改内存:store 的写入口 resolve void、没有成功信号,当前进程必须立刻按新挂载工作。
+  holder.set(sessionId, { kbIds, version: (current?.version ?? 0) + 1 })
+  const writer = sessionKnowledgeWriter
+  if (writer === undefined) return
+  try {
+    await writer(routeCtx.profileDir, sessionId, kbIds, routeCtx.logger)
+  } catch (error) {
+    routeCtx.logger(
+      `session.send: 会话知识库挂载写回失败(${sessionId}):${error instanceof Error ? error.message : String(error)}`,
+    )
+  }
+}
+
+/** 本次发送定稿的知识库快照与入队时的默认挂载版本(M1-3)。 */
+type SendKnowledge = {
+  readonly kbIds: readonly string[]
+  readonly explicitKbIds: boolean
+  readonly kbSetVersion: number
+}
+
+/**
+ * 解析本次 `session.send` 的知识库快照(规格 §9.1 发送契约)。
+ *
+ * - `kbIds === undefined`:读会话默认挂载,`explicitKbIds: false`;
+ * - 数组:本次显式集合,`[]` 表示本回合清空且不回落默认挂载,`explicitKbIds: true`;
+ *   元素必须是非空字符串,去重并保持首次出现顺序;
+ * - 非数组或元素非法:抛普通 Error,由 `sessionRoute` 映射为 400。
+ *
+ * 版本在入队前读取,排队期间不采样库名称(名称在 `sendToAgent` 预写时才与存活库求交)。
+ */
+function resolveSendKnowledge(
+  ctx: SessionRuntimeContext,
+  sessionId: string,
+  params: unknown,
+): SendKnowledge {
+  const mount = ctx.huaanworkSessionKnowledge?.get(sessionId)
+  const kbSetVersion = mount?.version ?? 0
+  const raw = params && typeof params === 'object'
+    ? (params as Record<string, unknown>).kbIds
+    : undefined
+  if (raw === undefined) {
+    return { kbIds: mount?.kbIds ?? [], explicitKbIds: false, kbSetVersion }
+  }
+  if (!Array.isArray(raw)) throw new Error('session.send: kbIds 必须是字符串数组')
+  const deduped: string[] = []
+  for (const kbId of raw) {
+    if (typeof kbId !== 'string' || kbId.length === 0) {
+      throw new Error('session.send: kbIds 必须是非空字符串数组')
+    }
+    if (!deduped.includes(kbId)) deduped.push(kbId)
+  }
+  return { kbIds: Object.freeze(deduped), explicitKbIds: true, kbSetVersion }
 }
 
 /**
@@ -1516,7 +1691,12 @@ export async function sessionSend(ctx: SessionRuntimeContext, routeCtx: RouteCon
   if (scheduler === undefined) throw new Error('回合调度器未初始化')
 
   const atClientMessageId = objectAtClientMessageId(params)
-  const topLevelClientMessageId = objectTopLevelClientMessageId(params)
+  // M1-3:本次发送唯一的 followupId 与不可变挂载快照都在这里定稿,排队的 QueueItem 与
+  // 直接启动的 admission 原样携带;`sendToAgent` 不再二次解析或重读默认表。
+  const followupClientMessageId = resolveFollowupClientMessageId(params)
+  // 缺省发送的 id 由 Host 生成,出队回放时不能顶掉客户端 `at.clientMessageId` 的旧卡片锚。
+  const clientMessageIdFromRequest = objectTopLevelClientMessageId(params) !== undefined
+  const knowledge = resolveSendKnowledge(ctx, sessionId, params)
   // 团队准入的最终同步判定点(设计 §11.2 / §17):运行创建跨越 store 读取等多个 await,
   // 两个团队调用可能都通过了上面的活跃运行初检。这里在 `admitUserTurn` 紧邻处再查调度器
   // 的团队意图(等待队列 + 出队启动中 + 根写者),与准入同处一个同步块,第二个团队调用
@@ -1530,7 +1710,12 @@ export async function sessionSend(ctx: SessionRuntimeContext, routeCtx: RouteCon
     text,
     modelId,
     root,
-    ...(topLevelClientMessageId === undefined ? {} : { clientMessageId: topLevelClientMessageId }),
+    clientMessageId: followupClientMessageId,
+    clientMessageIdFromRequest,
+    // 见 `resolveSendKnowledge`:缺席时读默认挂载,显式数组(含 `[]`)只作用于本回合。
+    kbIds: knowledge.kbIds,
+    explicitKbIds: knowledge.explicitKbIds,
+    kbSetVersion: knowledge.kbSetVersion,
     ...(skillName === undefined ? {} : { skill: skillName }),
     ...(atName === undefined
       ? {}
@@ -1576,11 +1761,18 @@ export async function sessionSend(ctx: SessionRuntimeContext, routeCtx: RouteCon
       modelId,
       release: releaseOnce,
       cancelled: () => directStart.cancelled,
+      clientMessageId: followupClientMessageId,
+      kbIds: knowledge.kbIds,
+      explicitKbIds: knowledge.explicitKbIds,
+      kbSetVersion: knowledge.kbSetVersion,
     })
   } finally {
     directStarts.delete(directStart)
   }
-  if (result.started) await rememberTaskModel(routeCtx, sessionId, modelId)
+  if (result.started) {
+    await rememberTaskModel(routeCtx, sessionId, modelId)
+    await rememberSessionKnowledgeMount(ctx, routeCtx, sessionId, knowledge)
+  }
   return { queued: true, waiting: false, started: result.started, sessionId }
 }
 

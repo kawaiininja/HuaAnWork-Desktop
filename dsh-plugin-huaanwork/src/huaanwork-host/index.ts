@@ -28,6 +28,7 @@ import {
   setReevaluateDueAutomations,
   setReevaluateKbOrganize,
   setSessionKnowledgeCleaner,
+  setSessionKnowledgeWriter,
   releaseAndDrain,
   type SessionRuntimeContext,
 } from './sessions.ts'
@@ -53,12 +54,14 @@ import { listProjects, listTasks, runsDir } from './stores.ts'
 import { clearPendingWorkspaceRoot, neutralAutomationsBaseDir, neutralKnowledgeBaseDir, neutralSessionsBaseDir, neutralWorkspaceRoot } from './workspace-state.ts'
 import { createKnowledgeHost } from './knowledge/host.ts'
 import { setKnowledgeHost } from './knowledge/host-ref.ts'
+import { makeKnowledgeAttachmentClaimed } from './knowledge/claimed-hook.ts'
 import { createKnowledgeOrganizer } from './knowledge/organizer.ts'
 import { registerKnowledgeOrgTools } from './knowledge/org-tools.ts'
 import {
   createSessionKnowledgeCleanupQueue,
   pruneDeletedKbFromSessions,
   pruneOrphanSessionKnowledge,
+  setSessionKnowledge,
 } from './knowledge/session-store.ts'
 import { setRegisteredKnowledgeBaseIdsProvider } from './writable-root.ts'
 import { registerCallHostTool } from '../huaanwork-guardrails/agent-tool.ts'
@@ -210,6 +213,9 @@ export async function apply(ctx: Context, config: HuaanworkHostConfig): Promise<
   // result_present 的会话附件切换:claim 早于 prompt assembly,通知处理器必须同步完成
   // attach/detach + restrict,工具的首次可见性才成立(顶层 inject 不含 'tools',只注册通知)。
   ctx.on('agent/inbox/claimed', makeResultPresentClaimed(ctx), { global: true })
+  // M1-3:知识库附件的回合冻结。消费 `sendToAgent` 预写的 pending 快照并与存活库求交,
+  // 与 result_present 紧邻注册;整理槽与子会话在钩子内早退,不写冻结集。
+  ctx.on('agent/inbox/claimed', makeKnowledgeAttachmentClaimed(ctx), { global: true })
   // 专家团团长的 expert_team_dispatch 附件同样在 claim 同步切换(设计 §12.1):只在
   // 「运行中团队 + 匹配 clientMessageId + 有效租约」的回合挂载。与 result_present
   // 紧邻注册、同在顶层 apply(不在 tools effect 内),`tools` 重提供时不会重复挂监听。
@@ -374,6 +380,9 @@ export async function apply(ctx: Context, config: HuaanworkHostConfig): Promise<
     const unregisterSessionKnowledgeCleaner = setSessionKnowledgeCleaner(
       createSessionKnowledgeCleanupQueue(config.profileDir, routeCtx.logger),
     )
+    // M1-3:空标签首回合的默认挂载写回入口。sessions.ts 不反向 import session-store,
+    // 与 cleaner 同一注入方式;退场同样按函数身份卸下。
+    const unregisterSessionKnowledgeWriter = setSessionKnowledgeWriter(setSessionKnowledge)
     const unregisterRemovalHook = knowledgeHost.setRemovalHook(async (kbId) => {
       // 先改内存:删库已提交,任何后续回合边界/工具执行都不得再看到该库。
       for (const [sessionId, entry] of [...ctx.huaanworkSessionKnowledge]) {
@@ -432,6 +441,7 @@ export async function apply(ctx: Context, config: HuaanworkHostConfig): Promise<
         setReevaluateKbOrganize(undefined)
         unregisterRemovalHook()
         unregisterSessionKnowledgeCleaner()
+        unregisterSessionKnowledgeWriter()
       }
     }
   }, 'huaanwork: knowledge host')
