@@ -12,7 +12,7 @@
  * - `wikiFile` 版本指纹、`reveal` 的 getDoc 与边界拒绝；
  * - `knowledge/changed` 合并帧与 `quarantined-errors` 只覆 `watching`。
  */
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -277,7 +277,6 @@ async function createHarness(options: HarnessOptions = {}): Promise<Harness> {
   host.setOrganizerHooks({
     cancelForKb: (id: string) => organizer.cancelForKb(id, 'maintenance'),
     cancelAll: () => organizer.cancelAll(),
-    getProgress: (id: string) => organizer.getOrganizeProgress(id),
   })
   const unregisterHost = setKnowledgeHost(host)
   const unregisterOrganizer = setKnowledgeOrganizer(organizer)
@@ -649,7 +648,10 @@ describe('knowledge.organize non-blocking facade', () => {
       await waitFor(() => harness.agentCalls.length === 1, 'in-flight batch')
       const firstAgent = harness.agentCalls[0]!
       expect(firstAgent.idle.settled).toBe(false)
-      expect(harness.host.get(harness.kbId)?.phase).toBe('organizing')
+      const organizingSummary = harness.host.get(harness.kbId)
+      expect(organizingSummary?.phase).toBe('organizing')
+      // M-1 裁定：整理中不产出批次分母字段，进度由 `phase === 'organizing'` 与 `pendingOrganizeDocs` 承载。
+      expect('organizeProgress' in (organizingSummary ?? {})).toBe(false)
 
       const organize = await callPost<{ accepted: true; id: string }>('knowledge.organize', ctx, {
         id: harness.kbId,
@@ -668,7 +670,6 @@ describe('knowledge.organize non-blocking facade', () => {
       // 取消结算了在途 agent，但没有开出新批次。
       expect(firstAgent.idle.settled).toBe(true)
       expect(harness.agentCalls.length).toBe(1)
-      expect(harness.organizer.getOrganizeProgress(harness.kbId)).toBeUndefined()
       // 整理器落盘事件经生产接线推给客户端。
       const organizeKinds = harness.events
         .filter((event) => event.event === 'knowledge/event')
@@ -876,6 +877,51 @@ describe('knowledge.reveal', () => {
     }
   })
 
+  it('reveals the registered source directory when both docId and relPath are omitted, while keeping empty-string and directory relPath rejected', async () => {
+    const harness = await createHarness()
+    try {
+      const ok = await callPost<{ ok: true }>('knowledge.reveal', harness.routeCtx, {
+        kbId: harness.kbId,
+      })
+      expect(ok.ok).toBe(true)
+      expect(harness.nativeReveal).toHaveBeenCalledTimes(1)
+      expect(harness.nativeReveal).toHaveBeenLastCalledWith(realpathSync(harness.sourceDir))
+
+      // 显式空串不得静默回落到根目录定位；显式 relPath 仍只接受库内普通文件。
+      await expectRouteError(
+        callPost('knowledge.reveal', harness.routeCtx, { kbId: harness.kbId, docId: '' }),
+        400,
+        'bad-request',
+      )
+      await expectRouteError(
+        callPost('knowledge.reveal', harness.routeCtx, { kbId: harness.kbId, relPath: '' }),
+        400,
+        'bad-request',
+      )
+      await expectRouteError(
+        callPost('knowledge.reveal', harness.routeCtx, { kbId: harness.kbId, relPath: '.' }),
+        404,
+        'file-missing',
+      )
+      await expectRouteError(
+        callPost('knowledge.reveal', harness.routeCtx, { kbId: 'missing-kb' }),
+        404,
+        'kb-removed',
+      )
+
+      // 源目录消失后，根目录定位按 source-unavailable 拒绝，不触达原生能力。
+      rmSync(harness.sourceDir, { recursive: true, force: true })
+      await expectRouteError(
+        callPost('knowledge.reveal', harness.routeCtx, { kbId: harness.kbId }),
+        404,
+        'source-unavailable',
+      )
+      expect(harness.nativeReveal).toHaveBeenCalledTimes(1)
+    } finally {
+      await harness.dispose()
+    }
+  })
+
   it('reports 503 when the native capability is not wired', async () => {
     const harness = await createHarness({ withNative: false })
     try {
@@ -885,6 +931,11 @@ describe('knowledge.reveal', () => {
       if (alpha === undefined) return
       await expectRouteError(
         callPost('knowledge.reveal', harness.routeCtx, { kbId: harness.kbId, docId: alpha.docId }),
+        503,
+        'knowledge-native-unavailable',
+      )
+      await expectRouteError(
+        callPost('knowledge.reveal', harness.routeCtx, { kbId: harness.kbId }),
         503,
         'knowledge-native-unavailable',
       )
@@ -1087,7 +1138,7 @@ describe('list phase derivation', () => {
     try {
       const summary = summaryOf(harness, await harness.host.list())
       expect(summary.syncingProgress).toBeUndefined()
-      expect(summary.organizeProgress).toBeUndefined()
+      expect('organizeProgress' in summary).toBe(false)
     } finally {
       await harness.dispose()
     }

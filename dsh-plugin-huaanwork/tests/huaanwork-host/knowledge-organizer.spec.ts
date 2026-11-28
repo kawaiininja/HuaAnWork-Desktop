@@ -944,33 +944,6 @@ describe('single-slot lifecycle and inFlightOrganizeByKb', () => {
       'organize_completed',
     ])
   })
-  it('reports 1/1 batch progress for a single claimed kb', async () => {
-    const harness = createHarness()
-    harness.host.setDocs('kb1', [{ docId: 'd1' }])
-
-    const round = harness.organizer.scheduleEvaluate()
-    await waitForFollowup(harness)
-
-    expect(harness.organizer.getOrganizeProgress('kb1')).toEqual({ currentBatch: 1, totalBatches: 1 })
-    resolveIdle(harness, 0)
-    await round
-  })
-
-  it('omits batch progress when one evaluation claims several kbs', async () => {
-    const harness = createHarness({
-      records: [makeRecord('kb1', '甲库'), makeRecord('kb2', '乙库')],
-    })
-    harness.host.setDocs('kb1', [{ docId: 'd1' }])
-    harness.host.setDocs('kb2', [{ docId: 'd2' }])
-
-    const round = harness.organizer.scheduleEvaluate()
-    await waitForFollowup(harness, 1, 0)
-
-    // 两个库同轮认领：每个库都从自己的第 1 批开始，不能报「第 1/2 批」这种错误分母。
-    expect(harness.organizer.getOrganizeProgress('kb1')).toBeUndefined()
-    resolveIdle(harness, 0)
-    await round
-  })
 })
 
 // ---------------------------------------------------------------------------

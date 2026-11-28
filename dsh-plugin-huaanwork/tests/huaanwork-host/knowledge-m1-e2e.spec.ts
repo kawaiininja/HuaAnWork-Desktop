@@ -486,7 +486,6 @@ async function createHarness(options: HarnessOptions = {}): Promise<Harness> {
         logger(`[knowledge] organize evaluation failed: ${String(error)}`)
       })
     },
-    getProgress: (id: string) => organizer.getOrganizeProgress(id),
   })
   host.setRemovalHook(async (removedKbId) => {
     for (const [sessionId, entry] of [...sessionKnowledge]) {

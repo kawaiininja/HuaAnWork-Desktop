@@ -151,8 +151,10 @@ function isInsideDir(child: string, parent: string): boolean {
 }
 
 /**
- * 解析 `knowledge.reveal` 的目标文件并做边界校验：`docId` 与 `relPath` 二选一，
- * 越界/不存在/已删库分别返回明确错误；通过后才交给原生能力定位。
+ * 解析 `knowledge.reveal` 的定位目标并做边界校验：
+ * - 同时省略 `docId` 与 `relPath` 时定位已注册源文件夹本身（`realpath` 后须为真实目录）；
+ * - 传入 `docId` 或 `relPath`（二选一）时定位该库 `sourceDir` 内的普通文件（`isInsideDir` + `isFile`）。
+ * 越界、缺失或已删库分别返回明确错误；通过后才交给原生能力调用 `shell.showItemInFolder`。
  */
 async function resolveRevealTarget(
   host: KnowledgeHost,
@@ -162,6 +164,20 @@ async function resolveRevealTarget(
   // 删除已受理（注册表条目尚在、但不在可写集合）同样按已删库拒绝，不再暴露路径。
   if (record === undefined || !host.getRegisteredKnowledgeBaseIds().has(input.kbId)) {
     throw new RouteError(404, 'kb-removed', `knowledge base ${input.kbId} is not registered`)
+  }
+  // 省略文件参数时定位库根文件夹本身（规格 §5.3 / §9.3）：不调用 openPath，只 showItemInFolder。
+  if (input.docId === undefined && input.relPath === undefined) {
+    let realSourceDir: string
+    try {
+      realSourceDir = await realpath(record.sourceDir)
+    } catch {
+      throw new RouteError(404, 'source-unavailable', `source directory for ${input.kbId} is unavailable`)
+    }
+    const dirInfo = await stat(realSourceDir).catch(() => undefined)
+    if (dirInfo === undefined || !dirInfo.isDirectory()) {
+      throw new RouteError(404, 'source-unavailable', `source directory for ${input.kbId} is unavailable`)
+    }
+    return { sourceDir: realSourceDir, absPath: realSourceDir }
   }
   let relPath = input.relPath
   if (input.docId !== undefined) {
@@ -482,9 +498,6 @@ export const knowledgeRoutes: readonly RouteTableEntry[] = [
       const kbId = bodyString(body, 'kbId', 'knowledge.reveal')
       const docId = optionalBodyString(body, 'docId', 'knowledge.reveal')
       const relPath = optionalBodyString(body, 'relPath', 'knowledge.reveal')
-      if (docId === undefined && relPath === undefined) {
-        throw new RouteError(400, 'bad-request', 'knowledge.reveal requires params.docId or params.relPath')
-      }
       if (docId !== undefined && relPath !== undefined) {
         throw new RouteError(400, 'bad-request', 'knowledge.reveal accepts only one of params.docId or params.relPath')
       }

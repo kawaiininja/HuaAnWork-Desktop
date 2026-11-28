@@ -380,7 +380,6 @@ export async function apply(ctx: Context, config: HuaanworkHostConfig): Promise<
           routeCtx.logger(`[knowledge] organize evaluation failed: ${String(error)}`),
         )
       },
-      getProgress: kbId => organizer.getOrganizeProgress(kbId),
     })
     // M1-3:列表变更与事件推送。`changed` 在宿主内按库短窗口合并后只发一帧；
     // 两条都不带 sessionId（规格 §8.3）。

@@ -108,8 +108,6 @@ export interface KnowledgeOrganizer {
   ): Promise<void>
   cancelAll(): Promise<void>
   waitForKbSlotIdle(kbId: string): Promise<void>
-  /** 供列表 `organizeProgress` 的只读进度；无在途批次时为 `undefined`。 */
-  getOrganizeProgress(kbId: string): { currentBatch: number; totalBatches: number } | undefined
   noteSystemResume(): void
 }
 
@@ -137,8 +135,6 @@ interface Claim {
   readonly lifecycle: Promise<void>
   readonly resolveAdmitted: (value: boolean) => void
   readonly resolveLifecycle: () => void
-  /** 本次批次的进度所有权令牌；结算时只清自己的进度。 */
-  progressToken?: number
   started: boolean
 }
 
@@ -286,10 +282,6 @@ export function createKnowledgeOrganizer(deps: KnowledgeOrganizerDeps): Knowledg
   const userStopLatchByKb = new Set<string>()
   /** 手动请求后台任务按库串行：后一轮请求只在前一轮彻底结束后才开始自己的等待段。 */
   const manualBackgroundByKb = new Map<string, Promise<void>>()
-  /** 每库当前批次进度（`currentBatch / totalBatches`）与所有权令牌。 */
-  const organizeProgressByKb = new Map<string, { currentBatch: number; totalBatches: number }>()
-  const organizeProgressTokenByKb = new Map<string, number>()
-  let organizeProgressSeq = 0
   /** 当前批次的看门狗；`noteSystemResume()` 只刷新它。 */
   let activeIdleDeadline: IdleDeadline | undefined
   let disposed = false
@@ -343,11 +335,6 @@ export function createKnowledgeOrganizer(deps: KnowledgeOrganizerDeps): Knowledg
     }
     for (const kbId of [...userStopLatchByKb]) {
       if (!registered.has(kbId)) userStopLatchByKb.delete(kbId)
-    }
-    for (const kbId of [...organizeProgressByKb.keys()]) {
-      if (registered.has(kbId)) continue
-      organizeProgressByKb.delete(kbId)
-      organizeProgressTokenByKb.delete(kbId)
     }
     for (const kbId of [...manualBackgroundByKb.keys()]) {
       if (!registered.has(kbId)) manualBackgroundByKb.delete(kbId)
@@ -905,11 +892,6 @@ export function createKnowledgeOrganizer(deps: KnowledgeOrganizerDeps): Knowledg
         if (inFlightOrganizeByKb.get(claim.record.id) === claim.lifecycle) {
           inFlightOrganizeByKb.delete(claim.record.id)
         }
-        if (claim.progressToken !== undefined
-          && organizeProgressTokenByKb.get(claim.record.id) === claim.progressToken) {
-          organizeProgressTokenByKb.delete(claim.record.id)
-          organizeProgressByKb.delete(claim.record.id)
-        }
         if (!disposed) {
           if (action.backoffCount !== undefined) {
             armZeroProgressRetry(claim.record.id, action.backoffCount)
@@ -944,17 +926,6 @@ export function createKnowledgeOrganizer(deps: KnowledgeOrganizerDeps): Knowledg
     }
     try {
       for (const claim of claims) {
-        // M-1：一轮评估可能同时认领多个库，而每个库都从自己的第 1 批开始；逐库批次
-        // 总数在认领时无法廉价取得。多库同轮宁可不报进度，也不给出错误的分母
-        // （单库时本轮就是它的第 1/1 批）。进度在准入前登记、结算时按令牌清理；
-        // 相位尚为 `waiting-turn-slot` 时 composeSummary 不读它，只有 `organizing` 才展示。
-        if (claims.length === 1) {
-          organizeProgressSeq += 1
-          const token = organizeProgressSeq
-          claim.progressToken = token
-          organizeProgressTokenByKb.set(claim.record.id, token)
-          organizeProgressByKb.set(claim.record.id, { currentBatch: 1, totalBatches: 1 })
-        }
         startClaim(claim)
         await claim.admitted
       }
@@ -1064,19 +1035,12 @@ export function createKnowledgeOrganizer(deps: KnowledgeOrganizerDeps): Knowledg
     await scheduleEvaluate({ manualKbIds: [kbId] })
   }
 
-  /** 只读整理进度：仅 `organizing` 的库会真正被 UI 读到（Host 按相位筛选）。 */
-  function getOrganizeProgress(kbId: string): { currentBatch: number; totalBatches: number } | undefined {
-    return organizeProgressByKb.get(kbId)
-  }
-
   async function cancelForKb(kbId: string, reason: CancelReason): Promise<void> {
     // M-1 / D-1：代际号必须在 `inFlight === undefined` 早退之前同步递增，用于中止
     // 尚未启动的旧手动后台任务；`user-stop` 还必须在任何 `releaseSlot` 触发的重评估
     // 之前同步挂上抑制闩。抢占、维护、退场不挂这道闩。
     bumpManualRequestGen(kbId)
     manualPendingByKb.delete(kbId)
-    organizeProgressByKb.delete(kbId)
-    organizeProgressTokenByKb.delete(kbId)
     if (reason === 'user-stop') userStopLatchByKb.add(kbId)
     // 先清退避计时器：四类取消只清计时器、不增加零进展次数。
     clearBackoffTimerOnly(kbId)
@@ -1097,8 +1061,6 @@ export function createKnowledgeOrganizer(deps: KnowledgeOrganizerDeps): Knowledg
     lastPendingSignatureByKb.clear()
     userStopLatchByKb.clear()
     manualPendingByKb.clear()
-    organizeProgressByKb.clear()
-    organizeProgressTokenByKb.clear()
     manualBackgroundByKb.clear()
 
     const kbIds = new Set([
@@ -1131,7 +1093,6 @@ export function createKnowledgeOrganizer(deps: KnowledgeOrganizerDeps): Knowledg
     cancelForKb,
     cancelAll,
     waitForKbSlotIdle,
-    getOrganizeProgress,
     noteSystemResume() {
       activeIdleDeadline?.touch()
     },

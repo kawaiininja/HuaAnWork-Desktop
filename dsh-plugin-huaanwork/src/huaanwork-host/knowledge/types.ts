@@ -256,7 +256,6 @@ export interface KnowledgeBaseSummary extends KnowledgeBaseRecord {
   readonly lastSyncedAt?: string
   readonly lastError?: string
   readonly syncingProgress?: { readonly completed: number; readonly total: number }
-  readonly organizeProgress?: { readonly currentBatch: number; readonly totalBatches: number }
 }
 
 export interface OrganizeTombstoneRecord {

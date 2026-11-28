@@ -157,8 +157,6 @@ export interface KnowledgeOrganizerHooks {
   cancelForKb(kbId: string): Promise<void>
   cancelAll(): Promise<void>
   notifyPending?(kbId: string): void
-  /** `organizing` 相位下只读批次进度；缺席时列表不展示 `organizeProgress`。 */
-  getProgress?(kbId: string): { currentBatch: number; totalBatches: number } | undefined
 }
 
 /** 一批整理结算：冻结快照 + 真正推进的文档 + 真正删除的墓碑行。 */
@@ -417,7 +415,8 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
   /**
    * 列表摘要：`phase` 只把常态空闲 `watching` 派生为 `quarantined-errors`
    * （且 `stats.failedOrganizeDocs > 0`），绝不覆写任何同步/恢复/整理相位。
-   * 进度字段只在 `syncing` / `rebuilding` / `organizing` 时出现，空闲时省略。
+   * `syncingProgress` 只在 `syncing` / `rebuilding` 时出现，空闲时省略；
+   * 整理进度按 M-1 裁定不输出总批数分母，由 `phase === 'organizing'` 与 `stats.pendingOrganizeDocs` 承载。
    */
   function composeSummary(record: KnowledgeBaseRecord): KnowledgeBaseSummary {
     const state = engine.getState(record.id)
@@ -426,7 +425,6 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
     const phase = basePhase === 'watching' && stats.failedOrganizeDocs > 0
       ? 'quarantined-errors'
       : basePhase
-    const organizeProgress = basePhase === 'organizing' ? organizerHooks?.getProgress?.(record.id) : undefined
     return {
       ...record,
       phase,
@@ -436,7 +434,6 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
       ...(state?.progress === undefined || (basePhase !== 'syncing' && basePhase !== 'rebuilding')
         ? {}
         : { syncingProgress: { completed: state.progress.completed, total: state.progress.total } }),
-      ...(organizeProgress === undefined ? {} : { organizeProgress }),
     }
   }
 

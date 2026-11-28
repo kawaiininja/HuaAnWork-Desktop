@@ -230,7 +230,7 @@
 
 ## 五、需 owner 裁定项
 
-> **状态更新（见 §8.3）：** 第 1 项已因 I-1 修复而消解，第 3 项经核实无需裁定（§7.2 与 §9.1 不冲突），第 4 项已执行。**本节仅剩第 2 项 M-1 进度分母待 owner 裁定。** 以下保留原文作为首轮记录。
+> **状态更新（见 §8.3 / §九）：** 第 1 项已因 I-1 修复而消解，第 2 项（M-1 进度分母）已按 2026-11-28 owner 裁定在本分支闭环（取消分母展示），第 3 项经核实无需裁定（§7.2 与 §9.1 不冲突），第 4 项已执行。**本节全部 4 项已闭环，无剩余待裁定项。** 以下保留原文作为首轮记录。
 
 1. **I-1 的口径归属（最重要）。** M-1 裁定正文的复位条件是显式三触发（新文档 / 文档 sha / 墓碑集合变化），而其落地建议写「与纯墓碑退避同口径」，后者在 M1-2 §8.2 已承认含「retry_after 落盘 → 签名变化 → 多跑 1 轮」的有界微残余。两者存在内在张力。请裁定：
    - **选项 A（建议）：** 抑制签名定义为 retry 不变、不受批次截断影响的完整权威待整理集合 + 墓碑集合，修 I-1 并补两条判别测试。
@@ -395,4 +395,24 @@ M-1（进度分母）仍 **owner-pending**，未擅自改产品口径；M-4、M-
 
 **能否合并：可以合并。**
 
-**理由：** 原 6 条 Important 全部经独立对抗复核确认已修或已补测，且修复未削弱任何既有断言、未把测试改成适配实现；I-1 的行为修复经 12 个反例方向攻击后仍成立，三条新回归有真实判别力。完整 `corepack yarn check` 退出码 0 的落盘证据经时间线核对属实，主会话在当前 HEAD 独立复跑数字一致。**0 阻断、0 重要未修**；N-4 已按 owner 裁定补齐并经变异验证闭环，剩 M-1 进度分母待 owner 裁定、4 条次要观察（N-1 / N-2 / N-3 / N-5）、台账已具名登记的延后 Minor，以及真机与打包验收 PENDING。
+**理由：** 原 6 条 Important 全部经独立对抗复核确认已修或已补测，且修复未削弱任何既有断言、未把测试改成适配实现；I-1 的行为修复经 12 个反例方向攻击后仍成立，三条新回归有真实判别力。完整 `corepack yarn check` 退出码 0 的落盘证据经时间线核对属实，主会话在当前 HEAD 独立复跑数字一致。**0 阻断、0 重要未修**；N-4 已按 owner 裁定补齐并经变异验证闭环，剩 M-1 进度分母待 owner 裁定（已于 §九 闭环）、4 条次要观察（N-1 / N-2 / N-3 / N-5）、台账已具名登记的延后 Minor，以及真机与打包验收 PENDING。
+
+---
+
+## 九、Owner 产品口径裁定落地与复验（2026-11-28）
+
+按 owner 裁定在本分支直接关闭两项产品口径并同步规格与台账：
+
+1. **M-1 单库整理批次进度（无分母整理态）：**
+   - 删除宿主/线缆层伪 `1/1` 的 `organizeProgress` 与 `organizer.getOrganizeProgress`（`knowledge/types.ts`、`host.ts`、`organizer.ts`、`index.ts`、`rpc-types.ts`）。
+   - `organizePhaseLabel`（`logic/knowledgeLogic.ts`）改为按 `phase === "organizing"` 渲染无分母的 `整理中`，进度由紧邻的精确计数 `待整理 N` 承载；`KnowledgeBaseView.tsx` 停止整理按钮禁用条件简化为 `maintenanceLocked || active.phase !== "organizing"`。
+   - 规格回填至 `2026-11-24-knowledge-base-design.md` §9.4；移除两条过时 `getOrganizeProgress` 测试，补充整理中不含 `organizeProgress` 与无分母文案回归断言。
+2. **库根级定位（`knowledge.reveal({ kbId })`）：**
+   - `knowledge-routes.ts` 允许同时省略 `docId` 与 `relPath` 时解析已注册 `record.sourceDir` 的 `realpath` 并校验 `isDirectory()`，经原生窄能力仅调用 `shell.showItemInFolder(realSourceDir)`（绝不 `openPath`，不加写 ACL）；显式空串 `""` 仍按 `400 bad-request` 拒绝，显式 `docId`/`relPath`（含 `.`）继续严守 `isInsideDir + isFile()`，源目录消失报 `404 source-unavailable`，未装配原生能力报 `503`。
+   - `KnowledgeBaseView.tsx` 右栏库级定位按钮删除 `revealFirstFile` 回退与额外 `knowledge.docs` 查询，改为 `revealSourceFolder` 直调 `knowledge.reveal({ kbId })`；单文档行保留 `revealDoc(docId)`。
+   - 规格回填至 `2026-11-24-knowledge-base-design.md` §5.3 与 §9.3；补齐空库右栏定位、单文档行定位、路由根目录定位/空串/`.`/缺目录/503 与生产 `/huaanwork` prefix 接线测试。
+3. **验证证据（TDD RED → GREEN + 完整无头门禁）：**
+   - **RED：** 改写测试后在旧实现上观察到 6/6 预期失败（无分母文案、`organizeProgress` 残留、空库右栏定位、根目录 `reveal` 400 与 503 分支）。
+   - **目标回归与 6 工程 typecheck：** 7 文件 155/155 通过，`dsh-plugin-huaanwork typecheck` 6 工程退出码 0。
+   - **完整无头门禁：** `corepack yarn check` 退出码 **0**，日志 `/tmp/m1-3-owner-rulings-full-check.log` 末尾显式记录 `GATE_EXIT=0`（未并发其他含 `verify:aa` 命令）；桌面 Vitest 为 **354 文件通过 / 4 跳过，5259 用例通过 / 15 跳过**。
+   - **仍 PENDING：** 真机/GUI、真实安装包与 afterPack 冒烟、Windows 验收（含 `knowledge.reveal` 文件与库根文件夹双路径真机实测）。

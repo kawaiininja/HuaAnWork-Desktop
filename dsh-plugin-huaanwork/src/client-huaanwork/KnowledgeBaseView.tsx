@@ -678,24 +678,14 @@ export default function KnowledgeBaseView({
     }
   };
 
-  /** 右栏定位入口：知识库没有文件夹级定位路由，定位该库第一份已索引文件。 */
-  const revealFirstFile = async (): Promise<void> => {
+  /** 右栏库级定位入口：省略 docId/relPath，直接定位已注册的源文件夹本身。 */
+  const revealSourceFolder = async (): Promise<void> => {
     if (active === null) return;
     const id = active.id;
     setBusy("reveal");
     setActionError("");
     try {
-      let docId = docs.length > 0 ? docs[0].docId : undefined;
-      if (docId === undefined) {
-        const result = await rpcCall<{ docs: KnowledgeDocWire[] }>("knowledge.docs", { id, limit: 1 });
-        if (activeIdRef.current !== id) return;
-        docId = result.docs[0]?.docId;
-      }
-      if (docId === undefined) {
-        setActionError("该知识库还没有可定位的文件");
-        return;
-      }
-      await rpcCall<{ ok: boolean }>("knowledge.reveal", { kbId: id, docId });
+      await rpcCall<{ ok: boolean }>("knowledge.reveal", { kbId: id });
     } catch (error) {
       if (activeIdRef.current === id) setActionError(humanizeKnowledgeError(error));
     } finally {
@@ -1023,10 +1013,7 @@ export default function KnowledgeBaseView({
                   <button
                     type="button"
                     className="btn"
-                    disabled={
-                      maintenanceLocked ||
-                      (active.phase !== "organizing" && active.organizeProgress === undefined)
-                    }
+                    disabled={maintenanceLocked || active.phase !== "organizing"}
                     onClick={() => void runOrganizeCancel()}
                   >
                     {busy === "cancel" ? "停止中…" : "停止整理"}
@@ -1044,7 +1031,7 @@ export default function KnowledgeBaseView({
                       </button>
                     </div>
                   </details>
-                  <button type="button" className="btn" disabled={maintenanceLocked} onClick={() => void revealFirstFile()}>
+                  <button type="button" className="btn" disabled={maintenanceLocked} onClick={() => void revealSourceFolder()}>
                     {revealFolderButtonLabel(platform)}
                   </button>
                   <button type="button" className="btn danger" disabled={maintenanceLocked} onClick={() => setDeleteConfirm(true)}>

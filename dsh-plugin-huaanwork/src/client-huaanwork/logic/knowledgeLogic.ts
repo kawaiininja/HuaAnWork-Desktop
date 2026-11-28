@@ -435,18 +435,20 @@ export function indexPhaseLabel(phase: KnowledgePhaseWire): string {
 }
 
 /**
- * 库卡片第二行的整理态文案：自动整理开关、批次进度与待整理/失败计数。
- * @param summary - 库摘要（至少含自动整理开关与计数）
+ * 库卡片第二行的整理态文案：自动整理开关、无分母整理中状态与待整理/失败计数。
+ *
+ * 按 2026-11-28 M-1 裁定取消“第 i/n 批”分母展示（80 KB 字节预算与动态入库使总批数
+ * 不可预知），整理进度由紧邻的精确计数 `待整理 N` 承载。
+ *
+ * @param summary - 库摘要（自动整理开关、当前相位与计数）
  * @returns 以 ` · ` 连接的稳定文案
  */
 export function organizePhaseLabel(
-  summary: Pick<KnowledgeBaseSummaryWire, "autoOrganize" | "organizeProgress" | "stats">,
+  summary: Pick<KnowledgeBaseSummaryWire, "autoOrganize" | "phase" | "stats">,
 ): string {
   const parts = [summary.autoOrganize ? "自动整理开" : "自动整理关"];
-  if (summary.organizeProgress !== undefined) {
-    parts.push(
-      `整理中第 ${summary.organizeProgress.currentBatch}/${summary.organizeProgress.totalBatches} 批`,
-    );
+  if (summary.phase === "organizing") {
+    parts.push("整理中");
   }
   parts.push(`待整理 ${summary.stats.pendingOrganizeDocs}`);
   parts.push(`失败 ${summary.stats.failedOrganizeDocs}`);

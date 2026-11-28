@@ -218,7 +218,7 @@ flowchart LR
 3. **工具白名单与载体**：见 §8.1。新增登记在 `HUAANWORK_CONTEXT_PROPS`（`holders.ts`）的 `ctx.huaanworkSessionToolAllow: Map<string, readonly string[]>`（整理槽在 `agents.create` 前写入并在 `dispose` 后删除）。`present-as.ts` 除原有 `schemas ∩ (ALLOWED_TOOLS ∪ extra)` 外，再与 `huaanworkSessionToolAllow.get(sessionId)`（以及如有 `huaanworkPackageChildAllow.get(sessionId)`）取交集；存在显式白名单且 `schemas()` 非空但交集为空时，调用 `tools.restrict({ allow: [] })`。`policy.ts` 的 `pre-execute` 与 `tools.guard` 对不在 `huaanworkSessionToolAllow` 内的工具直接返回 `deny`。整理槽**不登记** `ctx.huaanworkUnattended`（避免耦合自动化 `UnattendedScope` 与 `automations/<id>.audit.jsonl`）：白名单内全部工具在 `decide.ts` 均为纯 `ALLOW` / `DENY`、绝不返回 `ask`，其余工具（含 `skill`、`request_input`、`exit_plan_mode`）已被白名单彻底拦截，不会触发无人审批挂起。
 4. **禁止的能力**：`bash`、`pwsh`、`web_fetch`、`screenshot`、`git_*`、`subagent`、`call_host_tool`、`mcp__*`、`result_present`、`expert_team_dispatch`。整理槽不注册回合锚点，因此也不会因为被当成 `advanced` 而挂上 `result_present`。
 
-`knowledge.reveal` 只接受 `(kbId, docId | relPath?)`，`realpath` 必须落在该库已注册的 `sourceDir` 内，然后调用 `shell.showItemInFolder`。不调用 `shell.openPath`。该操作不给源目录加写 ACL。
+`knowledge.reveal` 只接受 `(kbId, docId | relPath?)`：传入 `docId` 或 `relPath`（二选一）时，目标 `realpath` 必须落在该库已注册的 `sourceDir` 内且为普通文件；同时省略 `docId` 与 `relPath` 时，解析已注册 `sourceDir` 本身（`realpath` 后须为真实目录）以支持空库及库级文件夹定位（显式空串仍按 400 拒绝）。两种路径均只调用 `shell.showItemInFolder`，绝不调用 `shell.openPath`，也不给源目录加写 ACL。
 
 ---
 
@@ -521,7 +521,7 @@ CREATE INDEX idx_chunk_embeddings_model ON chunk_embeddings(model_key);
 | `knowledge.wikiFile` | GET | `/huaanwork/knowledge/wikiFile` | query：`id`、`path`、可选 `expectedSha256`。正文 ≤ 256 KB，返回 `wikiSha256` 及 `versionMismatch?` 标记 | M1 |
 | `knowledge.events` | GET | `/huaanwork/knowledge/events` | query：`id`、`limit`、`filter` | M1 |
 | `knowledge.chunk` | GET | `/huaanwork/knowledge/chunk` | query：`id`、`docId`、`ordinal`、可选 `window`（目标片前后半径，默认 1、最大 5）、`expectedSha256` 与 `expectedExtractConfigHash`；返回 `status: 'ok' \| 'kb-removed' \| 'chunk-missing' \| 'version-mismatch'` 及当前版本指纹 | M1 |
-| `knowledge.reveal` | POST | `/huaanwork/knowledge/reveal` | 只 `showItemInFolder` | M1 |
+| `knowledge.reveal` | POST | `/huaanwork/knowledge/reveal` | `{ kbId, docId? \| relPath? }`：传 `docId` 或 `relPath` 定位库内普通文件，两者均省略时定位已注册 `sourceDir` 本身；只 `showItemInFolder` | M1 |
 | `session.knowledge.get` | GET | `/huaanwork/session/knowledge/get` | query：`sessionId`；返回该会话已挂载 `kbIds` 与按回合归集的持久化 `citations` | M1 |
 | `session.knowledge.set` | POST | `/huaanwork/session/knowledge/set` | `sessionId` 与 `kbIds`（已有 `sessionId` 的挂载更新；新建空标签首回合由现有 `session.send` 携带可选 `kbIds` 原子传入） | M1 |
 
@@ -529,7 +529,7 @@ CREATE INDEX idx_chunk_embeddings_model ON chunk_embeddings(model_key);
 
 知识库页仍无问答框。
 
-- 左栏：搜索、新建、库卡片。卡片上的状态分成两行：索引（监听中 / 同步中 X/Y / 重建索引中 / 监听已暂停 / 监听异常（已降级为定时同步）/ 源文件夹不可用 / 索引异常 / 知识视图待重置）和整理（自动整理开或关、整理中第 i/n 批、待整理 N、失败 M）；一轮评估同时认领多个库时不显示批次进度（逐库分母未知）。
+- 左栏：搜索、新建、库卡片。卡片上的状态分成两行：索引（监听中 / 同步中 X/Y / 重建索引中 / 监听已暂停 / 监听异常（已降级为定时同步）/ 源文件夹不可用 / 索引异常 / 知识视图待重置）和整理（自动整理开或关、整理中（不展示总批数分母，进度由紧邻的精确计数「待整理 N」承载）、待整理 N、失败 M）。
 - 右栏操作：重命名；自动整理开关；暂停监听（切换为暂停时等待释放句柄并显示「释放占用中…」，完成后显示「监听已暂停，可安全移动文件夹」）；「同步文件」；「整理待处理 (N)」；二级菜单「重建索引」（确认文案写明会全量重新解析、保留既有知识视图并可能调用模型，重建期间禁用同库维护操作）；停止整理；按平台显示「在访达中显示」或「在资源管理器中显示」；删除。处于 `wiki-reset-pending` 或 `index-error` 时顶部显示中文告警条与「重试」按钮（调用 `knowledge.sync` 续做恢复）。
 - 删除确认框展示源路径，说明只删除应用内索引和知识视图、聊天记录保留、已挂载会话会解除挂载，并在进行中禁用按钮。
 - 源目录不可用时，顶部是「重新选择文件夹」（说明重绑会保留未变更文档的索引与知识视图，消失文档将自动清理）。校验失败和文件占用用中文说明；Windows 上提示可先「暂停监听」等待释放完成后再移动文件夹。

@@ -304,7 +304,22 @@ describe("KnowledgeBaseView 卡片状态行与异常", () => {
             phase: "syncing",
             autoOrganize: true,
             syncingProgress: { completed: 3, total: 10 },
-            organizeProgress: { currentBatch: 1, totalBatches: 4 },
+          }),
+          summary({
+            id: "kb-3",
+            name: "整理中库",
+            phase: "organizing",
+            autoOrganize: true,
+            stats: {
+              totalDocs: 20,
+              indexedDocs: 20,
+              partialDocs: 0,
+              skippedDocs: 0,
+              errorDocs: 0,
+              pendingOrganizeDocs: 12,
+              failedOrganizeDocs: 0,
+              totalChunks: 40,
+            },
           }),
         ],
       }),
@@ -314,9 +329,9 @@ describe("KnowledgeBaseView 卡片状态行与异常", () => {
     const text = view.textContent ?? "";
     expect(text).toContain("监听异常（已降级为定时同步）");
     expect(text).toContain("自动整理关");
-    expect(text).toContain("自动整理开");
+    expect(text).toContain("自动整理开 · 整理中 · 待整理 12 · 失败 0");
+    expect(text).not.toContain("整理中第 ");
     expect(text).toContain("同步中 3/10");
-    expect(text).toContain("整理中第 1/4 批");
     expect(text).toContain("待整理 5");
     expect(text).toContain("失败 2");
   });
@@ -497,7 +512,35 @@ describe("KnowledgeBaseView 文档与索引", () => {
     expect(buttonByText(view, "加载更多")).toBeNull();
   });
 
-  it("reveals a single document and retries its organize run", async () => {
+  it("reveals the registered source folder directly from the right-pane header even on an empty kb", async () => {
+    stubRpc({
+      "knowledge.list": () => ({
+        knowledgeBases: [
+          summary({
+            stats: {
+              totalDocs: 0,
+              indexedDocs: 0,
+              partialDocs: 0,
+              skippedDocs: 0,
+              errorDocs: 0,
+              pendingOrganizeDocs: 0,
+              failedOrganizeDocs: 0,
+              totalChunks: 0,
+            },
+          }),
+        ],
+      }),
+      "knowledge.wikiTree": () => ({ nodes: [] }),
+      "knowledge.reveal": () => ({ ok: true }),
+    });
+    const view = await mount();
+    const actions = view.querySelector(".kb-actions");
+    await click(buttonByText(actions!, "在访达中显示"));
+    expect(callsOf("knowledge.reveal")).toEqual([[{ kbId: "kb-1" }]]);
+    expect(callsOf("knowledge.docs")).toEqual([]);
+  });
+
+  it("reveals a single document from its row and retries its organize run", async () => {
     stubRpc({
       "knowledge.list": () => ({ knowledgeBases: [summary()] }),
       "knowledge.docs": () => ({ docs: [doc({ docId: "doc-a", relPath: "docs/a.md" })], total: 1 }),
@@ -506,9 +549,10 @@ describe("KnowledgeBaseView 文档与索引", () => {
     });
     const view = await mount();
     await click(buttonByText(view, "文档与索引"));
-    await click(buttonByText(view, "在访达中显示"));
+    const docActions = view.querySelector(".kb-doc-actions");
+    await click(buttonByText(docActions!, "在访达中显示"));
     expect(callsOf("knowledge.reveal")).toEqual([[{ kbId: "kb-1", docId: "doc-a" }]]);
-    await click(buttonByText(view, "重试整理"));
+    await click(buttonByText(docActions!, "重试整理"));
     expect(callsOf("knowledge.organize")).toEqual([[{ id: "kb-1", docId: "doc-a" }]]);
   });
 });

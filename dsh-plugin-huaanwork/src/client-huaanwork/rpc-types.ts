@@ -763,7 +763,7 @@ export type KnowledgeBaseStatsWire = {
   totalChunks: number
 }
 
-/** `knowledge/changed` 携带的库摘要；进度字段只在对应相位出现。 */
+/** `knowledge/changed` 携带的库摘要；`syncingProgress` 只在同步/重建相位出现。 */
 export type KnowledgeBaseSummaryWire = {
   id: string
   name: string
@@ -776,7 +776,6 @@ export type KnowledgeBaseSummaryWire = {
   lastSyncedAt?: string
   lastError?: string
   syncingProgress?: { completed: number; total: number }
-  organizeProgress?: { currentBatch: number; totalBatches: number }
 }
 
 /** `events.jsonl` 中的一条记录（`knowledge/event` 原样携带已落盘记录）。 */

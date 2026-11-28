@@ -290,18 +290,19 @@ describe("platform and phase labels", () => {
     expect(indexPhaseLabel("quarantined-errors")).toBe("有文档整理失败（已隔离）");
   });
 
-  test("organizePhaseLabel renders the auto switch, batch progress and pending counters", () => {
-    const summary = {
+  test("organizePhaseLabel renders the auto switch, denominator-free organizing state and pending counters", () => {
+    const organizing = {
       autoOrganize: true,
-      organizeProgress: { currentBatch: 1, totalBatches: 3 },
+      phase: "organizing",
       stats: { pendingOrganizeDocs: 4, failedOrganizeDocs: 2 },
-    } as Pick<KnowledgeBaseSummaryWire, "autoOrganize" | "organizeProgress" | "stats">;
-    expect(organizePhaseLabel(summary)).toBe("自动整理开 · 整理中第 1/3 批 · 待整理 4 · 失败 2");
+    } as Pick<KnowledgeBaseSummaryWire, "autoOrganize" | "phase" | "stats">;
+    expect(organizePhaseLabel(organizing)).toBe("自动整理开 · 整理中 · 待整理 4 · 失败 2");
     expect(
       organizePhaseLabel({
         autoOrganize: false,
+        phase: "watching",
         stats: { pendingOrganizeDocs: 0, failedOrganizeDocs: 0 },
-      } as Pick<KnowledgeBaseSummaryWire, "autoOrganize" | "organizeProgress" | "stats">),
+      } as Pick<KnowledgeBaseSummaryWire, "autoOrganize" | "phase" | "stats">),
     ).toBe("自动整理关 · 待整理 0 · 失败 0");
   });
 

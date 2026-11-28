@@ -308,42 +308,54 @@ describe('production apply() knowledge wiring (review I-3)', () => {
       expect(host).toBeDefined()
       const record = await host!.create({ name: '定位库', sourceDir, autoOrganize: false })
 
-      const payload = JSON.stringify({ kbId: record.id, relPath: 'notes.md' })
-      const req = Readable.from([Buffer.from(payload, 'utf8')]) as unknown as IncomingMessage
-      Object.assign(req, {
-        method: 'POST',
-        url: '/huaanwork/knowledge/reveal',
-        headers: {
-          host: '127.0.0.1:43120',
-          origin: 'http://127.0.0.1:43120',
-          'content-type': 'application/json',
-          'content-length': String(Buffer.byteLength(payload)),
-        },
-        socket: { remoteAddress: '127.0.0.1' },
-      })
-      let status = 0
-      let body = ''
-      let resolveEnd!: () => void
-      const ended = new Promise<void>((resolve) => {
-        resolveEnd = resolve
-      })
-      const res = {
-        writeHead(nextStatus: number): unknown {
-          status = nextStatus
-          return res
-        },
-        end(chunk?: unknown): void {
-          body = typeof chunk === 'string' ? chunk : ''
-          resolveEnd()
-        },
+      const invokeReveal = async (bodyObj: Record<string, unknown>): Promise<{ status: number; body: string }> => {
+        const payload = JSON.stringify(bodyObj)
+        const req = Readable.from([Buffer.from(payload, 'utf8')]) as unknown as IncomingMessage
+        Object.assign(req, {
+          method: 'POST',
+          url: '/huaanwork/knowledge/reveal',
+          headers: {
+            host: '127.0.0.1:43120',
+            origin: 'http://127.0.0.1:43120',
+            'content-type': 'application/json',
+            'content-length': String(Buffer.byteLength(payload)),
+          },
+          socket: { remoteAddress: '127.0.0.1' },
+        })
+        let status = 0
+        let body = ''
+        let resolveEnd!: () => void
+        const ended = new Promise<void>((resolve) => {
+          resolveEnd = resolve
+        })
+        const res = {
+          writeHead(nextStatus: number): unknown {
+            status = nextStatus
+            return res
+          },
+          end(chunk?: unknown): void {
+            body = typeof chunk === 'string' ? chunk : ''
+            resolveEnd()
+          },
+        }
+        ;(route!.handler as (request: IncomingMessage, response: unknown) => void)(req, res)
+        await ended
+        return { status, body }
       }
-      ;(route!.handler as (request: IncomingMessage, response: unknown) => void)(req, res)
-      await ended
-      expect(status).toBe(200)
-      expect(JSON.parse(body)).toEqual({ ok: true })
-      // 原生能力收到的是库内 realpath 后的绝对路径,且只触达一次。
+
+      const fileRes = await invokeReveal({ kbId: record.id, relPath: 'notes.md' })
+      expect(fileRes.status).toBe(200)
+      expect(JSON.parse(fileRes.body)).toEqual({ ok: true })
+      // 原生能力收到的是库内 realpath 后的绝对路径。
       expect(revealInFolder).toHaveBeenCalledTimes(1)
-      expect(revealInFolder).toHaveBeenCalledWith(realpathSync(targetFile))
+      expect(revealInFolder).toHaveBeenLastCalledWith(realpathSync(targetFile))
+
+      // 省略 docId 与 relPath 时走库根级定位，收到 realpath 后的源目录。
+      const rootRes = await invokeReveal({ kbId: record.id })
+      expect(rootRes.status).toBe(200)
+      expect(JSON.parse(rootRes.body)).toEqual({ ok: true })
+      expect(revealInFolder).toHaveBeenCalledTimes(2)
+      expect(revealInFolder).toHaveBeenLastCalledWith(realpathSync(sourceDir))
     } finally {
       await booted.ctx.fiber.dispose()
     }
