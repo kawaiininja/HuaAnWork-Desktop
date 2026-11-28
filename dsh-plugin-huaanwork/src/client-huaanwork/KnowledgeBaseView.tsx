@@ -5,7 +5,7 @@
  * 所有请求带序号并按当前选中库校验，慢响应不得覆盖新选择的库。
  *
  * 状态文案与错误人话复用 `logic/knowledgeLogic.ts`（Task 6），平台由调用方
- * 通过 `platform` 传入——渲染进程无法从 `status.get` 取得 `process.platform`。
+ * 通过 `platform` 传入——渲染进程无法从 `status.get` 取得 Node 的平台字段。
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
