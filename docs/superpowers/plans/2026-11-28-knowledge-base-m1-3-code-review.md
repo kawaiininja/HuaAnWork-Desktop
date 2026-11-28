@@ -223,12 +223,14 @@
 | 7（挂载冻结 + 五类血缘实际执行 + 引用指纹 + Wiki 越界） | 部分覆盖 | 排队冻结/四分支/写回版本闸：`knowledge-turn-freeze.spec.ts:342-812`（13 例）。五类血缘实际执行：`knowledge-lineage-execution.spec.ts:732-1149`（9 例，含换 child id、`{{季度}}`、未挂库全拒），`:686-703` 依次走 `tools/pre-execute` waterfall → 全局/局部 guard → 真实 `execute` 并断言 `result.results.length > 0`。引用去重/200 条/256 KiB/写失败不取消回合：`knowledge-session-store.spec.ts:341-553`。回填：e2e `:751-759`。Wiki 越界：`knowledgeLogic.spec.ts:166-234`。**两处缺口：I-5（路由层 `expectedExtractConfigHash`）与 I-3（生产接线）** |
 | 8（整理槽隔离 + `releaseSessionRuntime` 五条删除路由 + sweep） | 已覆盖 | 隔离：`knowledge-org-isolation.spec.ts:218`（不挂 `result_present`，含正对照）、`:243`（不占 256 LRU）、`:382`（`sessionList` 隐藏）。清理：`knowledge-session-store.spec.ts:556-628` + `:690-838`（7 条汇合，真实 handler）+ `:840-863`（真实 `apply()` 启动剪枝 → 水合顺序） |
 | 9（路由表与 api.ts 一致、108、市场不写死 92） | 已覆盖 | `routes.spec.ts:59,252`；`api.spec.ts:190`；`route-contract.spec.ts:512-521`；`knowledge-organizer.spec.ts:1468-1469`；`market-routes.spec.ts:234-241` |
-| 10（无头打包冒烟、损坏 asar、`node:sqlite`+FTS5、卡住 Worker 1 秒退场） | 部分覆盖（继承 M1-1 边界） | 卡住 Worker 1 秒退场：`knowledge-lifecycle.spec.ts:390-431`（真实 CPU 忙等 + `terminate` 落定），**在门禁内**。打包冒烟：`src/packaged-runtime-smoke.ts:140-244` 经 `scripts/verify-packaged-runtime.ts:345-370` 在 `ELECTRON_RUN_AS_NODE=1` 下拉起构建产物 Worker，**只在 afterPack 触发，不在 `yarn check` 链内**。**「Worker 内损坏 `.asar` 不抛 `Invalid package`」无对应测试**：`knowledge-sync-engine.spec.ts:55-66` 的 `corrupt.asar` 是当作**源文档**提取，不是承载 Worker 代码的损坏归档；`disableAsarArchiveView` 全仓无测试。M1-1 评审 L362 已诚实记录该边界，M1-3 未承接也未登记 |
+| 10（无头打包冒烟、损坏 asar、`node:sqlite`+FTS5、卡住 Worker 1 秒退场） | 部分覆盖（继承 M1-1 边界） | 卡住 Worker 1 秒退场：`knowledge-lifecycle.spec.ts:390-431`（真实 CPU 忙等 + `terminate` 落定），**在门禁内**。打包冒烟：`src/packaged-runtime-smoke.ts:140-244` 经 `scripts/verify-packaged-runtime.ts:345-370` 在 `ELECTRON_RUN_AS_NODE=1` 下拉起构建产物 Worker，**只在 afterPack 触发，不在 `yarn check` 链内**。**「Worker 内损坏 `.asar` 不抛 `Invalid package`」无对应测试**：`knowledge-sync-engine.spec.ts:55-66` 的 `corrupt.asar` 是当作**源文档**提取，不是承载 Worker 代码的损坏归档；`disableAsarArchiveView` 全仓无测试。M1-1 评审 L362 已诚实记录该边界，M1-3 未承接也未登记。**（本行「无对应测试」「全仓无测试」「未登记」三处措辞过度，已由 §8.3 独立核实并纠偏：afterPack 冒烟与 `desktop-cli.spec.ts` 的 `noAsar` 断言真实存在，准确边界是冒烟不在 `yarn check` 链内且本轮未重打安装包。）** |
 | 11（checkpoint 与诊断导出排除 4 类路径） | 已覆盖（声称核实成立） | `knowledge-events.spec.ts:95-143`，两个入口均实测，4 类路径齐全 |
 
 ---
 
 ## 五、需 owner 裁定项
+
+> **状态更新（见 §8.3）：** 第 1 项已因 I-1 修复而消解，第 3 项经核实无需裁定（§7.2 与 §9.1 不冲突），第 4 项已执行。**本节仅剩第 2 项 M-1 进度分母待 owner 裁定。** 以下保留原文作为首轮记录。
 
 1. **I-1 的口径归属（最重要）。** M-1 裁定正文的复位条件是显式三触发（新文档 / 文档 sha / 墓碑集合变化），而其落地建议写「与纯墓碑退避同口径」，后者在 M1-2 §8.2 已承认含「retry_after 落盘 → 签名变化 → 多跑 1 轮」的有界微残余。两者存在内在张力。请裁定：
    - **选项 A（建议）：** 抑制签名定义为 retry 不变、不受批次截断影响的完整权威待整理集合 + 墓碑集合，修 I-1 并补两条判别测试。
@@ -258,7 +260,7 @@ M-3、M-4、M-5、M-6、M-8、M-9、M-10、M-12、M-13、M-14、M-17、M-18 并�
 ### 6.3 合并前必须补的证据
 
 1. **完整 `corepack yarn check` 全项退出码 0 的落盘记录**（含 `build` 与 `verify:*` 腿）。按 M1-2 §4.2 的方法学：重定向到日志并显式记录 `GATE_EXIT=$?`，不用管道；不与另一条含 `verify:aa` 的命令并发。
-2. **§11.1(10) 的打包冒烟边界**：本轮未重打安装包，`disableAsarArchiveView` 与「Worker 内损坏 asar」仍无自动化证据。要么承接 M1-1 的边界记录写进本轮残差行，要么在发布验收补真机证据。
+2. **§11.1(10) 的打包冒烟边界**：本轮未重打安装包，`disableAsarArchiveView` 与「Worker 内损坏 asar」仍无自动化证据。要么承接 M1-1 的边界记录写进本轮残差行，要么在发布验收补真机证据。**（「仍无自动化证据」措辞过度，已由 §8.3 纠偏；准确边界是 afterPack 冒烟不在 `yarn check` 链内且本轮未运行。）**
 
 ### 6.4 仍 PENDING 的真机项（措辞诚实，无「未跑说成已跑」）
 
@@ -333,3 +335,64 @@ M-3、M-4、M-5、M-6、M-8、M-9、M-10、M-12、M-13、M-14、M-17、M-18 并�
 ### 7.5 最终评估
 
 原报告的 **0 Critical** 判断保留；I-1 是实际用户控制缺陷，I-2 是交付诚实性问题，I-3…I-6 是关键证据/门禁缺口，不应混写为生产功能已坏。除 M-1 的 owner 产品口径与明确登记的延后 Minor 外，本轮确认的问题均已修复或补测。合并所需的完整无头门禁已经实跑通过；真机与打包验收仍按 PENDING 跟踪。
+
+---
+
+## 八、主会话独立复核（2026-11-28，对 §七 修复的对抗验证）
+
+> 本节由**原评审的主会话**写入，不采信 §七 的自述。方法：派两路只读对抗复核（一路专找 I-1 的反例，一路验证其余修复、测试判别力、类型修正是否削弱断言、以及对原报告的纠偏），主会话另做关键代码段抽验、门禁日志时间线核对与当前 HEAD 的独立复跑。复核基线 `6bd6ada3a5` → 修复提交 `b6ce77f00f`（33 文件，+1172/−77）。
+
+### 8.1 Important 逐项复核判定
+
+| 项 | 判定 | 主会话独立核对的证据 |
+| --- | --- | --- |
+| I-1 | **真修好** | 主会话直读 `organizer.ts:227-235` 的 `hasNewPendingWork` 确为**单向比较**（只遍历 current 查 `previous.get(id) !== value`，不检查消失），`:362-377` 仅在它为真时 `userStopLatchByKb.delete`，`clearZeroProgress` 仍按原口径对任何签名变化触发。对抗复核逐层核对 `listPendingOrganizeDocs` 的 SQL（`storage-db.ts:1207-1216`）确无 retry 过滤 / LIMIT / 字节预算，且经 `storage-worker.ts:294-299` → `storage-client.ts:330-336` → `host.ts:1035-1041` 与原 peek **同一响应**返回。三条新测试经夹具**字节级**核查（`pendingSignatureDocs` 与 `currentBatch` 的分隔符均为字面 NUL U+0000，不是空格——若是空格则 RED 证据崩塌）与逐条回退推演确认在旧实现上必红；既有 9 条退避用例与 5 条闩用例**零改动**。复核构造了 12 个反例方向（3 次失败隔离后编辑、`organized_sha256 = sha256`、skipped/0 切片、sha A→B→A、墓碑同 `deletedAt` 重现、删库重建同 id、维护期 prune、重绑保留 doc_id、签名混入单调量、排序/序列化不确定性、跨库污染与 Worker 消息上限、并发 observe 乱序）均未找到可证实反例 |
+| I-2 | **已闭环** | `AGENTS.md` M1-3 行已删「~60」、指向本文档、延余项逐项具名（M-1 owner-pending、M-4、M-6、M-8、M-12 的 Escape/`aria-modal`/焦点陷阱、M-14、guardrails 历史类型盲区），与 §7.2 处置逐条吻合，未把未修说成已修 |
+| I-3 | **已补，且夹具未被开后门** | `startup-sweep-fixture.ts` 本轮 +31 行全是**观察钩子**：`beforeApply` 包装 `ctx.on` 但转发原实现、`registeredRoutes` 捕获生产 `webServer.register` 的完整路由对象、`desktopRuntime` 桩追加 `revealInFolder`（原生能力的合法无头桩，窄接口判定仍走生产 `host-runtime-bridge.ts:301-306`）。新 spec 4 用例经真实 `apply()`：`{global:true}` 断言、生产 tools effect 注册的 `kb_search` **真实执行** + 引用真实落盘逐字段断言、真实 hub 广播帧、**生产 prefix handler** 的 reveal 正向路径（非直调函数）、M-3 生产 logger 注入。主会话独立复跑该文件 4 用例通过（578 ms）。E2E 过度声称标题已改为 manually registered child-session contexts |
+| I-4 | **已补，落在真实行为上** | 三条用例均制造「注入 A → 注入 B → 调用 A 的 disposer」，断言分别是真实 `host.remove` 后 hookB 被调/hookA 未调、真实 `releaseSessionRuntime` 后 cleanedB 收到 id、真实 `sessionSend` 后 writerB 被调且第 4 参为 `routeCtx.logger`；并验证新 disposer 清空与重复调用幂等。把守卫改成无条件置 undefined，三条分别在对应断言处红 |
+| I-5 | **已补（附一条更窄残余，见 8.4）** | 主会话直读 `knowledge-routes.spec.ts:587-600`：同 `expectedSha256` + `expectedExtractConfigHash: 'cfg-wrong'` → 同时断言 `status === 'version-mismatch'`、`currentExtractConfigHash === alpha.extractConfigHash`（取自 listDocs 的真实当前值）、`!== 'cfg-wrong'`。删透传即变 `ok` 而红 |
+| I-6 | **已修关键盲区，历史盲区诚实保留** | `tsconfig.tests.knowledge.json` 的 `exclude: []` 按 TypeScript extends 语义整体覆盖父 exclude，两个 spec 确被纳入；`package.json:192` 追加为第 6 个工程。`policy.cordis.spec.ts` 全部 import 为 node/vitest/host/guardrails/policy，**不 import 客户端代码**，host 面足够。**重点核查的「类型修正」全部是收窄或 fail-loud，不是逃逸**：`onStepOne?: … \| undefined` 是 `exactOptionalPropertyTypes` 适配；`dispatchTeamMember(... as never)` 从两层 cast 减为一层；局部 `ApprovalResult` 与生产 `ApprovalOutcome` 逐字一致；JSON 行 `if (line === undefined) throw` 是 fail-loud 守卫。无删用例、无新增 `as unknown`、无断言空转 |
+
+### 8.2 Minor 复核判定
+
+M-2、M-3、M-5、M-7、M-9、M-10、M-11、M-12、M-13、M-15、M-16、M-17、M-18 **逐条到代码验证成立**。其中值得记录的三点：
+
+- **M-2 的口径论证成立**：规格 §7.2 返回字段表明列 `chunkId`，§9.1 只禁止把它作为**历史定位主键**，两者不冲突。原报告把它列为「需 owner 二选一」是过度升级，实际无需裁定，补回字段即可。
+- **M-9 的「检查用 trim 副本、取值用原值」分裂不产生新 fail-open**：带前导空格的相对路径仍是字面段（`"  .."` ≠ `".."`，不会 pop），宿主查名必失败；危险形态在 trim 副本上被拒；`./` / `..` 基准判定仍用原始 `decoded`，与修复前一致。
+- **M-13 的原恒真断言已获判别力**：`WikiMarkdownView.spec.tsx:28` 真实加入 mailto 夹具，原 `not.toContain('href="mailto:')` 不再恒真。M-15 的 `appSourceSection` 对 start/end 缺失或倒置显式失败，杜绝 `slice(start, -1)` 反向恒绿；prune 作用域内 `delete next[tabId];` 恰 1 处，另两处在界外。
+
+M-1（进度分母）仍 **owner-pending**，未擅自改产品口径；M-4、M-6、M-8、M-12 的弹窗硬化部分、M-14 按台账延后并具名登记。
+
+### 8.3 对原评审报告的纠偏（主会话独立核实，三条均成立）
+
+原 §4.2 第 10 条与 §6.3 第 2 项措辞**过度**，据此修正：
+
+1. **「Worker 内损坏 `.asar` 不抛 `Invalid package`」并非无自动化覆盖。** 主会话直读 `src/packaged-runtime-smoke.ts:164` 写入 `corrupt.asar`（内容 `NOT_AN_ASAR_ARCHIVE`）**作为源文档**、`:186` 断言 `extracted.ok`，经 `resolveKnowledgeWorkerUrl` 在 `ELECTRON_RUN_AS_NODE=1` 下拉起**构建产物** Worker。产品配置 `asar: false`（`package.json:477/534/548/569`），故「承载 Worker 代码的归档损坏」不是本产品配置。**准确边界**：该冒烟真实存在，但只在 afterPack 触发、不在 `yarn check` 链内，且本轮未重打安装包。
+2. **「`disableAsarArchiveView` 全仓无测试」过度。** `tests/desktop-cli.spec.ts:63-65` 在 load 回调内断言 `asarProcess.noAsar === true`，即 CLI 启动前已设置。**准确残余边界**：Worker / host-process 入口无逐点断言（由冒烟间接覆盖）。
+3. **「完全未登记」不准确。** 修复前的 `AGENTS.md` PENDING 列表已含 Workers/asar；本轮补的是 afterPack 不在 `check` 链内、冒烟针对源文档的精确说明。
+
+原 §五 第 1 项（I-1 口径裁定）已因修复而消解；第 3 项（`chunkId`）经核实无需裁定；第 4 项（I-6 修法）已执行。**§五 仅剩第 2 项 M-1 进度分母待 owner 裁定。**
+
+### 8.4 复核新增的次要观察（均不阻断）
+
+| 编号 | 观察 | 位置 | 处置 |
+| --- | --- | --- | --- |
+| N-1 | `openOrganizeBatch` 白算一次完整集合查询：走同一 `getPendingOrganizeBatch`，`signatureDocs` 被 `copyPendingOrganizeBatch` 丢弃。每次开批多一次 ≤2000 行 SELECT，无正确性影响 | `knowledge/host.ts:1056,273-278` | nit，可加 `includeSignature` 开关或 open 专用入口 |
+| N-2 | 基线只在 peek 采样：peek→open 的一次 Worker 往返窗口内到达的新文档，会进入被停止的批次，并在停止后的释放链上相对旧基线被判为「新文档」而解闩。**与 M-1 的状态式裁定字面一致**（相对已记录基线确实出现了真实新文档），仅用户意图上略别扭，触发概率极低 | `organizer.ts:681-682` | 登记为语义边缘；可选在 `cancelForKb('user-stop')` 或 open 时补一次基线采样 |
+| N-3 | DB 级签名测试只钉 retry 不变 + 无 LIMIT，未直接钉 `listPendingOrganizeDocs` 的 attempts≥3 / status / 0 切片排除（由共享片段 `ORGANIZE_PENDING_SQL` 的既有用例与夹具间接钉住） | `tests/huaanwork-host/knowledge-storage.spec.ts:527-556` | 覆盖精度 nit |
+| N-4 | I-5 路由层缺「同 sha + **正确** cfg → `ok`」正向用例：若把透传值改成取自 `expectedSha256`（错源字段），因 cfg≠sha 恒 mismatch，现有断言仍全绿。主会话直读 `knowledge-routes.spec.ts:570-577` 确认 `ok` 分支不传任何 expected 哈希。比较语义本身已由 storage 层三条钉住，实际风险低 | `tests/huaanwork-host/knowledge-routes.spec.ts:561-601` | **已闭环（2026-11-28 owner 裁定后补）。** 四分支用例补「同 sha + 正确 cfg → `ok` 且 `chunks` 非空」。**变异验证：** 把 `knowledge-routes.ts:472` 的透传临时改成 `{ expectedExtractConfigHash: expectedSha256 }` 后，该用例实际变红（其余 16 用例仍绿）；恢复生产代码后复跑 17/17 通过，`git diff` 确认生产文件零改动 |
+| N-5 | §7.4 引用的 `/tmp/m1-3-fix-typecheck.log` 为 **0 字节**，不含退出码标记，不能自证「退出码 0」。tsc 成功静默可解释空文件，且最终全门禁含 typecheck 腿，故不构成「未跑说成已跑」 | 评审文档 §7.4 L324 | 证据体裁小瑕；改引最终全门禁日志或补记 `GATE_EXIT=$?` |
+
+另记：M-11 的回归是**作用域受控的源码文本钉**而非行为测试，§7.2 已如实如此描述，不构成声称失真。
+
+### 8.5 主会话独立取证
+
+- **门禁日志时间线核对**：`/tmp/m1-3-final-full-check.log` 共 2557 行、末行显式 `GATE_EXIT=0`，含 tsdown / vite v8.2.1 构建与 `verify-*` 各腿，`verify-profile-boot` 出现两次（对应 `verify:profile` 与 `verify:aa`），桌面 Vitest 为 354 文件 / 5259 用例通过。最后一次源码改动 mtime **18:45**，门禁日志 mtime **18:52**，提交时间 **19:10** —— 门禁跑的确实是提交进去的代码状态。
+- **当前 HEAD 独立复跑**（日志 `/tmp/m1-3-review-6bd6ada3/recheck-*`）：`typecheck`（6 工程）退出码 **0**；桌面 Vitest **354 文件通过 / 4 跳过，5259 用例通过 / 15 跳过**，退出码 **0**；`@huaanwork/policy` 70 用例 68 通过 / 0 失败 / 2 跳过，退出码 **0**。与 §7.4 声称的数字逐项一致。
+- **仍 PENDING**：真机/GUI、真实安装包与 afterPack 冒烟、Windows 验收。headless 通过不作为这些场景的替代证据。
+
+### 8.6 最终评估（主会话复核后）
+
+**能否合并：可以合并。**
+
+**理由：** 原 6 条 Important 全部经独立对抗复核确认已修或已补测，且修复未削弱任何既有断言、未把测试改成适配实现；I-1 的行为修复经 12 个反例方向攻击后仍成立，三条新回归有真实判别力。完整 `corepack yarn check` 退出码 0 的落盘证据经时间线核对属实，主会话在当前 HEAD 独立复跑数字一致。**0 阻断、0 重要未修**；N-4 已按 owner 裁定补齐并经变异验证闭环，剩 M-1 进度分母待 owner 裁定、4 条次要观察（N-1 / N-2 / N-3 / N-5）、台账已具名登记的延后 Minor，以及真机与打包验收 PENDING。
