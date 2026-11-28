@@ -786,3 +786,32 @@ test('a queued first send does not overwrite a session.knowledge.set received wh
   expect(h.mounts.get('s3')).toMatchObject({ kbIds: ['kb-9'], version: 1 })
   expect(existsSync(h.knowledgeFile())).toBe(false)
 })
+
+test('a queued first send never overwrites an explicit clear received while waiting', async () => {
+  const h = await makeHarness({ max: 1 })
+  const project = h.project('write-back-cleared')
+  h.roots.set('s4', project)
+  h.roots.set('blocker', project)
+  const blockerIdle = deferred()
+  h.addAgent('blocker', { whenIdle: () => blockerIdle.promise })
+  h.addAgent('s4')
+  h.liveKbs.set('kb-7', { name: 'Seven' })
+
+  await h.send({ text: 'block', sessionId: 'blocker', tabId: 'tab-b', modelId: 'm1' })
+  // 入队时版本 0；出队前收到显式清空 session.knowledge.set([])，版本 0 → 1。
+  // 空挂载条目让“已有非空挂载”守卫放行，只有版本比较能挡住写回。
+  const queued = await h.send({
+    text: 'queued-clear',
+    sessionId: 's4',
+    tabId: 'tab-s4',
+    modelId: 'm1',
+    kbIds: ['kb-7'],
+  })
+  expect(queued).toMatchObject({ waiting: true })
+  h.setMount('s4', [])
+  blockerIdle.resolve()
+  await vi.waitFor(() => expect(h.followups.map((item) => item.text)).toContain('queued-clear'))
+  // 写回被版本仲裁挡下：显式清空保持，首条消息不复活挂载、不落盘。
+  expect(h.mounts.get('s4')).toMatchObject({ kbIds: [], version: 1 })
+  expect(existsSync(h.knowledgeFile())).toBe(false)
+})
