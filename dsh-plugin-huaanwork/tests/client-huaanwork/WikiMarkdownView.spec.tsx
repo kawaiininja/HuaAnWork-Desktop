@@ -29,6 +29,8 @@ const content = [
   "",
   "[内部](../topics/security.md)",
   "",
+  "[根相对](topics/guide.md)",
+  "",
   "[越界](../../etc/passwd)",
   "",
   "[系统](C:/Windows/win.ini)",
@@ -84,8 +86,10 @@ describe("WikiMarkdownView", () => {
         ),
       );
       const internal = container.querySelector<HTMLButtonElement>('button[title="../topics/security.md"]');
+      const rootRelative = container.querySelector<HTMLButtonElement>('button[title="topics/guide.md"]');
       const escape = container.querySelector<HTMLButtonElement>('button[title="../../etc/passwd"]');
       expect(internal).not.toBeNull();
+      expect(rootRelative).not.toBeNull();
       expect(escape).not.toBeNull();
       expect(container.querySelector('button[title="C:/Windows/win.ini"]')).toBeNull();
 
@@ -98,6 +102,12 @@ describe("WikiMarkdownView", () => {
         internal?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
       });
       expect(onOpenWikiFile).toHaveBeenCalledWith("topics/security.md");
+
+      // 纯相对链接按 wiki 根解析：不会拼成 docs/topics/guide.md。
+      await act(async () => {
+        rootRelative?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      });
+      expect(onOpenWikiFile).toHaveBeenLastCalledWith("topics/guide.md");
     } finally {
       await act(async () => root.unmount());
       container.remove();

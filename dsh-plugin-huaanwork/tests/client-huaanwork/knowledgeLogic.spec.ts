@@ -164,12 +164,32 @@ describe("sanitizeWikiMarkdown", () => {
 });
 
 describe("resolveWikiInternalPath", () => {
-  test("normalizes a relative link against the current file directory", () => {
+  test("resolves plain relatives from the wiki root and dot-scoped ones from the current file", () => {
+    // 写入方（organizer 提示词，规格 §8.3）只产出 wiki 根相对链接。
+    expect(resolveWikiInternalPath("docs/x.md", "topics/y.md")).toEqual({
+      path: "topics/y.md",
+    });
+    expect(resolveWikiInternalPath("INDEX.md", "docs/report.md")).toEqual({
+      path: "docs/report.md",
+    });
+    // 显式 `./` 或将 `..` 段仍相对当前文件目录。
+    expect(resolveWikiInternalPath("docs/x.md", "./sibling.md")).toEqual({
+      path: "docs/sibling.md",
+    });
+    expect(resolveWikiInternalPath("docs/x.md", "../INDEX.md")).toEqual({ path: "INDEX.md" });
     expect(resolveWikiInternalPath("docs/report.md", "../topics/security.md")).toEqual({
       path: "topics/security.md",
     });
-    expect(resolveWikiInternalPath("docs/report.md", "sub/page.md")).toEqual({
-      path: "docs/sub/page.md",
+    expect(resolveWikiInternalPath("docs/x.md", "../../escape.md")).toBeUndefined();
+  });
+
+  test("keeps a literal percent that is not a valid escape", () => {
+    expect(resolveWikiInternalPath("docs/report.md", "docs/100%-coverage.md")).toEqual({
+      path: "docs/100%-coverage.md",
+    });
+    expect(resolveWikiInternalPath("INDEX.md", "topics/50%off.md#L2")).toEqual({
+      path: "topics/50%off.md",
+      line: 2,
     });
   });
 

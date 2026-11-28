@@ -180,13 +180,16 @@ export function stripWikiFrontmatter(raw: string): WikiFrontmatter {
   return { body: normalized };
 }
 
-function decodePercent(value: string): string | undefined {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    // 非法百分号转义无法唯一还原目标；按不可导航处理。
-    return undefined;
-  }
+function decodePercentTolerant(value: string): string {
+  // 只解码合法的 `%HH` 连续段；孤立的 `%` 或无效 UTF-8 字节序列按字面量保留（M-7），
+  // 不因 URIError 让整条链接不可导航。
+  return value.replace(/(?:%[0-9a-f]{2})+/giu, (run) => {
+    try {
+      return decodeURIComponent(run);
+    } catch {
+      return run;
+    }
+  });
 }
 
 /**
@@ -196,7 +199,7 @@ function decodePercent(value: string): string | undefined {
  * 百分比解码在判定前完成，编码过的 `https:`、`//`、`\` 与 `/` 同样被拒绝。
  */
 function isUnsafeWikiLinkTarget(url: string): boolean {
-  const decoded = decodePercent(url) ?? url;
+  const decoded = decodePercentTolerant(url);
   if (decoded.trim() === "") return true;
   if (/[\u0000-\u001f\u007f]/u.test(decoded)) return true;
   if (decoded.includes("\\")) return true;
@@ -329,10 +332,13 @@ export function sanitizeWikiMarkdown(body: string): string {
 /**
  * 把链接目标解析为 `wiki/` 根相对路径。
  *
- * 判定全部在解码百分号之后、且绝不先对原始 href 做 `path.join` / `path.resolve`
+ * 判定全部在容错解码百分号之后、且绝不先对原始 href 做 `path.join` / `path.resolve`
  * （Windows 会把 `C:/...` 当成绝对路径）。拒绝盘符、前导 `/`、反斜杠、协议、
- * 查询串、越出 `wiki/` 的 `..` 以及非行号 hash；接受相对当前文件目录的路径与
- * `#L` 行号锚。
+ * 查询串、越出 `wiki/` 的 `..` 以及非行号 hash；接受 `#L` 行号锚。
+ *
+ * 基准按规格 §9.4：写入方产出 wiki 根相对链接（`docs/<docId>.md`、`topics/<slug>.md`、
+ * `INDEX.md`），因此不带 `./` 前缀、也不含 `..` 段的纯相对目标按 wiki 根解析；
+ * 以 `./` 开头或含 `..` 段的目标相对当前文件目录解析。
  *
  * @param currentWikiPath - 当前文件相对 `wiki/` 根的路径（POSIX 分隔符）
  * @param href - Markdown 链接目标（可含百分号转义与 `#L` 锚）
@@ -345,8 +351,8 @@ export function resolveWikiInternalPath(
   if (typeof currentWikiPath !== "string" || typeof href !== "string" || href === "") {
     return undefined;
   }
-  const decoded = decodePercent(href);
-  if (decoded === undefined || decoded === "") return undefined;
+  const decoded = decodePercentTolerant(href);
+  if (decoded === "") return undefined;
   if (/[\u0000-\u001f\u007f]/u.test(decoded)) return undefined;
   if (decoded.includes("\\")) return undefined;
   if (decoded.startsWith("/")) return undefined;
@@ -382,7 +388,10 @@ export function resolveWikiInternalPath(
   if (currentSegments.some((segment) => segment === "" || segment === "." || segment === "..")) {
     return undefined;
   }
-  const segments = currentSegments.slice(0, -1);
+  // 基准判定：`./` 前缀或含 `..` 段的目标相对当前文件目录；其余纯相对路径按
+  // wiki 根解析（写入方只产出根相对链接）。
+  const fileRelative = pathPart.startsWith("./") || pathPart.split("/").includes("..");
+  const segments = fileRelative ? currentSegments.slice(0, -1) : [];
 
   for (const segment of pathPart.split("/")) {
     if (segment === "") return undefined;
