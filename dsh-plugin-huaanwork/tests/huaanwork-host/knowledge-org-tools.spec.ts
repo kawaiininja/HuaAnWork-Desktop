@@ -616,16 +616,18 @@ it('judges the wiki total by net bytes after deduped tombstone deletion (D-2)', 
   expect(existsSync(join(okFixture.wikiRoot, 'docs', 'doc-1.md'))).toBe(false)
   expect(existsSync(join(okFixture.wikiRoot, 'pad-ok.md'))).toBe(true)
 
-  // ② 总 1,400（多文件累加，旧实现会在 1,000 处早退截断）、上限 1,000、待删 300
+  // ② 总 1,400 = 1,100 常驻（11 × 100）+ 300 待删墓碑卡片，上限 1,000
   //    → 净 1,100 > 1,000 仍拒绝：早退上限必须取 totalLimit + reclaimedBytes。
+  //    100 字节小粒度让任意 readdir 顺序都可判别：旧实现以 totalLimit 早退，
+  //    首个越过 1,000 的累计值必为 1,100（1,100 − 300 = 800 ≤ 1,000 会误放行）；
+  //    净体积实现以 1,300 早退，首个越过者为 1,400（1,400 − 300 = 1,100 > 1,000）。
   const overFixture = await createFixture({
     prefix: 'kb-org-tools-net-over-',
     testHooks: { maxWikiTotalBytes: 1_000 },
   })
-  writeFileSync(join(overFixture.wikiRoot, 'pad-a.md'), size(400, 'a'))
-  writeFileSync(join(overFixture.wikiRoot, 'pad-b.md'), size(400, 'b'))
-  writeFileSync(join(overFixture.wikiRoot, 'pad-c.md'), size(400, 'c'))
-  writeFileSync(join(overFixture.wikiRoot, 'pad-d.md'), size(200, 'd'))
+  for (let index = 0; index < 11; index += 1) {
+    writeFileSync(join(overFixture.wikiRoot, `pad-${index}.md`), size(100, 'p'))
+  }
   insertTombstoneRow(overFixture, { docId: 'doc-1', relPath: 'gone.md', wikiNotePath: 'docs/doc-1.md' })
   writeFileSync(join(overFixture.wikiRoot, 'docs', 'doc-1.md'), size(300, 't'))
   await overFixture.host.openOrganizeBatch(overFixture.kbId, Date.now())
@@ -636,6 +638,8 @@ it('judges the wiki total by net bytes after deduped tombstone deletion (D-2)', 
   expect(await tombstoneIds(overFixture)).toContain('doc-1')
 
   // ③ 重复传入同一墓碑 docId（['doc-1', 'doc-1']）不得重复抵扣 300 字节：仍拒绝。
+  //    判别力由 1,100 + 300 = 1,400 保证：不去重的实现抵扣 600 并以 1,600 为早退上限，
+  //    完整测得 1,400、相减 800 ≤ 1,000 会误放行；去重后 1,400 − 300 = 1,100 > 1,000。
   await expect(
     runMark(overFixture, { clearedTombstones: ['doc-1', 'doc-1'] }),
   ).rejects.toThrow(/knowledge-organize-wiki-too-large/u)
