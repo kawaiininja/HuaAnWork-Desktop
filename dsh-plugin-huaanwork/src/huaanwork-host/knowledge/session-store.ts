@@ -9,7 +9,13 @@
  *   两种引用，`append` 与 `remove` 共用一条 per-session 串行队列。
  *
  * 写入一律 `writeFileAtomic` + `{ mode: 0o600, dirMode: 0o700 }`。删除与在途追加不得把
- * 已删文件再写回来：删除先同步登记墓碑，队列内的迟到追加看到墓碑即跳过。
+ * 已删文件再写回来：删除先同步登记墓碑，队列内的迟到追加看到墓碑即跳过并记日志。
+ * 墓碑会在 `setSessionKnowledge`（显式挂载/重建同一稳定 sessionId，如 `fresh:false`
+ * 的默认会话）时退场，删除后在同一 Host 进程内重建的会话仍能继续追加引用。
+ *
+ * 读取分两类：文件缺失（ENOENT）与损坏 JSON 按规格降级为空（后者下一次写入可修复）；
+ * 其余 I/O 错误（EACCES/EIO/EMFILE 等）只记日志，写入口看到 `readable=false` 就跳过
+ * 改写——绝不把读不到的旧内容当成空表写回，从而截断其它会话的挂载或引用。
  *
  * 所有公开写入口都只记日志、Promise resolve（规格 §9.1：写盘失败绝不取消对话回合）。
  * 本文件在 Host 线程运行，保持可擦除 TypeScript 语法；类型导入写 `import type`。
@@ -172,27 +178,45 @@ function parseSessionKnowledgeMap(
 }
 
 /**
+ * 挂载表读取结果。`readable: false` 只用于非 ENOENT 的 I/O 错误（EACCES/EIO/EMFILE 等）：
+ * 磁盘上的旧文件可能完好，只是本轮读不到；写入口必须据此跳过整表改写。
+ * 文件缺失与损坏 JSON 不算不可读（缺失 = 空表；损坏按规格降级为空，下一次写入可修复）。
+ */
+type SessionKnowledgeRead =
+  | { readonly readable: true; readonly map: Record<string, readonly string[]> }
+  | { readonly readable: false }
+
+async function loadSessionKnowledgeMap(
+  profileDir: string,
+  logger?: Logger,
+): Promise<SessionKnowledgeRead> {
+  let content: string
+  try {
+    content = await readFile(sessionKnowledgePath(profileDir), 'utf8')
+  } catch (error) {
+    if (errorCode(error) === 'ENOENT') return { readable: true, map: {} }
+    logger?.(`[knowledge] failed to read session-knowledge.json; keeping it untouched: ${errorMessage(error)}`)
+    return { readable: false }
+  }
+  const parsed = parseSessionKnowledgeMap(content, logger)
+  if (parsed === undefined) {
+    logger?.('[knowledge] corrupt session-knowledge.json; treating it as empty')
+    return { readable: true, map: {} }
+  }
+  return { readable: true, map: parsed }
+}
+
+/**
  * 读取挂载表。文件缺失或损坏（含顶层形状不符）返回空对象并记日志；启动水合与
- * 剪枝都经这里，损坏文件不阻断启动。
+ * 剪枝都经这里，损坏或暂态不可读都不阻断启动。写入口不经本函数，而是用
+ * `loadSessionKnowledgeMap` 的 `readable` 位决定是否跳过改写。
  */
 export async function readSessionKnowledgeMap(
   profileDir: string,
   logger?: Logger,
 ): Promise<Record<string, readonly string[]>> {
-  let content: string
-  try {
-    content = await readFile(sessionKnowledgePath(profileDir), 'utf8')
-  } catch (error) {
-    if (errorCode(error) === 'ENOENT') return {}
-    logger?.(`[knowledge] failed to read session-knowledge.json: ${errorMessage(error)}`)
-    return {}
-  }
-  const parsed = parseSessionKnowledgeMap(content, logger)
-  if (parsed === undefined) {
-    logger?.('[knowledge] corrupt session-knowledge.json; treating it as empty')
-    return {}
-  }
-  return parsed
+  const read = await loadSessionKnowledgeMap(profileDir, logger)
+  return read.readable ? read.map : {}
 }
 
 async function writeSessionKnowledgeMap(
@@ -206,7 +230,27 @@ async function writeSessionKnowledgeMap(
 }
 
 /**
+ * 退掉该会话的引用删除墓碑：显式挂载 = 该 sessionId 又活过来了（稳定 id 的默认会话
+ * 被删后在同一个 Host 进程内重建正是这条路径），迟到追加不得再被永久抑制。
+ * 取消挂载（`kbIds = []`）同样经 `setSessionKnowledge`，也视为会话存活证据；
+ * 删库/删除会话产生的排队写回另有版本仲裁，不靠墓碑兜底。
+ * 非法 sessionId 无需处理：追加路径用同一校验失败并记日志，本来就不会落盘。
+ */
+function retireCitationTombstone(profileDir: string, sessionId: string, logger?: Logger): void {
+  let filePath: string
+  try {
+    filePath = sessionCitationsPath(profileDir, sessionId)
+  } catch (error) {
+    logger?.(`[knowledge] invalid citation session id on remount: ${errorMessage(error)}`)
+    return
+  }
+  removedCitationFiles.delete(filePath)
+}
+
+/**
  * 写回会话默认挂载。空数组 = 取消挂载（不保留空条目）。写盘失败只记日志并 resolve。
+ * 旧表读不到（EACCES/EIO/EMFILE 等）时只记日志并跳过改写：内存里的挂载由调用方
+ * （路由/宿主）照常更新，当前这轮仍可用，但磁盘上其它会话的既有条目绝不被截断。
  */
 export async function setSessionKnowledge(
   profileDir: string,
@@ -215,9 +259,16 @@ export async function setSessionKnowledge(
   logger?: Logger,
 ): Promise<void> {
   const deduped = [...new Set(kbIds.filter(id => typeof id === 'string' && id.length > 0))]
+  // 同步退墓碑（早于入队）：之后到达的追加必须能重新落盘。
+  retireCitationTombstone(profileDir, sessionId, logger)
   return enqueueSerial(profileQueues, profileQueueKey(profileDir), async () => {
     try {
-      const map = await readSessionKnowledgeMap(profileDir, logger)
+      const read = await loadSessionKnowledgeMap(profileDir, logger)
+      if (!read.readable) {
+        logger?.(`[knowledge] skipped session mount write for ${sessionId}: session-knowledge.json is unreadable`)
+        return
+      }
+      const map = read.map
       if (deduped.length === 0) delete map[sessionId]
       else map[sessionId] = deduped
       await writeSessionKnowledgeMap(profileDir, map)
@@ -227,7 +278,7 @@ export async function setSessionKnowledge(
   })
 }
 
-/** 删除单个会话的默认挂载键；键不存在时不重写文件。写失败只记日志。 */
+/** 删除单个会话的默认挂载键；键不存在或旧表读不到时不重写文件。写失败只记日志。 */
 export async function removeSessionKnowledge(
   profileDir: string,
   sessionId: string,
@@ -235,7 +286,12 @@ export async function removeSessionKnowledge(
 ): Promise<void> {
   return enqueueSerial(profileQueues, profileQueueKey(profileDir), async () => {
     try {
-      const map = await readSessionKnowledgeMap(profileDir, logger)
+      const read = await loadSessionKnowledgeMap(profileDir, logger)
+      if (!read.readable) {
+        logger?.(`[knowledge] skipped session mount removal for ${sessionId}: session-knowledge.json is unreadable`)
+        return
+      }
+      const map = read.map
       if (!(sessionId in map)) return
       delete map[sessionId]
       await writeSessionKnowledgeMap(profileDir, map)
@@ -257,7 +313,12 @@ export async function pruneDeletedKbFromSessions(
   return enqueueSerial(profileQueues, profileQueueKey(profileDir), async () => {
     const touched: string[] = []
     try {
-      const map = await readSessionKnowledgeMap(profileDir, logger)
+      const read = await loadSessionKnowledgeMap(profileDir, logger)
+      if (!read.readable) {
+        logger?.(`[knowledge] skipped pruning deleted kb ${kbId}: session-knowledge.json is unreadable`)
+        return touched
+      }
+      const map = read.map
       let changed = false
       for (const [sessionId, kbIds] of Object.entries(map)) {
         if (!kbIds.includes(kbId)) continue
@@ -336,21 +397,34 @@ function parseCitations(content: string, logger?: Logger): KnowledgeCitation[] |
   return citations
 }
 
-async function readCitationsAt(filePath: string, logger?: Logger): Promise<KnowledgeCitation[]> {
+/**
+ * 引用文件读取结果。`readable: false` 只用于非 ENOENT 的 I/O 错误：文件很可能仍在，
+ * 追加路径必须跳过改写，否则会把旧引用整文件截断成「只有本次新增的一条」。
+ */
+type CitationsRead =
+  | { readonly readable: true; readonly citations: KnowledgeCitation[] }
+  | { readonly readable: false }
+
+async function loadCitationsAt(filePath: string, logger?: Logger): Promise<CitationsRead> {
   let content: string
   try {
     content = await readFile(filePath, 'utf8')
   } catch (error) {
-    if (errorCode(error) === 'ENOENT') return []
-    logger?.(`[knowledge] failed to read session citations ${filePath}: ${errorMessage(error)}`)
-    return []
+    if (errorCode(error) === 'ENOENT') return { readable: true, citations: [] }
+    logger?.(`[knowledge] failed to read session citations ${filePath}; keeping the file untouched: ${errorMessage(error)}`)
+    return { readable: false }
   }
   const parsed = parseCitations(content, logger)
   if (parsed === undefined) {
     logger?.(`[knowledge] corrupt session citations ${filePath}; treating it as empty`)
-    return []
+    return { readable: true, citations: [] }
   }
-  return parsed
+  return { readable: true, citations: parsed }
+}
+
+async function readCitationsAt(filePath: string, logger?: Logger): Promise<KnowledgeCitation[]> {
+  const read = await loadCitationsAt(filePath, logger)
+  return read.readable ? read.citations : []
 }
 
 /** 读取该会话的引用（损坏/缺失返回空数组）。读取无锁：原子替换保证读到完整快照。 */
@@ -389,10 +463,19 @@ export async function appendSessionCitation(
   const normalized = normalizeCitation(citation)
   const dedupeKey = citationDedupeKey(normalized)
   return enqueueSerial(citationQueues, filePath, async () => {
-    if (removedCitationFiles.has(filePath)) return
+    if (removedCitationFiles.has(filePath)) {
+      // 会话已删：迟到追加被墓碑挡住。这条日志是该路径上的唯一诊断——
+      // 稳定 id 重建时会话若未重新挂载，这里能直接看到引用为什么没落盘。
+      logger?.(`[knowledge] skipped citation append for removed session ${sessionId}`)
+      return
+    }
     try {
-      const existing = await readCitationsAt(filePath, logger)
-      const next = existing.filter(item => citationDedupeKey(item) !== dedupeKey)
+      const read = await loadCitationsAt(filePath, logger)
+      if (!read.readable) {
+        logger?.(`[knowledge] skipped citation append for ${sessionId}: ${filePath} is unreadable`)
+        return
+      }
+      const next = read.citations.filter(item => citationDedupeKey(item) !== dedupeKey)
       next.push(normalized)
       const { serialized } = boundCitations(next)
       await writeFileAtomic(filePath, serialized, { mode: 0o600, dirMode: 0o700 })
@@ -490,7 +573,13 @@ export async function pruneOrphanSessionKnowledge(
   if (orphanMountIds.length > 0) {
     surviving = await enqueueSerial(profileQueues, profileQueueKey(profileDir), async () => {
       try {
-        const current = await readSessionKnowledgeMap(profileDir, logger)
+        const read = await loadSessionKnowledgeMap(profileDir, logger)
+        if (!read.readable) {
+          // 复读拿不到旧表：放弃本轮改写（返回初读结果），绝不把不可读当空表截断。
+          logger?.('[knowledge] skipped orphan session mount pruning: session-knowledge.json is unreadable')
+          return map
+        }
+        const current = read.map
         let changed = false
         for (const sessionId of orphanMountIds) {
           if (!(sessionId in current)) continue

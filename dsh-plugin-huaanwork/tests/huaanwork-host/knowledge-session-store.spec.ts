@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { zstdCompressSync } from 'node:zlib'
@@ -27,6 +27,7 @@ import {
   readSessionKnowledgeMap,
   removeSessionCitations,
   removeSessionKnowledge,
+  sessionCitationsDir,
   sessionCitationsPath,
   sessionKnowledgePath,
   setSessionKnowledge,
@@ -214,6 +215,13 @@ async function waitForAsync(predicate: () => Promise<boolean> | boolean, timeout
   throw new Error('condition was not reached before timeout')
 }
 
+/**
+ * chmod 0o000/0o500 依赖 POSIX 权限语义：root 收不到 EACCES，Windows 的只读属性
+ * 也不阻止读取/创建，无法可靠模拟不可读，相关用例在这些环境下跳过。
+ */
+const CAN_SIMULATE_UNREADABLE = process.platform !== 'win32'
+  && (typeof process.getuid !== 'function' || process.getuid() !== 0)
+
 beforeEach(() => {
   resetProjectLegacySweepLatch()
 })
@@ -268,15 +276,65 @@ describe('session-knowledge.json store', () => {
     })
   })
 
-  test('a mount write failure logs and resolves instead of rejecting the caller', async () => {
+  test('a mount table occupied by a directory logs and resolves instead of rejecting the caller', async () => {
     const { profileDir } = makeWorkspace()
     const logs: string[] = []
-    // 用目录占住目标文件：原子替换必然失败（find-path / EISDIR / EPERM 之一）。
+    // 用目录占住目标文件：读取得到非 ENOENT 的 I/O 错误（EISDIR/EPERM），写入口跳过改写。
     mkdirSync(sessionKnowledgePath(profileDir), { recursive: true })
 
     await expect(setSessionKnowledge(profileDir, 's1', ['kb-1'], message => logs.push(message))).resolves.toBeUndefined()
     expect(logs.some(message => message.includes('session-knowledge'))).toBe(true)
   })
+
+  test.skipIf(!CAN_SIMULATE_UNREADABLE)(
+    'an unreadable mount table never gets rewritten by any write path and keeps its bytes',
+    async () => {
+      const { profileDir } = makeWorkspace()
+      const filePath = sessionKnowledgePath(profileDir)
+      const original = `${JSON.stringify({ 'other-session': ['kb-9'] }, null, 2)}\n`
+      writeFileSync(filePath, original, 'utf8')
+      chmodSync(filePath, 0o000)
+      // 先证明模拟生效（EACCES），否则这条用例没有意义。
+      expect(() => readFileSync(filePath, 'utf8')).toThrow()
+      const logs: string[] = []
+      try {
+        // 三个写入口都不得把读不到的旧表当空表写回，从而截断其它会话的挂载。
+        await expect(setSessionKnowledge(profileDir, 's1', ['kb-1'], message => logs.push(message)))
+          .resolves.toBeUndefined()
+        await expect(removeSessionKnowledge(profileDir, 'other-session', message => logs.push(message)))
+          .resolves.toBeUndefined()
+        await expect(pruneDeletedKbFromSessions(profileDir, 'kb-9', message => logs.push(message)))
+          .resolves.toEqual([])
+        // 公共读路径不阻断调用方：按空表返回并记日志。
+        expect(await readSessionKnowledgeMap(profileDir, message => logs.push(message))).toEqual({})
+      } finally {
+        chmodSync(filePath, 0o600)
+      }
+      // 旧字节原样保留：不允许「空表 + 新条目」覆盖不可读的旧表。
+      expect(readFileSync(filePath, 'utf8')).toBe(original)
+      expect(logs.some(message => message.includes('unreadable'))).toBe(true)
+    },
+  )
+
+  test.skipIf(!CAN_SIMULATE_UNREADABLE)(
+    'a genuine mount write failure logs, resolves, and leaves the previous file intact',
+    async () => {
+      const { profileDir } = makeWorkspace()
+      await setSessionKnowledge(profileDir, 's1', ['kb-1'])
+      const logs: string[] = []
+      // 目录只读：旧文件仍可读，但原子替换的临时文件创建必然 EACCES（rename 不会发生）。
+      chmodSync(profileDir, 0o500)
+      try {
+        await expect(setSessionKnowledge(profileDir, 's1', ['kb-1', 'kb-2'], message => logs.push(message)))
+          .resolves.toBeUndefined()
+      } finally {
+        chmodSync(profileDir, 0o700)
+      }
+      expect(logs.some(message => message.includes('failed to persist'))).toBe(true)
+      // 写失败不产出半截文件：旧内容仍是单库挂载。
+      expect(await readSessionKnowledgeMap(profileDir)).toEqual({ s1: ['kb-1'] })
+    },
+  )
 })
 
 describe('session-citations store', () => {
@@ -374,15 +432,96 @@ describe('session-citations store', () => {
     expect(await readSessionCitations(profileDir, sessionId)).toHaveLength(1)
   })
 
-  test('a citation write failure logs and resolves instead of rejecting the turn', async () => {
+  test('a citation store blocked by a file logs and resolves instead of rejecting the turn', async () => {
     const { profileDir } = makeWorkspace()
     const logs: string[] = []
-    // 用普通文件占住 `session-citations/` 目录：mkdir 失败，写入被降级为日志。
+    // 用普通文件占住 `session-citations/` 目录：读取得 ENOTDIR，写入口跳过改写并记日志。
     writeFileSync(join(profileDir, 'session-citations'), 'blocked', 'utf8')
 
     await expect(appendSessionCitation(profileDir, 's1', chunkCitation(), message => logs.push(message)))
       .resolves.toBeUndefined()
     expect(logs.some(message => message.includes('citation'))).toBe(true)
+  })
+
+  test.skipIf(!CAN_SIMULATE_UNREADABLE)(
+    'an unreadable citation file is never rewritten by an append and keeps its bytes',
+    async () => {
+      const { profileDir } = makeWorkspace()
+      const sessionId = 'session-eacces'
+      await appendSessionCitation(profileDir, sessionId, chunkCitation({ clientMessageId: 'kept' }))
+      const filePath = sessionCitationsPath(profileDir, sessionId)
+      const original = readFileSync(filePath, 'utf8')
+      chmodSync(filePath, 0o000)
+      expect(() => readFileSync(filePath, 'utf8')).toThrow()
+      const logs: string[] = []
+      try {
+        await expect(appendSessionCitation(
+          profileDir,
+          sessionId,
+          chunkCitation({ clientMessageId: 'dropped' }),
+          message => logs.push(message),
+        )).resolves.toBeUndefined()
+      } finally {
+        chmodSync(filePath, 0o600)
+      }
+      // 旧引用原样保留：不允许「只有本次新增一条」覆盖不可读的旧文件。
+      expect(readFileSync(filePath, 'utf8')).toBe(original)
+      expect(logs.some(message => message.includes('unreadable'))).toBe(true)
+    },
+  )
+
+  test.skipIf(!CAN_SIMULATE_UNREADABLE)(
+    'a genuine citation write failure logs, resolves, and leaves the previous file intact',
+    async () => {
+      const { profileDir } = makeWorkspace()
+      const sessionId = 'session-write-fail'
+      await appendSessionCitation(profileDir, sessionId, chunkCitation({ clientMessageId: 'kept' }))
+      const filePath = sessionCitationsPath(profileDir, sessionId)
+      const original = readFileSync(filePath, 'utf8')
+      const logs: string[] = []
+      // 引用目录只读：读取成功，但原子替换的临时文件创建必然 EACCES。
+      chmodSync(sessionCitationsDir(profileDir), 0o500)
+      try {
+        await expect(appendSessionCitation(
+          profileDir,
+          sessionId,
+          chunkCitation({ clientMessageId: 'dropped' }),
+          message => logs.push(message),
+        )).resolves.toBeUndefined()
+      } finally {
+        chmodSync(sessionCitationsDir(profileDir), 0o700)
+      }
+      expect(logs.some(message => message.includes('failed to append'))).toBe(true)
+      expect(readFileSync(filePath, 'utf8')).toBe(original)
+    },
+  )
+
+  test('an explicit remount retires the deletion tombstone so citations persist again', async () => {
+    const { profileDir } = makeWorkspace()
+    // 默认会话使用稳定 id：删除后重建会复用同一 sessionId（App.tsx session.new fresh:false）。
+    const sessionId = 'work-1'
+    await setSessionKnowledge(profileDir, sessionId, ['kb-1'])
+    await appendSessionCitation(profileDir, sessionId, chunkCitation())
+    await removeSessionCitations(profileDir, sessionId)
+    expect(existsSync(sessionCitationsPath(profileDir, sessionId))).toBe(false)
+
+    const logs: string[] = []
+    await appendSessionCitation(
+      profileDir,
+      sessionId,
+      chunkCitation({ clientMessageId: 'late' }),
+      message => logs.push(message),
+    )
+    // 删除之后的迟到追加仍被墓碑挡住，但必须有诊断，不能静默丢引用。
+    expect(existsSync(sessionCitationsPath(profileDir, sessionId))).toBe(false)
+    expect(logs.some(message => message.includes('skipped citation append for removed session'))).toBe(true)
+
+    // 显式 (重)挂载 = 会话重建：墓碑退场，后续追加必须重新落盘。
+    await setSessionKnowledge(profileDir, sessionId, ['kb-2'])
+    await appendSessionCitation(profileDir, sessionId, chunkCitation({ clientMessageId: 'after-remount' }))
+    const citations = await readSessionCitations(profileDir, sessionId)
+    expect(citations).toHaveLength(1)
+    expect(citations[0]?.clientMessageId).toBe('after-remount')
   })
 
   test('concurrent appends serialize without losing records', async () => {
