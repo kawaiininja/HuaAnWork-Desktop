@@ -31,6 +31,7 @@ import {
 import { KB_ORG_ALLOWED_TOOLS, KB_ORG_TOOLS } from '../../src/huaanwork-host/knowledge/org-tools.ts'
 import { kbOrganizeSessionId } from '../../src/huaanwork-host/knowledge/session-ids.ts'
 import { KnowledgeSyncError } from '../../src/huaanwork-host/knowledge/sync-engine.ts'
+import { releaseAndDrain, setReevaluateKbOrganize } from '../../src/huaanwork-host/sessions.ts'
 import type {
   KnowledgeBaseRecord,
   KnowledgeBaseStats,
@@ -2046,6 +2047,34 @@ describe('user-stop suppression latch (M-1)', () => {
     resolveIdle(harness, 1)
     await manual
     await evaluations.settleAll()
+  })
+
+  it('stays suppressed on the literal releaseAndDrain → setReevaluateKbOrganize chain', async () => {
+    const harness = createHarness()
+    const evaluations = trackEvaluations(harness)
+    harness.host.setDocs('kb1', [{ docId: 'd1' }])
+    // 钉死生产链形状：releaseSlot → releaseAndDrain → drainUserQueue →
+    // setReevaluateKbOrganize 注入的回调 → organizer.scheduleEvaluate()（index.ts 同形）。
+    const runtimeCtx = { huaanworkTurnScheduler: harness.scheduler } as never
+    const routeCtx = {} as never
+    setReevaluateKbOrganize(() => {
+      void harness.organizer.scheduleEvaluate().catch(() => undefined)
+    })
+    harness.releaseSlot.mockImplementation((sessionId: string) => {
+      releaseAndDrain(runtimeCtx, routeCtx, sessionId)
+    })
+    try {
+      const first = harness.organizer.triggerManual('kb1')
+      await waitForFollowup(harness)
+      await harness.organizer.cancelForKb('kb1', 'user-stop')
+      await first
+      await evaluations.settleAll()
+
+      expect(harness.createAgent).toHaveBeenCalledTimes(1)
+      expect(harness.host.failureCalls).toHaveLength(0)
+    } finally {
+      setReevaluateKbOrganize(undefined)
+    }
   })
 
   it('never latches for preempt or maintenance cancellations', async () => {
