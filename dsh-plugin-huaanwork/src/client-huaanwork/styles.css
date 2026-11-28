@@ -1207,6 +1207,8 @@ button {
 
 .composer-bar {
   display: flex;
+  /* 窄宽（含 320px）折行：胶囊与发送按钮都不被裁切（M1-3 Task 8）。 */
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   padding: 6px 12px 10px;
@@ -1256,7 +1258,8 @@ button {
 }
 
 .composer-spacer {
-  flex: 1;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .send {
@@ -5296,4 +5299,197 @@ button {
     padding-right: 0;
     padding-bottom: 0.75rem;
   }
+}
+
+/* —— 知识库挂载选择器、引用芯片与引用预览（M1-3 Task 8）—— */
+
+.kb-mount-chip {
+  flex-shrink: 0;
+}
+
+.kb-picker-pop {
+  position: absolute;
+  left: 10px;
+  bottom: calc(100% + 8px);
+  z-index: 20;
+  min-width: 232px;
+  max-width: min(340px, calc(100% - 20px));
+  max-height: min(50vh, 320px);
+  overflow: auto;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.kb-picker-note {
+  margin: 0;
+  padding: 4px 8px 6px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.kb-picker-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.kb-picker-item:hover,
+.kb-picker-item.on {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.kb-picker-item input {
+  flex-shrink: 0;
+}
+
+.kb-picker-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kb-picker-count {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.kb-picker-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 8px 8px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.kb-picker-notice {
+  margin: 0;
+  padding: 4px 8px 6px;
+  border-top: 1px solid var(--border);
+  font-size: 11.5px;
+  color: var(--approval);
+}
+
+.kb-citations {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 8px;
+}
+
+.kb-citations-label {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.kb-citation {
+  max-width: 260px;
+}
+
+.kb-citation-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.kb-citation-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  word-break: break-all;
+}
+
+.kb-citation-title {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.kb-citation-notices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.kb-citation-notice,
+.kb-citation-reason,
+.kb-citation-saved {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.kb-citation-reason {
+  color: var(--approval);
+}
+
+.kb-chunks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.kb-chunk {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  background: var(--sidebar-bg);
+}
+
+.kb-chunk-target {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.kb-chunk-heading {
+  margin: 0 0 4px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.kb-chunk-content {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text);
+  font-family: inherit;
+}
+
+.kb-citation-excerpt {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-sm);
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 12.5px;
+  line-height: 1.55;
+  font-family: inherit;
+  color: var(--text);
+}
+
+.kb-citation-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }

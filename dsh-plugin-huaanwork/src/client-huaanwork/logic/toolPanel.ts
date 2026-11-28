@@ -381,6 +381,11 @@ const DESCRIPTION_GROUPS: Array<[readonly string[], string]> = [
   [["call_host_tool"], "正在调用宿主工具"],
   [["propose_plan", "exit_plan_mode"], "正在处理计划"],
   [["request_input"], "正在请求输入"],
+  // 回合挂载知识库的四条只读工具（M1-3 Task 8）。
+  [["kb_list_docs"], "正在列出知识库文档"],
+  [["kb_search"], "正在检索知识库"],
+  [["kb_read_chunk"], "正在读取知识库切片"],
+  [["kb_read_wiki"], "正在读取知识视图"],
 ];
 
 const DESCRIPTIONS = new Map(DESCRIPTION_GROUPS.flatMap(([names, description]) => names.map((name) => [name, description] as const)));
