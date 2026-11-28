@@ -49,14 +49,15 @@ import type {
   ListDocsResult,
   PendingOrganizeBatch,
 } from './types.ts'
-import { neutralKnowledgeRootPath } from '../workspace-state.ts'
+import { readWikiFileAt } from './wiki-read.ts'
+import { neutralKnowledgeRootPath, neutralKnowledgeWikiRootPath } from '../workspace-state.ts'
 
 /** 退场外层兜底：单库停机 + 存储关库 + Worker terminate 必须在 1,000 ms 内落定。 */
 export const DEFAULT_KNOWLEDGE_DISPOSE_BUDGET_MS = 950
 /** Storage Worker 优雅关库预算（控制器裁决 M-18：800 ms）。 */
 const STORAGE_DISPOSE_BUDGET_MS = 800
-/** `getChunk` 缺省窗口大小（目标 ordinal 前后各取一部分）。 */
-const DEFAULT_GET_CHUNK_WINDOW = 3
+/** `getChunk` 缺省窗口半径（目标 ordinal 前后各取 1 片；M1-3 口径）。 */
+const DEFAULT_GET_CHUNK_WINDOW = 1
 /** 单库检索召回上限（服务端重排前，规格 §7.2 Top-60）。 */
 const SEARCH_FTS_LIMIT = 60
 /** 搜索建议摘录长度（字符）。 */
@@ -91,6 +92,42 @@ export interface KnowledgeSearchHit {
   readonly sourceUnavailable: boolean
   readonly searchMode: 'fts' | 'fts-backfilling' | 'fts-fallback' | 'hybrid'
 }
+
+/** `kb_read_wiki` / `knowledge.wikiFile` 共用的宿主级 Wiki 文件读取结果（规格 §9.2 / §9.3）。 */
+export type KnowledgeWikiFileResult =
+  | {
+      readonly status: 'ok'
+      readonly kbId: string
+      readonly kbName: string
+      readonly path: string
+      readonly body: string
+      readonly wikiSha256: string
+      readonly title?: string
+      readonly sourceUnavailable: boolean
+    }
+  | {
+      readonly status: 'version-mismatch'
+      readonly kbId: string
+      readonly kbName: string
+      readonly path: string
+      /** 当前正文指纹；绝不回传新正文，调用方回落历史摘录。 */
+      readonly wikiSha256: string
+      readonly sourceUnavailable: boolean
+    }
+  | {
+      readonly status: 'file-missing' | 'file-too-large' | 'path-invalid'
+      readonly kbId: string
+      readonly kbName: string
+      readonly path: string
+      readonly sourceUnavailable: boolean
+    }
+  | {
+      readonly status: 'wiki-reset-pending'
+      readonly kbId: string
+      readonly kbName: string
+      readonly path: string
+    }
+  | { readonly status: 'kb-removed'; readonly kbId: string; readonly path: string }
 
 export interface CreateKnowledgeHostOptions {
   readonly profileDir: string
@@ -131,7 +168,18 @@ export interface KnowledgeHost {
   rebuild(kbId: string): Promise<void>
   listDocs(kbId: string, filter?: ListDocsFilter): Promise<ListDocsResult>
   search(input: { kbIds: readonly string[]; query: string; topK?: number }): Promise<readonly KnowledgeSearchHit[]>
+  /** `window` 是半径（缺省 1，钳制 [0, 5]）；返回目标片前后各 radius 片，最多 11 片。 */
   getChunk(input: { kbId: string; docId: string; ordinal: number; window?: number; expectedSha256?: string; expectedExtractConfigHash?: string }): Promise<GetChunkResult>
+  /**
+   * 只读 `wiki/` 内 Markdown（M1-3 Task 3；Task 5 的 `knowledge.wikiFile` 共用）。
+   * 拒绝路径穿越与符号链接；`wiki-reset-pending` 相位拒读；正文 ≤ 256 KiB。
+   */
+  readWikiFile(input: { kbId: string; path: string; expectedSha256?: string }): Promise<KnowledgeWikiFileResult>
+  /**
+   * 源目录是否不可访问：复用闭包私有 `sourceUnavailableFor`（`stat` + `access(R_OK)`），
+   * 不复制第二套实现。未知库或删除中的库按不可用（fail closed）。
+   */
+  isSourceUnavailable(kbId: string): Promise<boolean>
   getEvents(kbId: string, opts?: { limit?: number; filter?: KnowledgeEventFilter }): Promise<readonly KnowledgeEventRecord[]>
   handleSystemResume(): Promise<void>
   onSystemResume(listener: () => void): () => void
@@ -1026,6 +1074,72 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
     }
   }
 
+  /**
+   * 只读 `wiki/` 内一个 Markdown 文件（M1-3 Task 3；Task 5 的 `knowledge.wikiFile` 共用）。
+   *
+   * 分支顺序是安全约束：库已删/删除中最先返回 `kb-removed`（不回查磁盘）；
+   * `wiki-reset-pending` 相位拒绝一切失配旧卡片；随后只复用 `readWikiFileAt` 的
+   * 路径/符号链接/体积校验，并把实时 `sourceUnavailable` 一并回传。
+   */
+  async function readWikiFile(input: {
+    kbId: string
+    path: string
+    expectedSha256?: string
+  }): Promise<KnowledgeWikiFileResult> {
+    await waitRegistryLoaded()
+    const record = records.get(input.kbId)
+    if (record === undefined || deletingIds.has(input.kbId)) {
+      return { status: 'kb-removed', kbId: input.kbId, path: input.path }
+    }
+    if (engine.getState(input.kbId)?.phase === 'wiki-reset-pending') {
+      return { status: 'wiki-reset-pending', kbId: input.kbId, kbName: record.name, path: input.path }
+    }
+    const sourceUnavailable = await sourceUnavailableFor(record)
+    const read = await readWikiFileAt({
+      wikiRoot: neutralKnowledgeWikiRootPath(profileDir, input.kbId),
+      path: input.path,
+      ...(input.expectedSha256 === undefined ? {} : { expectedSha256: input.expectedSha256 }),
+    })
+    switch (read.status) {
+      case 'ok':
+        return {
+          status: 'ok',
+          kbId: input.kbId,
+          kbName: record.name,
+          path: read.path,
+          body: read.body,
+          wikiSha256: read.wikiSha256,
+          ...(read.title === undefined ? {} : { title: read.title }),
+          sourceUnavailable,
+        }
+      case 'version-mismatch':
+        return {
+          status: 'version-mismatch',
+          kbId: input.kbId,
+          kbName: record.name,
+          path: read.path,
+          wikiSha256: read.wikiSha256,
+          sourceUnavailable,
+        }
+      default:
+        return {
+          status: read.status,
+          kbId: input.kbId,
+          kbName: record.name,
+          path: read.path,
+          sourceUnavailable,
+        }
+    }
+  }
+
+  /** 复用闭包私有的 `sourceUnavailableFor`：未知/删除中的库按不可用（fail closed）。 */
+  async function isSourceUnavailable(kbId: string): Promise<boolean> {
+    await waitRegistryLoaded()
+    const record = records.get(kbId)
+    if (record === undefined || deletingIds.has(kbId)) return true
+    return await sourceUnavailableFor(record)
+  }
+
   async function getEvents(
     kbId: string,
     eventsOpts?: { limit?: number; filter?: KnowledgeEventFilter },
@@ -1120,6 +1234,8 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
     listDocs,
     search,
     getChunk,
+    readWikiFile,
+    isSourceUnavailable,
     getEvents,
     handleSystemResume,
     onSystemResume,

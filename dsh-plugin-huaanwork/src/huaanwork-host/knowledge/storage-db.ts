@@ -73,9 +73,14 @@ export const LIST_DOCS_MAX_LIMIT = 200
 /** 单库检索候选池大小与硬上限：单库内先取 Top-60，再交 Host 侧重排（规格 §7.2）。 */
 export const SEARCH_FTS_DEFAULT_LIMIT = 60
 export const SEARCH_FTS_MAX_LIMIT = 60
-/** 切片窗口读取默认与硬上限（规格 §9.2：默认前后各 1，最多 5）。 */
-export const CHUNK_WINDOW_DEFAULT = 3
+/**
+ * 切片窗口读取默认与硬上限（规格 §9.2：`window` 是半径，默认前后各 1、最多 5）。
+ * 返回 `ordinal ∈ [max(0, target - radius), target + radius]`，因此最多 `2 * 5 + 1 = 11` 片。
+ */
+export const CHUNK_WINDOW_DEFAULT = 1
 export const CHUNK_WINDOW_MAX = 5
+/** 单次窗口读取的硬片数上限（半径 5 的目标片前后各 5 片）。 */
+export const CHUNK_WINDOW_MAX_CHUNKS = 2 * CHUNK_WINDOW_MAX + 1
 /** 一批整理最多 10 份文档或 80 KB 切片文本（规格 §8.2）。 */
 export const ORGANIZE_BATCH_MAX_DOCS = 10
 export const ORGANIZE_BATCH_MAX_BYTES = 80 * 1024
@@ -205,6 +210,7 @@ export interface GetChunkWindowQuery {
   readonly kbId?: string
   readonly docId: string
   readonly ordinal: number
+  /** 半径（不是总片数）：缺省 1，钳制到 [0, 5]。 */
   readonly window: number
   readonly expectedSha256?: string
   readonly expectedExtractConfigHash?: string
@@ -999,17 +1005,21 @@ export function getChunkWithWindow(db: DatabaseSync, query: GetChunkWindowQuery)
     return { status: 'version-mismatch', kbId, docId: query.docId, currentSha256: sha256, currentExtractConfigHash: extractConfigHash }
   }
 
-  // I-6 修复：负值或非有限 ordinal 必须判 `chunk-missing`，不可钳位到 0 误返 ok；window 收敛到 [1, 5]。
+  // I-6 修复：负值或非有限 ordinal 必须判 `chunk-missing`，不可钳位到 0 误返 ok。
+  // `window` 是半径（M1-3 口径）：钳制到 [0, 5]，返回目标片前后各 radius 片。
   if (!Number.isFinite(query.ordinal) || Math.trunc(query.ordinal) < 0) {
     return { status: 'chunk-missing', kbId, docId: query.docId }
   }
   const targetOrdinal = Math.trunc(query.ordinal)
-  const window = clampInteger(query.window, CHUNK_WINDOW_DEFAULT, 1, CHUNK_WINDOW_MAX)
-  const start = Math.max(0, targetOrdinal - Math.floor(window / 2))
+  const radius = clampInteger(query.window, CHUNK_WINDOW_DEFAULT, 0, CHUNK_WINDOW_MAX)
+  // 区间是 [max(0, target - radius), target + radius]：文首天然更短，不得用固定
+  // `2 * radius + 1` 补足片数（那会把目标片之后的额外一片也带进来）。
+  const start = Math.max(0, targetOrdinal - radius)
+  const limit = targetOrdinal + radius - start + 1
   const chunks = db.prepare(
     `SELECT chunk_id, ordinal, heading_path, locator_json, content
        FROM chunks WHERE doc_id = ? AND ordinal >= ? ORDER BY ordinal ASC LIMIT ?`,
-  ).all(query.docId, start, window).map(chunkWindowItem)
+  ).all(query.docId, start, limit).map(chunkWindowItem)
   // I-8（规格 §9.1）：目标 ordinal 必须实际命中，不能用相邻切片顶替返回 ok。
   if (!chunks.some(chunk => chunk.ordinal === targetOrdinal)) {
     return { status: 'chunk-missing', kbId, docId: query.docId }

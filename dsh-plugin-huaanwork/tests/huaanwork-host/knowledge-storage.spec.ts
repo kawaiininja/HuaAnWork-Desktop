@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   abortRebuildStaging,
   beginRebuildStaging,
+  CHUNK_WINDOW_MAX_CHUNKS,
   commitRebuildStaging,
   deleteDocument,
   getChunkWithWindow,
@@ -582,7 +583,7 @@ describe('knowledge SQLite storage, rebuild commit-point, and Storage Worker', (
         format: 'md', extractMode: 'text', extractConfigHash: 'c1', status: 'indexed',
         chunks: [sampleChunk(0, '第一片 公共词条'), sampleChunk(1, '第二片 公共词条')],
       })
-      // I-8：窗口为 3 时请求不存在的 ordinal=2 必须返回 chunk-missing，而非拿 ordinal=1 顶替 ok。
+      // I-8：半径为 3 时请求不存在的 ordinal=2 必须返回 chunk-missing，而非拿 ordinal=1 顶替 ok。
       expect(getChunkWithWindow(opened.db, { docId: doc.docId, ordinal: 1, window: 3 }).status).toBe('ok')
       expect(getChunkWithWindow(opened.db, { docId: doc.docId, ordinal: 2, window: 3 }).status).toBe('chunk-missing')
 
@@ -817,12 +818,16 @@ describe('knowledge SQLite storage, rebuild commit-point, and Storage Worker', (
       expect(searchFts(db, { kbId: 'k', kbName: 'K', query: '基金税率' })).toHaveLength(1)
       expect(searchFts(db, { kbId: 'k', kbName: 'K', query: '不存在的词' })).toHaveLength(0)
 
-      // I-6：负值与 NaN ordinal 返回 chunk-missing，window 钳制在 5 以内。
+      // I-6：负值与 NaN ordinal 返回 chunk-missing；window 是半径，99 钳制到 5。
       expect(getChunkWithWindow(db, { docId: doc.docId, ordinal: -1, window: 3 }).status).toBe('chunk-missing')
       expect(getChunkWithWindow(db, { docId: doc.docId, ordinal: Number.NaN, window: 3 }).status).toBe('chunk-missing')
       const clampedWindow = getChunkWithWindow(db, { docId: doc.docId, ordinal: 3, window: 99 })
       expect(clampedWindow.status).toBe('ok')
-      if (clampedWindow.status === 'ok') expect(clampedWindow.chunks.length).toBeLessThanOrEqual(5)
+      if (clampedWindow.status === 'ok') {
+        // 半径 5：ordinal ∈ [max(0, 3 - 5), 3 + 5]，本库 7 片全返回，且绝不超过 11 片。
+        expect(clampedWindow.chunks.map(chunk => chunk.ordinal)).toEqual([0, 1, 2, 3, 4, 5, 6])
+        expect(clampedWindow.chunks.length).toBeLessThanOrEqual(11)
+      }
       expect(getDocChunks(db, doc.docId, Number.NaN, Number.NaN).length).toBe(7)
       expect(listDocs(db, { offset: Number.NaN }).docs).toHaveLength(1)
 
@@ -858,6 +863,44 @@ describe('knowledge SQLite storage, rebuild commit-point, and Storage Worker', (
           cnOpened.db.close()
         }
       }
+    } finally {
+      db.close()
+    }
+  })
+
+  it('treats getChunkWithWindow window as a radius: default 1, clamp [0, 5], at most 11 chunks', () => {
+    const kbDir = makeStorageTempDir('kb-window-radius-')
+    const opened = openKnowledgeDb(kbDir)
+    expect(opened.ok).toBe(true)
+    if (!opened.ok) return
+    const { db } = opened
+    try {
+      const doc = upsertDocumentWithChunks(db, {
+        relPath: 'radius.md', normPath: 'radius.md', sha256: 'sha-radius', size: 40, mtimeMs: 1,
+        format: 'md', extractMode: 'text', extractConfigHash: 'c1', status: 'indexed',
+        chunks: Array.from({ length: 20 }, (_, ordinal) => sampleChunk(ordinal, `半径切片 ${String(ordinal)}`)),
+      })
+      const ordinalsAt = (radius: number, ordinal = 10): number[] => {
+        const result = getChunkWithWindow(db, { docId: doc.docId, ordinal, window: radius })
+        expect(result.status).toBe('ok')
+        return result.status === 'ok' ? result.chunks.map(chunk => chunk.ordinal) : []
+      }
+
+      // 缺省（非有限值回落默认）与显式半径 1：目标片前后各一片。
+      expect(ordinalsAt(Number.NaN)).toEqual([9, 10, 11])
+      expect(ordinalsAt(1)).toEqual([9, 10, 11])
+      // 半径 0：只有目标片；文首只有目标片与其后一片。
+      expect(ordinalsAt(0)).toEqual([10])
+      expect(ordinalsAt(1, 0)).toEqual([0, 1])
+      // 半径 5：[5, 15] 正好 11 片（硬上限常量）；文首受 start=0 限制。
+      expect(ordinalsAt(5)).toEqual([5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])
+      expect(ordinalsAt(5).length).toBe(CHUNK_WINDOW_MAX_CHUNKS)
+      expect(ordinalsAt(5, 0)).toEqual([0, 1, 2, 3, 4, 5])
+      // 超上限钳制到 5，负数钳制到 0；旧「window 是总片数」的语义不再存在。
+      expect(ordinalsAt(99)).toEqual(ordinalsAt(5))
+      expect(ordinalsAt(-4)).toEqual([10])
+      // 目标片必须实际存在：20 片文档请求 ordinal=20 仍是 chunk-missing。
+      expect(getChunkWithWindow(db, { docId: doc.docId, ordinal: 20, window: 5 }).status).toBe('chunk-missing')
     } finally {
       db.close()
     }

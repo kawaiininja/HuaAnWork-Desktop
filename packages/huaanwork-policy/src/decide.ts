@@ -153,6 +153,15 @@ function decide(input: ToolCall, mode: GuardMode, seam: Seam): Internal {
     case "kb_org_read_doc":
     case "kb_org_mark_organized":
       return input.attached ? ALLOW : deny(reasonToolUnattached(input.name));
+    // 回合挂载知识库的四条只读检索工具(M1-3)：附件由本回合冻结集同步，普通会话、
+    // `@智能体`、专家团与系统技能子代理都可能在用户在场时调用。与 result_present
+    // 同一显式分支——挂载即 allow，未挂载在 ask/smart/full 与无人值守下一律 deny，
+    // 绝不送进审批(子会话没有审批界面，ask 只会被自动拒绝)。
+    case "kb_list_docs":
+    case "kb_search":
+    case "kb_read_chunk":
+    case "kb_read_wiki":
+      return input.attached ? ALLOW : deny(reasonToolUnattached(input.name));
     default:
       return input.attached ? (mode === "full" ? ALLOW : askOrDeny(seam)) : deny(reasonToolUnattached(input.name));
   }

@@ -57,6 +57,7 @@ import { setKnowledgeHost } from './knowledge/host-ref.ts'
 import { makeKnowledgeAttachmentClaimed } from './knowledge/claimed-hook.ts'
 import { createKnowledgeOrganizer } from './knowledge/organizer.ts'
 import { registerKnowledgeOrgTools } from './knowledge/org-tools.ts'
+import { registerKnowledgeQueryTools } from './knowledge/query-tools.ts'
 import {
   createSessionKnowledgeCleanupQueue,
   pruneDeletedKbFromSessions,
@@ -621,6 +622,10 @@ export async function apply(ctx: Context, config: HuaanworkHostConfig): Promise<
           huaanworkAttachments: ctx.huaanworkAttachments,
           // result_present 用共享回合锚点把每次提交归到当前真实用户回合。
           huaanworkTurnAnchors: ctx.huaanworkTurnAnchors,
+          // M1-3 只读检索工具：回合冻结集、子会话专属冻结上下文、附件与引用推送。
+          // holder 必须显式透传——tools 子上下文不保证看见父级原型上的新属性。
+          huaanworkFrozenTurnKb: ctx.huaanworkFrozenTurnKb,
+          huaanworkChildTurnKnowledge: ctx.huaanworkChildTurnKnowledge,
           // 团队工具与 Task 12 的交付校验必须读同一协调器/运行注册表实例。
           huaanworkExpertTeamCoordinator: ctx.huaanworkExpertTeamCoordinator,
           huaanworkExpertTeamRuns: ctx.huaanworkExpertTeamRuns,
@@ -643,12 +648,17 @@ export async function apply(ctx: Context, config: HuaanworkHostConfig): Promise<
         // 知识库整理工具全局注册;作用域由整理槽会话前缀与 policy 白名单锁定,
         // 执行时经 getKnowledgeHost() 取同一知识库宿主(Task 6 完成接线)。
         const unregisterKnowledgeOrgTools = registerKnowledgeOrgTools(toolCtx)
+        // M1-3 四条只读检索工具全局注册;可见性/执行权由本回合冻结集附件与 policy
+        // 门禁控制,执行时同样经 getKnowledgeHost() 取当前宿主(不捕获 effect 局部实例)。
+        const unregisterKnowledgeQueryTools = registerKnowledgeQueryTools(toolCtx)
         syncHostToolDescription = () => {
           unregister?.()
           unregister = registerCallHostTool(toolCtx, agentsHost.snapshotForRuntime())
         }
         return () => {
-          // 先注销知识库整理工具:knowledge effect 随后才 dispose host,工具不得晚于宿主退出。
+          // 先注销知识库检索工具:它们执行时读 knowledge host,不得晚于宿主退出。
+          unregisterKnowledgeQueryTools()
+          // 再注销知识库整理工具:knowledge effect 随后才 dispose host,工具不得晚于宿主退出。
           unregisterKnowledgeOrgTools()
           // 再注销团长派工工具:随后的团队取消期间不得再有新的工具调用进入。
           unregisterExpertTeamDispatch()
