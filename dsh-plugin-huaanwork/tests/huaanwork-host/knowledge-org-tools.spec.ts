@@ -598,6 +598,68 @@ it('rejects marks that exceed the wiki total-size limit, without any database ad
   expect((await fixture.host.listDocs(otherKb.id)).docs[0]!.organizedSha256).toBeNull()
 })
 
+it('judges the wiki total by net bytes after deduped tombstone deletion (D-2)', async () => {
+  // 小上限注入：wiki/ 体积按「删除本批墓碑卡片后的预期净体积」判定。
+  const size = (bytes: number, char = 'x'): string => char.repeat(bytes)
+
+  // ① 总 1,200 = 900 常驻 + 300 待删墓碑卡片，上限 1,000 → 净 900 ≤ 1,000，纯墓碑收缩放行。
+  const okFixture = await createFixture({
+    prefix: 'kb-org-tools-net-ok-',
+    testHooks: { maxWikiTotalBytes: 1_000 },
+  })
+  writeFileSync(join(okFixture.wikiRoot, 'pad-ok.md'), size(900, 'o'))
+  insertTombstoneRow(okFixture, { docId: 'doc-1', relPath: 'gone.md', wikiNotePath: 'docs/doc-1.md' })
+  writeFileSync(join(okFixture.wikiRoot, 'docs', 'doc-1.md'), size(300, 't'))
+  await okFixture.host.openOrganizeBatch(okFixture.kbId, Date.now())
+  const ok = await runMark(okFixture, { clearedTombstones: ['doc-1'] })
+  expect(ok.clearedTombstones).toEqual(['doc-1'])
+  expect(existsSync(join(okFixture.wikiRoot, 'docs', 'doc-1.md'))).toBe(false)
+  expect(existsSync(join(okFixture.wikiRoot, 'pad-ok.md'))).toBe(true)
+
+  // ② 总 1,400（多文件累加，旧实现会在 1,000 处早退截断）、上限 1,000、待删 300
+  //    → 净 1,100 > 1,000 仍拒绝：早退上限必须取 totalLimit + reclaimedBytes。
+  const overFixture = await createFixture({
+    prefix: 'kb-org-tools-net-over-',
+    testHooks: { maxWikiTotalBytes: 1_000 },
+  })
+  writeFileSync(join(overFixture.wikiRoot, 'pad-a.md'), size(400, 'a'))
+  writeFileSync(join(overFixture.wikiRoot, 'pad-b.md'), size(400, 'b'))
+  writeFileSync(join(overFixture.wikiRoot, 'pad-c.md'), size(400, 'c'))
+  writeFileSync(join(overFixture.wikiRoot, 'pad-d.md'), size(200, 'd'))
+  insertTombstoneRow(overFixture, { docId: 'doc-1', relPath: 'gone.md', wikiNotePath: 'docs/doc-1.md' })
+  writeFileSync(join(overFixture.wikiRoot, 'docs', 'doc-1.md'), size(300, 't'))
+  await overFixture.host.openOrganizeBatch(overFixture.kbId, Date.now())
+  await expect(runMark(overFixture, { clearedTombstones: ['doc-1'] })).rejects.toThrow(
+    /knowledge-organize-wiki-too-large/u,
+  )
+  expect(existsSync(join(overFixture.wikiRoot, 'docs', 'doc-1.md'))).toBe(true)
+  expect(await tombstoneIds(overFixture)).toContain('doc-1')
+
+  // ③ 重复传入同一墓碑 docId（['doc-1', 'doc-1']）不得重复抵扣 300 字节：仍拒绝。
+  await expect(
+    runMark(overFixture, { clearedTombstones: ['doc-1', 'doc-1'] }),
+  ).rejects.toThrow(/knowledge-organize-wiki-too-large/u)
+  expect(existsSync(join(overFixture.wikiRoot, 'docs', 'doc-1.md'))).toBe(true)
+  expect(await tombstoneIds(overFixture)).toContain('doc-1')
+  overFixture.host.closeOrganizeBatch(overFixture.kbId)
+
+  // ④ 满限后本批只增加字节、无足够删除抵消：仍拒绝且不推进指纹。
+  const addFixture = await createFixture({
+    prefix: 'kb-org-tools-net-add-',
+    files: [{ relPath: 'card.md', content: '# 卡片\n\n净体积只增不减。' }],
+    testHooks: { maxWikiTotalBytes: 1_000 },
+  })
+  const addDoc = docByPath(addFixture, 'card.md')
+  writeFileSync(join(addFixture.wikiRoot, 'pad-add.md'), size(900, 'p'))
+  writeCard(addFixture, addDoc.docId, size(400, 'c'))
+  await addFixture.host.openOrganizeBatch(addFixture.kbId, Date.now())
+  await expect(runMark(addFixture, { processed: [addDoc.docId] })).rejects.toThrow(
+    /knowledge-organize-wiki-too-large/u,
+  )
+  const blockedDoc = (await addFixture.host.listDocs(addFixture.kbId)).docs.find(doc => doc.docId === addDoc.docId)
+  expect(blockedDoc?.organizedSha256).toBeNull()
+})
+
 it('denies non-organizer sessions and denies cleanly when no knowledge host is bound', async () => {
   const fixture = await createFixture({ files: [{ relPath: 'scope.md', content: '# 作用域\n\n正文。' }] })
   await fixture.host.openOrganizeBatch(fixture.kbId, Date.now())

@@ -537,8 +537,11 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
     maintainingIds.add(kbId)
     /** 重绑已在引擎内落地（落盘 + 对账返回）：解锁后必须补偿一次整理排期。 */
     let rebindSucceeded = false
+    /** `autoOrganize` 本次由 `false` 成功转为 `true`：同样必须补偿一次整理排期。 */
+    let autoOrganizeEnabled = false
     /** 整个 `update` 正常返回；任何失败路径都不得触发补偿通知。 */
     let updateSucceeded = false
+    const autoOrganizeWasEnabled = record.autoOrganize
     try {
       let next: KnowledgeBaseRecord = record
       /** 已经随重绑落盘并同步进内存的记录（避免重复写同一内容）。 */
@@ -634,13 +637,17 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
       if (wantResume) {
         await engine.resumeWatch(kbId, { awaitReconcile: false })
       }
+      // D-3：以成功提交后的记录判定 false→true；`watchPaused=true` 时周期对账会
+      // 跳过该库，打开自动整理本身必须负责唤醒。
+      autoOrganizeEnabled = !autoOrganizeWasEnabled && next.autoOrganize
       updateSucceeded = true
       return next
     } finally {
       maintainingIds.delete(kbId)
       // 重绑对账在维护中发出的通知会被 organizer 按维护跳过；解锁后必须补偿，
-      // 但失败（含重绑之外的后续步骤失败）一律不通知。
-      if (rebindSucceeded && updateSucceeded) notifyOrganizerPending(kbId)
+      // 但失败（含重绑之外的后续步骤失败）一律不通知。`autoOrganize` 的
+      // `false→true` 成功提交同样补偿一次，包括无重绑与暂停监听的库。
+      if (updateSucceeded && (rebindSucceeded || autoOrganizeEnabled)) notifyOrganizerPending(kbId)
     }
   }
 

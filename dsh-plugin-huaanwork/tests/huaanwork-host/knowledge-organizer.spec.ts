@@ -192,7 +192,11 @@ class FakeOrganizerHost {
   readonly assertionCalls: string[] = []
   readonly assertErrors = new Map<string, Error>()
   readonly deletedIds = new Set<string>()
+  /** 模拟 Host 维护/删除相位：这些库不进入候选集（fake 不复制完整状态机）。 */
+  readonly excludedFromCandidates = new Set<string>()
   phaseReturnFalse = false
+  /** `resetOrganizeFailures` 的异步闸门（D-1 代际化顺序测试）。 */
+  resetGate: Promise<void> | undefined
 
   constructor(records: readonly KnowledgeBaseRecord[]) {
     this.records = [...records]
@@ -250,7 +254,9 @@ class FakeOrganizerHost {
 
   listOrganizeCandidates(manualKbIds?: ReadonlySet<string>): readonly KnowledgeBaseRecord[] {
     return this.records.filter(record =>
-      !this.deletedIds.has(record.id) && (record.autoOrganize || manualKbIds?.has(record.id) === true))
+      !this.deletedIds.has(record.id)
+      && !this.excludedFromCandidates.has(record.id)
+      && (record.autoOrganize || manualKbIds?.has(record.id) === true))
   }
 
   async peekPendingOrganizeBatch(kbId: string, nowMs: number): Promise<PendingOrganizeBatch> {
@@ -322,6 +328,8 @@ class FakeOrganizerHost {
 
   async resetOrganizeFailures(kbId: string, docId?: string): Promise<void> {
     this.resetCalls.push({ kbId, ...(docId === undefined ? {} : { docId }) })
+    const gate = this.resetGate
+    if (gate !== undefined) await gate
     if (docId === undefined) {
       for (const key of [...this.attempts.keys()]) {
         if (key.startsWith(`${kbId}\u0000`)) this.attempts.delete(key)
@@ -666,6 +674,37 @@ async function waitForFollowup(harness: Harness, count = 1, index = 0): Promise<
 function advanceClock(harness: Harness, ms: number): Promise<void> {
   harness.clock.now += ms
   return vi.advanceTimersByTimeAsync(ms).then(() => undefined)
+}
+
+/**
+ * 跟踪 fire-and-forget 评估的存活数。抑制/避让生效时，释放链触发的评估必须很快结算；
+ * 旧实现会在其上直接开新批并挂在未 idle 的回合上——用有界等待把这种回归变成显式断言
+ * 失败，而不是 5s 用例超时。
+ */
+function trackEvaluations(harness: Harness): { pending(): number; settleAll(): Promise<void> } {
+  let pending = 0
+  const original = harness.organizer.scheduleEvaluate.bind(harness.organizer)
+  vi.spyOn(harness.organizer, 'scheduleEvaluate').mockImplementation(
+    (input?: { manualKbIds?: readonly string[] }) => {
+      pending += 1
+      const promise = original(input)
+      void promise.then(
+        () => {
+          pending -= 1
+        },
+        () => {
+          pending -= 1
+        },
+      )
+      return promise
+    },
+  )
+  return {
+    pending: () => pending,
+    async settleAll(): Promise<void> {
+      await vi.waitFor(() => expect(pending).toBe(0), { timeout: 2_000, interval: 10 })
+    },
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1924,5 +1963,257 @@ describe('manual organize checks and auto switch', () => {
     await run
     expect(harness.host.resetCalls).toEqual([{ kbId: 'kb-manual' }])
     expect(harness.createAgent).toHaveBeenCalledTimes(1)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 14. M-1：user-stop 抑制自动重启
+// ---------------------------------------------------------------------------
+
+describe('user-stop suppression latch (M-1)', () => {
+  it('does not restart on the production-shaped release chain until the pending signature changes', async () => {
+    const harness = createHarness()
+    const evaluations = trackEvaluations(harness)
+    harness.host.setDocs('kb1', [{ docId: 'd1' }])
+
+    const first = harness.organizer.triggerManual('kb1')
+    await waitForFollowup(harness)
+    // 取消与结算同链：fake releaseSlot 已含生产同形 releaseSlot → scheduleEvaluate。
+    await harness.organizer.cancelForKb('kb1', 'user-stop')
+    await first
+    await evaluations.settleAll()
+
+    // autoOrganize=true 且 d1 仍待整理：同链重评估与无变更对账都不得再开一轮。
+    void harness.organizer.scheduleEvaluate()
+    void harness.organizer.scheduleEvaluate()
+    await evaluations.settleAll()
+    expect(harness.createAgent).toHaveBeenCalledTimes(1)
+    expect(harness.host.failureCalls).toHaveLength(0)
+
+    // 权威待整理签名出现新文档后才恢复自动准入。
+    harness.host.setDocs('kb1', [{ docId: 'd1' }, { docId: 'd2' }])
+    const resumed = harness.organizer.scheduleEvaluate()
+    await waitForFollowup(harness, 1, 1)
+    resolveIdle(harness, 1)
+    await resumed
+    await evaluations.settleAll()
+    expect(harness.createAgent).toHaveBeenCalledTimes(2)
+  })
+
+  it('stays latched across no-change reconciles and resumes on a tombstone-set change', async () => {
+    const harness = createHarness()
+    const evaluations = trackEvaluations(harness)
+    harness.host.setTombstones('kb1', [{ docId: 't1', deletedAt: 1_000 }])
+
+    const first = harness.organizer.triggerManual('kb1')
+    await waitForFollowup(harness)
+    await harness.organizer.cancelForKb('kb1', 'user-stop')
+    await first
+    await evaluations.settleAll()
+
+    // 周期性无变更对账与时间推进都不得清闩。
+    void harness.organizer.scheduleEvaluate()
+    harness.clock.now += 300_000
+    void harness.organizer.scheduleEvaluate()
+    await evaluations.settleAll()
+    expect(harness.createAgent).toHaveBeenCalledTimes(1)
+
+    harness.host.setTombstones('kb1', [{ docId: 't1', deletedAt: 2_000 }])
+    const resumed = harness.organizer.scheduleEvaluate()
+    await vi.waitFor(() => expect(harness.createAgent).toHaveBeenCalledTimes(2))
+    await waitForFollowup(harness, 1, 1)
+    resolveIdle(harness, 1)
+    await resumed
+    await evaluations.settleAll()
+  })
+
+  it('clears the latch synchronously on the next manual round', async () => {
+    const harness = createHarness()
+    const evaluations = trackEvaluations(harness)
+    harness.host.setDocs('kb1', [{ docId: 'd1' }])
+
+    const first = harness.organizer.triggerManual('kb1')
+    await waitForFollowup(harness)
+    await harness.organizer.cancelForKb('kb1', 'user-stop')
+    await first
+    void harness.organizer.scheduleEvaluate()
+    await evaluations.settleAll()
+    expect(harness.createAgent).toHaveBeenCalledTimes(1)
+
+    const manual = harness.organizer.triggerManual('kb1')
+    await vi.waitFor(() => expect(harness.createAgent).toHaveBeenCalledTimes(2))
+    await waitForFollowup(harness, 1, 1)
+    resolveIdle(harness, 1)
+    await manual
+    await evaluations.settleAll()
+  })
+
+  it('never latches for preempt or maintenance cancellations', async () => {
+    for (const reason of ['preempt', 'maintenance'] as const) {
+      const harness = createHarness()
+      const evaluations = trackEvaluations(harness)
+      harness.host.setDocs('kb1', [{ docId: 'd1' }])
+      const first = harness.organizer.triggerManual('kb1')
+      await waitForFollowup(harness)
+      await harness.organizer.cancelForKb('kb1', reason)
+      await first
+
+      // 非 user-stop 取消维持原语义：释放链对 autoOrganize=true 的库照常重开一轮。
+      await vi.waitFor(() => expect(harness.createAgent, reason).toHaveBeenCalledTimes(2))
+      await waitForFollowup(harness, 1, 1)
+      resolveIdle(harness, 1)
+      await evaluations.settleAll()
+    }
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 15. D-1：手动整理的代际化顺序
+// ---------------------------------------------------------------------------
+
+describe('manual organize generation handoff (D-1)', () => {
+  it('blocks release-chain preemption while the manual reset is pending and resets before the next batch', async () => {
+    const resetGate = deferred<void>()
+    const harness = createHarness()
+    const evaluations = trackEvaluations(harness)
+    // 纯墓碑批：本批清除 t1 后 t2 仍立刻可整理（没有失败计次的 retry_after 遮挡）。
+    harness.host.setTombstones('kb1', [{ docId: 't1' }, { docId: 't2' }])
+    harness.host.clearTombstone('kb1', 't1')
+    harness.host.resetGate = resetGate.promise
+
+    const first = harness.organizer.scheduleEvaluate()
+    await waitForFollowup(harness, 1, 0)
+
+    const manual = harness.organizer.triggerManual('kb1', { retryFailed: true })
+    // 第一批结算并触发生产同形释放链重评估。
+    resolveIdle(harness, 0)
+    await vi.waitFor(() => expect(harness.host.resetCalls).toHaveLength(1))
+
+    // reset 卡住期间在途批次已结算、autoOrganize=true 且 t2 仍待清理：
+    // 释放链与外部评估都不得抢先开新批。
+    await first
+    void harness.organizer.scheduleEvaluate()
+    await evaluations.settleAll()
+    expect(harness.createAgent).toHaveBeenCalledTimes(1)
+    expect(harness.host.failureCalls).toHaveLength(0)
+
+    resetGate.resolve()
+    await vi.waitFor(() => expect(harness.createAgent).toHaveBeenCalledTimes(2))
+    await waitForFollowup(harness, 1, 1)
+    expect(harness.host.resetCalls).toEqual([{ kbId: 'kb1' }])
+    resolveIdle(harness, 1)
+    await manual
+    await evaluations.settleAll()
+  })
+
+  it('rechecks assertOrganizeAllowed after the in-flight batch settles and aborts before any reset', async () => {
+    const harness = createHarness()
+    const evaluations = trackEvaluations(harness)
+    harness.host.setDocs('kb1', [{ docId: 'd1' }])
+
+    const first = harness.organizer.scheduleEvaluate()
+    await waitForFollowup(harness)
+
+    const manual = harness.organizer.triggerManual('kb1', { retryFailed: true })
+    harness.host.assertErrors.set(
+      'kb1',
+      new KnowledgeSyncError('knowledge-base-busy', 'maintenance started during the wait'),
+    )
+    harness.host.excludedFromCandidates.add('kb1')
+    resolveIdle(harness)
+    await first
+
+    await expect(manual).rejects.toThrow(/knowledge-base-busy/u)
+    await evaluations.settleAll()
+    expect(harness.host.resetCalls).toHaveLength(0)
+    expect(harness.createAgent).toHaveBeenCalledTimes(1)
+  })
+
+  it('aborts a waiting manual request when user-stop arrives first and keeps the new latch', async () => {
+    const harness = createHarness()
+    const evaluations = trackEvaluations(harness)
+    harness.host.setDocs('kb1', [{ docId: 'd1' }])
+
+    const first = harness.organizer.scheduleEvaluate()
+    await waitForFollowup(harness)
+
+    const manual = harness.organizer.triggerManual('kb1', { retryFailed: true })
+    const cancel = harness.organizer.cancelForKb('kb1', 'user-stop')
+    resolveIdle(harness)
+    await cancel
+    await first
+    await evaluations.settleAll()
+    // 旧手动任务静默中止：不重置计数、不清新闩、不开新批。
+    await manual
+    expect(harness.host.resetCalls).toHaveLength(0)
+    void harness.organizer.scheduleEvaluate()
+    await evaluations.settleAll()
+    expect(harness.createAgent).toHaveBeenCalledTimes(1)
+
+    // 只有新一轮手动请求才恢复准入。
+    const retry = harness.organizer.triggerManual('kb1')
+    await vi.waitFor(() => expect(harness.createAgent).toHaveBeenCalledTimes(2))
+    await waitForFollowup(harness, 1, 1)
+    resolveIdle(harness, 1)
+    await retry
+    await evaluations.settleAll()
+  })
+
+  it('keeps a user-stop latch attached during resetOrganizeFailures and aborts the old manual task', async () => {
+    const resetGate = deferred<void>()
+    const harness = createHarness()
+    const evaluations = trackEvaluations(harness)
+    harness.host.setDocs('kb1', [{ docId: 'd1' }])
+    harness.host.resetGate = resetGate.promise
+
+    let manualSettled = false
+    const manual = harness.organizer
+      .triggerManual('kb1', { retryFailed: true })
+      .finally(() => {
+        manualSettled = true
+      })
+    await vi.waitFor(() => expect(harness.host.resetCalls).toHaveLength(1))
+
+    // 无在途批次：cancelForKb 仍必须同步挂闩并递增代际号（早退之前）。
+    await harness.organizer.cancelForKb('kb1', 'user-stop')
+    resetGate.resolve()
+    await vi.waitFor(() => expect(manualSettled).toBe(true), { timeout: 2_000 })
+    await manual
+    await evaluations.settleAll()
+
+    expect(harness.createAgent).not.toHaveBeenCalled()
+    void harness.organizer.scheduleEvaluate()
+    await evaluations.settleAll()
+    expect(harness.createAgent).not.toHaveBeenCalled()
+
+    const retry = harness.organizer.triggerManual('kb1')
+    await waitForFollowup(harness)
+    resolveIdle(harness)
+    await retry
+    expect(harness.createAgent).toHaveBeenCalledTimes(1)
+  })
+
+  it('a preempt cancel during the reset window aborts the old manual request without starting a batch', async () => {
+    const resetGate = deferred<void>()
+    const harness = createHarness({ records: [makeRecord('kb1', '手动库', false)] })
+    const evaluations = trackEvaluations(harness)
+    harness.host.setDocs('kb1', [{ docId: 'd1' }])
+    harness.host.resetGate = resetGate.promise
+
+    let manualSettled = false
+    const manual = harness.organizer
+      .triggerManual('kb1', { retryFailed: true })
+      .finally(() => {
+        manualSettled = true
+      })
+    await vi.waitFor(() => expect(harness.host.resetCalls).toHaveLength(1))
+    await harness.organizer.cancelForKb('kb1', 'preempt')
+    resetGate.resolve()
+    await vi.waitFor(() => expect(manualSettled).toBe(true), { timeout: 2_000 })
+    await manual
+    await evaluations.settleAll()
+
+    expect(harness.host.resetCalls).toHaveLength(1)
+    expect(harness.createAgent).not.toHaveBeenCalled()
   })
 })

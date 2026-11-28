@@ -593,6 +593,49 @@ describe('KnowledgeHost lifecycle, remove, rebuild, source recovery, limits, sta
     }
   })
 
+  it('notifies organizer pending when autoOrganize flips false→true, including watchPaused and no rebind (D-3)', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'kb-host-auto-org-notify-')))
+    const profileDir = join(root, 'profile')
+    const sourceDir = join(root, 'docs')
+    mkdirSync(profileDir, { recursive: true })
+    mkdirSync(sourceDir, { recursive: true })
+    writeFileSync(join(sourceDir, 'doc.md'), '自动整理开关必须主动唤醒')
+
+    const host = createKnowledgeHost({ profileDir })
+    const notifyPending = vi.fn()
+    host.setOrganizerHooks({
+      cancelForKb: async () => undefined,
+      cancelAll: async () => undefined,
+      notifyPending,
+    })
+    await host.start()
+    try {
+      const kb = await host.create({ name: '通知库', sourceDir, autoOrganize: false })
+      notifyPending.mockClear()
+
+      // 1. 目录不变、监听保持：false → true 必须主动通知（不依赖 ≤5 分钟周期对账）。
+      await host.update(kb.id, { autoOrganize: true })
+      expect(notifyPending).toHaveBeenCalledTimes(1)
+      expect(notifyPending).toHaveBeenCalledWith(kb.id)
+
+      // 2. 已是 true 再写 true、以及只改名字都不通知。
+      notifyPending.mockClear()
+      await host.update(kb.id, { autoOrganize: true })
+      await host.update(kb.id, { name: '改名' })
+      expect(notifyPending).not.toHaveBeenCalled()
+
+      // 3. watchPaused=true 时打开自动整理同样必须通知：周期对账会跳过暂停监听的库。
+      await host.update(kb.id, { autoOrganize: false, watchPaused: true })
+      notifyPending.mockClear()
+      await host.update(kb.id, { autoOrganize: true })
+      expect(host.get(kb.id)).toMatchObject({ autoOrganize: true, watchPaused: true })
+      expect(notifyPending).toHaveBeenCalledTimes(1)
+      expect(notifyPending).toHaveBeenCalledWith(kb.id)
+    } finally {
+      await host.dispose()
+    }
+  })
+
   it('persists canonical realSourceDir so overlap checks survive symlink removal (I-6) and rolls back remove() record on registry persist failure (I-10)', async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'kb-host-i6-i10-')))
     const profileDir = join(root, 'profile')
