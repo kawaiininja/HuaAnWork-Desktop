@@ -4700,7 +4700,8 @@ export default function App() {
       }
       setSessions((prev) => prev.filter((session, index) => String(session.id ?? `session-${index}`) !== sessionId));
       setHistoryView((view) => (view?.sessionId === sessionId ? null : view));
-      // 会话删了：挂载表与引用（含右栏预览）不再有归属。
+      // 会话删了：挂载表、引用（含右栏预览）与知识库回合 epoch 都不再有归属。
+      knowledgeEpochBySessionRef.current.delete(sessionId);
       setSessionKnowledgeBySession((prev) => {
         if (!(sessionId in prev)) return prev;
         const next = { ...prev };
@@ -7081,6 +7082,7 @@ export function KnowledgeCitationPreview({
       if (citation.kind !== "wiki") return;
       const seq = seqRef.current + 1;
       seqRef.current = seq;
+      setView({ kind: "loading" });
       setActionError("");
       setLatestBusy(true);
       try {

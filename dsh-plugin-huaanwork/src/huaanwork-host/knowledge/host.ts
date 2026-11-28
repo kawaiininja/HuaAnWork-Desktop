@@ -50,6 +50,7 @@ import type {
   ListDocsFilter,
   ListDocsResult,
   PendingOrganizeBatch,
+  PendingOrganizePeek,
 } from './types.ts'
 import { readWikiFileAt } from './wiki-read.ts'
 import { neutralKnowledgeRootPath, neutralKnowledgeWikiRootPath } from '../workspace-state.ts'
@@ -227,8 +228,8 @@ export interface KnowledgeHost {
   clearOrganizerPhase(kbId: string): void
   /** 阶段 2 候选：自动开启库或本次手动集合中的库，排除删除/维护与两种恢复相位。 */
   listOrganizeCandidates(manualKbIds?: ReadonlySet<string>): readonly KnowledgeBaseRecord[]
-  /** 只读查询下一批（不写任何状态），供调度器在准入前判断空批与退避。 */
-  peekPendingOrganizeBatch(kbId: string, nowMs: number): Promise<PendingOrganizeBatch>
+  /** 同一次只读 peek 返回下一开批窗口与完整 `user-stop` 解闩签名。 */
+  peekPendingOrganizeBatch(kbId: string, nowMs: number): Promise<PendingOrganizePeek>
   /** 重新查询并冻结唯一的 open 批次；已有 open 批时抛 `knowledge-base-busy`。 */
   openOrganizeBatch(kbId: string, nowMs: number): Promise<PendingOrganizeBatch>
   /** 当前冻结快照；没有 open 批时抛 `knowledge-organize-batch-not-open`。 */
@@ -1031,7 +1032,7 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
     return candidates
   }
 
-  async function peekPendingOrganizeBatch(kbId: string, nowMs: number): Promise<PendingOrganizeBatch> {
+  async function peekPendingOrganizeBatch(kbId: string, nowMs: number): Promise<PendingOrganizePeek> {
     await waitRegistryLoaded()
     requireRecord(kbId)
     assertNotDeleting(kbId)

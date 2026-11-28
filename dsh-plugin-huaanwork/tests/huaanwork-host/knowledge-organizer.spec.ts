@@ -37,6 +37,7 @@ import type {
   KnowledgeBaseStats,
   KnowledgeOrganizerPhase,
   PendingOrganizeBatch,
+  PendingOrganizePeek,
 } from '../../src/huaanwork-host/knowledge/types.ts'
 import { setKnowledgeHost } from '../../src/huaanwork-host/knowledge/host-ref.ts'
 import { registerKnowledgeOrgTools } from '../../src/huaanwork-host/knowledge/org-tools.ts'
@@ -260,12 +261,24 @@ class FakeOrganizerHost {
       && (record.autoOrganize || manualKbIds?.has(record.id) === true))
   }
 
-  async peekPendingOrganizeBatch(kbId: string, nowMs: number): Promise<PendingOrganizeBatch> {
+  async peekPendingOrganizeBatch(kbId: string, nowMs: number): Promise<PendingOrganizePeek> {
     const injected = this.peekErrors.get(kbId)
     if (injected !== undefined) throw injected
     const overrides = this.peekOverrides.get(kbId)
-    if (overrides !== undefined && overrides.length > 0) return copyBatch(overrides.shift()!)
-    return this.currentBatch(kbId, nowMs)
+    const batch = overrides !== undefined && overrides.length > 0
+      ? copyBatch(overrides.shift()!)
+      : this.currentBatch(kbId, nowMs)
+    return { ...batch, signatureDocs: this.pendingSignatureDocs(kbId) }
+  }
+
+  private pendingSignatureDocs(kbId: string): Array<{ docId: string; sha256: string }> {
+    const organized = this.organized.get(kbId) ?? new Set<string>()
+    return (this.docs.get(kbId) ?? [])
+      .filter((doc) => {
+        if (organized.has(doc.docId)) return false
+        return (this.attempts.get(`${kbId} ${doc.docId}`)?.attempts ?? 0) < 3
+      })
+      .map(doc => ({ docId: doc.docId, sha256: doc.sha256 ?? `sha-${doc.docId}` }))
   }
 
   async openOrganizeBatch(kbId: string, nowMs: number): Promise<PendingOrganizeBatch> {
@@ -2121,6 +2134,67 @@ describe('user-stop suppression latch (M-1)', () => {
       resolveIdle(harness, 1)
       await evaluations.settleAll()
     }
+  })
+
+  it('keeps user-stop latched when retry_after expires and resumes for a new document', async () => {
+    const harness = createHarness()
+    const evaluations = trackEvaluations(harness)
+    harness.host.setDocs('kb1', [{ docId: 'd1' }])
+    harness.host.attempts.set('kb1 d1', {
+      attempts: 1,
+      retryAfter: harness.clock.now + 60_000,
+      lastError: 'temporary',
+    })
+    await harness.organizer.cancelForKb('kb1', 'user-stop')
+
+    // 建立停止时的权威基线：d1 虽未过退避期，仍属于既有待整理工作。
+    await harness.organizer.scheduleEvaluate()
+    harness.clock.now += 60_000
+    void harness.organizer.scheduleEvaluate()
+    await evaluations.settleAll()
+    expect(harness.createAgent).not.toHaveBeenCalled()
+
+    // 只有真正新增的 d2 才解除抑制；d1 的 retry_after 到期不算新工作。
+    harness.host.setDocs('kb1', [{ docId: 'd1' }, { docId: 'd2' }])
+    const resumed = harness.organizer.scheduleEvaluate()
+    await waitForFollowup(harness)
+    resolveIdle(harness)
+    await resumed
+    await evaluations.settleAll()
+    expect(harness.createAgent).toHaveBeenCalledTimes(1)
+  })
+
+  it('observes a new document beyond the ten-document peek window', async () => {
+    const harness = createHarness()
+    const firstTen = Array.from({ length: 10 }, (_, index) => ({ docId: `d${index + 1}` }))
+    harness.host.setDocs('kb1', firstTen)
+    // 两次评估都模拟生产 LIMIT 10 的 peek；权威签名必须另行看到第 11 份文档。
+    harness.host.peekOverrides.set('kb1', [pendingBatch(firstTen), pendingBatch(firstTen)])
+    await harness.organizer.cancelForKb('kb1', 'user-stop')
+    await harness.organizer.scheduleEvaluate()
+
+    harness.host.setDocs('kb1', [...firstTen, { docId: 'd11' }])
+    const resumed = harness.organizer.scheduleEvaluate()
+    await waitForFollowup(harness)
+    resolveIdle(harness)
+    await resumed
+    expect(harness.createAgent).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not treat partial progress before user-stop as new work on the release chain', async () => {
+    const harness = createHarness()
+    const evaluations = trackEvaluations(harness)
+    harness.host.setDocs('kb1', [{ docId: 'd1' }, { docId: 'd2' }])
+    const first = harness.organizer.triggerManual('kb1')
+    await waitForFollowup(harness)
+
+    // 工具允许批内即时 mark；随后停止时签名从 {d1,d2} 收缩为 {d2}，这不是新工作。
+    harness.host.markOrganized('kb1', 'd1')
+    await harness.organizer.cancelForKb('kb1', 'user-stop')
+    await first
+    await evaluations.settleAll()
+    expect(harness.createAgent).toHaveBeenCalledTimes(1)
+    expect(harness.host.failureCalls).toHaveLength(0)
   })
 })
 

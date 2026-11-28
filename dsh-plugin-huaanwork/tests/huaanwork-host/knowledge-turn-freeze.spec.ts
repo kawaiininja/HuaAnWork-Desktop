@@ -725,6 +725,31 @@ test('organizer and sub-session claims never freeze knowledge nor touch kb_org t
   expect(isAgentToolAttached(h.attachments, 'child-registry', KB_QUERY_TOOLS[0])).toBe(true)
 })
 
+test('a late old writer disposer preserves the replacement and the replacement disposer is idempotent', async () => {
+  const h = await makeHarness()
+  const writerA = vi.fn(async () => undefined)
+  const writerB = vi.fn(async () => undefined)
+  const disposeA = setSessionKnowledgeWriter(writerA)
+  const disposeB = setSessionKnowledgeWriter(writerB)
+  const project = h.project('writer-disposer')
+  h.liveKbs.set('kb-1', { name: 'Alpha' })
+  h.roots.set('s-writer-a', project)
+  h.roots.set('s-writer-b', project)
+  h.addAgent('s-writer-a')
+  h.addAgent('s-writer-b')
+
+  disposeA()
+  await h.send({ text: 'first', sessionId: 's-writer-a', tabId: 'tab-writer-a', modelId: 'm1', kbIds: ['kb-1'] })
+  expect(writerA).not.toHaveBeenCalled()
+  expect(writerB).toHaveBeenCalledTimes(1)
+  expect(writerB).toHaveBeenCalledWith(h.root, 's-writer-a', ['kb-1'], h.routeCtx.logger)
+
+  disposeB()
+  disposeB()
+  await h.send({ text: 'second', sessionId: 's-writer-b', tabId: 'tab-writer-b', modelId: 'm1', kbIds: ['kb-1'] })
+  expect(writerB).toHaveBeenCalledTimes(1)
+})
+
 test('an empty-tab first send writes the explicit mount back to memory and disk after followupAccepted', async () => {
   const h = await makeHarness()
   const project = h.project('write-back')

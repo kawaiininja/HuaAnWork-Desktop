@@ -686,7 +686,7 @@ describe('scenario 1: three formats index, a search hits, and auto-organize writ
 // 场景 2：空标签挂两库 → @slug / @legacy → kb_search → citation → 重开历史回填
 // ---------------------------------------------------------------------------
 
-describe('scenario 2: empty-tab mount, first-message kb_search from both dispatch paths, and history refill', () => {
+describe('scenario 2: empty-tab mount, kb_search under manually registered child-session contexts, and history refill', () => {
   it('mounts two KBs, cites from @pkg and @legacy children, and refills mount plus citations after reopening', async () => {
     const h = await createHarness()
     const rootSession = 'session-root-mount'
@@ -701,7 +701,7 @@ describe('scenario 2: empty-tab mount, first-message kb_search from both dispatc
       const frozen = await mountRootSession(h, rootSession, [h.kbId, h.secondKbId], 'cm-root-1')
       expect(frozen.kbs.map((kb) => kb.name)).toEqual(['季度知识库', '第二知识库'])
 
-      // `@pkg-slug` 与 `@legacy-agent` 各派发一个子会话：子条目携带根会话与本次 followupId。
+      // `@pkg-slug` 与 `@legacy-agent` 各登记一个手工子会话上下文：子条目携带根会话与本次 followupId。
       const children = [
         { id: 'child-pkg-slug', clientMessageId: 'cm-pkg-1' },
         { id: 'child-legacy-agent', clientMessageId: 'cm-legacy-1' },

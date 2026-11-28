@@ -39,7 +39,7 @@ import type {
   KnowledgeWikiCitation,
 } from './session-store.ts'
 import type { KbQueryToolName } from './tool-names.ts'
-import type { ChunkLocator, DocumentRecordSummary, ListDocsFilter } from './types.ts'
+import type { ChunkLocator, DocumentRecordSummary, GetChunkResult, ListDocsFilter } from './types.ts'
 
 /** 文档清单默认/最大条数（规格 §7.2）。 */
 export const KB_LIST_DOCS_DEFAULT_LIMIT = 50
@@ -63,6 +63,7 @@ type ToolExec = { readonly agent?: unknown; readonly callId?: string }
 type KnowledgeQueryToolContext = KnowledgeQueryHolders & {
   tools?: { register(definition: unknown): () => void }
   huaanworkProfileDir?: string
+  huaanworkLogger?: (message: string) => void
   /** 会话级附件表：执行侧再判一次 `kb_*` 已挂载（纵深防御，policy 是第一道）。 */
   huaanworkAttachments?: AttachmentMaps
   huaanworkEmit?: (event: RpcEvent) => void
@@ -72,6 +73,7 @@ type KnowledgeQueryContext = MountedKnowledgeContext & {
   readonly sessionId: string
   readonly host: KnowledgeHost
   readonly profileDir: string
+  readonly logger: KnowledgeQueryToolContext['huaanworkLogger']
   readonly emit: KnowledgeQueryToolContext['huaanworkEmit']
 }
 
@@ -156,7 +158,7 @@ function requireQueryContext(
   }
   const mounted = resolveMountedKnowledgeContext(ctx, sessionId)
   if (mounted.knowledge.kbIds.length === 0) throw new Error('knowledge-query-not-mounted')
-  return { ...mounted, sessionId, host, profileDir, emit: ctx.huaanworkEmit }
+  return { ...mounted, sessionId, host, profileDir, logger: ctx.huaanworkLogger, emit: ctx.huaanworkEmit }
 }
 
 /** 引用归属：子会话（工具执行会话 ≠ 根会话）才带 `childSessionId`。 */
@@ -211,7 +213,7 @@ async function recordChunkCitation(
     stale: input.stale,
     sourceUnavailable: input.sourceUnavailable,
   }
-  await appendSessionCitation(ctx.profileDir, ctx.rootSessionId, citation)
+  await appendSessionCitation(ctx.profileDir, ctx.rootSessionId, citation, ctx.logger)
   emitCitation(ctx.emit, ctx.rootSessionId, citation)
 }
 
@@ -242,7 +244,7 @@ async function recordWikiCitation(
     excerpt: excerptOf(input.excerpt),
     sourceUnavailable: input.sourceUnavailable,
   }
-  await appendSessionCitation(ctx.profileDir, ctx.rootSessionId, citation)
+  await appendSessionCitation(ctx.profileDir, ctx.rootSessionId, citation, ctx.logger)
   emitCitation(ctx.emit, ctx.rootSessionId, citation)
 }
 
@@ -403,6 +405,7 @@ async function executeSearch(
       relPath: hit.relPath,
       sha256: hit.sha256,
       extractConfigHash: hit.extractConfigHash,
+      chunkId: hit.chunkId,
       ordinal: hit.ordinal,
       headingPath: hit.headingPath,
       locator: hit.locator,
@@ -435,10 +438,12 @@ async function executeReadChunk(
     return jsonText({ error: 'knowledge-base-removed', kbId })
   }
 
-  let result
+  let result: GetChunkResult
   try {
     result = await query.host.getChunk({ kbId, docId, ordinal, window: radius })
   } catch (error) {
+    // 删除可能落在 Host 预检之后、Storage 调用之前；以当前注册表纠正错误标签。
+    if (query.host.get(kbId) === undefined) return jsonText({ error: 'knowledge-base-removed', kbId })
     return jsonText({
       error: 'chunk-missing',
       kbId,

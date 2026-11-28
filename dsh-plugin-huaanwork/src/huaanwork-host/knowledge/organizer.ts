@@ -33,7 +33,9 @@ import type {
   KnowledgeBaseRecord,
   KnowledgeEventRecord,
   KnowledgeOrganizerPhase,
+  OrganizeTombstoneRecord,
   PendingOrganizeBatch,
+  PendingOrganizeSignatureItem,
 } from './types.ts'
 import { resolveSessionModel } from '../session-models.ts'
 import { removeSessionFilesById } from '../session-sweep.ts'
@@ -197,15 +199,39 @@ function isEmptyBatch(batch: PendingOrganizeBatch): boolean {
   return batch.docs.length === 0 && batch.tombstones.length === 0
 }
 
+interface PendingSignature {
+  readonly serialized: string
+  readonly docs: ReadonlyMap<string, string>
+  readonly tombstones: ReadonlyMap<string, number>
+}
+
 /** 权威待整理签名：文档与墓碑都排序，数据库返回顺序不构成“新工作”。 */
-function pendingSignature(batch: PendingOrganizeBatch): string {
-  const docs = [...batch.docs]
+function pendingSignature(
+  docsInput: readonly PendingOrganizeSignatureItem[],
+  tombstonesInput: readonly OrganizeTombstoneRecord[],
+): PendingSignature {
+  const docs = [...docsInput]
     .map(doc => [doc.docId, doc.sha256] as const)
     .sort((left, right) => left[0].localeCompare(right[0]) || left[1].localeCompare(right[1]))
-  const tombstones = [...batch.tombstones]
+  const tombstones = [...tombstonesInput]
     .map(item => [item.docId, item.deletedAt] as const)
     .sort((left, right) => left[0].localeCompare(right[0]) || left[1] - right[1])
-  return JSON.stringify({ docs, tombstones })
+  return {
+    serialized: JSON.stringify({ docs, tombstones }),
+    docs: new Map(docs),
+    tombstones: new Map(tombstones),
+  }
+}
+
+/** 停止只被真实新工作解除；已整理/已清理造成的集合收缩不算新工作。 */
+function hasNewPendingWork(previous: PendingSignature, current: PendingSignature): boolean {
+  for (const [docId, sha256] of current.docs) {
+    if (previous.docs.get(docId) !== sha256) return true
+  }
+  for (const [docId, deletedAt] of current.tombstones) {
+    if (previous.tombstones.get(docId) !== deletedAt) return true
+  }
+  return false
 }
 
 function cancelCause(reason: CancelReason): AgentCancelCause {
@@ -242,8 +268,8 @@ export function createKnowledgeOrganizer(deps: KnowledgeOrganizerDeps): Knowledg
   const cancelReasonByKb = new Map<string, CancelReason>()
   /** 已创建 Agent 的库，用于外部取消；dispose 后删除。 */
   const activeAgentByKb = new Map<string, Agent>()
-  /** 每库最近一次权威待整理签名；只有签名变化才复位纯墓碑零进展。 */
-  const lastPendingSignatureByKb = new Map<string, string>()
+  /** 每库最近一次权威待整理签名；只有真实新工作才解除 `user-stop`。 */
+  const lastPendingSignatureByKb = new Map<string, PendingSignature>()
   /** 纯墓碑零进展与计次写失败共用的 1/5/3，仅进程内状态，不写 Storage。 */
   const zeroProgressByKb = new Map<string, ZeroProgressState>()
   /**
@@ -254,8 +280,8 @@ export function createKnowledgeOrganizer(deps: KnowledgeOrganizerDeps): Knowledg
   /** 手动请求进行中（等待旧槽结算或重置失败计次）：自动评估不得替该库抢先开批。 */
   const manualPendingByKb = new Map<string, number>()
   /**
-   * `user-stop` 抑制闩（M-1 裁定 §6.4）：保持到权威待整理签名变化或新一轮手动请求；
-   * 抢占、维护、退场不挂这道闩。
+   * `user-stop` 抑制闩（M-1 裁定 §6.4）：保持到权威集合出现真实新工作或新一轮手动请求；
+   * 抢占、维护、退场不挂这道闩，retry 到期与集合收缩也不解闩。
    */
   const userStopLatchByKb = new Set<string>()
   /** 手动请求后台任务按库串行：后一轮请求只在前一轮彻底结束后才开始自己的等待段。 */
@@ -329,20 +355,25 @@ export function createKnowledgeOrganizer(deps: KnowledgeOrganizerDeps): Knowledg
   }
 
   /**
-   * 记录权威快照签名；签名实际变化（真实新文档或墓碑集合变化）才清零退避并解除
-   * `user-stop` 抑制闩。重复 peek、无变更对账与普通 drain 保持原次数与原闩。
+   * 记录不受 retry / LIMIT / 字节预算影响的权威快照。任何实际变化仍按原口径清理
+   * 零进展退避；`user-stop` 则只被新增文档、文档 sha 变化或新增/变化墓碑解除。
+   * 部分 mark、墓碑清理和退避到期造成的集合变化不得解除停止。
    */
-  function observePendingSignature(kbId: string, batch: PendingOrganizeBatch): void {
-    const signature = pendingSignature(batch)
+  function observePendingSignature(
+    kbId: string,
+    docs: readonly PendingOrganizeSignatureItem[],
+    tombstones: readonly OrganizeTombstoneRecord[],
+  ): void {
+    const signature = pendingSignature(docs, tombstones)
     const previous = lastPendingSignatureByKb.get(kbId)
     if (previous === undefined) {
       lastPendingSignatureByKb.set(kbId, signature)
       return
     }
-    if (previous === signature) return
+    if (previous.serialized === signature.serialized) return
     lastPendingSignatureByKb.set(kbId, signature)
     clearZeroProgress(kbId)
-    userStopLatchByKb.delete(kbId)
+    if (hasNewPendingWork(previous, signature)) userStopLatchByKb.delete(kbId)
   }
 
   function createIdleDeadline(): IdleDeadline {
@@ -648,7 +679,7 @@ export function createKnowledgeOrganizer(deps: KnowledgeOrganizerDeps): Knowledg
         return
       }
       const peek = await deps.host.peekPendingOrganizeBatch(kbId, deps.now())
-      observePendingSignature(kbId, peek)
+      observePendingSignature(kbId, peek.signatureDocs, peek.tombstones)
       if (isEmptyBatch(peek)) {
         deps.host.clearOrganizerPhase(kbId)
         finishAdmission(false)
@@ -691,7 +722,6 @@ export function createKnowledgeOrganizer(deps: KnowledgeOrganizerDeps): Knowledg
 
       const batch = await deps.host.openOrganizeBatch(kbId, deps.now())
       locals.opened = true
-      observePendingSignature(kbId, batch)
       if (isEmptyBatch(batch)) {
         return
       }

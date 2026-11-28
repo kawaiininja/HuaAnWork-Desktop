@@ -92,7 +92,7 @@ const INDEX_PHASE_LABELS: Readonly<Record<KnowledgePhaseWire, string>> = {
   "watch-failed": "监听异常（已降级为定时同步）",
   "source-unavailable": "源文件夹不可用",
   "index-error": "索引异常",
-  "wiki-reset-pending": "知识视图重置中",
+  "wiki-reset-pending": "知识视图待重置",
   "waiting-turn-slot": "等待回合空闲",
   organizing: "整理中",
   "blocked-no-model": "未配置可用模型，自动整理已暂停",
@@ -202,10 +202,11 @@ function isUnsafeWikiLinkTarget(url: string): boolean {
   const decoded = decodePercentTolerant(url);
   if (decoded.trim() === "") return true;
   if (/[\u0000-\u001f\u007f]/u.test(decoded)) return true;
+  const target = decoded.trimStart();
   if (decoded.includes("\\")) return true;
-  if (decoded.startsWith("/")) return true;
-  if (/^[a-z]:/iu.test(decoded)) return true;
-  if (/^[a-z][a-z\d+.-]*:/iu.test(decoded)) return true;
+  if (target.startsWith("/")) return true;
+  if (/^[a-z]:/iu.test(target)) return true;
+  if (/^[a-z][a-z\d+.-]*:/iu.test(target)) return true;
   if (decoded.includes("?")) return true;
   const hash = decoded.indexOf("#");
   if (hash < 0) return false;
@@ -354,10 +355,11 @@ export function resolveWikiInternalPath(
   const decoded = decodePercentTolerant(href);
   if (decoded === "") return undefined;
   if (/[\u0000-\u001f\u007f]/u.test(decoded)) return undefined;
+  const target = decoded.trimStart();
   if (decoded.includes("\\")) return undefined;
-  if (decoded.startsWith("/")) return undefined;
-  if (/^[a-z]:/iu.test(decoded)) return undefined;
-  if (/^[a-z][a-z\d+.-]*:/iu.test(decoded)) return undefined;
+  if (target.startsWith("/")) return undefined;
+  if (/^[a-z]:/iu.test(target)) return undefined;
+  if (/^[a-z][a-z\d+.-]*:/iu.test(target)) return undefined;
   if (decoded.includes("?")) return undefined;
 
   let pathPart = decoded;

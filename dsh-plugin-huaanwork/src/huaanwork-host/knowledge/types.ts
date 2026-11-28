@@ -274,7 +274,15 @@ export interface PendingOrganizeItem {
   readonly charCount: number
 }
 
+/** `user-stop` 解闩所用的权威工作项：不受 retry 到期、批量或字节预算影响。 */
+export type PendingOrganizeSignatureItem = Pick<PendingOrganizeItem, 'docId' | 'sha256'>
+
 export interface PendingOrganizeBatch {
   readonly docs: readonly PendingOrganizeItem[]
   readonly tombstones: readonly OrganizeTombstoneRecord[]
+}
+
+/** 同一次 peek 同时返回开批窗口与完整解闩签名，避免跨请求时序与快照漂移。 */
+export interface PendingOrganizePeek extends PendingOrganizeBatch {
+  readonly signatureDocs: readonly PendingOrganizeSignatureItem[]
 }

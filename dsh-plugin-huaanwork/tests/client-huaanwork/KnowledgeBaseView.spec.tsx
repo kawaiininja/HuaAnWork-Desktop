@@ -218,6 +218,7 @@ describe("KnowledgeBaseView 三标签与占位退场", () => {
     expect(modal).not.toBeNull();
     const name = modal?.querySelector<HTMLInputElement>('input[aria-label="知识库名称"]');
     expect(name).not.toBeNull();
+    expect(document.activeElement).toBe(name);
     await act(async () => {
       if (name == null) return;
       const setter = Object.getOwnPropertyDescriptor(

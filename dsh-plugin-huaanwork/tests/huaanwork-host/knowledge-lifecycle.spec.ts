@@ -108,6 +108,38 @@ describe('KnowledgeHost lifecycle, remove, rebuild, source recovery, limits, sta
     }
   })
 
+  it('keeps the newest removal hook when an older disposer arrives late', async () => {
+    const root = makeLifecycleTempDir('kb-removal-hook-disposer-')
+    const profileDir = join(root, 'profile')
+    const sourceDirA = join(root, 'docs-a')
+    const sourceDirB = join(root, 'docs-b')
+    mkdirSync(profileDir, { recursive: true })
+    mkdirSync(sourceDirA, { recursive: true })
+    mkdirSync(sourceDirB, { recursive: true })
+    const host = createKnowledgeHost({ profileDir })
+    await host.start()
+    try {
+      const first = await host.create({ name: '第一份', sourceDir: sourceDirA })
+      const second = await host.create({ name: '第二份', sourceDir: sourceDirB })
+      const hookA = vi.fn(async () => {})
+      const hookB = vi.fn(async () => {})
+      const disposeA = host.setRemovalHook(hookA)
+      const disposeB = host.setRemovalHook(hookB)
+
+      disposeA()
+      await host.remove(first.id)
+      expect(hookA).not.toHaveBeenCalled()
+      expect(hookB).toHaveBeenCalledWith(first.id)
+
+      disposeB()
+      disposeB()
+      await host.remove(second.id)
+      expect(hookB).toHaveBeenCalledTimes(1)
+    } finally {
+      await host.dispose()
+    }
+  })
+
   it('host.rebuild() executes normal rebuild, corrupt-DB rebuild with wiki reset, concurrent busy guard, and fault recovery branches (R3-I2)', async () => {
     const root = mkdtempSync(join(tmpdir(), 'kb-host-rebuild-'))
     const profileDir = join(root, 'profile')

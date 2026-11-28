@@ -25,11 +25,15 @@ const content = [
   "",
   "[外部](https://example.com/page)",
   "",
+  "[邮件](mailto:a@example.com)",
+  "",
   "`https://example.com/raw`",
   "",
   "[内部](../topics/security.md)",
   "",
   "[根相对](topics/guide.md)",
+  "",
+  "[净零穿越](a/../b.md)",
   "",
   "[越界](../../etc/passwd)",
   "",
@@ -87,9 +91,11 @@ describe("WikiMarkdownView", () => {
       );
       const internal = container.querySelector<HTMLButtonElement>('button[title="../topics/security.md"]');
       const rootRelative = container.querySelector<HTMLButtonElement>('button[title="topics/guide.md"]');
+      const netZero = container.querySelector<HTMLButtonElement>('button[title="a/../b.md"]');
       const escape = container.querySelector<HTMLButtonElement>('button[title="../../etc/passwd"]');
       expect(internal).not.toBeNull();
       expect(rootRelative).not.toBeNull();
+      expect(netZero).not.toBeNull();
       expect(escape).not.toBeNull();
       expect(container.querySelector('button[title="C:/Windows/win.ini"]')).toBeNull();
 
@@ -108,6 +114,11 @@ describe("WikiMarkdownView", () => {
         rootRelative?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
       });
       expect(onOpenWikiFile).toHaveBeenLastCalledWith("topics/guide.md");
+
+      await act(async () => {
+        netZero?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      });
+      expect(onOpenWikiFile).toHaveBeenLastCalledWith("docs/b.md");
     } finally {
       await act(async () => root.unmount());
       container.remove();

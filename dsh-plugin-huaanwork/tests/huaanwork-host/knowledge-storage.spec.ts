@@ -16,6 +16,7 @@ import {
   getPendingOrganizeBatch,
   getStats,
   listDocs,
+  listPendingOrganizeDocs,
   markOrganizedAtomic,
   openCommittedKnowledgeDb,
   openKnowledgeDb,
@@ -521,6 +522,36 @@ describe('knowledge SQLite storage, rebuild commit-point, and Storage Worker', (
     // 保留下来的 pending 仍可由幂等入口收尾（Host 的 wiki-reset-pending 阶段）。
     expect(retryPendingWikiReset(kbDir)).toEqual({ ok: true })
     expect(existsSync(join(kbDir, 'wiki-reset.pending'))).toBe(false)
+  })
+
+  it('lists the complete pending-work signature without retry or batch-window filtering', () => {
+    const kbDir = makeStorageTempDir('kb-pending-signature-')
+    const opened = openKnowledgeDb(kbDir)
+    expect(opened.ok).toBe(true)
+    if (!opened.ok) return
+    const { db } = opened
+    try {
+      const docIds: string[] = []
+      for (let index = 0; index < 11; index += 1) {
+        const doc = upsertDocumentWithChunks(db, {
+          relPath: `${index}.md`, normPath: `${index}.md`, sha256: `sha-${index}`,
+          size: 20, mtimeMs: index, format: 'md', extractMode: 'text', extractConfigHash: 'c1',
+          status: 'indexed', chunks: [sampleChunk(0, `内容 ${index}`)],
+        })
+        docIds.push(doc.docId)
+      }
+      const failed = recordOrganizeFailure(db, {
+        docId: docIds[0]!, sha256: 'sha-0', error: 'temporary', nowMs: 10_000,
+      })
+      expect(failed.retryAfter).toBe(70_000)
+      expect(getPendingOrganizeBatch(db, { nowMs: 20_000 }).docs).toHaveLength(10)
+
+      const signature = listPendingOrganizeDocs(db)
+      expect(signature.map(doc => doc.docId).sort()).toEqual([...docIds].sort())
+      expect(signature.find(doc => doc.docId === docIds[0])?.sha256).toBe('sha-0')
+    } finally {
+      db.close()
+    }
   })
 
   it('keeps backoff-retrying and partial-with-chunks docs in pendingOrganizeDocs without double-counting failedOrganizeDocs', () => {

@@ -1,0 +1,335 @@
+# 知识库 M1-3（`feat/knowledge-base-m1-3-session-mount-ui-citations`）Code Review
+
+> **二次复核提示（2026-11-28）：** §七记录了逐项校准、实际修复与最终验证。若 §三/§四的原始表述与 §七冲突，以 §七为准；原文保留用于审计评审判断如何被修正。
+
+- **日期：** 2026-11-28
+- **审阅目标：** 分支 `feat/knowledge-base-m1-3-session-mount-ui-citations`
+  - 共同基线（`master` / merge-base）：`a3d9dc67af2357c5b7ad60c8d3e5b486f8c3c9e7`（PR #34，M1-2 合并点）
+  - 评审 `HEAD`：`6bd6ada3a5d1d7d53a1941c619443abfc065a399`
+  - 范围：25 个提交、81 个文件，`18246 insertions(+), 216 deletions(-)`
+  - 上游子模块 `deepseek-harness/`：本范围无修改
+  - 分支状态：未推送到 `origin`，无对应 PR，因此本轮无 PR CI 证据
+- **对照依据：**
+  - 设计规格：[2026-11-24-knowledge-base-design.md](../specs/2026-11-24-knowledge-base-design.md)（v2.5 §§5.3、6.4、7.1–7.2、8.1–8.3、9.1–9.4、10、11.1–11.2、13 D6/D8/D9/D10/D11/D12/D13/D14/D15/D18）
+  - 实施计划：[2026-11-25-knowledge-base-m1-3-session-mount-ui-citations.md](./2026-11-25-knowledge-base-m1-3-session-mount-ui-citations.md)（Global Constraints、本轮锁定的口径 1–6、共享类型、Task 0–9）
+  - 计划评审：[2026-11-27-knowledge-base-m1-3-plan-review.md](./2026-11-27-knowledge-base-m1-3-plan-review.md)（B-1…B-10、R2-*、R3-*、G4-* 裁定已写入计划）
+- **评审方式：** 按 `superpowers:requesting-code-review` 派发 5 个独立 `general-purpose` reviewer，按互不重叠的范围分域只读审查：
+  - A 域：Task 0 清债 + Task 1 挂载/引用落盘 + 页数落列 + 存储协议 + 清理汇合
+  - B 域：Task 2 逐发送冻结/排队/claimed 四分支 + Task 4 五类子代理血缘/动态白名单/提示词/策略
+  - C 域：Task 3 四条检索工具/半径/引用推送 + Task 5 宿主接线/16 路由/非阻塞整理/原生定位
+  - D 域：Task 6 `WikiMarkdownView` 与前端纯逻辑 + Task 7 三标签维护页 + Task 8 对话挂载/引用芯片/右侧预览
+  - E 域：Task 9 无头组合测试有效性 + 规格覆盖归属 + 交付证据与文档一致性
+  - 每位 reviewer 均被要求对每条结论先自我反证再落报告；主会话在落档前对全部 Important 项与部分 Minor 项再次读码复核，并在下文标注校准结果。
+- **范围外：** 真机/GUI 走查与打包应用观察（规格 §11.2、计划 Task 9 Step 4）仍 PENDING；未跟踪文件 `2026-11-25-knowledge-base-m2-0-legacy-office-spike.md` 不属于本次评审。
+
+---
+
+## 一、落档校准与证据边界
+
+### 1.1 本轮实际执行的命令与退出码
+
+本地 macOS（darwin arm64，Node v22.23.2，Corepack 0.36.0），日志落盘 `/tmp/m1-3-review-6bd6ada3/`：
+
+| 命令 | 结果 | 退出码 |
+| :--- | :--- | :--- |
+| `corepack yarn workspace dsh-plugin-huaanwork typecheck`（5 个 tsc 工程） | 通过 | 0 |
+| `corepack yarn workspace dsh-plugin-huaanwork test` | 353 文件通过 / 4 跳过；5241 用例通过 / 15 跳过 | 0 |
+| `corepack yarn workspace @huaanwork/policy test` | 70 用例：68 通过 / 0 失败 / 2 跳过 | 0 |
+| `corepack yarn check:whitespace` | 通过 | 0 |
+| `corepack yarn check:bilingual-docs` | 通过 | 0 |
+| `corepack yarn check:architecture` | 通过 | 0 |
+
+跳过项均为既有的平台条件跳过（Windows 专属等），非本轮新增。
+
+### 1.2 本轮未执行的门禁腿
+
+**本轮不是完整 `corepack yarn check` 的替代证据。** 未跑：`build`（会改写图标/产物）、`verify:closure`、`verify:bundled`、`verify:cli`、`verify:loader`、`verify:profile`、`verify:host`、`verify:expert-team`、`verify:aa`、`verify:licenses`、`verify:operations`，以及 `market-server` / `update-server` / 其余 workspace 的 `check`。原因是这些腿需要构建产物或 AA 运行时，且 `AGENTS.md` 明确禁止并发运行含 AA 的门禁。
+
+计划 Task 9 Step 2 要求的「`corepack yarn check` 全项退出码 0」**目前无任何落盘证据**：25 个提交的 message 无门禁记录，分支 docs diff 无验证记录段落。对照 M1-2 评审 §4.2 有完整表格（含「首次用管道无法证明退出码、改重定向显式记录 `GATE_EXIT=$?` 重跑」的方法学说明），本轮缺失该体裁，本文档 §1.1 只补上了只读腿。
+
+**计划评审的 `GO` 只覆盖计划准入，不得当作实施门禁证据。** 计划评审 L12/L14/L354 三次重申实施后仍须跑门禁与真机。
+
+### 1.3 记账惯例
+
+计划文件 49 个 `- [ ]` 全部未勾选。核对同系列：M1-1 计划 36 未勾 / 0 已勾，M1-2 计划 30 未勾 / 0 已勾，m2-0 计划 6 未勾 / 0 已勾。**属仓库一致的记账惯例，不作为本轮缺陷**；但它与 I-2 叠加后，使「哪些步骤真跑过」在本轮之前完全无书面痕迹。
+
+---
+
+## 二、已经对齐的部分
+
+### 2.1 A 域：Task 0 清债与 Task 1 持久化
+
+- **M-1 / D-1 同步段顺序正确**：`organizer.ts:1042-1059` 的 `cancelForKb` 在 `if (inFlight === undefined) return`（L1054）**之前**同步 `bumpManualRequestGen`（L1046）并在 `reason === 'user-stop'` 时挂闩（L1050），早于任何 `releaseSlot` 触发的重评估；抢占/维护/退场只递增代际不挂闩。`triggerManual`（L944-976）与 `runManualBackground`（L1010-1035）逐字同序：同步 assert → 清闩取代际 → `await waitForKbSlotIdle` → 复核（代际+闩+assert）→ `await resetOrganizeFailures` → **再复核** → `clearZeroProgress` → 评估；后台版多一道评估前复核（L1033，属收紧）。失败中止路径不重置计数、不清新闩。`manualPendingByKb`（L912）挡住释放链抢跑。
+- **D-2 净体积判定无误放行**：`org-tools.ts:259,281-294` 去重在 `planTombstoneClear` 之前；早退上限 `totalLimit + reclaimedBytes`；判定 `wikiTotalBytes - reclaimedBytes > totalLimit`。截断只可能发生在 `total > totalLimit + reclaimed` 时，此时 `truncated - reclaimed > totalLimit` 恒成立，故早退只会误拒不会误放。`planTombstoneClear` 用 `lstat` 拒符号链接、ENOENT 不计抵扣、非 ENOENT 失败 fail-closed。四条回归（`knowledge-org-tools.spec.ts:601-666`）带判别算术注释。
+- **D-3 通知精确**：`host.ts:709,807,815` 的 `autoOrganizeEnabled = !was && next.autoOrganize` 在成功提交后计算，`updateSucceeded && (rebindSucceeded || autoOrganizeEnabled)` 单次通知，覆盖无重绑与 `watchPaused=true`，失败路径静默，重绑原有通知保留且不双发。`listOrganizeCandidates`（L1022-1032）不跳过暂停库。
+- **session-store 字节裁剪精确且收敛**：`session-store.ts:356-372` 的 `bytes = 2 + Σ字节 + (n-1)` 与紧凑数组序列化逐字一致，循环 shift 最旧、空表时 `bytes=2` 终止，无死循环；去重命中移队尾（L478-479）；去重键与规格 §9.1 逐字一致（L340-345）；`writeFileAtomic` 两处均传 `{mode:0o600,dirMode:0o700}`（L226-229/L481）；`readable=false` 守卫（L267/L474）杜绝把读不到的旧表当空表截断。
+- **反复活与稳定 id 重建兼顾**：`session-store.ts:504,466,239-248` 删除同步登记墓碑早于入队，迟到追加见墓碑跳过；显式 remount 退墓碑，覆盖 `fresh:false` 默认会话同 id 重建。
+- **`releaseSessionRuntime` 同步且全路径**：`sessions.ts:995-1060` 同步清挂载/pending/frozen/`KB_QUERY_TOOLS`，后代递归带环保护（L943-955），`childTurnKnowledge` 按 `rootSessionId` + 键双条件清（L1050-1055，覆盖深度 2 孙代）；`postSessionKnowledgeCleanup`（L1346-1357）catch 同步抛错并消费 rejection，缺 cleaner 时 no-op。7 条汇合路径均接通（`routes.ts:238-241` 的 `releaseAndDiscardSession` 接 project/task/automation.remove/deleteRun/pruneSessions，`sessions.ts:1090` 接 session.remove，启动 `pruneOrphanSessionKnowledge` 接 session-sweep）。
+- **页数迁移幂等不重建 FTS**：`storage-db.ts:549-563` 按 `PRAGMA table_info` 逐列补、`user_version` 1→2，半迁移可重入；`writeDocument` UPDATE/INSERT 两路均写页数列，常规对账（`sync-engine.ts:835-836`）与重建（L1721-1722）都透传，暂存库新建即 v2。测试用 DROP COLUMN + 回退版本真实还原 v1 形状（`knowledge-storage.spec.ts:140-176`）。
+- **holder 完整**：`holders.ts:99-109,149-152,240-245` 四个新 holder 均登记 `HUAANWORK_CONTEXT_PROPS` 并 `new Map()`，护栏侧可选链降级保持。
+
+### 2.2 B 域：冻结、排队与五类血缘
+
+- **一次解析贯穿全链**：`sessions.ts:256` 的 `followupId = admission?.clientMessageId ?? resolveFollowupClientMessageId(params)`，`sessionSend:1706` 只解析一次并经 `QueueItem` / `AgentTurnAdmission` 透传；`startQueuedItem:1453-1476` 出队不二次生成 UUID。全仓仅两处调用解析器，后者恒被 admission 短路；自动化路径顶层带 runId，也不产生第二个 UUID。`knowledge-turn-freeze.spec.ts:451-472` 钉住「pending 键 = followup id = dispatchAt 收到的 id」。
+- **预写时序与精确回滚**：`sessions.ts:559-587` 在 `await dispatchAt`（:612）之前写 `huaanworkPendingTurnKb`，回滚闭包按 `bySession.get(followupId) !== snapshot` 引用全等守卫（:573），键被替换时不动；`sampleFrozenTurnKnowledge` / `filterLiveFrozenKnowledge` 每次返回新对象（`claimed-hook.ts:75-115`）保证所有权身份独立。
+- **claimed 四分支齐全且语义正确**：`claimed-hook.ts:196-224` 整理槽/子会话先早退，`undefined` / `goal` 不动、`invalid` fail-closed（清 pending + 置空 + 摘工具 + refresh，**不** cancel）、`user` 消费快照并与存活库求交、无快照才回落会话表；`catch` 仅在钩子自身异常时 `agent.cancel({kind:'hook',...})`（测试 :675-686 用 getter 抛错验证）。
+- **写回版本门**：`rememberSessionKnowledgeMount`（`sessions.ts:1567-1605`）同时要求 `followupAccepted` 之后、`explicitKbIds`、非空挂载、版本相等、存活交集非空；删库钩子对空挂载条目也单调 bump 版本（`index.ts:404-413`）。`47e53fea94` 是真判别力修复：旧用例先被非空挂载守卫挡住、删掉版本比较仍全绿，新用例改为排队期间清空挂载。
+- **五类血缘 allow 组合正确**：legacy 运行时 allow 并集不写回目录（`agent-invoke.ts:459-462`）；两条 legacy 包装门控 `allow ∩ KB_QUERY_TOOLS` 且冻结集非空（`skills.ts:769-786,1139-1154`）；孙代同引用复制在 `consumePendingSpawn` 之前（`skills.ts:658-673`）；系统技能三道门禁统一走动态 `wantedToolsForSession`（`skills.ts:231-243,386,410-414,495`）；`dispatchTeamMember` 读**已冻结**的 `huaanworkFrozenTurnKb.get(sessionId)`（`agent-package/host.ts:1322`）而非可变会话表。
+- **空冻结集不变量**：`dispatch()` / legacy 空集也写空 `ChildTurnKnowledge` 但不挂工具、不扩 allow（`agent-package/host.ts:1162-1169`、`agent-invoke.ts:293-298`），下游 `resolveMountedKnowledgeContext` 命中空条目直接返回空（`mounted-context.ts:59-60`），执行侧再 throw `knowledge-query-not-mounted`（`query-tools.ts:158`）双重 fail-closed。
+- **提示词插件签名完整**：`knowledge-prompt.ts:108-117` 的 `name/order:90/required:true/interpolate:false` + 回调 text，纯读 holder、无 docCount、整理槽返回 `''`、`{{季度}}` 字面量；`sessionChainOf` 带 visited 防环 + 深度上限 8（`child-sessions.ts:49-71`）。
+- **策略显式分支**：`decide.ts:156-164` 与 `policy.ts:53` 挂载即 allow、未挂载 deny、永不 ask；`AGENT_PACKAGE_CHILD_TOOLS` 仍 3 项（测试 :718 钉住）。
+- **已延后债务未被扩大**：`dispatchTeamMember` 与普通 `dispatch()` 的知识库增量已互相对齐——两者均按对象引用同一性清理 `childTurnKnowledge`（`agent-package/host.ts:885-901,1498-1514`）、`releaseChildBindings` 的 detach 名单对称并入 `KB_QUERY_TOOLS`（:874-877,1484-1490）、换 id 幂等重键安全网同形（:1259-1273,1809-1823）。约 250 行取消/清理 machinery 重复仍属 `AGENTS.md` 已登记债务，本轮未扩大。
+
+### 2.3 C 域：检索工具、路由与非阻塞整理
+
+- **半径语义四处统一且无残留**：`storage-db.ts:76-83`（`CHUNK_WINDOW_DEFAULT=1` / `MAX=5` / `MAX_CHUNKS=11`）、`storage-db.ts:1042-1056`（`start=max(0,target-radius)`、`limit=target+radius-start+1`）、`host.ts:58`、`query-tools.ts:51-52,432`。全仓无 `floor(window/2)` / 默认 3 残留；`knowledge-storage.spec.ts` 新增缺省/0/5/99 钳制/负 window/NaN ordinal/文首短窗/ordinal=20 仍 chunk-missing 专测。
+- **Wiki 路径安全链严谨**：`wiki-read.ts:69-81` 词法拒绝 NUL/绝对/盘符/UNC/空段/`.`/`..`；`:144-163` 逐段 `lstat` 拒绝**任何**符号链接（含目录段与 Windows junction，比 §5.3 的 realpath 包含性更严）；`wikiSha256` 为字节 SHA-256（`:175`）；`MAX_WIKI_FILE_BYTES=256*1024`（`types.ts:18`）超限拒读。`%2e%2e` 不解码故为字面段 → file-missing，无穿越。
+- **`knowledge.reveal` 归属校验完整**：`knowledge-routes.ts:157-192` 先 `getRecord` + 注册集校验（删除中按 kb-removed），`docId → getDoc → relPath`，词法拒 `isAbsolute` / `..`，`realpath(sourceDir)` + `realpath(target)` + `isInsideDir` 前缀边界（`:149-151` 正确处理 `/a/source` vs `/a/source-evil`），`stat.isFile()`，通过后才 `revealInFolder`。`electron-runtime.ts:965` 只 `shell.showItemInFolder`，绝不 `openPath`。符号链接越界测试（`knowledge-routes.spec.ts:800-819`）钉住拒绝且未触达原生能力。
+- **非阻塞整理与取消竞态闭环**：`organizer.ts:983-1008` 的 `requestManual` 同步 assert + 清闩 + 取代际 + 登记 manualPending，按库串行队列；`runManualBackground:1010-1035` 等待/重置前后三次复核；`cancelForKb:1042-1059` 不排手动队列。路由 `knowledge-routes.ts:317-319` 挂 `.catch(logger)`。测试（`knowledge-routes.spec.ts:611-671`）在 agent 仍在运行（`idle.settled === false`）时观察到返回。
+- **16 路由契约 5 处全同步**：`routes.spec.ts`（ALL_METHODS + implemented + 两处长度）、`api.spec.ts`（EXPECTED_ROUTES + 长度）、`route-contract.spec.ts`（双向严格相等 + 可选键白名单）、`knowledge-organizer.spec.ts:1469`、`market-routes.spec.ts`（改为断言长度不变）均 92→108；无 M2 `retrySkipped` / `testEmbedding` 混入；`api.ts:12-18` 的 LONG_RUNNING 仅含 rebuild/sync/update。
+- **`quarantined-errors` 仅覆写 `watching`**：`host.ts:419-435` 要求 `basePhase === 'watching' && failedOrganizeDocs > 0`；测试（`knowledge-routes.spec.ts:1017-1052`）钉住 source-unavailable / watch-paused 不被覆写。
+
+### 2.4 D 域：前端
+
+- **链接解析基准正确落地 `b476a306aa`**：`logic/knowledgeLogic.ts:393-394` 用 `pathPart.startsWith("./") || split("/").includes("..")` 区分基准——纯相对（`docs/x.md`、`topics/y.md`、`INDEX.md`）按 wiki 根，`./` / 含 `..` 按当前文件目录。纯计算验算确认 `../a.md` 从根被拒、`a/../b.md` 净零穿越正确、`%2e%2e` 解码后越界被拒。
+- **三层 Markdown 安全分工清晰且各自 load-bearing**：`sanitizeWikiMarkdown`（`knowledgeLogic.ts:282-330`）在 mdast 上把外链/`mailto:`/行内代码 URL 压成不可导航文本——这是必需的，因为上游 `render.tsx:548-569` 在缺 `openExternalLink` 时保留原生 `<a target=_blank>`、`:310` 把行内代码 HTTP URL 转 `<a>`、`:53-68` 放行 `mailto:`；`resolveWikiInternalPath` 在 `openFile`（`WikiMarkdownView.tsx:55-62`）做越界/盘符/绝对路径终检；上游 `render.tsx:333-335` 把原始 HTML 渲染为字面文本。`JaVaScRiPt:`、`%6aavascript:`、`//`、`file:`、`data:`、`C:/`、控制字符均经纯计算验证被拦。
+- **引用预览序号守卫 + 真实竞态测试**：`App.tsx:7127` 切片读取带 `seqRef`，`knowledge-chat-citations.spec.tsx:525-558` 用两个 deferred 真实驱动「切换引用后迟到旧应答被丢弃」，断言新正文在、旧正文不在。
+- **文档分页真正越过 200 上限**：`KnowledgeBaseView.tsx:496-524` offset 分页 + `docs.length < docsTotal` 加载更多；`KnowledgeBaseView.spec.tsx:389-417` 用 450 行真实驱动三页追加，`:454-497` 钉住迟到翻页页被丢弃。
+- **挂载落点以「标签已有对话」为准**：`knowledgeMountAction` 用 `chatTabHasConversation`（`sessionChannel.ts:97` 检查 user/assistant 条目）而非「有 sessionId」，精确对齐计划 L747；`restoreQueuedKbPick` 与 `restoreQueuedModelPick` 同款守卫。
+- **样式产物同步**：纯计算比对确认 `styles.generated.ts` 与 `styles.css` 经 `JSON.stringify` 完全一致；`composer-bar` 加了 `flex-wrap: wrap`、`.kb-mount-chip{flex-shrink:0}`。
+- **无 M2 控件泄漏**；`quarantined-errors` 前端只读 `kb.phase` 不自行覆写。
+
+### 2.5 E 域：组合测试底座
+
+- **E2E 底座是真的**：`knowledge-m1-e2e.spec.ts:368` 用真实 `createKnowledgeStorageClient()`（真实 Storage Worker + `node:sqlite` + FTS5），`:862` 用真实 `createExtractionPool()`，`:361-364` 写入真实中文 CID PDF / OOXML / Markdown 夹具，`:142` 临时目录先取 `realpath`。**全文 0 个 `vi.mock`**，只有 2 个 `vi.spyOn`，且两个 spy 都保留判别力（`:943-957` 的 `searchFts` 闸门制造真实在途删库窗口；`:865-870` 只替换提取失败分支）。
+- **写库阶段崩溃是真崩溃**：`:899-927` 传的 `afterCommitBeforeReopenForTest` 只是存在性标记，真实破坏发生在 Worker 内（`storage-worker.ts:153-156` 把已提交主库写成损坏字节）。
+- **合并帧断言是精确计数**：`:1004` / `:1020` 断言增量恰为 1，等待 350 ms 对 `host.ts:68` 的 `CHANGED_COALESCE_MS = 200`；`:1027-1030` 逐帧断言不带 `sessionId`。
+- **D-3 用例排除替代解释**：夹具 `:375` 把 `reconcileIntervalMs` 设为 600 s，`:1197-1220` 在 `watchPaused=true` 下翻 `autoOrganize`，唯一可能触发排期的只有 `notifyOrganizerPending`。
+- **§11.1(11) 的声称核实成立**：`knowledge-events.spec.ts:95-143` 确实同时断言 `createDesktopProfileCheckpoint`（`:119-128`，含 `session-knowledge.json` 与 `session-citations/`）与 `exportDesktopDiagnostics`（`:138-141`，正则覆盖全部 4 类路径）。计划 L811「不再重复增加同类断言」是正确裁定。
+- **测试基础设施变更对称且无副作用**：`vitest.config.ts:12` 与 `tsconfig.tests.client.json:21` 同步加 `*.spec.tsx`；BASE 处 `tests/` 下 0 个 `.spec.tsx`，故无既有文件被新纳入。3 个新 tsx 全部首行 `// @vitest-environment jsdom`，用真实 `createRoot` 渲染，`jsdom@29.1.1` 已声明且仓内有 10+ 同款先例。
+- **七条删除汇合走真实路由 handler**：`knowledge-session-store.spec.ts:690-838` 逐条 `callRoute(...)` + `session-sweep`；`:556-607` 同步断言五项内存清理与「只投递一次删盘」；`:852-862` 用真实 `bootHuaanworkHost` 钉住启动水合与孤儿剪枝。
+
+---
+
+## 三、问题清单
+
+### Critical（必须修复）
+
+无。五个域均未发现使功能失效、数据丢失或安全 fail-open 的实现缺陷。
+
+### Important（合并前修复或由 owner 显式豁免）
+
+#### I-1 `user-stop` 抑制闩会被失败退避到期解除，「停止整理」在 1 分钟后自行失效
+
+- **文件：** `dsh-plugin-huaanwork/src/huaanwork-host/knowledge/organizer.ts:335-346`（`observePendingSignature` 在 L345 清闩）、`:650-662`（peek 先 observe 后查闩）、`storage-db.ts:1206-1219`（peek 查询）
+- **现象：** 闩的解除复用 `pendingSignature(peek)`，而该签名算在**经 `organize_retry_after <= now` 过滤、`ORDER BY updated_at ASC LIMIT 10`、80 KB 字节截断**的 peek 批上。可达链：① 某文档整理失败一次（attempts=1，retry_after=now+60s）→ 结算后释放链重评估，peek 排除该文档，记录签名 S1；② 用户此时点「停止整理」，`cancelForKb` 挂闩（inFlight 已空，早退）；③ 60 s 后周期对账的 `notifyPending`（`index.ts:378-382`）或任一用户回合排空的 `setReevaluateKbOrganize`（`index.ts:394-398`）触发 `scheduleEvaluate`，peek 重新纳入该文档 → 签名 S2 ≠ S1 → `observePendingSignature` 清闩 + `clearZeroProgress` → 自动开批。全程无新文档、无 sha 变化、无墓碑变化。
+- **反向偏差：** 待整理 > 10 份时，第 11 份新文档因 `updated_at` 排序落在窗口外，签名不变，**真实新工作反而解不了闩**（抑制过强）。
+- **为何重要：** 这恰是用户最想停止的场景（整理刚失败、用户点停止），停止却在退避到期后失效，违反 M-1 裁定的复位条件「抑制保持到权威待整理签名变化（**新文档、文档 sha、或墓碑集合变化**）或该库发起新一轮手动整理」。代码自身注释（`organizer.ts:331-333`、`:657-658`）也按三触发声明意图，实现未兑现。影响有界（最多到第 3 次失败进 `organize-failed`），但是用户可见控制失效。
+- **主会话独立反证（落档前复核）：** 逐段读码确认了完整链条——`pendingSignature`（`organizer.ts:201-209`）只哈希 `batch.docs` 的 `(docId, sha256)` 与 `batch.tombstones`；`getPendingOrganizeBatch`（`storage-db.ts:1216-1219`）确实带 retry 过滤 + `LIMIT maxDocs` + 字节预算 break；墓碑查询（`:1238-1245`）无 LIMIT，故墓碑集合变化总能反映；`observePendingSignature` 在 `isEmptyBatch` 与闩检查**之前**无条件调用（`:650-662`）；`index.ts:378-398` 两条重评估入口均不要求「有新工作」。反驳尝试：(a) `runCandidate` 在查闩前无额外 retry 守卫；(b) M1-2 §6.4 的核心不变量「同一条排空链不得**立即**重新准入」确已修复且有测试，但本路径是 ≥1 分钟后的另一次评估，裁定的**复位条件**是独立一句；(c) `FakeOrganizerHost.currentBatch` 虽建模了 retry 过滤，但 M-1 用例全用无失败的新文档，签名恒稳，**没有任何用例覆盖「退避到期后闩仍在」**，故全绿不代表正确；(d) `AGENTS.md` 把 M-1 标为 Task 0 已闭环，这不是延后项而是闭环不完整。**反证不掉。**
+- **严重度校准：** 定为 Important 而非 Critical——无数据损失、无安全 fail-open、影响被 3 次失败上限收敛。唯一可降级理由是 M1-2 §6.4 落地建议写「与纯墓碑退避同口径」，而该口径在 M1-2 §8.2 已承认「retry_after 落盘 → 签名变化 → 多跑 1 轮」的有界微残余；若 owner 把这句读成对闩同样豁免，可降为 Minor 并回填规格。**需 owner 裁定，见 §五。**
+- **修复方向：** 抑制签名改用**完整权威待整理集合**（全部可整理未整理文档的 `(docId, sha256)`，不受 retry_after 过滤与批次截断影响）+ 墓碑集合，单独查询计算；使退避到期与批次换页不改变签名。补一条「失败退避到期后 `user-stop` 闩仍抑制、新文档才恢复」的判别测试，以及「待整理 > 10 份时第 11 份新文档解闩」的反向测试。
+- **归属：** A 域报告 R-1，主会话复核确认。
+
+#### I-2 `AGENTS.md` 债务行指向不存在的评审证据，「~60 项已接受次要问题」不可审计
+
+- **文件：** `AGENTS.md:74`（本分支新增的 M1-3 residuals 行）
+- **现象：** 该行写「~60 accepted minors (see the M1-3 plan's Tasks 0–9 review history)」。计划文件全文 853 行**没有任何 Tasks 0–9 评审历史段落**（`grep 评审|review|残差|accepted|minor` 只命中 L5/L14/L41 的计划评审引用与路由表 `accepted` 字段）；全仓 `Tasks 0–9` 仅出现在计划评审 L322/L353，那是**计划**评审的文件清单核对；分支 docs diff 只有计划(853) + 计划评审(438) + 规格(20)，**无 M1-3 code review 文档**，工作树也无未跟踪的评审记录。「~60」与计划评审实际条目数（B10 + I9 + N6 + R2 8 + R3 8 + G4 7 ≈ 48，且全部已在**计划阶段**闭环）对不上——数字来源与状态双重失真。
+- **为何重要：** 债务台账是后续硬化波的唯一入口。指向空证据等于把约 60 项未知问题写成「已接受」，既无法逐条追踪，也无法判断哪些其实已修。这是本轮最严重的交付诚实性问题。
+- **主会话独立反证：** 落档前自行 grep 计划全文与 `docs/superpowers/plans/` 目录，确认无该段落、无 M1-3 code review 文件。**反证不掉。**
+- **修复方向：** 本文档即补上的评审记录。把 `AGENTS.md:74` 的「~60 accepted minors (see the M1-3 plan's Tasks 0–9 review history)」改为指向本文档 §三 的具体清单（0 Critical / 6 Important / 18 Minor），删掉无来源的「~60」。**本文档落盘后该项即可闭环，无需等下一轮。**
+- **归属：** E 域报告 R-1，主会话复核确认。
+
+#### I-3 生产 `index.ts` 的 M1-3 关键接线分支零测试穿过
+
+- **文件：** `dsh-plugin-huaanwork/src/huaanwork-host/index.ts:223`（`ctx.on('agent/inbox/claimed', makeKnowledgeAttachmentClaimed(ctx), { global: true })`）、`:675`（`registerKnowledgeQueryTools(toolCtx)` 及其 holder 集）、`:214`（`narrowKnowledgeNativeCapability`）；`tests/huaanwork-host/knowledge-m1-e2e.spec.ts:509-547,614-635,689,704`
+- **现象：** 计划 Task 9 Step 1 要求「在**真实 Cordis Host** 与 Storage/Extraction Worker 组合里验证」。E2E 的 Worker/SQLite/文件底座是真的，但**宿主接线是手搭的**：`:509-528` 手搭 `toolCtx`（`tools.register` 只写 Map）、`:533-547` 手搭只有 2 个 holder 的 `runtimeCtx` 并 `as RouteContext`、`:614-635` 手工写 `frozenTurnKb` / anchors / 附件。全文无 `session.send` / `sendToAgent` / `dispatch` / `dispatchAt`。因此：删掉 `index.ts:223` 的 `{ global: true }`，冻结钩子在真实进程里收不到事件、整套挂载冻结静默失效，而所有测试仍绿（turn-freeze 直接构造钩子，lineage 直接写 map）。仓内已有正确先例：`expert-team-observer.spec.ts:293` 断言 `optionsSeen['agent/inbox/claimed']` 等于 `[{ global: true }]`。
+- **主会话独立反证与严重度校准（重要）：** E 域原文写「生产 `index.ts` 的 M1-3 接线**无任何**测试穿过」，**这一表述过强，已校准**。落档前复核发现 `knowledge-session-store.spec.ts:51,852-862` 确实用真实 `bootHuaanworkHost`（`startup-sweep-fixture.ts` 的 `new Context()` + 生产 `apply()`）钉住了启动水合与孤儿剪枝，`knowledge-organizer-integration.spec.ts:1302-1396` 也用同一夹具钉住整理侧接线。所以准确表述是：**生产接线的三个关键分支未被穿过**——(a) knowledge claimed 的 `{global:true}` 注册选项；(b) 生产 `toolCtx` 的 holder 集是否足以实际执行 `kb_search`（三处测试都手搭 ctx）；(c) `narrowKnowledgeNativeCapability`。其余部分已有真实装配覆盖。
+- **附带文档问题：** E2E `:689` 的 describe 标题「from both dispatch paths」与 `:16-17` 头注「`@pkg-slug` 与 `@legacy-agent` 各派发一个子会话」**过度声称**——该用例实际是手工 `registerChildSession` + 手工 `childTurnKnowledge.set` + 手工 `attachAgentTools`，真实派发由 `knowledge-lineage-execution.spec.ts:732-776` 覆盖。标题应改为「手工子会话上下文下的引用归集与回填」。
+- **为何重要：** 这三处正是「把实现改坏仍全绿」的位置，且 (a) 一旦写错就是整套冻结静默失效。
+- **修复方向：** 用 `bootHuaanworkHost` 起真实 `apply()`，补断言 (a) knowledge claimed 注册选项为 `{global:true}`（照抄 expert-team 先例）、(b) 生产 `toolCtx` 能实际执行 `kb_search`、(c) 16 条路由与 `knowledge/changed` / `event` 监听在真实 effect 内生效；同时改掉 E2E 的过度声称标题。
+- **归属：** E 域报告 R-2 + M-1，主会话复核并收窄范围。
+
+#### I-4 三个「按函数身份校验」的 disposer，其身份守卫分支零覆盖
+
+- **文件：** `knowledge/host.ts:1382-1390`（`setRemovalHook`）、`sessions.ts:1333-1343`（cleaner）、`sessions.ts:1546-1554`（writer）；测试侧 `knowledge-lifecycle.spec.ts:83,798`、`knowledge-m1-e2e.spec.ts:491`、`knowledge-session-store.spec.ts:230`、`knowledge-turn-freeze.spec.ts:267`
+- **现象：** 计划 Global Constraints L32 与 Task 1 明确要求注销按身份比对「避免把同一类竞态再做一遍」。实现存在（均含 `if (x === fn) x = undefined`），但测试中：`setRemovalHook` 的返回值全部被丢弃；cleaner 用 `setSessionKnowledgeCleaner(undefined)` 复位而非 disposer；writer 的 disposer 仅在 turn-freeze 作同身份 afterEach teardown 调用一次。**没有任何用例制造「旧 disposer 晚到、新 fn 已注入」的身份不匹配场景。**
+- **为何重要：** 这是 Host 换代 / effect 重入时的安全机制，`AGENTS.md` 已有相邻的 Host-handover 债务行。身份守卫写反（例如无条件置 undefined）会让新 effect 的清理钩子被旧 effect 退场摘掉，删库不再解绑会话——而现有测试全绿。
+- **主会话独立反证：** grep 全 tests 目录三个 setter，逐条核对返回值是否被捕获与调用，确认唯一 disposer 调用是同身份 teardown。**反证不掉。**
+- **修复方向：** 补 3 条小用例：注入 A → 注入 B → 调用 A 的 disposer → 断言 B 仍在；再调用 B 的 disposer → 断言已清空；重复调用同一 disposer 幂等。
+- **归属：** E 域报告 R-3，主会话复核确认。
+
+#### I-5 `knowledge.chunk` 的 `expectedExtractConfigHash` 路由透传无断言
+
+- **文件：** `dsh-plugin-huaanwork/src/huaanwork-host/knowledge-routes.ts:464,472`
+- **现象：** 规格 §11.1(7) 明确要求「同哈希但 `extract_config_hash` 变化时返回 `version-mismatch`」。存储层已钉（`knowledge-storage.spec.ts:112-114` 三条，含同 sha 换 cfg），客户端发送已钉（`knowledge-chat-citations.spec.tsx:454`），但**路由层的读取与条件展开无任何行为断言**；E2E 场景 3（`:789-798`）只传 `expectedSha256`。`route-contract.spec.ts` 的可选键白名单只校验键名存在性，不校验行为。
+- **为何重要：** 删掉 `:472` 那一行，客户端照发、宿主照忽略，同哈希换提取配置的文档会**静默展示新切片**——正是规格要防的溯源错位，且全链路测试全绿。
+- **主会话独立反证：** grep 全 tests 目录 `expectedExtractConfigHash`，仅 4 处命中（client 1 + storage 3），无路由层行为断言。**反证不掉。**
+- **修复方向：** 在 `knowledge-routes.spec.ts:561` 的四分支用例里加一条：同 `expectedSha256` + 错 `expectedExtractConfigHash` → `version-mismatch` 且 `currentExtractConfigHash` 等于当前值。
+- **归属：** E 域报告 R-4，主会话复核确认。
+
+#### I-6 `tests/huaanwork-guardrails/**` 被两个 typecheck 工程排除，本轮 1150 行关键 spec 落在类型盲区
+
+- **文件：** `dsh-plugin-huaanwork/tsconfig.tests.json:27`（exclude 含 `tests/huaanwork-guardrails/**`）、`tsconfig.tests.client.json`（include 只含 `src/client/**`、少数具名文件与 `tests/client-huaanwork/**`）；受影响新文件 `tests/huaanwork-guardrails/knowledge-lineage-execution.spec.ts`（1150 行）、`policy.cordis.spec.ts`（+63 行）
+- **现象：** 该目录 25 个 spec 中只有 5 个 import 客户端代码，其余 20 个是连带受害者。Vitest 用 esbuild 仅转译、不做类型检查，因此 §11.1(7)「实际工具执行」的最重要证据文件**没有类型门禁**；`as never` / `as unknown` 密集处若签名漂移不会报错。
+- **为何重要：** 削弱本轮最关键的回归证据。属继承缺陷（BASE 即排除），但本轮把最关键的新 spec 放进了盲区。
+- **主会话独立反证：** 读 `tsconfig.tests.json` 全文确认 exclude 命中该目录；读 `tsconfig.tests.client.json` 的 include 全量确认不含该目录；`ls` 确认新 spec 路径确为 `tests/huaanwork-guardrails/knowledge-lineage-execution.spec.ts`。**反证不掉。**
+- **修复方向：** 把 `knowledge-lineage-execution.spec.ts` 移到 `tests/huaanwork-host/`（它测的是宿主执行链，归属也更自然），或新增 `tsconfig.tests.guardrails.json`（host 面，只含不 import 客户端的 spec）并追加到 `typecheck` 脚本。
+- **归属：** E 域报告 R-5，主会话复核确认。
+
+### Minor（建议处置，不阻塞）
+
+| 编号 | 问题 | 文件:行 | 处置建议 |
+| :--- | :--- | :--- | :--- |
+| M-1 | 整理进度恒为 `{1,1}`，单库多批不体现「第 i/n 批」（全仓仅一处 `.set`，每批新 claim 又重置） | `knowledge/organizer.ts:926`；渲染 `logic/knowledgeLogic.ts:446` | 需 owner 裁定口径：单库按 `ceil(pending/10)` 算真实分母并逐批递增，或接受 1/1 简化并回填规格 §9.4。见 §五 |
+| M-2 | `kb_search` 工具输出丢弃 `chunkId`（规格 §7.2 字段表列了它，§9.1 又废弃它作定位主键） | `knowledge/query-tools.ts:399-414` | 规格口径问题：明确工具输出以 ordinal 为定位键、省略 `chunkId`，或补回字段 |
+| M-3 | 工具路径引用写盘失败静默无日志（未传第 4 参 logger，`session-store.ts:483` 的 `logger?.()` 成 no-op） | `knowledge/query-tools.ts:214,245` | `toolCtx` 注入 logger 并透传；不中断回合已满足 |
+| M-4 | 删库不发 `knowledge/changed` 帧（`flushChanged` 对 `record === undefined` 直接 continue），composer 目录可能残留已删库条目 | `knowledge/host.ts:864,439-441`；`App.tsx:2511,3103` | UI 侧删库后调 refresh，或宿主删除时发一帧 removal 信号。选中已删库会被 `session.knowledge.set` 拒绝，非安全问题；实际残留需真机确认 |
+| M-5 | `kb_read_chunk` catch-all 把「检查后、storage 调用前被删库」的窄竞态误标 `chunk-missing` | `knowledge/query-tools.ts:441-448` | catch 内再查 `host.get` 改回 `knowledge-base-removed`；两者都不中断回合 |
+| M-6 | `removedCitationFiles` 墓碑 Set 随删除会话数单调增长，进程生命周期内不回收（自动化会话 id 唯一、永不 remount） | `knowledge/session-store.ts:103,504,239-248` | 防复活设计的固有代价，量级 O(churn)×百字节、重启清零。延后到硬化波，或注释标明上界 |
+| M-7 | `executeMarkOrganized` 头注释的校验顺序与实际不符（D-2 把墓碑 plan 提前到体积测量之前，注释未同步） | `knowledge/org-tools.ts:244-248` vs `:264-296` | 改为「快照归属 → 每条墓碑（plan + 汇总 reclaimed）→ 全库净体积 → 每张卡片」。安全相关约定，宜本轮顺手修 |
+| M-8 | 已受理但尚未 claim 即被取消的回合，其 pending 快照无逐回合清理（回滚仅在 `!followupAccepted` 时执行） | `sessions.ts:704-726,1789-1797` | 有界残留：按会话隔离 + `releaseSessionRuntime` 整树清 + `invalid` 分支整会话清三重兜底，且与规格列举的清理路径一致。可补 `cancelAgent` / `agent/inbox/discarded` 的精确撤回，或显式接受并注记 |
+| M-9 | 协议/绝对路径判定未 trim 前导 ASCII 空格，`%20javascript:alert(1)` 被判「安全」 | `logic/knowledgeLogic.ts:201-218,354-361` | **不可利用**：上游 `file-link.ts:21-23` 同样不 strip 空格，故走 `MarkdownFileLink`（button）→ `openFile` → `knowledge.wikiFile`，宿主在 `wiki/` 内查该字面名必然失败，全程无 `location` 赋值。属防御纵深偏差，判定前 `.trim()` 即可 |
+| M-10 | Wiki 引用预览切换时短暂显示上一条正文（`loadWiki` 起始不重置 `view`，切片路径有 loading） | `App.tsx:7079-7085` vs `:7127` | `loadWiki` 起始 `setView({kind:"loading"})`，与 `loadChunk` 对称；`seqRef` 已保证不会永久错配 |
+| M-11 | `knowledgeEpochBySessionRef` 未随会话删除剪枝（兄弟状态都清了） | `App.tsx:692,1852-1853` vs `:4704-4715` | `session.remove` 分支顺手 `.delete(sessionId)` |
+| M-12 | 新建/重建/删除三个弹窗缺 autoFocus / Escape / `aria-modal` / 焦点陷阱 | `KnowledgeBaseView.tsx:1281-1389` | 与既有 `ProjectsPanel.tsx:288/314/472` 同款基线，非新回归；`KnowledgeMountChip` 弹层反而做得好。建库名称框 autoFocus + 补 Escape 与 `aria-modal` |
+| M-13 | 危险变体测试缺口：混写 `JaVaScRiPt:`、编码 `%6aavascript:`、前导空白、中段 `a/../b.md`、纯锚点 `#x`、空目标均未覆盖 | `tests/client-huaanwork/knowledgeLogic.spec.ts`、`WikiMarkdownView.spec.tsx` | 实现本身对这些变体处理正确（已纯计算验证），但去掉 scheme 正则的 `i` 标志或破坏 `decodePercentTolerant` 仍全绿。**校准：** `WikiMarkdownView.spec.tsx:68` 的 mailto 断言确属恒真（夹具无 mailto 链接），但同用例 `:66` 的 `not.toContain("<a ")` 是真守卫，故这是**冗余断言**而非外链覆盖空洞 |
+| M-14 | 瞬时失败回落缺内联重试（超时/网络错误时只显示原因 + 摘录，须重新点芯片） | `App.tsx` `KnowledgeCitationPreview` fallback 分支 | 对瞬时错误（非 kb-removed / file-missing）加「重试」。摘录即优雅降级，非硬死胡同 |
+| M-15 | 源码文本钉无判别力：`expect(APP_SOURCE).toContain("delete next[tabId];")` 在 `App.tsx` 有 3 处命中，删掉知识库专属那处仍绿 | `tests/client-huaanwork/knowledge-chat-citations.spec.tsx:285` | 收窄到 `pruneTabBookkeeping` 作用域切片内（同文件 `:359-377` 的其余钉判别力正常） |
+| M-16 | 规格与实现 3 处字段/形状漂移：① L464/D9(L621) 写透传 `{followupId, turnKbIds}`，实现是 `turnKnowledge: FrozenTurnKnowledge`；② L479 写 `childTurnKnowledge` 值含 `kbIds`，实现是 `knowledge: FrozenTurnKnowledge`；③ §9.3 L520 的 `knowledge.chunk` query 未列可选半径 `window` | 规格 L464/L479/L520/L621；`agent-invoke.ts:93,160,182`、`knowledge/freeze.ts:26-30` | 回填规格。本轮 diff 已准确回填口径 1/3/4/5、`reveal` 的 `kbId`、`wikiFile` 的 `path`、批次进度省略与 wiki 链接基准，这 3 处遗漏 |
+| M-17 | 相位文案与规格 §9.4 措辞不一致：规格「监控中/源目录不可用/索引打开异常/知识视图待重置」，实现「监听中/源文件夹不可用/索引异常/知识视图重置中」 | `logic/knowledgeLogic.ts:87-101` | 语义相同、实现内部术语自洽，计划未钉死字符串。`wiki-reset-pending` → 「重置中」略偏「进行中」而实为「待重置/待续做」，建议统一为「待重置」或回填规格 |
+| M-18 | 真机清单缺「打包应用整理槽端到端观察」的显式归属（M1-2 评审 L139 交给 M1-3/发布验收，但 Task 9 Step 4 与残差行都未点名） | 计划 Task 9 Step 4；`AGENTS.md:74` | 在残差行补一句归属，避免发布时漏项。Task 9 Step 4 的 6 项与规格 §11.2 的 4 条非视觉项一一对应且无遗漏（另加 reveal 与 R-4） |
+
+---
+
+## 四、覆盖矩阵
+
+### 4.1 计划 Task 9 Step 1 的 8 项
+
+| # | 场景 | 判定 | 证据 / 缺什么 |
+| :--- | :--- | :--- | :--- |
+| 1 | 建 2 库（中文 PDF/OOXML/MD）→ 检索命中 → 自动整理落卡片 | 已覆盖 | e2e `:642-682`：3 格式 `indexed`、跨 2 库检索命中 PDF 且摘录含中文、脚本 agent 经真实 `kb_org_get_delta` / `kb_org_mark_organized` 落 `docs/<docId>.md`、`organizedSha256 === sha256` |
+| 2 | 空标签挂 2 库，首条直接 `@slug` / `@legacy` → 实际执行 `kb_search` → 推 citation → 重开回填 | 部分覆盖 | 挂载/检索/引用/推送/回填已覆盖（`:694-759`）；**缺「派发」本身**（手工子会话上下文，见 I-3）。真实派发由 `knowledge-lineage-execution.spec.ts:732-776` 覆盖 |
+| 3 | 改文档重索引 → 旧引用 `version-mismatch` 且摘录仍在 | 已覆盖 | e2e `:771-811`：真改源文件 + `host.sync`、`currentSha256` 等于新哈希、`chunks` 为 undefined、落盘 `excerpt` / `sha256` 逐字不变 |
+| 4 | 暂停监听排空 → 移动源目录 → 重绑保留 `doc_id` / `wiki/` | 部分覆盖 | 移动 + 重绑 + 保留已覆盖（`:832-849`）；**「排空句柄」未被证明**（`:376` 注入 `createFakeWatcher`，`close` 为 no-op，此刻无在途提取）。带载排空由 `knowledge-sync-engine.spec.ts:124-153` 覆盖，真实 OS 句柄释放归真机第 3 项 |
+| 5 | 重建覆盖提取/写库崩溃恢复 + 删库四副作用 | 已覆盖 | e2e `:861-888`、`:890-927`（真实 Worker 内损坏主库 → `index-error` → 新 Host 恢复且保留 `watch-paused`）、`:929-984`（sourceDir 字节哈希不变、内存版本 +1 与落盘解绑、在途搜索跳过、定向读 `knowledge-base-removed`） |
+| 6 | `changed` / `event` 到达且多文件批合并 | 已覆盖 | e2e `:992-1034`：4 文档同步批与整理批各恰 1 帧、全部帧无 `sessionId` |
+| 7 | `wikiTree` reset-pending 拒绝 + 可读名；`wikiFile` 错 sha；`reveal` 反查与越界 | 已覆盖 | e2e `:1042-1059`、`:1061-1121`（可读名等于源文件名且不含 docId、`versionMismatch:true` 且无 body、symlink 越界 400 且未触达原生） |
+| 8 | `organize({docId}/{retryFailed})` 清计数排期；`organizeCancel` 后不自动重开；`update` 仅 `false→true` 排期含 `watchPaused` | 已覆盖 | e2e `:1129-1169`、`:1171-1195`（hang agent + cancel + 再评估不开批）、`:1197-1220`（D-3）。**注意：I-1 的退避到期解闩场景不在这 8 项内，也无其他用例覆盖** |
+
+### 4.2 规格 §11.1 第 7–11 条的覆盖归属
+
+| 条 | 判定 | 实际覆盖位置 |
+| :--- | :--- | :--- |
+| 7（挂载冻结 + 五类血缘实际执行 + 引用指纹 + Wiki 越界） | 部分覆盖 | 排队冻结/四分支/写回版本闸：`knowledge-turn-freeze.spec.ts:342-812`（13 例）。五类血缘实际执行：`knowledge-lineage-execution.spec.ts:732-1149`（9 例，含换 child id、`{{季度}}`、未挂库全拒），`:686-703` 依次走 `tools/pre-execute` waterfall → 全局/局部 guard → 真实 `execute` 并断言 `result.results.length > 0`。引用去重/200 条/256 KiB/写失败不取消回合：`knowledge-session-store.spec.ts:341-553`。回填：e2e `:751-759`。Wiki 越界：`knowledgeLogic.spec.ts:166-234`。**两处缺口：I-5（路由层 `expectedExtractConfigHash`）与 I-3（生产接线）** |
+| 8（整理槽隔离 + `releaseSessionRuntime` 五条删除路由 + sweep） | 已覆盖 | 隔离：`knowledge-org-isolation.spec.ts:218`（不挂 `result_present`，含正对照）、`:243`（不占 256 LRU）、`:382`（`sessionList` 隐藏）。清理：`knowledge-session-store.spec.ts:556-628` + `:690-838`（7 条汇合，真实 handler）+ `:840-863`（真实 `apply()` 启动剪枝 → 水合顺序） |
+| 9（路由表与 api.ts 一致、108、市场不写死 92） | 已覆盖 | `routes.spec.ts:59,252`；`api.spec.ts:190`；`route-contract.spec.ts:512-521`；`knowledge-organizer.spec.ts:1468-1469`；`market-routes.spec.ts:234-241` |
+| 10（无头打包冒烟、损坏 asar、`node:sqlite`+FTS5、卡住 Worker 1 秒退场） | 部分覆盖（继承 M1-1 边界） | 卡住 Worker 1 秒退场：`knowledge-lifecycle.spec.ts:390-431`（真实 CPU 忙等 + `terminate` 落定），**在门禁内**。打包冒烟：`src/packaged-runtime-smoke.ts:140-244` 经 `scripts/verify-packaged-runtime.ts:345-370` 在 `ELECTRON_RUN_AS_NODE=1` 下拉起构建产物 Worker，**只在 afterPack 触发，不在 `yarn check` 链内**。**「Worker 内损坏 `.asar` 不抛 `Invalid package`」无对应测试**：`knowledge-sync-engine.spec.ts:55-66` 的 `corrupt.asar` 是当作**源文档**提取，不是承载 Worker 代码的损坏归档；`disableAsarArchiveView` 全仓无测试。M1-1 评审 L362 已诚实记录该边界，M1-3 未承接也未登记 |
+| 11（checkpoint 与诊断导出排除 4 类路径） | 已覆盖（声称核实成立） | `knowledge-events.spec.ts:95-143`，两个入口均实测，4 类路径齐全 |
+
+---
+
+## 五、需 owner 裁定项
+
+1. **I-1 的口径归属（最重要）。** M-1 裁定正文的复位条件是显式三触发（新文档 / 文档 sha / 墓碑集合变化），而其落地建议写「与纯墓碑退避同口径」，后者在 M1-2 §8.2 已承认含「retry_after 落盘 → 签名变化 → 多跑 1 轮」的有界微残余。两者存在内在张力。请裁定：
+   - **选项 A（建议）：** 抑制签名定义为 retry 不变、不受批次截断影响的完整权威待整理集合 + 墓碑集合，修 I-1 并补两条判别测试。
+   - **选项 B：** 显式豁免该有界泄漏（接受「停止整理」在退避到期后失效一次），把口径回填规格 §8.2 与 M-1 裁定，I-1 降为 Minor 并入债务表。
+2. **M-1 的进度分母口径。** 规格 §9.4 写「整理中第 i/n 批」，且已回填「一轮评估同时认领多个库时不显示批次进度（逐库分母未知）」。单库认领时分母实可算（`ceil(pending/10)`），但实现恒给 1/1。请裁定：实现真实 i/n，或接受「单库本轮即 1/1」简化并回填规格。
+3. **M-2 的 `chunkId` 字段口径。** 规格 §7.2 字段表列 `chunkId`，§9.1 又废弃它作历史定位主键。请裁定工具输出是否保留该字段，并统一规格措辞。
+4. **I-6 的修法选择。** 移动 `knowledge-lineage-execution.spec.ts` 到 `tests/huaanwork-host/`（改动小、归属自然），或新增 guardrails 面 typecheck 工程（覆盖全部 20 个受害 spec，但改动面大）。
+
+---
+
+## 六、处置建议与合并评估
+
+### 6.1 建议本轮关闭
+
+- **I-2**：本文档已落档，改 `AGENTS.md:74` 指向本文档 §三 即可闭环。
+- **I-5**：一条路由层用例（同 sha + 错 `expectedExtractConfigHash`）。
+- **I-4**：三条 disposer 身份守卫小用例。
+- **I-3**：照抄 `expert-team-observer.spec.ts:293` 先例补 `{global:true}` 断言 + 生产 `toolCtx` 执行 `kb_search` 的装配用例；改掉 E2E 过度声称标题。
+- **I-6**：按 §五 第 4 项裁定后执行。
+- **M-7**（过时安全注释）、**M-11**（一行剪枝）、**M-15**（收窄断言）、**M-16**（规格回填）：低成本，宜顺手同批关闭。
+- **I-1**：按 §五 第 1 项裁定后执行（选项 A 需改签名计算 + 两条测试）。
+
+### 6.2 建议延后并登记
+
+M-3、M-4、M-5、M-6、M-8、M-9、M-10、M-12、M-13、M-14、M-17、M-18 并入 `AGENTS.md` 的 M1-3 residuals 行，指向本文档 §三 Minor 表逐条追踪（替代无来源的「~60」）。M-1、M-2 待 §五 裁定后决定修或回填规格。
+
+### 6.3 合并前必须补的证据
+
+1. **完整 `corepack yarn check` 全项退出码 0 的落盘记录**（含 `build` 与 `verify:*` 腿）。按 M1-2 §4.2 的方法学：重定向到日志并显式记录 `GATE_EXIT=$?`，不用管道；不与另一条含 `verify:aa` 的命令并发。
+2. **§11.1(10) 的打包冒烟边界**：本轮未重打安装包，`disableAsarArchiveView` 与「Worker 内损坏 asar」仍无自动化证据。要么承接 M1-1 的边界记录写进本轮残差行，要么在发布验收补真机证据。
+
+### 6.4 仍 PENDING 的真机项（措辞诚实，无「未跑说成已跑」）
+
+`AGENTS.md:74` 已如实标注：macOS/Windows 打包 `node:sqlite` / FTS5 / Workers / asar、Windows 暂停→移动→重绑、1280 px 三标签 + composer 折行、引用预览、`knowledge.reveal`、R-4 休眠唤醒时序。另需真机确认的静态不可判定项：320 px 下发送按钮与「知识库 (N)」胶囊实际不被裁切（CSS 机制正确）、1280 px 下知识视图树布局与收起观感、M-4 的 composer 目录是否真残留已删库。
+
+### Assessment
+
+**能否合并：修完可以（With fixes）。**
+
+**理由：** 五个域的实现主体质量高——Task 0 的 M-1 立即重入 / D-1 双复核 / D-2 净体积 / D-3 通知，Task 1 的双上限裁剪与反复活串行队列、7 路径同步清理、页数幂等迁移，Task 2/4 的一次解析 / 精确回滚 / claimed 四分支 / 五类血缘实际执行，Task 3/5 的半径统一 / Wiki 与 reveal 路径安全 / 非阻塞整理竞态 / 108 条契约，Task 6/7/8 的三层 Markdown 安全与序号守卫，均忠实落地且被真实 SQLite / Worker / 文件 / 生产路由测试钉住；**0 Critical**。但 I-1（用户可见的「停止整理」在退避到期后失效，偏离 M-1 裁定且无测试钉住）需修复或 owner 显式豁免，I-2…I-6（债务行指向空证据、生产接线关键分支与身份守卫零覆盖、`extractConfigHash` 路由透传无断言、关键 spec 落在类型盲区）必须先补，且合并前须补落完整 `corepack yarn check` 退出码 0 的证据。真机 6 项可继续按 PENDING 随发布验收。
+
+---
+
+## 七、二次复核、校准与修复（2026-11-28）
+
+> 本节由另一轮主会话按 `superpowers:receiving-code-review` 完成。先分域只读反证，再修复；生产行为改动均先有回归测试。最后又派两路只读对抗复核，一路专找 I-1 的反例，一路检查其余修复、测试判别力与文档；两路均未发现新的 Critical/Important。
+
+### 7.1 Important 逐项校准与处置
+
+| 项 | 校准结论 | 实际处置 |
+| --- | --- | --- |
+| I-1 | **成立，且原报告漏了一条更快的同类路径。** 除 retry 到期与批次截断外，批内部分 `mark` 后再 `user-stop`，待整理集合收缩也可能在同一条释放链上解闩。标题的「1 分钟」应理解为默认首次退避；>10 文档的抑制过强会随后续窗口移动自愈，不是永久卡死。原报告的 M1-2 微残余引用应为 §8.1 而非 §8.2。 | **已修。** `listPendingOrganizeDocs` 返回不受 retry、LIMIT、80 KB 影响的完整工作集合，并与原 peek 在同一 Worker 响应中返回；`user-stop` 只由新增文档、文档 sha 变化、新墓碑或墓碑变化解除，集合收缩不解除。零进展退避的既有复位口径保持不变。三条新测试（退避到期、第 11 份文档、部分 mark 后停止）均在旧实现上实际变红，修复后通过。 |
+| I-2 | **成立。** 无来源的「~60」与不存在的 Tasks 0–9 评审历史不可审计。本文档在二次复核开始时已是工作树中的未跟踪文件，因此原「不存在」只适用于原评审落档时。 | **已修。** `AGENTS.md` 删除「~60」，改为指向本文档及本节；实际延余项逐项保留，不再把未知问题统称为 accepted。 |
+| I-3 | **按原报告已收窄的版本成立，但它是测试/装配证据缺口，不是已证实的生产故障。** 「16 条路由都补真实 effect」过宽：路由表与端点注册已有覆盖。`narrowKnowledgeNativeCapability` 函数本体已有单测，缺的是 narrow 后赋值。E2E 头注关于子会话执行检索属实，过度声称只在 describe 的 “both dispatch paths” 与注释的「派发」。 | **已补。** 新 `knowledge-production-wiring.spec.ts` 经真实 `bootHuaanworkHost` / 生产 `apply()` 覆盖 `{global:true}`、生产 tools 上下文实际 `kb_search` 与引用落盘、真实 hub 的 changed/event 桥、生产 prefix handler 的 reveal 正向路径；同时覆盖 M-3 的生产 logger 注入。E2E 标题与注释已改为手工登记子会话上下文。 |
+| I-4 | **成立，属于身份守卫与幂等分支的测试缺口；实现本身正确。** | **已补 3 条行为测试。** 旧 disposer 晚到后，真实删库仍调用新 removal hook、真实会话释放仍调用新 cleaner、真实首条发送仍调用新 writer；随后验证新 disposer 清空与重复调用幂等。 |
+| I-5 | **成立，属于路由行为断言缺口；实现本身正确。** | **已补同 sha + 错 `expectedExtractConfigHash` → `version-mismatch` 与当前配置哈希断言。** 另做变异验证：删掉路由透传后该用例实际从预期 `version-mismatch` 变成 `ok` 并失败；随后恢复实现并复跑通过。 |
+| I-6 | **成立，但只移动 lineage 会遗留同分支的 `policy.cordis.spec.ts` 等盲区。** 直接把整个目录纳入既有严格工程会暴露大量既有测试债务，不应在本轮顺手扩大。 | **已修关键盲区。** 新 `tsconfig.tests.knowledge.json` 保持两个 spec 的 guardrails 归属与历史路径，实际纳入 `knowledge-lineage-execution.spec.ts` 和 `policy.cordis.spec.ts`，并追加进 `typecheck`。新工程揭示的可选回调、JSON 行窄化、`never` 展开与 approval 结果类型问题已仅按测试类型修正。其余 guardrails spec 的历史盲区在 `AGENTS.md` 明示保留。 |
+
+### 7.2 Minor 逐项校准与处置
+
+| 项 | 校准与处置 |
+| --- | --- |
+| M-1 | **成立，仍待 owner 裁定。** 80 KB 字节预算使 `ceil(pending / 10)` 也只是分母下界，不能把近似值冒充精确 i/n；本轮不擅自改产品口径。 |
+| M-2 | **成立，但无需 owner 二选一。** §7.2 明确要求返回 `chunkId`，§9.1 只是禁止把它作为历史定位主键，两者并不冲突。已补回 `chunkId` 并经先红后绿的工具测试验证。 |
+| M-3 | **成立。** 两条工具引用路径均透传 logger，生产 `index.ts` 注入 `routeCtx.logger`；手搭工具测试与真实 `apply()` 的生产注入断言均通过。 |
+| M-4 | **问题成立，原修法建议不准确。** 维护页的 `loadBases()` 不刷新 App 级 composer 目录，两者是独立 state；需要事件上抛或显式 removal 通知，并非现成 refresh 调用。延后并登记。 |
+| M-5 | **成立。** `kb_read_chunk` catch 内复查当前注册表，已提交删除的窄竞态改报 `knowledge-base-removed`；测试在真实 Host 预检后、同一 Storage client 调用内删库再抛错，先红后绿。删除尚在 deleting 阶段的错误标签不在本次扩大范围内。 |
+| M-6 | **成立，属防复活的有界进程内代价。** 保留设计并登记，不在本轮引入容量淘汰策略。 |
+| M-7 | **成立。** 安全注释已改为「快照归属 → 墓碑 plan/reclaimed → 全库净体积 → 每张卡片」的真实顺序。 |
+| M-8 | **成立但有既有三重兜底。** 已受理未 claim 即取消的 pending 条目残留被显式接受并登记；不在本轮新增 discarded 监听。 |
+| M-9 | **成立但不可利用的论证成立。** 两个判定函数改用 `decoded.trimStart()` 的副本做协议/绝对路径检查，实际路径仍保留原始前导空格；先红后绿。 |
+| M-10 | **成立。** Wiki 读取起始与 chunk 一样立即进入 loading，切换时不再显示上一条正文；序号守卫不变，真实组件测试通过。 |
+| M-11 | **成立。** `session.remove` 成功分支同步删除该会话的 knowledge epoch；作用域受控的回归断言通过。 |
+| M-12 | **成立，且新建框缺 autoFocus 相对 ProjectsPanel 是小幅倒退。** 已恢复名称框 autoFocus 并以真实焦点断言验证；Escape、`aria-modal`、焦点陷阱留作整组弹窗硬化。 |
+| M-13 | **测试缺口成立。** 已覆盖混写/编码/前导空白协议、净零 `a/../b.md`、纯锚点、空目标，并加入真实 mailto 夹具与净零链接点击行为；原有三条越界/编码斜杠/空段断言也保留。原报告的「破坏 decoder 仍全绿」应收窄为变体级部分破坏；这些遗漏均 fail-closed，不是可利用安全洞。 |
+| M-14 | **成立。** 摘录回落已可用，内联重试属于额外 UI 行为，延后并登记。 |
+| M-15 | **成立。** 断言已收窄到 `pruneTabBookkeeping`；源码切片的起始/结束标记缺失现在都会显式失败，不再落入 `slice(start, -1)` 的反向恒绿。 |
+| M-16 | **成立。** 已回填 `turnKnowledge: FrozenTurnKnowledge`、`childTurnKnowledge` 的 `knowledge` 包装与 `knowledge.chunk.window`；同时修正原报告漏引的另外两处 `{followupId, turnKbIds}`，当前路由行是 L523 而非 L520。 |
+| M-17 | **成立。** `wiki-reset-pending` 实现改为「知识视图待重置」；规格中的其余同义措辞与实现对齐。相关纯函数测试通过。 |
+| M-18 | **成立。** `AGENTS.md` 已显式加入打包应用整理槽端到端观察。原报告引用的 M1-2 L139 不准确，实际交接措辞位于 L14/L132/L190/L384。 |
+
+### 7.3 打包证据边界的明确纠偏
+
+原 §4.2(10) / §6.3(2) **部分失准**：
+
+1. 规格 §11.1(10) 的「Worker 内损坏 `.asar` 不抛 `Invalid package`」已有 afterPack 自动化冒烟：`packaged-runtime-smoke.ts` 在构建产物 Worker 内把损坏 `.asar` **作为源文档**提取并断言结果。它不是「承载 Worker 代码的归档损坏」；本产品 `asar:false`，也不存在后一种产品配置。本轮没有重打安装包，且该冒烟不在 `yarn check` 内，这两项仍如实保留为验收边界。
+2. 「`disableAsarArchiveView` 全仓无测试」过度。`desktop-cli.spec.ts` 已有 CLI 启动前设置 `noAsar` 的行为覆盖。更精确的剩余边界是 afterPack 冒烟本轮未运行，以及 Worker 入口/保留分支没有逐点断言；不得再写成「无自动化证据」。
+3. `AGENTS.md` 原本已有 packaged asar 的真机 PENDING，因此「完全未登记」也不准确。本轮补上的是 afterPack 不在 `check` 链内、冒烟针对损坏 asar 源文档的精确说明。
+
+### 7.4 修复后验证证据
+
+- **RED 证据：** I-1 三条 organizer 回归在旧实现上 3/3 失败；完整签名存储查询在缺失时明确失败；M-2、M-3、M-5、M-9、M-10、M-11、M-12、M-17 均先在旧实现上观察到预期断言失败，再进入实现。I-5 另经生产行删除的变异测试证明判别力。
+- **桌面类型检查：** `corepack yarn workspace dsh-plugin-huaanwork typecheck`，6 个工程，退出码 0；日志 `/tmp/m1-3-fix-typecheck.log`。
+- **桌面完整 Vitest：** 354 文件通过 / 4 跳过；5258 用例通过 / 15 跳过；日志 `/tmp/m1-3-fix-plugin-test.log`。随后对抗复核新增的测试-only 补强已按文件复跑通过，最终全量总数以最后一次完整门禁为准。
+- **生产装配：** `knowledge-production-wiring.spec.ts` 4 用例独立复跑通过；夹具消费方与 E2E 合跑 126 用例通过。
+- **对抗复核：** I-1 专项未发现可证实反例；其余修复专项未发现 Critical/Important。其低风险观察（生产 logger 行、URL 旧断言保留、源码切片边界、asar 措辞）已继续处理并复跑对应测试。
+- **完整无头门禁：** 首轮 `corepack yarn check` 退出码 0，日志 `/tmp/m1-3-fix-full-check.log` 含显式 `GATE_EXIT=0`；未并发其他含 `verify:aa` 的命令。所有代码、测试与本文档落盘后进行了最终复跑，结果见下方「最终验证」追加记录。
+- **未执行：** 真机/GUI、真实安装包与 afterPack 冒烟、Windows 验收仍未执行；不把 headless 通过写成这些场景的替代证据。
+
+**最终验证追加记录：** 所有生产代码、测试补强、规格与本文档写入后，最终 `corepack yarn check` 再次完整执行并退出 0；日志 `/tmp/m1-3-final-full-check.log` 末尾显式记录 `GATE_EXIT=0`。其中桌面 Vitest 为 **354 文件通过 / 4 跳过，5259 用例通过 / 15 跳过**；本次同样未并发其他含 `verify:aa` 的命令。这是本轮最终代码与文档状态下的门禁证据。
+
+### 7.5 最终评估
+
+原报告的 **0 Critical** 判断保留；I-1 是实际用户控制缺陷，I-2 是交付诚实性问题，I-3…I-6 是关键证据/门禁缺口，不应混写为生产功能已坏。除 M-1 的 owner 产品口径与明确登记的延后 Minor 外，本轮确认的问题均已修复或补测。合并所需的完整无头门禁已经实跑通过；真机与打包验收仍按 PENDING 跟踪。

@@ -25,7 +25,7 @@ import type {
   KnowledgeErrorCode,
   ListDocsFilter,
   ListDocsResult,
-  PendingOrganizeBatch,
+  PendingOrganizePeek,
   UpsertDocumentInput,
 } from './types.ts'
 import { resolveKnowledgeWorkerUrl } from './worker-paths.ts'
@@ -71,7 +71,7 @@ export interface KnowledgeStorageClient {
   resetOrganizeFailures(kbId: string, docId?: string): Promise<void>
   markOrganizedAtomic(kbId: string, docId: string, sha256: string, wikiNotePath: string, clearedTombstones?: readonly string[]): Promise<StorageResultMap['markOrganizedAtomic']>
   clearOrganizeTombstones(kbId: string, docIds: readonly string[]): Promise<readonly string[]>
-  getPendingOrganizeBatch(kbId: string, nowMs: number, opts?: { maxDocs?: number; maxBytes?: number }): Promise<PendingOrganizeBatch>
+  getPendingOrganizeBatch(kbId: string, nowMs: number, opts?: { maxDocs?: number; maxBytes?: number }): Promise<PendingOrganizePeek>
   getDocChunks(kbId: string, docId: string, startOrdinal: number, limit: number): Promise<readonly ChunkWindowItem[]>
   getStats(kbId: string): Promise<KnowledgeBaseStats>
   checkpoint(kbId: string): Promise<void>

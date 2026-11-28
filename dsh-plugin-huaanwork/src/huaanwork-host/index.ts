@@ -637,6 +637,7 @@ export async function apply(ctx: Context, config: HuaanworkHostConfig): Promise<
           tools: (pc as unknown as { tools?: unknown }).tools,
           huaanworkAgentCatalog: ctx.huaanworkAgentCatalog,
           huaanworkProfileDir: config.profileDir,
+          huaanworkLogger: routeCtx.logger,
           // 创建工具发事件、读附件与按会话刷新 restrict 所需的 holder 桥接。
           huaanworkEmit: ctx.huaanworkEmit,
           huaanworkAgentPackageHost: agentPackageHost,

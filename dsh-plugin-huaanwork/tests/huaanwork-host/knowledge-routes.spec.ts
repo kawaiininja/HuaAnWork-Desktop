@@ -584,6 +584,21 @@ describe('knowledge.chunk four structured branches', () => {
       expect(mismatch.status).toBe('version-mismatch')
       expect(mismatch.currentSha256).toBe(alpha.sha256)
 
+      const configMismatch = await callGet<{ status: string; currentExtractConfigHash?: string }>(
+        'knowledge.chunk',
+        harness.routeCtx,
+        {
+          id: harness.kbId,
+          docId: alpha.docId,
+          ordinal: '0',
+          expectedSha256: alpha.sha256,
+          expectedExtractConfigHash: 'cfg-wrong',
+        },
+      )
+      expect(configMismatch.status).toBe('version-mismatch')
+      expect(configMismatch.currentExtractConfigHash).toBe(alpha.extractConfigHash)
+      expect(configMismatch.currentExtractConfigHash).not.toBe('cfg-wrong')
+
       const missing = await callGet<{ status: string }>('knowledge.chunk', harness.routeCtx, {
         id: harness.kbId,
         docId: alpha.docId,

@@ -22,7 +22,7 @@ import type {
   KnowledgeErrorCode,
   ListDocsFilter,
   ListDocsResult,
-  PendingOrganizeBatch,
+  PendingOrganizePeek,
   UpsertDocumentInput,
 } from './types.ts'
 
@@ -120,7 +120,7 @@ export interface StorageResultMap {
   readonly resetOrganizeFailures: void
   readonly markOrganizedAtomic: { readonly updated: boolean }
   readonly clearOrganizeTombstones: readonly string[]
-  readonly getPendingOrganizeBatch: PendingOrganizeBatch
+  readonly getPendingOrganizeBatch: PendingOrganizePeek
   readonly getDocChunks: readonly ChunkWindowItem[]
   readonly getStats: KnowledgeBaseStats
   readonly checkpoint: void

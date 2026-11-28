@@ -47,8 +47,9 @@ import type {
   ListDocsFilter,
   ListDocsResult,
   OrganizeTombstoneRecord,
-  PendingOrganizeBatch,
   PendingOrganizeItem,
+  PendingOrganizePeek,
+  PendingOrganizeSignatureItem,
   UpsertDocumentInput,
 } from './types.ts'
 
@@ -1200,10 +1201,25 @@ export function clearOrganizeTombstones(db: DatabaseSync, docIds: readonly strin
 }
 
 /**
+ * `user-stop` 解闩的权威待整理文档集合：包含退避中文档，且不受 10 份 / 80 KB
+ * 开批窗口影响。这里只返回签名所需字段；真正开批仍走 getPendingOrganizeBatch。
+ */
+export function listPendingOrganizeDocs(db: DatabaseSync): readonly PendingOrganizeSignatureItem[] {
+  return db.prepare(
+    `SELECT d.doc_id AS doc_id, d.sha256 AS sha256
+       FROM documents d
+      WHERE ${ORGANIZE_PENDING_SQL}`,
+  ).all().map(row => ({
+    docId: text(row['doc_id']),
+    sha256: text(row['sha256']),
+  }))
+}
+
+/**
  * 下一批待整理文档（规格 §8.1/§8.2）：跳过未到退避时间或已 3 次失败的，
  * 每批最多 10 份或 80 KB 切片文本，并随批返回全部删除墓碑。
  */
-export function getPendingOrganizeBatch(db: DatabaseSync, query: PendingOrganizeBatchQuery): PendingOrganizeBatch {
+export function getPendingOrganizeBatch(db: DatabaseSync, query: PendingOrganizeBatchQuery): PendingOrganizePeek {
   const maxDocs = clampInteger(query.maxDocs, ORGANIZE_BATCH_MAX_DOCS, 1, LIST_DOCS_MAX_LIMIT)
   const maxBytes = clampInteger(query.maxBytes, ORGANIZE_BATCH_MAX_BYTES, 0, Number.MAX_SAFE_INTEGER)
   const rows = db.prepare(
@@ -1244,7 +1260,7 @@ export function getPendingOrganizeBatch(db: DatabaseSync, query: PendingOrganize
     deletedAt: integer(row['deleted_at']),
   }))
 
-  return { docs, tombstones }
+  return { docs, tombstones, signatureDocs: listPendingOrganizeDocs(db) }
 }
 
 // ---------------------------------------------------------------------------

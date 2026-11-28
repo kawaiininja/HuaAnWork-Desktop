@@ -154,6 +154,14 @@ describe("sanitizeWikiMarkdown", () => {
     expect(collectNodes(parseWikiMarkdown(sanitized), "inlineCode")[0]?.value).toBe("npm test");
   });
 
+  test("neutralizes mixed-case, encoded and leading-space schemes", () => {
+    for (const target of ["JaVaScRiPt:alert", "%6aavascript:alert", "%20javascript:alert"]) {
+      const sanitized = sanitizeWikiMarkdown(`[危险](${target})`);
+      expect(collectNodes(parseWikiMarkdown(sanitized), "link"), target).toHaveLength(0);
+      expect(sanitized).toContain("危险");
+    }
+  });
+
   test("neutralizes drive-letter and encoded-escape links at the source layer", () => {
     const sanitized = sanitizeWikiMarkdown("[系统](C:/Windows/win.ini)\n\n[越界](%2e%2e/%2e%2e/secret.md)");
     expect(sanitized).not.toContain("C:/Windows/win.ini");
@@ -231,6 +239,18 @@ describe("resolveWikiInternalPath", () => {
     expect(resolveWikiInternalPath("docs/report.md", "%2Fetc%2Fpasswd")).toBeUndefined();
     expect(resolveWikiInternalPath("docs/report.md", "sub//page.md")).toBeUndefined();
   });
+
+  test("rejects mixed-case, encoded and leading-space schemes", () => {
+    expect(resolveWikiInternalPath("docs/report.md", "JaVaScRiPt:alert")).toBeUndefined();
+    expect(resolveWikiInternalPath("docs/report.md", "%6aavascript:alert")).toBeUndefined();
+    expect(resolveWikiInternalPath("docs/report.md", "%20javascript:alert")).toBeUndefined();
+  });
+
+  test("handles net-zero parent segments and rejects non-line anchors or empty targets", () => {
+    expect(resolveWikiInternalPath("docs/report.md", "a/../b.md")).toEqual({ path: "docs/b.md" });
+    expect(resolveWikiInternalPath("docs/report.md", "#x")).toBeUndefined();
+    expect(resolveWikiInternalPath("docs/report.md", "")).toBeUndefined();
+  });
 });
 
 describe("platform and phase labels", () => {
@@ -262,7 +282,7 @@ describe("platform and phase labels", () => {
     expect(indexPhaseLabel("watch-paused")).toBe("监听已暂停");
     expect(indexPhaseLabel("source-unavailable")).toBe("源文件夹不可用");
     expect(indexPhaseLabel("index-error")).toBe("索引异常");
-    expect(indexPhaseLabel("wiki-reset-pending")).toBe("知识视图重置中");
+    expect(indexPhaseLabel("wiki-reset-pending")).toBe("知识视图待重置");
     expect(indexPhaseLabel("waiting-turn-slot")).toBe("等待回合空闲");
     expect(indexPhaseLabel("organizing")).toBe("整理中");
     expect(indexPhaseLabel("blocked-no-model")).toBe("未配置可用模型，自动整理已暂停");

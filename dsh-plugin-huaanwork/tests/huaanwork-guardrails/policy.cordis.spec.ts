@@ -237,10 +237,11 @@ test("Cordis guard allows git_push once after allowed-once and denies without ap
   let guard:
     | ((execution: { name: string; arguments: Record<string, unknown>; callId?: string }) => string | undefined)
     | undefined;
+  type ApprovalResult = "allowed-once" | "rejected" | "cancelled" | "unavailable";
   let answerer:
-    | ((request: { agent: unknown; toolName: string; callId?: string }, next: () => Promise<string>) => Promise<string>)
+    | ((request: { agent: unknown; toolName: string; callId?: string }, next: () => Promise<ApprovalResult>) => Promise<ApprovalResult>)
     | undefined;
-  const approvals = new Map<string, (result: string) => void>();
+  const approvals = new Map<string, (result: ApprovalResult) => void>();
   const events: unknown[] = [];
   let executions = 0;
 
@@ -388,6 +389,7 @@ test("unattended enabled and callId's tool is in allow: pre-execute degrades ask
     const auditText = readFileSync(join(profileDir, "automations", "auto-1.audit.jsonl"), "utf8").trim();
     const [line, ...rest] = auditText.split("\n");
     assert.equal(rest.length, 0);
+    if (line === undefined) throw new Error("audit line missing");
     const entry = JSON.parse(line) as Record<string, unknown>;
     assert.equal(entry.runId, "run-1");
     assert.equal(entry.sessionId, "huaanwork-auto-auto-1-run-1");
@@ -430,9 +432,12 @@ test("audit file caps retained lines and trims the oldest ones on append (review
 
     const lines = readFileSync(auditPath, "utf8").trim().split("\n");
     assert.equal(lines.length, 50, "audit file must be capped at 50 lines, same order of magnitude as RUNS_LIMIT");
-    const oldest = JSON.parse(lines[0]) as Record<string, unknown>;
+    const oldestLine = lines[0];
+    const newestLine = lines[lines.length - 1];
+    if (oldestLine === undefined || newestLine === undefined) throw new Error("capped audit lines missing");
+    const oldest = JSON.parse(oldestLine) as Record<string, unknown>;
     assert.equal(oldest.runId, "seed-11", "the 11 oldest seeded lines must be trimmed to make room for the cap");
-    const newest = JSON.parse(lines[lines.length - 1]) as Record<string, unknown>;
+    const newest = JSON.parse(newestLine) as Record<string, unknown>;
     assert.equal(newest.callId, "call-cap", "the newly-written line must be the last (most recent) line");
   } finally {
     rmSync(profileDir, { recursive: true, force: true });
@@ -700,10 +705,11 @@ test("invariant 4: with an active unattended scope, guard() alone still denies a
 
 test("approval plugin emits a bridge request and waits for host approval", async () => {
   const { apply } = await import("../../src/huaanwork-guardrails/approval.ts");
+  type ApprovalResult = "allowed-once" | "rejected" | "cancelled" | "unavailable";
   let answerer:
-    | ((request: { agent: unknown; toolName: string; callId?: string }, next: () => Promise<string>) => Promise<string>)
+    | ((request: { agent: unknown; toolName: string; callId?: string }, next: () => Promise<ApprovalResult>) => Promise<ApprovalResult>)
     | undefined;
-  const approvals = new Map<string, (result: string) => void>();
+  const approvals = new Map<string, (result: ApprovalResult) => void>();
   const events: unknown[] = [];
 
   apply({

@@ -134,7 +134,7 @@ type LineageFixture = {
   readonly disposed: string[]
   readonly stepPrompts: Map<string, string>
   providerChildId: (reserved: string | undefined) => string | undefined
-  onStepOne?: (childId: string, prompt: string, spec: Record<string, unknown>) => void | Promise<void>
+  onStepOne?: ((childId: string, prompt: string, spec: Record<string, unknown>) => void | Promise<void>) | undefined
   emit(event: string, payload: unknown): void
   waterfall(event: string, execution: unknown, terminal: () => Promise<unknown>): Promise<unknown>
   promptFor(sessionId: string): string
@@ -1016,9 +1016,7 @@ describe('frozen knowledge lineage through five subagent paths', () => {
     expect((await fixture.executeTool(legacyChild.childId, 'kb_search', { query: CITATION_QUERY })).decision.kind).toBe('deny')
     await legacy.afterIdle()
 
-    const member = await fixture.packageHost.dispatchTeamMember({
-      ...(fixture.teamInput() as never),
-    } as never)
+    const member = await fixture.packageHost.dispatchTeamMember(fixture.teamInput() as never)
     expect(member.stopReason).toBe('completed')
     const teamChild = fixture.activations.at(-1)!
     expect(teamChild.prompt).toBe('')

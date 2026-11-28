@@ -242,9 +242,9 @@ async function executeReadDoc(
 }
 
 /**
- * `kb_org_mark_organized`:整个调用先校验(快照归属 → 全库体积 → 每张卡片 →
- * 每条墓碑),任一失败在副作用前拒绝;随后按「推进文档指纹 → 删墓碑文件 → 删行」
- * 执行。单个 unlink 失败只保留该 id 行。
+ * `kb_org_mark_organized`:整个调用先校验(快照归属 → 每条墓碑(plan 并汇总
+ * reclaimedBytes) → 全库净体积 → 每张卡片),任一失败在副作用前拒绝;随后按
+ * 「推进文档指纹 → 删墓碑文件 → 删行」执行。单个 unlink 失败只保留该 id 行。
  */
 async function executeMarkOrganized(
   ctx: ToolContext,

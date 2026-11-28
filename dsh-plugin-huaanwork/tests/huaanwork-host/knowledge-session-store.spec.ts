@@ -553,6 +553,23 @@ describe('session-citations store', () => {
 })
 
 describe('releaseSessionRuntime knowledge cleanup', () => {
+  test('a late old cleaner disposer preserves the replacement and the replacement disposer is idempotent', () => {
+    const cleanedA: string[] = []
+    const cleanedB: string[] = []
+    const disposeA = setSessionKnowledgeCleaner(sessionId => { cleanedA.push(sessionId) })
+    const disposeB = setSessionKnowledgeCleaner(sessionId => { cleanedB.push(sessionId) })
+
+    disposeA()
+    releaseSessionRuntime(makeKnowledgeRuntime(['root-a']) as unknown as SessionRuntimeContext, 'root-a')
+    expect(cleanedA).toEqual([])
+    expect(cleanedB).toEqual(['root-a'])
+
+    disposeB()
+    disposeB()
+    releaseSessionRuntime(makeKnowledgeRuntime(['root-b']) as unknown as SessionRuntimeContext, 'root-b')
+    expect(cleanedB).toEqual(['root-a'])
+  })
+
   test('clears mounts, pending, frozen, child knowledge and KB_QUERY_TOOLS synchronously, then posts the disk cleanup', async () => {
     const rootSessionId = 'root-session'
     const childId = 'child-session'

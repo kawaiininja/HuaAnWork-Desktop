@@ -52,6 +52,14 @@ import type {
 
 const APP_SOURCE = readFileSync(join(process.cwd(), "src/client-huaanwork", "App.tsx"), "utf8");
 
+function appSourceSection(startMarker: string, endMarker: string): string {
+  const start = APP_SOURCE.indexOf(startMarker);
+  const end = APP_SOURCE.indexOf(endMarker);
+  expect(start, `missing start marker: ${startMarker}`).toBeGreaterThanOrEqual(0);
+  expect(end, `missing or misplaced end marker: ${endMarker}`).toBeGreaterThan(start);
+  return APP_SOURCE.slice(start, end);
+}
+
 vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 
 type RpcStub = (method: string, params?: unknown) => Promise<unknown>;
@@ -276,13 +284,20 @@ describe("排队项取消与失败回滚", () => {
   });
 
   it("App 的取消与 queue-fail 都走同一回滚，关标签清掉记录", () => {
-    const rollback = APP_SOURCE.slice(
-      APP_SOURCE.indexOf("function rollbackQueuedModelPick"),
-      APP_SOURCE.indexOf("function beginQueuedTurn"),
-    );
+    const rollback = appSourceSection("function rollbackQueuedModelPick", "function beginQueuedTurn");
     expect(rollback).toContain("restoreQueuedKbPick");
     expect(APP_SOURCE).toContain("setKbPickByTab((prev) => restoreQueuedKbPick(prev, owners, queueItemId))");
-    expect(APP_SOURCE).toContain("delete next[tabId];");
+    const prune = appSourceSection("function pruneTabBookkeeping", "function pendingSendOfTab");
+    expect(prune).toContain("delete next[tabId];");
+  });
+});
+
+describe("会话删除的知识库记账", () => {
+  it("removeSession 同时清掉挂载、引用和回合 epoch", () => {
+    const removal = appSourceSection("async function removeSession", "const blocked = sidecarDead");
+    expect(removal).toContain("setSessionKnowledgeBySession");
+    expect(removal).toContain("setCitationsBySession");
+    expect(removal).toContain("knowledgeEpochBySessionRef.current.delete(sessionId)");
   });
 });
 
@@ -605,6 +620,35 @@ describe("Wiki 引用预览", () => {
     expect(wikiCalls[1]?.[0]).toEqual({ id: "kb-1", path: "docs/report.md" });
     expect(view.textContent).toContain("最新正文。");
     expect(view.textContent).toContain("已切换到最新知识视图");
+  });
+
+  it("切换 Wiki 引用时立即隐藏上一条正文", async () => {
+    const pending = deferred<unknown>();
+    rpcMock.mockImplementation(async (method: string, params?: unknown) => {
+      if (method !== "knowledge.wikiFile") throw new Error(`unexpected rpc: ${method}`);
+      const path = (params as { path?: string }).path;
+      if (path === "docs/report.md") return { wikiSha256: "w1", body: "旧 Wiki 正文" };
+      return pending.promise;
+    });
+    const view = await mount(
+      createElement(KnowledgeCitationPreview, { citation: wikiCitation(), platform: "darwin" }),
+    );
+    expect(view.textContent).toContain("旧 Wiki 正文");
+
+    await rerender(
+      createElement(KnowledgeCitationPreview, {
+        citation: wikiCitation({ wikiPath: "docs/next.md", wikiSha256: "w2" }),
+        platform: "darwin",
+      }),
+    );
+    expect(view.textContent).toContain("正在读取引用…");
+    expect(view.textContent).not.toContain("旧 Wiki 正文");
+
+    await act(async () => {
+      pending.resolve({ wikiSha256: "w2", body: "新 Wiki 正文" });
+    });
+    await flush(2);
+    expect(view.textContent).toContain("新 Wiki 正文");
   });
 
   it("file-missing 回落摘录并说明原因", async () => {

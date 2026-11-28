@@ -1329,6 +1329,7 @@ export default function KnowledgeBaseView({
               <input
                 className="search-input"
                 aria-label="知识库名称"
+                autoFocus
                 value={createName}
                 placeholder="例如：产品文档"
                 onChange={(event) => setCreateName(event.target.value)}

@@ -22,7 +22,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 
 import type { RpcEvent } from '../../src/client-huaanwork/rpc-types.ts'
 import {
@@ -283,6 +283,8 @@ it('kb_search only searches the frozen set, appends chunk citations to the root 
   // 冻结集之外的丙库绝不出现在结果里。
   expect(resultKbIds.has(fixture.kbC.id)).toBe(false)
   for (const hit of all.results as Array<Record<string, unknown>>) {
+    expect(typeof hit['chunkId']).toBe('string')
+    expect(String(hit['chunkId'])).not.toBe('')
     expect(typeof hit['sha256']).toBe('string')
     expect(typeof hit['extractConfigHash']).toBe('string')
     expect(String(hit['excerpt']).length).toBeLessThanOrEqual(200)
@@ -324,6 +326,20 @@ it('kb_search only searches the frozen set, appends chunk citations to the root 
   expect(new Set((onlyA.results as Array<{ kbId: string }>).map(hit => hit.kbId))).toEqual(new Set([fixture.kbA.id]))
 })
 
+it('logs citation append failures without failing the search turn', async () => {
+  const fixture = await createFixture()
+  const session = 'invalid/session'
+  const logs: string[] = []
+  fixture.ctx.huaanworkLogger = (message: string) => logs.push(message)
+  freeze(fixture, session, [fixture.kbA])
+  setAnchor(fixture, session, 'cm-log-write-failure')
+  attach(fixture, session)
+
+  const result = await runTool(fixture, 'kb_search', { query: '共同关键词' }, session)
+  expect(result.results.length).toBeGreaterThan(0)
+  expect(logs.some(message => message.includes('[knowledge] invalid citation session id:'))).toBe(true)
+})
+
 it('kb_search skips a KB deleted mid-turn while direct reads return knowledge-base-removed', async () => {
   const fixture = await createFixture()
   const session = 'session-root-delete'
@@ -357,6 +373,28 @@ it('kb_search skips a KB deleted mid-turn while direct reads return knowledge-ba
 
   const wikiRead = await runTool(fixture, 'kb_read_wiki', { kbId: fixture.kbA.id }, session)
   expect(wikiRead).toEqual({ error: 'knowledge-base-removed', kbId: fixture.kbA.id })
+})
+
+it('kb_read_chunk reports knowledge-base-removed when deletion lands inside the storage call', async () => {
+  const fixture = await createFixture()
+  const session = 'session-delete-during-chunk'
+  freeze(fixture, session, [fixture.kbA])
+  attach(fixture, session)
+  const docId = (await fixture.storage.listDocs(fixture.kbA.id)).docs[0]?.docId
+  expect(docId).toBeDefined()
+
+  vi.spyOn(fixture.storage, 'getChunk').mockImplementationOnce(async () => {
+    // Host 的 records.get 预检已经通过；这里模拟 Storage 调用窗口内提交删库。
+    await fixture.host.remove(fixture.kbA.id)
+    throw new Error('simulated storage closure after deletion')
+  })
+  const result = await runTool(
+    fixture,
+    'kb_read_chunk',
+    { kbId: fixture.kbA.id, docId, ordinal: 0 },
+    session,
+  )
+  expect(result).toEqual({ error: 'knowledge-base-removed', kbId: fixture.kbA.id })
 })
 
 it('kb_read_chunk treats window as a radius and maps chunk-missing without breaking the turn', async () => {
