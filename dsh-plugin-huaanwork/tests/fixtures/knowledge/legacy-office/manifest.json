@@ -151,7 +151,7 @@
     {
       "id": "P3-encrypted-ppt", "classId": "P3", "caseId": "encrypted-ppt", "format": "ppt", "path": "generated/P3-encrypted.ppt", "generator": "p3-encrypted-ppt",
       "requiredText": [], "forbiddenText": ["P3_加密占位文本"], "locator": null,
-      "sha256": "a2480fde89687e5bc03300531085980d79fbed11e20a3e46af8dd48b23d23dc3",
+      "sha256": "1f90d25290692d9596607ef4134f233c00b3fb90074b2a21d7c77799044bee7d",
       "expectedByCandidate": {
         "ppt-cfb-current-persist": { "status": "skipped", "statusReason": "encrypted", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
         "ppt-fail-closed": { "status": "skipped", "statusReason": "encrypted", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" }

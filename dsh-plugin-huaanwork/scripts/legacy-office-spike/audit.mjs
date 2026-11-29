@@ -306,25 +306,117 @@ export function compareDependencySnapshots(baseline, current) {
   }
 }
 
-/** Parse Yarn Berry lockfile descriptors into name@range -> resolved version. */
-export function parseYarnLockVersions(lockText) {
-  const versions = new Map()
-  let descriptors = []
-  for (const line of lockText.split('\n')) {
-    if (line === '' || line.startsWith('#')) continue
-    if (!line.startsWith(' ') && line.trimEnd().endsWith(':')) {
-      descriptors = line.trimEnd().slice(0, -1).split(',').map(part => part.trim().replaceAll('"', ''))
-      continue
-    }
-    if (descriptors.length > 0 && line.startsWith('  version:')) {
-      const version = line.trim().slice('version:'.length).trim().replaceAll('"', '')
-      if (!/^\d+\.\d+\.\d+(?:[-+].*)?$/u.test(version)) throw new Error(`Invalid lockfile version ${version}`)
-      for (const descriptor of descriptors) versions.set(descriptor, version)
-      descriptors = []
-      continue
-    }
+const YARN_LOCK_FORMAT_MIN = 4
+const YARN_LOCK_FORMAT_MAX = 10
+
+function unquoteLockValue(raw) {
+  const value = raw.trim()
+  if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) return value.slice(1, -1)
+  if (value.includes('"')) throw new Error(`Malformed quoted lockfile value: ${value}`)
+  return value
+}
+
+function splitLockDescriptors(rawKey) {
+  // Yarn Berry quotes the whole `descA, descB` scalar, so strip one outer pair before splitting.
+  let key = rawKey.trim()
+  if (key.length >= 2 && key.startsWith('"') && key.endsWith('"')) key = key.slice(1, -1)
+  if (key.includes('"')) throw new Error(`Malformed quoted lockfile key: ${rawKey}`)
+  const descriptors = key.split(',').map(descriptor => descriptor.trim())
+  if (descriptors.some(descriptor => descriptor === '')) throw new Error(`Empty lockfile descriptor: ${rawKey}`)
+  return descriptors
+}
+
+function parseLockFormatVersion(raw) {
+  if (!/^\d+$/u.test(raw.trim())) throw new Error(`Invalid Yarn lockfile __metadata version: ${raw.trim()}`)
+  const version = Number(raw.trim())
+  if (version < YARN_LOCK_FORMAT_MIN || version > YARN_LOCK_FORMAT_MAX) {
+    throw new Error(`Unsupported Yarn lockfile format version ${version}; expected ${YARN_LOCK_FORMAT_MIN}-${YARN_LOCK_FORMAT_MAX}`)
   }
-  return versions
+  return version
+}
+
+function parseLockedPackageVersion(raw, descriptors) {
+  const version = unquoteLockValue(raw)
+  if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/u.test(version)) {
+    throw new Error(`Invalid lockfile version ${version} for ${descriptors.join(', ')}`)
+  }
+  return version
+}
+
+/**
+ * Parse a Yarn Berry (v4-v10) text lockfile. The top-level `__metadata` block is a lockfile
+ * header, not a package: returning it as a descriptor would fake a package named `__metadata`.
+ */
+export function parseYarnLockVersions(lockText) {
+  if (typeof lockText !== 'string' || lockText.trim() === '') throw new Error('Yarn lockfile content is empty')
+  const versions = new Map()
+  let formatVersion = null
+  let cacheKey = null
+  let block = null
+  const finishBlock = () => {
+    if (block === null) return
+    if (!block.metadata && block.version === null) {
+      throw new Error(`Yarn lockfile entry "${block.descriptors.join(', ')}" has no version field`)
+    }
+    block = null
+  }
+  for (const [index, line] of lockText.split(/\r?\n/u).entries()) {
+    if (line === '' || line.startsWith('#')) continue
+    if (line.startsWith(' ')) {
+      if (block === null) throw new Error(`Unexpected indented Yarn lockfile line ${index + 1}`)
+      // Only exactly two spaces carry block fields; deeper indentation is dependency metadata.
+      if (line.startsWith('   ')) continue
+      const field = /^ {2}([A-Za-z][A-Za-z0-9]*):(?: (.*))?$/u.exec(line)
+      if (field === null) throw new Error(`Malformed Yarn lockfile field on line ${index + 1}: ${line.trim()}`)
+      const [, key, rawValue = ''] = field
+      if (block.metadata) {
+        if (key === 'version') formatVersion = parseLockFormatVersion(rawValue)
+        if (key === 'cacheKey') cacheKey = unquoteLockValue(rawValue)
+        continue
+      }
+      if (key !== 'version') continue
+      if (block.version !== null) throw new Error(`Duplicate lockfile version for ${block.descriptors.join(', ')}`)
+      block.version = parseLockedPackageVersion(rawValue, block.descriptors)
+      for (const descriptor of block.descriptors) versions.set(descriptor, block.version)
+      continue
+    }
+    const keyLine = line.trimEnd()
+    if (!keyLine.endsWith(':')) throw new Error(`Malformed Yarn lockfile key line ${index + 1}: ${line}`)
+    finishBlock()
+    const descriptors = splitLockDescriptors(keyLine.slice(0, -1))
+    block = { metadata: descriptors.length === 1 && descriptors[0] === '__metadata', descriptors, version: null }
+  }
+  finishBlock()
+  if (formatVersion === null) {
+    throw new Error('Not a Yarn Berry lockfile: top-level __metadata version is missing')
+  }
+  return { formatVersion, cacheKey, versions }
+}
+
+const YARN_LOCK_PATH = path.join(REPOSITORY_ROOT, 'yarn.lock')
+
+/** Build a descriptor resolver from a real Yarn Berry lockfile; parse failures are never a silent miss. */
+export async function createYarnLockResolver({ lockPath = YARN_LOCK_PATH, readLock = readFile } = {}) {
+  const absoluteLockPath = path.resolve(lockPath)
+  let lockText
+  try {
+    lockText = await readLock(absoluteLockPath, 'utf8')
+  } catch (error) {
+    throw new Error(`Unable to read Yarn lockfile ${absoluteLockPath}: ${error.message}`, { cause: error })
+  }
+  const { formatVersion, versions } = parseYarnLockVersions(lockText)
+  return {
+    path: absoluteLockPath,
+    formatVersion,
+    descriptorCount: versions.size,
+    resolve(name, range) {
+      for (const descriptor of [`${name}@${range}`, `${name}@npm:${range}`]) {
+        const version = versions.get(descriptor)
+        if (version !== undefined) return { version, source: 'yarn.lock' }
+      }
+      return null
+    },
+  }
 }
 
 function exactManifestFor(metadata, version, label) {
@@ -383,7 +475,7 @@ export async function auditIntroducedPackages({
           ? (semver.valid(range) === range ? { version: range, source: 'exact-range' } : null)
           : await resolveVersion(name, range)
         if (resolution === null || resolution === undefined) {
-          throw new Error(`No lockfile/installed resolution for optional dependency ${name}@${range}; refusing to guess a version`)
+          throw new Error(`No yarn.lock or installed resolution for optional dependency ${name}@${range}; refusing to guess a version`)
         }
         const pinned = exactManifestFor(await fetchMetadata(name, resolution.version), resolution.version, name)
         if (typeof pinned.version !== 'string') throw new Error(`No resolved version for optional ${name}@${range}`)
@@ -462,17 +554,19 @@ async function writeFailureArtifact(outputPath, candidateId, error) {
 
 async function optionalLockResolver() {
   try {
-    const lockText = await readFile(path.join(REPOSITORY_ROOT, 'yarn.lock'), 'utf8')
-    const versions = parseYarnLockVersions(lockText)
-    return (name, range) => {
-      for (const descriptor of [`${name}@${range}`, `${name}@npm:${range}`]) {
-        const version = versions.get(descriptor)
-        if (version !== undefined) return { version, source: 'yarn.lock' }
-      }
-      return null
+    return await createYarnLockResolver()
+  } catch (error) {
+    // A lockfile that cannot be read or parsed must not look like "descriptor absent":
+    // every optional lookup fails closed with the lockfile error attached.
+    return {
+      path: YARN_LOCK_PATH,
+      formatVersion: null,
+      descriptorCount: 0,
+      error: error.message,
+      resolve() {
+        throw new Error(`Yarn lockfile is not evaluable for optional resolution: ${error.message}`, { cause: error })
+      },
     }
-  } catch {
-    return null
   }
 }
 
@@ -504,15 +598,24 @@ async function main() {
         ? { ...entry, dist: { tarball: candidate.source } }
         : entry)
       const rootIntroduced = introduced.some(entry => entry.name === candidate.package && entry.version === candidate.version)
+      const lock = await optionalLockResolver()
+      const lockfile = {
+        path: lock.path,
+        status: lock.error === undefined ? 'PARSED' : 'UNAVAILABLE',
+        formatVersion: lock.formatVersion,
+        descriptorCount: lock.descriptorCount,
+        ...(lock.error === undefined ? {} : { error: lock.error }),
+      }
       const report = rootIntroduced ? {
-        ...await auditIntroducedPackages({ introduced, baseline, resolveVersion: await optionalLockResolver() ?? undefined }),
+        ...await auditIntroducedPackages({ introduced, baseline, resolveVersion: lock.resolve }),
         candidateId: candidate.id,
+        lockfile,
         removed: comparison.removed,
       } : {
         schema: 'legacy-office-native-audit-v1', status: 'NOT-EVALUATED', ok: false,
         candidateId: candidate.id, introducedCount: introduced.length, evaluations: [],
         errors: [`Candidate root ${candidate.package}@${candidate.version} is not newly introduced; baseline or installation is not reproducible`],
-        violations: [], removed: comparison.removed,
+        violations: [], lockfile, removed: comparison.removed,
       }
       await writeJson(options.output, report)
       if (!report.ok) process.exitCode = 1

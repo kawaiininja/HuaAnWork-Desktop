@@ -700,7 +700,8 @@ function userEdit(options: UserEditOptions): Buffer {
 /** RC4 CryptoAPI EncryptionHeader (MS-OFFCRYPTO 2.3.5.1) used by CryptSession10Container.data. */
 function buildEncryptionHeader(): Buffer {
   const cspName = 'Microsoft Base Cryptographic Provider v1.0'
-  const nameBytes = Buffer.from(cspName, 'utf16le')
+  // MS-OFFCRYPTO 2.3.5.1: Name is a NUL-terminated Unicode string and cbName counts its bytes.
+  const nameBytes = Buffer.from(`${cspName}\u0000`, 'utf16le')
   const header = Buffer.alloc(32 + 4 + nameBytes.length)
   header.writeUInt32LE(0x00000004, 0) // fCryptoAPI
   header.writeUInt32LE(0, 4) // SizeExtra
@@ -710,7 +711,7 @@ function buildEncryptionHeader(): Buffer {
   header.writeUInt32LE(1, 20) // ProviderType
   header.writeUInt32LE(0, 24) // Reserved1
   header.writeUInt32LE(0, 28) // Reserved2
-  header.writeUInt32LE(cspName.length, 32)
+  header.writeUInt32LE(nameBytes.length, 32) // cbName, NUL terminator included
   nameBytes.copy(header, 36)
   const verifier = Buffer.alloc(4 + 16 + 16 + 4 + 20)
   verifier.writeUInt32LE(16, 0)
