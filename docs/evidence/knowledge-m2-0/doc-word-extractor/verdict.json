@@ -1,0 +1,82 @@
+{
+  "schema": "legacy-office-static-gate-v1",
+  "candidateId": "doc-word-extractor",
+  "evaluatedAt": "2026-11-29T10:46:14Z",
+  "baselineCommit": "6c2688bd9b9cd07451b74d4f3053071b4d904e3c",
+  "checks": {
+    "exactInstall": {
+      "result": "PASS",
+      "evidence": [
+        "install.log",
+        "dependency.diff"
+      ]
+    },
+    "verifyLicenses": {
+      "result": "PASS",
+      "exitCode": 0,
+      "evidence": [
+        "licenses.log"
+      ]
+    },
+    "verifyNotices": {
+      "result": "PASS",
+      "exitCode": 0,
+      "evidence": [
+        "notices.log",
+        "notices.diff",
+        "THIRD_PARTY_NOTICES.generated.md"
+      ]
+    },
+    "npmAuditGate": {
+      "result": "NOT-EVALUABLE",
+      "evidence": [
+        "audit.log",
+        "../audit-tooling-trace.log"
+      ],
+      "detail": "Root-level --recursive --environment production posts an empty payload (root workspace declares no dependencies); --all and workspace-scoped forms abort with a Yarn 4.18 internal assertion. Same npm bulk endpoint queried directly instead: audit-npm-bulk.json"
+    },
+    "advisory": {
+      "result": "PASS",
+      "baselineAdvisories": 0,
+      "npmBulkClosureAdvisories": 0,
+      "osvIntroducedVulnerabilities": 0,
+      "evidence": [
+        "audit-npm-bulk.json",
+        "audit-osv.json",
+        "audit-summary.txt",
+        "../baseline-npm-bulk-advisories.json"
+      ],
+      "detail": "No advisory for the 727-package production closure; OSV returned zero for buffer-crc32, fd-slicer, pend, saxes@5.0.1, word-extractor and yauzl."
+    },
+    "nativeClosure": {
+      "result": "PASS",
+      "status": "EVALUATED",
+      "introducedCount": 6,
+      "violations": [],
+      "evidence": [
+        "native.json",
+        "native.log"
+      ]
+    },
+    "reproducibility": {
+      "result": "PASS",
+      "evidence": [
+        "tarball-reproducibility.log"
+      ],
+      "detail": "sha256/sha1/sha512 of the pinned registry tarball match candidates.json."
+    },
+    "rollback": {
+      "result": "PASS",
+      "evidence": [
+        "restore.log"
+      ],
+      "detail": "git restore + corepack yarn install --immutable; git diff --exit-code returned 0, word-extractor and @types/word-extractor were pruned, and the production graph returned to 721 packages."
+    }
+  },
+  "result": "PASS",
+  "notes": [
+    "yarn add also added @types/word-extractor@1.0.6 to devDependencies; it is outside the production graph and is removed by the rollback.",
+    "verify:notices regenerated the notices table with saxes 5.0.1 instead of the previously listed 6.0.0 because verify-licenses dedupes by package name while both saxes 5.0.1 (nested under word-extractor) and saxes 6.0.0 (hoisted, used by jsdom) ship. Both are ISC; the same name-dedupe limitation already exists for open@11.0.4 vs 11.0.1 in the committed notices. Not a license failure, but the notices file would under-report the hoisted version if this candidate were selected.",
+    "All introduced SPDX licenses are MIT or ISC, both on the ALLOWED_LICENSES set, and each package ships a LICENSE file with no install script."
+  ]
+}

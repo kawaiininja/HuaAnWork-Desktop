@@ -1,0 +1,7 @@
+currentPackageCount=724 baselinePackageCount=721 introduced=3 removed=0
+npm-bulk endpoint http=200 queriedPackages=724 advisoriesReturned=0
+npm-bulk advisories touching introduced packages: 0
+osv exact-version queries for introduced packages:
+  osv: adler-32@1.3.1 http=200 vulns=0
+  osv: cfb@1.2.2 http=200 vulns=0
+  osv: crc-32@1.2.2 http=200 vulns=0

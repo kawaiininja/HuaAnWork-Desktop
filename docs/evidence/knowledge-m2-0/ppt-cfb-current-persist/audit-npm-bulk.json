@@ -1,0 +1,6 @@
+{
+  "endpoint": "https://registry.npmjs.org/-/npm/v1/security/advisories/bulk",
+  "httpStatus": 200,
+  "queryPackageCount": 724,
+  "raw": {}
+}

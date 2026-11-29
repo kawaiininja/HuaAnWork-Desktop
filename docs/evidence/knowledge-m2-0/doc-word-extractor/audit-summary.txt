@@ -1,0 +1,10 @@
+currentPackageCount=727 baselinePackageCount=721 introduced=6 removed=0
+npm-bulk endpoint http=200 queriedPackages=727 advisoriesReturned=0
+npm-bulk advisories touching introduced packages: 0
+osv exact-version queries for introduced packages:
+  osv: buffer-crc32@0.2.13 http=200 vulns=0
+  osv: fd-slicer@1.1.0 http=200 vulns=0
+  osv: pend@1.2.0 http=200 vulns=0
+  osv: saxes@5.0.1 http=200 vulns=0
+  osv: word-extractor@1.0.4 http=200 vulns=0
+  osv: yauzl@2.10.0 http=200 vulns=0

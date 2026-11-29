@@ -1,0 +1,7 @@
+$ curl -sSL https://registry.npmjs.org/word-extractor/-/word-extractor-1.0.4.tgz -o /tmp/word-extractor-1.0.4.tgz
+CURL_EXIT=0
+bytes=   18813
+sha256=d791585d397c1f1feb7e385e776619adee93a73937699ef905c95591e433f6b6
+sha1=ffbe3faef642b41ad2237c20b7b055234d100f15
+sha512_base64=PyAGZQ2gjnVA5kcZAOAxoYciCMaAvu0dbVlw/zxHphhy+3be8cDeYKHJPO8iedIM3Sx0arA/ugKTJyXhZNgo6g==
+expected: sha256=d791585d397c1f1feb7e385e776619adee93a73937699ef905c95591e433f6b6 shasum=ffbe3faef642b41ad2237c20b7b055234d100f15 integrity=sha512-PyAGZQ2gjnVA5kcZAOAxoYciCMaAvu0dbVlw/zxHphhy+3be8cDeYKHJPO8iedIM3Sx0arA/ugKTJyXhZNgo6g==

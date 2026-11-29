@@ -1,0 +1,7 @@
+$ curl -sSL https://registry.npmjs.org/cfb/-/cfb-1.2.2.tgz -o /tmp/cfb-1.2.2.tgz
+CURL_EXIT=0
+bytes=  109812
+sha256=1dc1e4ae89d7b400bac9bbaa1963af701842e38afa756c272cb441ab6266d512
+sha1=94e687628c700e5155436dac05f74e08df23bc44
+sha512_base64=KfdUZsSOw19/ObEWasvBP/Ac4reZvAGauZhs6S/gqNhXhI7cKwvlH7ulj+dOEYnca4bm4SGo8C1bTAQvnTjgQA==
+expected: sha256=1dc1e4ae89d7b400bac9bbaa1963af701842e38afa756c272cb441ab6266d512 shasum=94e687628c700e5155436dac05f74e08df23bc44 integrity=sha512-KfdUZsSOw19/ObEWasvBP/Ac4reZvAGauZhs6S/gqNhXhI7cKwvlH7ulj+dOEYnca4bm4SGo8C1bTAQvnTjgQA==

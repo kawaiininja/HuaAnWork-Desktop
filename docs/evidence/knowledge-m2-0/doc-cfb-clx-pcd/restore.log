@@ -1,0 +1,32 @@
+$ git restore --source=HEAD --worktree -- dsh-plugin-huaanwork/package.json yarn.lock dsh-plugin-huaanwork/THIRD_PARTY_NOTICES.md
+RESTORE_EXIT=0
+
+$ corepack yarn install --immutable
+➤ YN0000: └ Completed in 0s 554ms
+➤ YN0000: ┌ Link step
+➤ YN0000: └ Completed in 0s 437ms
+➤ YN0000: · Done with warnings in 1s 513ms
+INSTALL_EXIT=0
+
+$ git diff --exit-code -- dsh-plugin-huaanwork/package.json yarn.lock dsh-plugin-huaanwork/THIRD_PARTY_NOTICES.md
+DIFF_EXIT=0
+
+$ git status --porcelain -- dsh-plugin-huaanwork/package.json yarn.lock dsh-plugin-huaanwork/THIRD_PARTY_NOTICES.md
+STATUS_DONE
+
+cfb still installed? NO
+adler-32 still installed? NO
+crc-32 still installed? NO
+
+POST_RESTORE_GRAPH: packageCount=721 baseline=721 extra=[] missing=[]
+
+## Install log re-capture cycle (full untrimmed stdout for the same exact install)
+$ git restore --source=HEAD --worktree -- dsh-plugin-huaanwork/package.json yarn.lock dsh-plugin-huaanwork/THIRD_PARTY_NOTICES.md
+RESTORE_EXIT=0
+$ corepack yarn install --immutable
+➤ YN0000: └ Completed in 0s 433ms
+➤ YN0000: · Done with warnings in 1s 503ms
+INSTALL_EXIT=0
+$ git diff --exit-code -- dsh-plugin-huaanwork/package.json yarn.lock dsh-plugin-huaanwork/THIRD_PARTY_NOTICES.md
+DIFF_EXIT=0
+cfb still installed? NO

@@ -1,0 +1,5 @@
+currentPackageCount=722 baselinePackageCount=721 introduced=1 removed=0
+npm-bulk endpoint http=200 queriedPackages=722 advisoriesReturned=0
+npm-bulk advisories touching introduced packages: 0
+osv exact-version queries for introduced packages:
+  osv: xlsx@0.20.3 http=200 vulns=2

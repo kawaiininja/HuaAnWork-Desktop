@@ -1,0 +1,21 @@
+$ git restore --source=HEAD --worktree -- dsh-plugin-huaanwork/package.json yarn.lock dsh-plugin-huaanwork/THIRD_PARTY_NOTICES.md
+RESTORE_EXIT=0
+
+$ corepack yarn install --immutable
+➤ YN0000: ┌ Fetch step
+➤ YN0000: └ Completed in 0s 553ms
+➤ YN0000: ┌ Link step
+➤ YN0000: └ Completed in 0s 458ms
+➤ YN0000: · Done with warnings in 1s 528ms
+INSTALL_EXIT=0
+
+$ git diff --exit-code -- dsh-plugin-huaanwork/package.json yarn.lock dsh-plugin-huaanwork/THIRD_PARTY_NOTICES.md
+DIFF_EXIT=0
+
+$ git status --porcelain -- dsh-plugin-huaanwork/package.json yarn.lock dsh-plugin-huaanwork/THIRD_PARTY_NOTICES.md
+STATUS_DONE
+
+word-extractor still installed? NO
+@types/word-extractor still installed? NO
+
+POST_RESTORE_GRAPH: packageCount=721 baseline=721 extra=[] missing=[]

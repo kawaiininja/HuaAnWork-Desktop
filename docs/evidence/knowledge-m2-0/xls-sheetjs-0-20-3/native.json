@@ -1,0 +1,172 @@
+{
+  "schema": "legacy-office-native-audit-v1",
+  "status": "EVALUATED",
+  "ok": true,
+  "introducedCount": 1,
+  "evaluations": [
+    {
+      "name": "xlsx",
+      "version": "0.20.3",
+      "relation": "direct",
+      "optional": false,
+      "tarball": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
+      "target": {
+        "os": [
+          "any"
+        ],
+        "cpu": [
+          "any"
+        ]
+      },
+      "status": "EVALUATED",
+      "files": [
+        {
+          "path": "package/dist/LICENSE",
+          "kind": "file",
+          "bytes": 11355
+        },
+        {
+          "path": "package/LICENSE",
+          "kind": "file",
+          "bytes": 11355
+        },
+        {
+          "path": "package/dist/cpexcel.js",
+          "kind": "file",
+          "bytes": 471759
+        },
+        {
+          "path": "package/dist/shim.min.js",
+          "kind": "file",
+          "bytes": 5651
+        },
+        {
+          "path": "package/dist/xlsx.core.min.js",
+          "kind": "file",
+          "bytes": 507212
+        },
+        {
+          "path": "package/dist/xlsx.extendscript.js",
+          "kind": "file",
+          "bytes": 983192
+        },
+        {
+          "path": "package/dist/xlsx.full.min.js",
+          "kind": "file",
+          "bytes": 951904
+        },
+        {
+          "path": "package/xlsx.js",
+          "kind": "file",
+          "bytes": 975564
+        },
+        {
+          "path": "package/dist/xlsx.mini.min.js",
+          "kind": "file",
+          "bytes": 279523
+        },
+        {
+          "path": "package/dist/xlsx.zahl.js",
+          "kind": "file",
+          "bytes": 127392
+        },
+        {
+          "path": "package/xlsxworker.js",
+          "kind": "file",
+          "bytes": 454
+        },
+        {
+          "path": "package/bower.json",
+          "kind": "file",
+          "bytes": 296
+        },
+        {
+          "path": "package/package.json",
+          "kind": "file",
+          "bytes": 4168
+        },
+        {
+          "path": "package/types/tsconfig.json",
+          "kind": "file",
+          "bytes": 380
+        },
+        {
+          "path": "package/dist/xlsx.core.min.map",
+          "kind": "file",
+          "bytes": 788253
+        },
+        {
+          "path": "package/dist/xlsx.full.min.map",
+          "kind": "file",
+          "bytes": 903606
+        },
+        {
+          "path": "package/dist/xlsx.mini.min.map",
+          "kind": "file",
+          "bytes": 394838
+        },
+        {
+          "path": "package/CHANGELOG.md",
+          "kind": "file",
+          "bytes": 9428
+        },
+        {
+          "path": "package/README.md",
+          "kind": "file",
+          "bytes": 1494
+        },
+        {
+          "path": "package/dist/cpexcel.full.mjs",
+          "kind": "file",
+          "bytes": 472893
+        },
+        {
+          "path": "package/xlsx.mjs",
+          "kind": "file",
+          "bytes": 1008308
+        },
+        {
+          "path": "package/dist/xlsx.zahl.mjs",
+          "kind": "file",
+          "bytes": 127186
+        },
+        {
+          "path": "package/bin/xlsx.njs",
+          "kind": "file",
+          "bytes": 11005
+        },
+        {
+          "path": "package/dist/cpexcel.d.ts",
+          "kind": "file",
+          "bytes": 1063
+        },
+        {
+          "path": "package/types/index.d.ts",
+          "kind": "file",
+          "bytes": 27917
+        },
+        {
+          "path": "package/dist/zahl.d.ts",
+          "kind": "file",
+          "bytes": 143
+        }
+      ],
+      "violations": [],
+      "provenance": {
+        "source": "installed-or-pinned",
+        "tarball": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
+      },
+      "optionalResolution": []
+    }
+  ],
+  "errors": [],
+  "violations": [],
+  "candidateId": "xls-sheetjs-0-20-3",
+  "lockfile": {
+    "path": "/Users/amonmiao/Downloads/cursor/智能办公平台/HuaAnWork-Desktop/.worktrees/knowledge-base-m2-0-legacy-office/yarn.lock",
+    "status": "PARSED",
+    "formatVersion": 10,
+    "descriptorCount": 1768
+  },
+  "removed": []
+}

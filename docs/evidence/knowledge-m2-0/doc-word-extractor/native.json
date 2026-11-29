@@ -1,0 +1,387 @@
+{
+  "schema": "legacy-office-native-audit-v1",
+  "status": "EVALUATED",
+  "ok": true,
+  "introducedCount": 6,
+  "evaluations": [
+    {
+      "name": "buffer-crc32",
+      "version": "0.2.13",
+      "relation": "transitive",
+      "optional": false,
+      "tarball": "https://registry.npmjs.org/buffer-crc32/-/buffer-crc32-0.2.13.tgz",
+      "target": {
+        "os": [
+          "any"
+        ],
+        "cpu": [
+          "any"
+        ]
+      },
+      "status": "EVALUATED",
+      "files": [
+        {
+          "path": "package/package.json",
+          "kind": "file",
+          "bytes": 892
+        },
+        {
+          "path": "package/README.md",
+          "kind": "file",
+          "bytes": 1458
+        },
+        {
+          "path": "package/LICENSE",
+          "kind": "file",
+          "bytes": 1085
+        },
+        {
+          "path": "package/index.js",
+          "kind": "file",
+          "bytes": 4517
+        }
+      ],
+      "violations": [],
+      "provenance": {
+        "source": "registry",
+        "registry": "https://registry.npmjs.org",
+        "tarball": "https://registry.npmjs.org/buffer-crc32/-/buffer-crc32-0.2.13.tgz"
+      },
+      "optionalResolution": []
+    },
+    {
+      "name": "fd-slicer",
+      "version": "1.1.0",
+      "relation": "transitive",
+      "optional": false,
+      "tarball": "https://registry.npmjs.org/fd-slicer/-/fd-slicer-1.1.0.tgz",
+      "target": {
+        "os": [
+          "any"
+        ],
+        "cpu": [
+          "any"
+        ]
+      },
+      "status": "EVALUATED",
+      "files": [
+        {
+          "path": "package/package.json",
+          "kind": "file",
+          "bytes": 1047
+        },
+        {
+          "path": "package/.npmignore",
+          "kind": "file",
+          "bytes": 24
+        },
+        {
+          "path": "package/README.md",
+          "kind": "file",
+          "bytes": 6713
+        },
+        {
+          "path": "package/LICENSE",
+          "kind": "file",
+          "bytes": 1057
+        },
+        {
+          "path": "package/index.js",
+          "kind": "file",
+          "bytes": 7756
+        },
+        {
+          "path": "package/.travis.yml",
+          "kind": "file",
+          "bytes": 176
+        },
+        {
+          "path": "package/CHANGELOG.md",
+          "kind": "file",
+          "bytes": 911
+        },
+        {
+          "path": "package/test/test.js",
+          "kind": "file",
+          "bytes": 12129
+        }
+      ],
+      "violations": [],
+      "provenance": {
+        "source": "registry",
+        "registry": "https://registry.npmjs.org",
+        "tarball": "https://registry.npmjs.org/fd-slicer/-/fd-slicer-1.1.0.tgz"
+      },
+      "optionalResolution": []
+    },
+    {
+      "name": "pend",
+      "version": "1.2.0",
+      "relation": "transitive",
+      "optional": false,
+      "tarball": "https://registry.npmjs.org/pend/-/pend-1.2.0.tgz",
+      "target": {
+        "os": [
+          "any"
+        ],
+        "cpu": [
+          "any"
+        ]
+      },
+      "status": "EVALUATED",
+      "files": [
+        {
+          "path": "package/package.json",
+          "kind": "file",
+          "bytes": 410
+        },
+        {
+          "path": "package/README.md",
+          "kind": "file",
+          "bytes": 973
+        },
+        {
+          "path": "package/LICENSE",
+          "kind": "file",
+          "bytes": 1082
+        },
+        {
+          "path": "package/index.js",
+          "kind": "file",
+          "bytes": 1101
+        },
+        {
+          "path": "package/test.js",
+          "kind": "file",
+          "bytes": 2449
+        }
+      ],
+      "violations": [],
+      "provenance": {
+        "source": "registry",
+        "registry": "https://registry.npmjs.org",
+        "tarball": "https://registry.npmjs.org/pend/-/pend-1.2.0.tgz"
+      },
+      "optionalResolution": []
+    },
+    {
+      "name": "saxes",
+      "version": "5.0.1",
+      "relation": "transitive",
+      "optional": false,
+      "tarball": "https://registry.npmjs.org/saxes/-/saxes-5.0.1.tgz",
+      "target": {
+        "os": [
+          "any"
+        ],
+        "cpu": [
+          "any"
+        ]
+      },
+      "status": "EVALUATED",
+      "files": [
+        {
+          "path": "package/saxes.js",
+          "kind": "file",
+          "bytes": 74261
+        },
+        {
+          "path": "package/package.json",
+          "kind": "file",
+          "bytes": 2809
+        },
+        {
+          "path": "package/saxes.js.map",
+          "kind": "file",
+          "bytes": 51829
+        },
+        {
+          "path": "package/README.md",
+          "kind": "file",
+          "bytes": 15118
+        },
+        {
+          "path": "package/saxes.d.ts",
+          "kind": "file",
+          "bytes": 20246
+        }
+      ],
+      "violations": [],
+      "provenance": {
+        "source": "registry",
+        "registry": "https://registry.npmjs.org",
+        "tarball": "https://registry.npmjs.org/saxes/-/saxes-5.0.1.tgz"
+      },
+      "optionalResolution": []
+    },
+    {
+      "name": "word-extractor",
+      "version": "1.0.4",
+      "relation": "direct",
+      "optional": false,
+      "tarball": "https://registry.npmjs.org/word-extractor/-/word-extractor-1.0.4.tgz",
+      "target": {
+        "os": [
+          "any"
+        ],
+        "cpu": [
+          "any"
+        ]
+      },
+      "status": "EVALUATED",
+      "files": [
+        {
+          "path": "package/LICENSE",
+          "kind": "file",
+          "bytes": 1083
+        },
+        {
+          "path": "package/lib/buffer-reader.js",
+          "kind": "file",
+          "bytes": 1018
+        },
+        {
+          "path": "package/lib/document.js",
+          "kind": "file",
+          "bytes": 5052
+        },
+        {
+          "path": "package/lib/file-reader.js",
+          "kind": "file",
+          "bytes": 2860
+        },
+        {
+          "path": "package/lib/filters.js",
+          "kind": "file",
+          "bytes": 4104
+        },
+        {
+          "path": "package/lib/ole-allocation-table.js",
+          "kind": "file",
+          "bytes": 1163
+        },
+        {
+          "path": "package/lib/ole-compound-doc.js",
+          "kind": "file",
+          "bytes": 6596
+        },
+        {
+          "path": "package/lib/ole-directory-tree.js",
+          "kind": "file",
+          "bytes": 2924
+        },
+        {
+          "path": "package/lib/ole-header.js",
+          "kind": "file",
+          "bytes": 1390
+        },
+        {
+          "path": "package/lib/ole-storage-stream.js",
+          "kind": "file",
+          "bytes": 1393
+        },
+        {
+          "path": "package/lib/ole-storage.js",
+          "kind": "file",
+          "bytes": 401
+        },
+        {
+          "path": "package/lib/open-office-extractor.js",
+          "kind": "file",
+          "bytes": 11391
+        },
+        {
+          "path": "package/lib/word-ole-extractor.js",
+          "kind": "file",
+          "bytes": 24054
+        },
+        {
+          "path": "package/lib/word.js",
+          "kind": "file",
+          "bytes": 2305
+        },
+        {
+          "path": "package/jsdoc.json",
+          "kind": "file",
+          "bytes": 236
+        },
+        {
+          "path": "package/package.json",
+          "kind": "file",
+          "bytes": 1150
+        },
+        {
+          "path": "package/CHANGELOG.md",
+          "kind": "file",
+          "bytes": 2493
+        },
+        {
+          "path": "package/README.md",
+          "kind": "file",
+          "bytes": 4594
+        }
+      ],
+      "violations": [],
+      "provenance": {
+        "source": "installed-or-pinned",
+        "tarball": "https://registry.npmjs.org/word-extractor/-/word-extractor-1.0.4.tgz"
+      },
+      "optionalResolution": []
+    },
+    {
+      "name": "yauzl",
+      "version": "2.10.0",
+      "relation": "transitive",
+      "optional": false,
+      "tarball": "https://registry.npmjs.org/yauzl/-/yauzl-2.10.0.tgz",
+      "target": {
+        "os": [
+          "any"
+        ],
+        "cpu": [
+          "any"
+        ]
+      },
+      "status": "EVALUATED",
+      "files": [
+        {
+          "path": "package/package.json",
+          "kind": "file",
+          "bytes": 881
+        },
+        {
+          "path": "package/README.md",
+          "kind": "file",
+          "bytes": 31177
+        },
+        {
+          "path": "package/LICENSE",
+          "kind": "file",
+          "bytes": 1077
+        },
+        {
+          "path": "package/index.js",
+          "kind": "file",
+          "bytes": 33069
+        }
+      ],
+      "violations": [],
+      "provenance": {
+        "source": "registry",
+        "registry": "https://registry.npmjs.org",
+        "tarball": "https://registry.npmjs.org/yauzl/-/yauzl-2.10.0.tgz"
+      },
+      "optionalResolution": []
+    }
+  ],
+  "errors": [],
+  "violations": [],
+  "candidateId": "doc-word-extractor",
+  "lockfile": {
+    "path": "/Users/amonmiao/Downloads/cursor/智能办公平台/HuaAnWork-Desktop/.worktrees/knowledge-base-m2-0-legacy-office/yarn.lock",
+    "status": "PARSED",
+    "formatVersion": 10,
+    "descriptorCount": 1774
+  },
+  "removed": []
+}

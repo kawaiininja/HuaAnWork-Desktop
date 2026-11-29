@@ -1,0 +1,232 @@
+{
+  "schema": "legacy-office-native-audit-v1",
+  "status": "EVALUATED",
+  "ok": true,
+  "introducedCount": 3,
+  "evaluations": [
+    {
+      "name": "adler-32",
+      "version": "1.3.1",
+      "relation": "transitive",
+      "optional": false,
+      "tarball": "https://registry.npmjs.org/adler-32/-/adler-32-1.3.1.tgz",
+      "target": {
+        "os": [
+          "any"
+        ],
+        "cpu": [
+          "any"
+        ]
+      },
+      "status": "EVALUATED",
+      "files": [
+        {
+          "path": "package/LICENSE",
+          "kind": "file",
+          "bytes": 11355
+        },
+        {
+          "path": "package/adler32.js",
+          "kind": "file",
+          "bytes": 2417
+        },
+        {
+          "path": "package/package.json",
+          "kind": "file",
+          "bytes": 919
+        },
+        {
+          "path": "package/types/tsconfig.json",
+          "kind": "file",
+          "bytes": 384
+        },
+        {
+          "path": "package/types/tslint.json",
+          "kind": "file",
+          "bytes": 370
+        },
+        {
+          "path": "package/README.md",
+          "kind": "file",
+          "bytes": 4476
+        },
+        {
+          "path": "package/types/index.d.ts",
+          "kind": "file",
+          "bytes": 465
+        }
+      ],
+      "violations": [],
+      "provenance": {
+        "source": "registry",
+        "registry": "https://registry.npmjs.org",
+        "tarball": "https://registry.npmjs.org/adler-32/-/adler-32-1.3.1.tgz"
+      },
+      "optionalResolution": []
+    },
+    {
+      "name": "cfb",
+      "version": "1.2.2",
+      "relation": "direct",
+      "optional": false,
+      "tarball": "https://registry.npmjs.org/cfb/-/cfb-1.2.2.tgz",
+      "target": {
+        "os": [
+          "any"
+        ],
+        "cpu": [
+          "any"
+        ]
+      },
+      "status": "EVALUATED",
+      "files": [
+        {
+          "path": "package/dist/LICENSE",
+          "kind": "file",
+          "bytes": 11355
+        },
+        {
+          "path": "package/LICENSE",
+          "kind": "file",
+          "bytes": 11355
+        },
+        {
+          "path": "package/cfb.js",
+          "kind": "file",
+          "bytes": 62164
+        },
+        {
+          "path": "package/dist/cfb.js",
+          "kind": "file",
+          "bytes": 62164
+        },
+        {
+          "path": "package/dist/cfb.min.js",
+          "kind": "file",
+          "bytes": 34209
+        },
+        {
+          "path": "package/xlscfb.flow.js",
+          "kind": "file",
+          "bytes": 60650
+        },
+        {
+          "path": "package/dist/xlscfb.js",
+          "kind": "file",
+          "bytes": 60650
+        },
+        {
+          "path": "package/package.json",
+          "kind": "file",
+          "bytes": 1347
+        },
+        {
+          "path": "package/types/tsconfig.json",
+          "kind": "file",
+          "bytes": 379
+        },
+        {
+          "path": "package/dist/cfb.min.map",
+          "kind": "file",
+          "bytes": 57273
+        },
+        {
+          "path": "package/README.md",
+          "kind": "file",
+          "bytes": 5727
+        },
+        {
+          "path": "package/types/index.d.ts",
+          "kind": "file",
+          "bytes": 3616
+        }
+      ],
+      "violations": [],
+      "provenance": {
+        "source": "installed-or-pinned",
+        "tarball": "https://registry.npmjs.org/cfb/-/cfb-1.2.2.tgz"
+      },
+      "optionalResolution": []
+    },
+    {
+      "name": "crc-32",
+      "version": "1.2.2",
+      "relation": "transitive",
+      "optional": false,
+      "tarball": "https://registry.npmjs.org/crc-32/-/crc-32-1.2.2.tgz",
+      "target": {
+        "os": [
+          "any"
+        ],
+        "cpu": [
+          "any"
+        ]
+      },
+      "status": "EVALUATED",
+      "files": [
+        {
+          "path": "package/LICENSE",
+          "kind": "file",
+          "bytes": 11355
+        },
+        {
+          "path": "package/crc32.js",
+          "kind": "file",
+          "bytes": 3566
+        },
+        {
+          "path": "package/crc32c.js",
+          "kind": "file",
+          "bytes": 3584
+        },
+        {
+          "path": "package/package.json",
+          "kind": "file",
+          "bytes": 1106
+        },
+        {
+          "path": "package/types/tsconfig.json",
+          "kind": "file",
+          "bytes": 345
+        },
+        {
+          "path": "package/types/tslint.json",
+          "kind": "file",
+          "bytes": 261
+        },
+        {
+          "path": "package/README.md",
+          "kind": "file",
+          "bytes": 6445
+        },
+        {
+          "path": "package/bin/crc32.njs",
+          "kind": "file",
+          "bytes": 3919
+        },
+        {
+          "path": "package/types/index.d.ts",
+          "kind": "file",
+          "bytes": 463
+        }
+      ],
+      "violations": [],
+      "provenance": {
+        "source": "registry",
+        "registry": "https://registry.npmjs.org",
+        "tarball": "https://registry.npmjs.org/crc-32/-/crc-32-1.2.2.tgz"
+      },
+      "optionalResolution": []
+    }
+  ],
+  "errors": [],
+  "violations": [],
+  "candidateId": "xls-cfb-biff",
+  "lockfile": {
+    "path": "/Users/amonmiao/Downloads/cursor/智能办公平台/HuaAnWork-Desktop/.worktrees/knowledge-base-m2-0-legacy-office/yarn.lock",
+    "status": "PARSED",
+    "formatVersion": 10,
+    "descriptorCount": 1770
+  },
+  "removed": []
+}

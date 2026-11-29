@@ -1,0 +1,15 @@
+$ curl -sSL -D /tmp/xlsx-headers.txt https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz -o /tmp/xlsx-0.20.3.tgz
+CURL_EXIT=0
+HTTP/2 200
+content-length: 2409319
+etag: "a696f7017234bbe1d44b328d99a22ee2"
+bytes= 2409319
+sha256=8dc73fc3b00203e72d176e85b50938627c7b086e607c682e8d3c22c02bb99fe8
+sha512_base64=oLDq3jw7AcLqKWH2AhCpVTZl8mf6X2YReP+Neh0SJUzV/BdZYjth94tG5toiMB1PPrYtxOCfaoUCkvtuH+3AJA==
+yarn.lock checksum=10c0/eb20749e56ffa23ffc4a5a6fd983524e0406308e53992e24112424de9f30ec64d7dd80e8e56363e39c3853687f7b4151f97a6f5373050b23c0c2758796803b6b
+expected: sha256=8dc73fc3b00203e72d176e85b50938627c7b086e607c682e8d3c22c02bb99fe8 contentLength=2409319 etag="a696f7017234bbe1d44b328d99a22ee2"
+
+# Yarn lock checksum semantics: Yarn hashes its normalized cache zip, not the raw tarball.
+$ openssl dgst -sha512 -binary ~/.yarn/berry/cache/xlsx-https-15979b9f23-10c0.zip | openssl base64 -A
+6yB0nlb/oj/8Slpv2YNSTgQGMI5TmS4kESQk3p8w7GTX3YDo5WNj45w4U2h/e0FR+XpvU3MFCyPAwnWHloA7aw==
+# base64-decoded = eb20749e56ffa23ffc4a5a6fd983524e0406308e53992e24112424de9f30ec64d7dd80e8e56363e39c3853687f7b4151f97a6f5373050b23c0c2758796803b6b = yarn.lock checksum

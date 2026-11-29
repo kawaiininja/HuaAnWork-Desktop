@@ -1,0 +1,82 @@
+{
+  "schema": "legacy-office-static-gate-v1",
+  "candidateId": "doc-cfb-clx-pcd",
+  "evaluatedAt": "2026-11-29T10:46:14Z",
+  "baselineCommit": "6c2688bd9b9cd07451b74d4f3053071b4d904e3c",
+  "checks": {
+    "exactInstall": {
+      "result": "PASS",
+      "evidence": [
+        "install.log",
+        "dependency.diff"
+      ]
+    },
+    "verifyLicenses": {
+      "result": "PASS",
+      "exitCode": 0,
+      "evidence": [
+        "licenses.log"
+      ]
+    },
+    "verifyNotices": {
+      "result": "PASS",
+      "exitCode": 0,
+      "evidence": [
+        "notices.log",
+        "notices.diff",
+        "THIRD_PARTY_NOTICES.generated.md"
+      ]
+    },
+    "npmAuditGate": {
+      "result": "NOT-EVALUABLE",
+      "evidence": [
+        "audit.log",
+        "../audit-tooling-trace.log"
+      ],
+      "detail": "Root-level --recursive --environment production posts an empty payload (root workspace declares no dependencies); --all and workspace-scoped forms abort with a Yarn 4.18 internal assertion. Same npm bulk endpoint queried directly instead: audit-npm-bulk.json"
+    },
+    "advisory": {
+      "result": "PASS",
+      "baselineAdvisories": 0,
+      "npmBulkClosureAdvisories": 0,
+      "osvIntroducedVulnerabilities": 0,
+      "evidence": [
+        "audit-npm-bulk.json",
+        "audit-osv.json",
+        "audit-summary.txt",
+        "../baseline-npm-bulk-advisories.json"
+      ],
+      "detail": "npm bulk advisories endpoint (the endpoint yarn npm audit posts to) returned no advisory for the full 724-package production closure; OSV exact-version queries returned zero for adler-32@1.3.1, cfb@1.2.2 and crc-32@1.2.2."
+    },
+    "nativeClosure": {
+      "result": "PASS",
+      "status": "EVALUATED",
+      "introducedCount": 3,
+      "violations": [],
+      "evidence": [
+        "native.json",
+        "native.log"
+      ]
+    },
+    "reproducibility": {
+      "result": "PASS",
+      "evidence": [
+        "tarball-reproducibility.log"
+      ],
+      "detail": "sha256/sha1/sha512 of https://registry.npmjs.org/cfb/-/cfb-1.2.2.tgz match candidates.json."
+    },
+    "rollback": {
+      "result": "PASS",
+      "evidence": [
+        "restore.log"
+      ],
+      "detail": "git restore + corepack yarn install --immutable; git diff --exit-code returned 0 and the production graph returned to the 721-package baseline."
+    }
+  },
+  "result": "PASS",
+  "notes": [
+    "All three introduced packages declare Apache-2.0, which is on the ALLOWED_LICENSES set; each ships a LICENSE file and declares no install script, os or cpu restriction.",
+    "cfb@1.2.2 has no dependencies at runtime beyond adler-32 and crc-32; the native closure inspected their registry tarballs with no native payloads.",
+    "cfb is shared by doc-cfb-clx-pcd, xls-cfb-biff and ppt-cfb-current-persist; each candidate was installed and rolled back independently."
+  ]
+}

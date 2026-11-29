@@ -1,0 +1,2 @@
+currentPackageCount 722 introduced 1 removed 0
+{"name":"xlsx","version":"0.20.3","relation":"direct","license":"Apache-2.0","licenseFile":true,"allowed":true,"bin":{"xlsx":"./bin/xlsx.njs"},"os":null,"cpu":null,"installScripts":[]}

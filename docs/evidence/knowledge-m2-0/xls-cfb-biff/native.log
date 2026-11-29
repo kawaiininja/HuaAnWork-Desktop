@@ -1,0 +1,2 @@
+$ node dsh-plugin-huaanwork/scripts/legacy-office-spike/audit.mjs closure --candidate xls-cfb-biff --baseline docs/evidence/knowledge-m2-0/dependency-baseline.json --output docs/evidence/knowledge-m2-0/xls-cfb-biff/native.json
+EXIT_CODE=0
