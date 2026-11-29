@@ -1,0 +1,7 @@
+$ rm -f .../legacy-office-spike.ts
+$ git restore --source=HEAD --worktree -- package.json yarn.lock THIRD_PARTY_NOTICES.md index.ts
+RESTORE_EXIT=0
+$ corepack yarn install --immutable
+INSTALL_EXIT=0
+$ git diff --exit-code -- package.json yarn.lock THIRD_PARTY_NOTICES.md index.ts
+DIFF_EXIT=0

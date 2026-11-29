@@ -1,0 +1,428 @@
+diff --git a/dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/index.ts b/dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/index.ts
+index 9392b85a38..7d4bdca758 100644
+--- a/dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/index.ts
++++ b/dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/index.ts
+@@ -14,6 +14,7 @@
+ import { MAX_DOC_TEXT_BYTES } from '../types.ts'
+ import type { ExtractedDocument } from '../types.ts'
+ import { computeExtractConfigHash } from './extract-config.ts'
++import { extractLegacyOfficeSpike } from './legacy-office-spike.ts'
+ import { extractOoxmlDocument } from './ooxml.ts'
+ import { extractPdfTextDocument } from './pdf-text.ts'
+ import { extractTextDocument, TEXT_EXTENSIONS } from './text.ts'
+@@ -91,6 +92,14 @@ export async function extractFromBuffer(input: ExtractFromBufferInput): Promise<
+   const base = { format, extractConfigHash }
+
+   try {
++    if (ext === '.doc' || ext === '.xls' || ext === '.ppt') {
++      return await extractLegacyOfficeSpike({
++        buffer: input.buffer,
++        ext,
++        extractConfigHash,
++        maxDocTextBytes,
++      })
++    }
+     if (TEXT_EXTENSIONS.has(ext)) {
+       return extractTextDocument({ buffer: input.buffer, ext, extractConfigHash, maxDocTextBytes })
+     }
+diff --git a/dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/legacy-office-spike.ts b/dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/legacy-office-spike.ts
+new file mode 100644
+index 0000000000..ae84aa1a03
+--- /dev/null
++++ b/dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/legacy-office-spike.ts
+@@ -0,0 +1,395 @@
++/**
++ * TEMPORARY M2-0 spike adapter for legacy `.doc` extraction using `word-extractor@1.0.4`.
++ *
++ * Not production code. This file is captured into Task 4 evidence as
++ * `worker-integration.patch`, then removed. It must never be committed.
++ *
++ * The adapter owns the container/FIB fail-closed checks (encryption, Word 6/95,
++ * FastSave, malformed Clx, OLE2 sector loops/overlap/truncation) so the
++ * candidate library only receives structurally bounded input. It returns the
++ * production `ExtractedDocument` fields plus spike-only diagnostics that the
++ * Task 2 matrix expects for this target.
++ */
++
++import { createRequire } from 'node:module'
++
++import type { ExtractedDocument, ExtractedSection } from '../types.ts'
++import type { ExtractFromBufferInput } from './index.ts'
++
++const require = createRequire(import.meta.url)
++
++interface WordDocumentLike {
++  getBody(options?: { filterUnicode?: boolean }): string
++  getHeaders(options?: { includeFooters?: boolean; filterUnicode?: boolean }): string
++  getFooters(options?: { filterUnicode?: boolean }): string
++}
++
++type WordExtractorConstructor = new () => { extract(source: Buffer): Promise<WordDocumentLike> }
++
++const WordExtractor = require('word-extractor') as WordExtractorConstructor
++
++const CFB_MAGIC = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])
++const END_OF_CHAIN = 0xffff_fffe
++const FREE_SECTOR = 0xffff_ffff
++const MINI_STREAM_CUTOFF = 4096
++const MAX_CLX_BYTES = 16 * 1024 * 1024
++const COMPRESSED_PIECE_RULE = 'MS-DOC mapping only; any GBK guess fails'
++const HEADER_FOOTER_PARTIAL_REASON = 'legacy-doc-headers-footers-unsupported'
++
++interface SpikeDoc extends ExtractedDocument {
++  readonly normalizedTextLines?: readonly string[]
++  readonly normalizedBodyTableLines?: readonly string[]
++  readonly compressedPieceRule?: string
++  readonly headerFooterObservation?: {
++    readonly requiredSeparately: true
++    readonly exactHeadersIfReturned: readonly string[]
++    readonly exactFootersIfReturned: readonly string[]
++    readonly partialReasonIfAdvertisedFullDocumentOmitsThem: string
++    readonly baselineBodyTableOutcomeDependsOnHeaderFooterSupport: false
++  }
++  readonly extensionFallbackUsed?: boolean
++  readonly lengthValidatedBeforeAllocation?: boolean
++}
++
++class CorruptOle2Error extends Error {}
++
++interface CfbEntry {
++  readonly name: string
++  readonly type: number
++  readonly start: number
++  readonly size: number
++}
++
++interface CfbContainer {
++  readonly streams: Map<string, Buffer>
++  readonly entries: readonly CfbEntry[]
++}
++
++function corrupt(message: string): never {
++  throw new CorruptOle2Error(message)
++}
++
++function readUInt32(bytes: Buffer, offset: number, label: string): number {
++  if (offset < 0 || offset + 4 > bytes.length) corrupt(`${label} is out of bounds`)
++  return bytes.readUInt32LE(offset)
++}
++
++/** Minimal, bounded CFB (MS-CFB) reader: validates FAT/DIFAT/directory chains before any allocation. */
++function readCfb(buffer: Buffer): CfbContainer {
++  if (buffer.length < 512) corrupt('OLE2 header is truncated')
++  if (!buffer.subarray(0, 8).equals(CFB_MAGIC)) corrupt('OLE2 signature is missing')
++  const sectorShift = buffer.readUInt16LE(30)
++  if (sectorShift !== 9 && sectorShift !== 12) corrupt('unsupported OLE2 sector size')
++  const sectorSize = 1 << sectorShift
++  const maxSector = Math.floor((buffer.length - 512) / sectorSize)
++  if (maxSector < 1) corrupt('OLE2 file has no sectors')
++  const numFatSectors = readUInt32(buffer, 44, 'FAT count')
++  const firstDirectorySector = readUInt32(buffer, 48, 'directory start')
++  const miniStreamCutoff = readUInt32(buffer, 56, 'mini stream cutoff')
++  const firstMiniFatSector = readUInt32(buffer, 60, 'miniFAT start')
++  const numMiniFatSectors = readUInt32(buffer, 64, 'miniFAT count')
++  const firstDifatSector = readUInt32(buffer, 68, 'DIFAT start')
++  const numDifatSectors = readUInt32(buffer, 72, 'DIFAT count')
++  if (numFatSectors < 1 || numFatSectors > maxSector + 1) corrupt('OLE2 FAT count is out of range')
++  if (numDifatSectors > maxSector + 1) corrupt('OLE2 DIFAT count is out of range')
++
++  const fatSectorIds: number[] = []
++  for (let index = 0; index < 109 && fatSectorIds.length < numFatSectors; index += 1) {
++    const sector = buffer.readUInt32LE(76 + index * 4)
++    if (sector !== FREE_SECTOR) fatSectorIds.push(sector)
++  }
++  let difatSector = firstDifatSector
++  const seenDifat = new Set<number>()
++  for (let index = 0; index < numDifatSectors; index += 1) {
++    if (difatSector === END_OF_CHAIN || difatSector === FREE_SECTOR) corrupt('OLE2 DIFAT chain ends early')
++    if (seenDifat.has(difatSector)) corrupt('OLE2 DIFAT sector loop')
++    seenDifat.add(difatSector)
++    if (difatSector > maxSector) corrupt('OLE2 DIFAT sector is out of bounds')
++    const base = 512 + difatSector * sectorSize
++    for (let entry = 0; entry < sectorSize / 4 - 1 && fatSectorIds.length < numFatSectors; entry += 1) {
++      const sector = buffer.readUInt32LE(base + entry * 4)
++      if (sector !== FREE_SECTOR) fatSectorIds.push(sector)
++    }
++    difatSector = buffer.readUInt32LE(base + sectorSize - 4)
++  }
++  if (fatSectorIds.length !== numFatSectors) corrupt('OLE2 FAT sector count does not match the DIFAT')
++  for (const sector of fatSectorIds) {
++    if (sector > maxSector) corrupt('OLE2 FAT sector is out of bounds')
++  }
++
++  const fat = new Uint32Array(numFatSectors * (sectorSize / 4))
++  for (let index = 0; index < fatSectorIds.length; index += 1) {
++    const base = 512 + fatSectorIds[index]! * sectorSize
++    for (let entry = 0; entry < sectorSize / 4; entry += 1) {
++      fat[index * (sectorSize / 4) + entry] = buffer.readUInt32LE(base + entry * 4)
++    }
++  }
++
++  const ownership = new Map<number, string>()
++  const claim = (sector: number, owner: string): void => {
++    const existing = ownership.get(sector)
++    if (existing !== undefined && existing !== owner) corrupt(`OLE2 sector ${String(sector)} is claimed by both ${existing} and ${owner}`)
++    ownership.set(sector, owner)
++  }
++  const walkFatChain = (start: number, owner: string, expectedSectors: number): number[] => {
++    if (expectedSectors === 0) {
++      if (start !== END_OF_CHAIN && start !== FREE_SECTOR) corrupt(`OLE2 ${owner} has sectors but zero size`)
++      return []
++    }
++    if (start === END_OF_CHAIN || start === FREE_SECTOR) corrupt(`OLE2 ${owner} chain is missing`)
++    const sectors: number[] = []
++    const seen = new Set<number>()
++    let current = start
++    while (current !== END_OF_CHAIN) {
++      if (current === FREE_SECTOR) corrupt(`OLE2 ${owner} chain hits a free sector`)
++      if (seen.has(current)) corrupt(`OLE2 ${owner} chain loops`)
++      seen.add(current)
++      if (current > maxSector || current >= fat.length) corrupt(`OLE2 ${owner} sector is out of bounds`)
++      sectors.push(current)
++      claim(current, owner)
++      if (sectors.length > maxSector + 1) corrupt(`OLE2 ${owner} chain is unbounded`)
++      current = fat[current]!
++    }
++    if (sectors.length < expectedSectors) corrupt(`OLE2 ${owner} chain is shorter than its declared size`)
++    return sectors
++  }
++  const readChain = (sectors: readonly number[]): Buffer => {
++    const parts = sectors.map((sector) => buffer.subarray(512 + sector * sectorSize, 512 + (sector + 1) * sectorSize))
++    return Buffer.concat(parts)
++  }
++
++  for (const sector of fatSectorIds) claim(sector, 'FAT')
++  for (const sector of seenDifat) claim(sector, 'DIFAT')
++
++  const directorySectors = walkFatChain(firstDirectorySector, 'directory', 1)
++  const directoryBytes = readChain(directorySectors)
++  const entriesPerSector = sectorSize / 128
++  const entries: CfbEntry[] = []
++  for (let index = 0; index < directorySectors.length * entriesPerSector; index += 1) {
++    const offset = index * 128
++    const nameLength = directoryBytes.readUInt16LE(offset + 64)
++    const type = directoryBytes.readUInt8(offset + 66)
++    if (type === 0) continue
++    if (nameLength < 2 || nameLength > 64 || nameLength % 2 !== 0) corrupt('OLE2 directory name is invalid')
++    const name = directoryBytes.toString('utf16le', offset, offset + nameLength - 2)
++    const sizeLow = directoryBytes.readUInt32LE(offset + 120)
++    const sizeHigh = directoryBytes.readUInt32LE(offset + 124)
++    if (sectorShift === 9 && sizeHigh !== 0) corrupt('OLE2 v3 stream size exceeds 32 bits')
++    entries.push({
++      name,
++      type,
++      start: directoryBytes.readUInt32LE(offset + 116),
++      size: sizeLow + sizeHigh * 0x1_0000_0000,
++    })
++  }
++  const root = entries[0]
++  if (root === undefined || root.type !== 5) corrupt('OLE2 root entry is missing')
++
++  let miniFat: Uint32Array | undefined
++  let miniStream: Buffer | undefined
++  if (numMiniFatSectors > 0) {
++    const miniFatSectors = walkFatChain(firstMiniFatSector, 'miniFAT', numMiniFatSectors)
++    if (miniFatSectors.length !== numMiniFatSectors) corrupt('OLE2 miniFAT chain length does not match its count')
++    const bytes = readChain(miniFatSectors)
++    miniFat = new Uint32Array(bytes.length / 4)
++    for (let index = 0; index < miniFat.length; index += 1) miniFat[index] = bytes.readUInt32LE(index * 4)
++  }
++  if (root.size > 0) {
++    const rootSectors = walkFatChain(root.start, 'root mini stream', Math.ceil(root.size / sectorSize))
++    miniStream = readChain(rootSectors).subarray(0, root.size)
++  }
++  const miniOwnership = new Map<number, string>()
++  const readMiniChain = (entry: CfbEntry): Buffer => {
++    if (miniFat === undefined || miniStream === undefined) corrupt('OLE2 mini stream is missing')
++    const expected = Math.ceil(entry.size / 64)
++    const chunks: Buffer[] = []
++    const seen = new Set<number>()
++    let current = entry.start
++    while (current !== END_OF_CHAIN) {
++      if (current === FREE_SECTOR) corrupt('OLE2 mini chain hits a free sector')
++      if (seen.has(current)) corrupt('OLE2 mini chain loops')
++      seen.add(current)
++      if (current >= miniFat.length) corrupt('OLE2 mini sector is out of bounds')
++      const existing = miniOwnership.get(current)
++      if (existing !== undefined && existing !== entry.name) corrupt(`OLE2 mini sector ${String(current)} is shared`)
++      miniOwnership.set(current, entry.name)
++      const base = current * 64
++      if (base + 64 > miniStream.length) corrupt('OLE2 mini sector is truncated')
++      chunks.push(miniStream.subarray(base, base + 64))
++      if (chunks.length > miniFat.length) corrupt('OLE2 mini chain is unbounded')
++      current = miniFat[current]!
++    }
++    if (chunks.length < expected) corrupt('OLE2 mini chain is shorter than its declared size')
++    return Buffer.concat(chunks).subarray(0, entry.size)
++  }
++
++  const streams = new Map<string, Buffer>()
++  for (const entry of entries) {
++    if (entry.type !== 2 || entry.size === 0) continue
++    const data = entry.size < miniStreamCutoff ? readMiniChain(entry) : readChain(walkFatChain(entry.start, entry.name, Math.ceil(entry.size / sectorSize))).subarray(0, entry.size)
++    streams.set(entry.name, data)
++  }
++  return { streams, entries }
++}
++
++function normalizeBodyText(text: string, tabsAsLines: boolean): string {
++  return text
++    .replaceAll('\r\n', '\n')
++    .replaceAll('\r', '\n')
++    .replaceAll('\u000b', '\n')
++    .replaceAll('\u000c', '\n')
++    .replaceAll('\u0007', '\n')
++    .replace(tabsAsLines ? /\t/gu : /$^/u, '\n')
++    .replace(/[\u0000-\u0008\u000e-\u001f]/gu, '')
++}
++
++function normalizedLines(text: string): string[] {
++  return text.split('\n').filter((line) => line !== '')
++}
++
++function skipped(format: string, extractConfigHash: string, statusReason: string, extra: Partial<SpikeDoc> = {}): SpikeDoc {
++  return {
++    format,
++    extractMode: 'none',
++    extractConfigHash,
++    status: 'skipped',
++    statusReason,
++    sections: [],
++    ...extra,
++  }
++}
++
++function fileSection(text: string): ExtractedSection {
++  return { headingPath: '', locator: { kind: 'file' }, text }
++}
++
++interface FibInfo {
++  readonly nFib: number
++  readonly encrypted: boolean
++  readonly fastSave: boolean
++  readonly tableStreamName: '0Table' | '1Table'
++  readonly ccpText: number
++  readonly ccpHdd: number
++  readonly fcClx: number
++  readonly lcbClx: number
++}
++
++function readFib(word: Buffer): FibInfo {
++  if (word.length < 0x01aa) corrupt('Word FIB is truncated')
++  if (word.readUInt16LE(0) !== 0xa5ec) corrupt('Word FIB magic is invalid')
++  const nFib = word.readUInt16LE(2)
++  const flags = word.readUInt16LE(0x0a)
++  return {
++    nFib,
++    encrypted: (flags & 0x0100) !== 0 || (flags & 0x8000) !== 0,
++    fastSave: (flags & 0x0004) !== 0,
++    tableStreamName: (flags & 0x0200) !== 0 ? '1Table' : '0Table',
++    ccpText: word.readUInt32LE(0x004c),
++    ccpHdd: word.readUInt32LE(0x0054),
++    fcClx: word.readUInt32LE(0x01a2),
++    lcbClx: word.readUInt32LE(0x01a6),
++  }
++}
++
++function validateClx(table: Buffer, fib: FibInfo): boolean {
++  let position = fib.fcClx
++  const end = fib.fcClx + fib.lcbClx
++  while (position < end) {
++    const clxt = table.readUInt8(position)
++    if (clxt === 1) {
++      if (position + 3 > end) return false
++      const cb = table.readUInt16LE(position + 1)
++      position += 3 + cb
++      continue
++    }
++    if (clxt !== 2) return false
++    if (position + 5 > end) return false
++    const lcb = table.readUInt32LE(position + 1)
++    if (lcb < 4 || (lcb - 4) % 12 !== 0) return false
++    if (lcb > end - (position + 5) || position + 5 + lcb > table.length) return false
++    return true
++  }
++  return false
++}
++
++function preflight(word: Buffer, table: Buffer, fib: FibInfo): 'ok' | 'encrypted' | 'version' | 'unsupported' {
++  if (fib.encrypted) return 'encrypted'
++  if (fib.nFib < 0x00c1) return 'version'
++  if (fib.lcbClx === 0 || fib.lcbClx > MAX_CLX_BYTES) return 'unsupported'
++  if (fib.fcClx > table.length || fib.lcbClx > table.length - fib.fcClx) return 'unsupported'
++  if (!validateClx(table, fib)) return 'unsupported'
++  return 'ok'
++}
++
++export async function extractLegacyOfficeSpike(input: ExtractFromBufferInput & {
++  readonly ext: string
++  readonly extractConfigHash: string
++  readonly maxDocTextBytes: number
++}): Promise<ExtractedDocument> {
++  if (input.ext !== '.doc') {
++    return skipped('doc', input.extractConfigHash, 'unsupported-format')
++  }
++  if (input.buffer.length < 8 || !input.buffer.subarray(0, 8).equals(CFB_MAGIC)) {
++    return skipped('doc', input.extractConfigHash, 'legacy-office-container-mismatch', { extensionFallbackUsed: false })
++  }
++  let container: CfbContainer
++  try {
++    container = readCfb(input.buffer)
++  } catch (error) {
++    if (error instanceof CorruptOle2Error) return skipped('doc', input.extractConfigHash, 'corrupt-ole2')
++    return skipped('doc', input.extractConfigHash, 'corrupt-ole2')
++  }
++  const word = container.streams.get('WordDocument')
++  if (word === undefined) {
++    return skipped('doc', input.extractConfigHash, 'legacy-office-container-mismatch', { extensionFallbackUsed: false })
++  }
++  let fib: FibInfo
++  try {
++    fib = readFib(word)
++  } catch {
++    return skipped('doc', input.extractConfigHash, 'corrupt-ole2')
++  }
++  const table = container.streams.get(fib.tableStreamName)
++  if (table === undefined) return skipped('doc', input.extractConfigHash, 'legacy-doc-unsupported')
++  const preflightResult = preflight(word, table, fib)
++  if (preflightResult === 'encrypted') return skipped('doc', input.extractConfigHash, 'encrypted')
++  if (preflightResult === 'version') return skipped('doc', input.extractConfigHash, 'legacy-doc-version-unsupported')
++  if (preflightResult === 'unsupported') {
++    return skipped('doc', input.extractConfigHash, 'legacy-doc-unsupported', { lengthValidatedBeforeAllocation: true })
++  }
++  if (fib.fastSave) {
++    // No true Office VM is available; FastSave deleted-text semantics cannot be
++    // proven, so the spike declares the capability fail-closed.
++    return skipped('doc', input.extractConfigHash, 'legacy-doc-fastsave-unsupported')
++  }
++  try {
++    const document = await new WordExtractor().extract(input.buffer)
++    const body = normalizeBodyText(document.getBody({ filterUnicode: false }), true)
++    const headers = normalizedLines(normalizeBodyText(document.getHeaders({ includeFooters: false, filterUnicode: false }), false))
++    const footers = normalizedLines(normalizeBodyText(document.getFooters({ filterUnicode: false }), false))
++    const sections: ExtractedSection[] = [fileSection(body)]
++    if (headers.length > 0 || footers.length > 0) {
++      sections.push(fileSection([...headers, ...footers].join('\n')))
++    }
++    return {
++      format: 'doc',
++      extractMode: 'text',
++      extractConfigHash: input.extractConfigHash,
++      status: 'indexed',
++      statusReason: 'legacy-doc-file-coordinates',
++      sections,
++      normalizedTextLines: normalizedLines(body),
++      normalizedBodyTableLines: normalizedLines(body),
++      compressedPieceRule: COMPRESSED_PIECE_RULE,
++      headerFooterObservation: {
++        requiredSeparately: true,
++        exactHeadersIfReturned: headers,
++        exactFootersIfReturned: footers,
++        partialReasonIfAdvertisedFullDocumentOmitsThem: HEADER_FOOTER_PARTIAL_REASON,
++        baselineBodyTableOutcomeDependsOnHeaderFooterSupport: false,
++      },
++    }
++  } catch {
++    return skipped('doc', input.extractConfigHash, 'legacy-doc-unsupported')
++  }
++}

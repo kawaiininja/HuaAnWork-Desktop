@@ -1,0 +1,413 @@
+diff --git a/dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/index.ts b/dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/index.ts
+index 9392b85a38..7100f77011 100644
+--- a/dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/index.ts
++++ b/dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/index.ts
+@@ -14,6 +14,7 @@
+ import { MAX_DOC_TEXT_BYTES } from '../types.ts'
+ import type { ExtractedDocument } from '../types.ts'
+ import { computeExtractConfigHash } from './extract-config.ts'
++import { extractLegacyOfficeSpike } from './legacy-office-spike.ts'
+ import { extractOoxmlDocument } from './ooxml.ts'
+ import { extractPdfTextDocument } from './pdf-text.ts'
+ import { extractTextDocument, TEXT_EXTENSIONS } from './text.ts'
+@@ -91,6 +92,9 @@ export async function extractFromBuffer(input: ExtractFromBufferInput): Promise<
+   const base = { format, extractConfigHash }
+
+   try {
++    if (ext === '.doc' || ext === '.xls' || ext === '.ppt') {
++      return await extractLegacyOfficeSpike({ buffer: input.buffer, ext, extractConfigHash, maxDocTextBytes })
++    }
+     if (TEXT_EXTENSIONS.has(ext)) {
+       return extractTextDocument({ buffer: input.buffer, ext, extractConfigHash, maxDocTextBytes })
+     }
+diff --git a/dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/legacy-office-spike.ts b/dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/legacy-office-spike.ts
+new file mode 100644
+index 0000000000..58a2a29a4d
+--- /dev/null
++++ b/dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/legacy-office-spike.ts
+@@ -0,0 +1,385 @@
++/**
++ * TEMPORARY M2-0 spike adapter for legacy `.ppt` extraction using `cfb@1.2.2`
++ * plus an own CurrentUserAtom -> latest UserEditAtom -> PersistDirectoryAtom
++ * reader.
++ *
++ * Not production code. Captured into Task 4 evidence as
++ * `worker-integration.patch`, then removed. It must never be committed.
++ *
++ * The adapter never scans historical text atoms: it reads the current persist
++ * directory and dereferences only current slide persist IDs. A linear record
++ * header scan validates every declared length before any allocation and rejects
++ * the oversized-record sample. OLE2 sector loops/overlap are rejected before
++ * `cfb` runs.
++ */
++
++import { createRequire } from 'node:module'
++
++import type { ExtractedDocument, ExtractedSection } from '../types.ts'
++import type { ExtractFromBufferInput } from './index.ts'
++
++const require = createRequire(import.meta.url)
++
++interface CfbFileEntry {
++  readonly name: string
++  readonly type: number
++  readonly content?: Buffer
++}
++
++interface CfbReadResult {
++  readonly FileIndex: readonly CfbFileEntry[]
++}
++
++const CFB = require('cfb') as { read(buffer: Buffer, options: { type: 'buffer' }): CfbReadResult }
++
++const CFB_MAGIC = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])
++const END_OF_CHAIN = 0xffff_fffe
++const FREE_SECTOR = 0xffff_ffff
++const MAX_RECORDS = 1_000_000
++const RECORD_TYPE_CURRENT_USER = 0x0ff6
++const RECORD_TYPE_USER_EDIT = 0x0ff5
++const RECORD_TYPE_PERSIST_DIRECTORY = 0x1772
++const RECORD_TYPE_DOCUMENT = 0x03e8
++const RECORD_TYPE_SLIDE_LIST = 0x0ff0
++const RECORD_TYPE_SLIDE_PERSIST = 0x03f3
++const RECORD_TYPE_SLIDE = 0x03ee
++const RECORD_TYPE_TEXT_CHARS = 0x0fa0
++const RECORD_TYPE_TEXT_BYTES = 0x0fa8
++const ENCRYPTED_TOKEN = 0xf3d1c4df
++
++interface SpikeDoc extends ExtractedDocument {
++  readonly slides?: readonly { readonly slide: number; readonly text: string }[]
++  readonly coordinateKind?: 'slide'
++  readonly fileLevelFallbackAllowed?: boolean
++  readonly extensionFallbackUsed?: boolean
++  readonly lengthValidatedBeforeAllocation?: boolean
++}
++
++class CorruptOle2Error extends Error {}
++class IncrementalPptError extends Error {}
++class MalformedPptError extends Error {}
++
++function corrupt(message: string): never {
++  throw new CorruptOle2Error(message)
++}
++
++/** Bounded CFB (MS-CFB) validation before `cfb` is allowed to read the container. */
++function validateCfb(buffer: Buffer): void {
++  if (buffer.length < 512) corrupt('OLE2 header is truncated')
++  if (!buffer.subarray(0, 8).equals(CFB_MAGIC)) corrupt('OLE2 signature is missing')
++  const sectorShift = buffer.readUInt16LE(30)
++  if (sectorShift !== 9 && sectorShift !== 12) corrupt('unsupported OLE2 sector size')
++  const sectorSize = 1 << sectorShift
++  const maxSector = Math.floor((buffer.length - 512) / sectorSize)
++  if (maxSector < 1) corrupt('OLE2 file has no sectors')
++  const numFatSectors = buffer.readUInt32LE(44)
++  const firstDirectorySector = buffer.readUInt32LE(48)
++  const miniStreamCutoff = buffer.readUInt32LE(56)
++  const firstMiniFatSector = buffer.readUInt32LE(60)
++  const numMiniFatSectors = buffer.readUInt32LE(64)
++  const firstDifatSector = buffer.readUInt32LE(68)
++  const numDifatSectors = buffer.readUInt32LE(72)
++  if (numFatSectors < 1 || numFatSectors > maxSector + 1) corrupt('OLE2 FAT count is out of range')
++  if (numDifatSectors > maxSector + 1) corrupt('OLE2 DIFAT count is out of range')
++  const fatSectorIds: number[] = []
++  for (let index = 0; index < 109 && fatSectorIds.length < numFatSectors; index += 1) {
++    const sector = buffer.readUInt32LE(76 + index * 4)
++    if (sector !== FREE_SECTOR) fatSectorIds.push(sector)
++  }
++  let difatSector = firstDifatSector
++  const seenDifat = new Set<number>()
++  for (let index = 0; index < numDifatSectors; index += 1) {
++    if (difatSector === END_OF_CHAIN || difatSector === FREE_SECTOR) corrupt('OLE2 DIFAT chain ends early')
++    if (seenDifat.has(difatSector)) corrupt('OLE2 DIFAT sector loop')
++    seenDifat.add(difatSector)
++    if (difatSector > maxSector) corrupt('OLE2 DIFAT sector is out of bounds')
++    const base = 512 + difatSector * sectorSize
++    for (let entry = 0; entry < sectorSize / 4 - 1 && fatSectorIds.length < numFatSectors; entry += 1) {
++      const sector = buffer.readUInt32LE(base + entry * 4)
++      if (sector !== FREE_SECTOR) fatSectorIds.push(sector)
++    }
++    difatSector = buffer.readUInt32LE(base + sectorSize - 4)
++  }
++  if (fatSectorIds.length !== numFatSectors) corrupt('OLE2 FAT sector count does not match the DIFAT')
++  for (const sector of fatSectorIds) if (sector > maxSector) corrupt('OLE2 FAT sector is out of bounds')
++  const fat = new Uint32Array(numFatSectors * (sectorSize / 4))
++  for (let index = 0; index < fatSectorIds.length; index += 1) {
++    const base = 512 + fatSectorIds[index]! * sectorSize
++    for (let entry = 0; entry < sectorSize / 4; entry += 1) fat[index * (sectorSize / 4) + entry] = buffer.readUInt32LE(base + entry * 4)
++  }
++  const ownership = new Map<number, string>()
++  const claim = (sector: number, owner: string): void => {
++    const existing = ownership.get(sector)
++    if (existing !== undefined && existing !== owner) corrupt(`OLE2 sector ${String(sector)} is shared`)
++    ownership.set(sector, owner)
++  }
++  const walk = (start: number, owner: string, expectedSectors: number): number[] => {
++    if (expectedSectors === 0) {
++      if (start !== END_OF_CHAIN && start !== FREE_SECTOR) corrupt(`OLE2 ${owner} has sectors but zero size`)
++      return []
++    }
++    if (start === END_OF_CHAIN || start === FREE_SECTOR) corrupt(`OLE2 ${owner} chain is missing`)
++    const sectors: number[] = []
++    const seen = new Set<number>()
++    let current = start
++    while (current !== END_OF_CHAIN) {
++      if (current === FREE_SECTOR) corrupt(`OLE2 ${owner} chain hits a free sector`)
++      if (seen.has(current)) corrupt(`OLE2 ${owner} chain loops`)
++      seen.add(current)
++      if (current > maxSector || current >= fat.length) corrupt(`OLE2 ${owner} sector is out of bounds`)
++      sectors.push(current)
++      claim(current, owner)
++      if (sectors.length > maxSector + 1) corrupt(`OLE2 ${owner} chain is unbounded`)
++      current = fat[current]!
++    }
++    if (sectors.length < expectedSectors) corrupt(`OLE2 ${owner} chain is shorter than declared`)
++    return sectors
++  }
++  const readChain = (sectors: readonly number[]): Buffer => Buffer.concat(sectors.map((sector) => buffer.subarray(512 + sector * sectorSize, 512 + (sector + 1) * sectorSize)))
++  for (const sector of fatSectorIds) claim(sector, 'FAT')
++  for (const sector of seenDifat) claim(sector, 'DIFAT')
++  const directoryBytes = readChain(walk(firstDirectorySector, 'directory', 1))
++  const entries: { name: string; type: number; start: number; size: number }[] = []
++  for (let index = 0; index < directoryBytes.length / 128; index += 1) {
++    const offset = index * 128
++    const type = directoryBytes.readUInt8(offset + 66)
++    if (type === 0) continue
++    const nameLength = directoryBytes.readUInt16LE(offset + 64)
++    if (nameLength < 2 || nameLength > 64 || nameLength % 2 !== 0) corrupt('OLE2 directory name is invalid')
++    const sizeLow = directoryBytes.readUInt32LE(offset + 120)
++    const sizeHigh = directoryBytes.readUInt32LE(offset + 124)
++    if (sectorShift === 9 && sizeHigh !== 0) corrupt('OLE2 v3 stream size exceeds 32 bits')
++    entries.push({
++      name: directoryBytes.toString('utf16le', offset, offset + nameLength - 2),
++      type,
++      start: directoryBytes.readUInt32LE(offset + 116),
++      size: sizeLow + sizeHigh * 0x1_0000_0000,
++    })
++  }
++  const root = entries[0]
++  if (root === undefined || root.type !== 5) corrupt('OLE2 root entry is missing')
++  let miniFat: Uint32Array | undefined
++  let miniStream: Buffer | undefined
++  if (numMiniFatSectors > 0) {
++    const miniFatSectors = walk(firstMiniFatSector, 'miniFAT', numMiniFatSectors)
++    const bytes = readChain(miniFatSectors)
++    miniFat = new Uint32Array(bytes.length / 4)
++    for (let index = 0; index < miniFat.length; index += 1) miniFat[index] = bytes.readUInt32LE(index * 4)
++  }
++  if (root.size > 0) miniStream = readChain(walk(root.start, 'root mini stream', Math.ceil(root.size / sectorSize))).subarray(0, root.size)
++  const miniOwnership = new Map<number, string>()
++  const readMini = (entry: { name: string; start: number; size: number }): void => {
++    if (miniFat === undefined || miniStream === undefined) corrupt('OLE2 mini stream is missing')
++    const expected = Math.ceil(entry.size / 64)
++    const seen = new Set<number>()
++    let current = entry.start
++    let count = 0
++    while (current !== END_OF_CHAIN) {
++      if (current === FREE_SECTOR) corrupt('OLE2 mini chain hits a free sector')
++      if (seen.has(current)) corrupt('OLE2 mini chain loops')
++      seen.add(current)
++      if (current >= miniFat.length || current * 64 + 64 > miniStream.length) corrupt('OLE2 mini sector is out of bounds')
++      const existing = miniOwnership.get(current)
++      if (existing !== undefined && existing !== entry.name) corrupt('OLE2 mini sector is shared')
++      miniOwnership.set(current, entry.name)
++      count += 1
++      if (count > miniFat.length) corrupt('OLE2 mini chain is unbounded')
++      current = miniFat[current]!
++    }
++    if (count < expected) corrupt('OLE2 mini chain is shorter than declared')
++  }
++  for (const entry of entries) {
++    if (entry.type !== 2 || entry.size === 0) continue
++    if (entry.size < miniStreamCutoff) readMini(entry)
++    else walk(entry.start, entry.name, Math.ceil(entry.size / sectorSize))
++  }
++}
++
++interface PptRecord {
++  readonly type: number
++  readonly recVer: number
++  readonly recInstance: number
++  readonly offset: number
++  readonly payload: Buffer
++}
++
++function readRecordAt(stream: Buffer, offset: number): PptRecord {
++  if (offset < 0 || offset + 8 > stream.length) throw new MalformedPptError('record header is truncated')
++  const versionInstance = stream.readUInt16LE(offset)
++  const type = stream.readUInt16LE(offset + 2)
++  const length = stream.readUInt32LE(offset + 4)
++  if (length > stream.length - (offset + 8)) throw new MalformedPptError('record length exceeds the stream')
++  return {
++    type,
++    recVer: versionInstance & 0xf,
++    recInstance: versionInstance >>> 4,
++    offset,
++    payload: stream.subarray(offset + 8, offset + 8 + length),
++  }
++}
++
++function* iterateRecords(payload: Buffer): Generator<PptRecord> {
++  let offset = 0
++  while (offset + 8 <= payload.length) {
++    const versionInstance = payload.readUInt16LE(offset)
++    const type = payload.readUInt16LE(offset + 2)
++    const length = payload.readUInt32LE(offset + 4)
++    if (length > payload.length - (offset + 8)) throw new MalformedPptError('child record length exceeds its container')
++    yield {
++      type,
++      recVer: versionInstance & 0xf,
++      recInstance: versionInstance >>> 4,
++      offset,
++      payload: payload.subarray(offset + 8, offset + 8 + length),
++    }
++    offset += 8 + length
++  }
++}
++
++function scanRecordHeaders(stream: Buffer): void {
++  let offset = 0
++  let count = 0
++  while (offset + 8 <= stream.length) {
++    const type = stream.readUInt16LE(offset + 2)
++    const length = stream.readUInt32LE(offset + 4)
++    if (type === 0 && length === 0) return
++    if (length > stream.length - (offset + 8)) throw new MalformedPptError('record length exceeds the stream')
++    count += 1
++    if (count > MAX_RECORDS) throw new MalformedPptError('record count exceeds the budget')
++    offset += 8 + length
++  }
++}
++
++function collectText(payload: Buffer): string {
++  let text = ''
++  for (const record of iterateRecords(payload)) {
++    if (record.type === RECORD_TYPE_TEXT_CHARS) {
++      text += record.payload.toString('utf16le')
++      continue
++    }
++    if (record.type === RECORD_TYPE_TEXT_BYTES) {
++      text += record.payload.toString('latin1')
++      continue
++    }
++    if (record.recVer === 0xf && record.type !== RECORD_TYPE_SLIDE) text += collectText(record.payload)
++  }
++  return text
++}
++
++function skipped(extractConfigHash: string, statusReason: string, extra: Partial<SpikeDoc> = {}): SpikeDoc {
++  return { format: 'ppt', extractMode: 'none', extractConfigHash, status: 'skipped', statusReason, sections: [], ...extra }
++}
++
++export async function extractLegacyOfficeSpike(input: ExtractFromBufferInput & {
++  readonly ext: string
++  readonly extractConfigHash: string
++  readonly maxDocTextBytes: number
++}): Promise<ExtractedDocument> {
++  if (input.ext !== '.ppt') return skipped(input.extractConfigHash, 'unsupported-format')
++  if (input.buffer.length < 8 || !input.buffer.subarray(0, 8).equals(CFB_MAGIC)) {
++    return skipped(input.extractConfigHash, 'legacy-office-container-mismatch', { extensionFallbackUsed: false })
++  }
++  try {
++    validateCfb(input.buffer)
++  } catch {
++    return skipped(input.extractConfigHash, 'corrupt-ole2')
++  }
++  let cfb: CfbReadResult
++  try {
++    cfb = CFB.read(input.buffer, { type: 'buffer' })
++  } catch {
++    return skipped(input.extractConfigHash, 'corrupt-ole2')
++  }
++  const streams = new Map<string, Buffer>()
++  for (const entry of cfb.FileIndex) if (entry.type === 2 && entry.content !== undefined) streams.set(entry.name, Buffer.from(entry.content))
++  const documentStream = streams.get('PowerPoint Document')
++  const currentUserStream = streams.get('Current User')
++  if (documentStream === undefined || currentUserStream === undefined) {
++    return skipped(input.extractConfigHash, 'legacy-ppt-unsupported', { lengthValidatedBeforeAllocation: true })
++  }
++  try {
++    scanRecordHeaders(documentStream)
++  } catch {
++    return skipped(input.extractConfigHash, 'legacy-ppt-unsupported', { lengthValidatedBeforeAllocation: true })
++  }
++  let currentUser: PptRecord
++  try {
++    currentUser = readRecordAt(currentUserStream, 0)
++  } catch {
++    return skipped(input.extractConfigHash, 'corrupt-ole2')
++  }
++  if (currentUser.type !== RECORD_TYPE_CURRENT_USER || currentUser.payload.length < 24) {
++    return skipped(input.extractConfigHash, 'legacy-ppt-unsupported', { lengthValidatedBeforeAllocation: true })
++  }
++  if (currentUser.payload.readUInt32LE(4) === ENCRYPTED_TOKEN || streams.has('EncryptedSummary')) {
++    return skipped(input.extractConfigHash, 'encrypted')
++  }
++  const userEditOffset = currentUser.payload.readUInt32LE(8)
++  let userEdit: PptRecord
++  try {
++    userEdit = readRecordAt(documentStream, userEditOffset)
++  } catch {
++    return skipped(input.extractConfigHash, 'legacy-ppt-incremental-unsupported')
++  }
++  if (userEdit.type !== RECORD_TYPE_USER_EDIT || userEdit.payload.length < 28) {
++    return skipped(input.extractConfigHash, 'legacy-ppt-incremental-unsupported')
++  }
++  const offsetPersistDirectory = userEdit.payload.readUInt32LE(12)
++  const docPersistIdRef = userEdit.payload.readUInt32LE(16)
++  let persistDirectory: PptRecord
++  try {
++    persistDirectory = readRecordAt(documentStream, offsetPersistDirectory)
++  } catch {
++    return skipped(input.extractConfigHash, 'legacy-ppt-incremental-unsupported')
++  }
++  if (persistDirectory.type !== RECORD_TYPE_PERSIST_DIRECTORY || persistDirectory.payload.length % 8 !== 0) {
++    return skipped(input.extractConfigHash, 'legacy-ppt-incremental-unsupported')
++  }
++  const persist = new Map<number, number>()
++  for (let offset = 0; offset < persistDirectory.payload.length; offset += 8) {
++    const identity = persistDirectory.payload.readUInt32LE(offset)
++    const count = identity >>> 20
++    const persistId = identity & 0xfffff
++    const target = persistDirectory.payload.readUInt32LE(offset + 4)
++    if (count !== 1) return skipped(input.extractConfigHash, 'legacy-ppt-incremental-unsupported')
++    persist.set(persistId, target)
++  }
++  const documentOffset = persist.get(docPersistIdRef)
++  if (documentOffset === undefined) return skipped(input.extractConfigHash, 'legacy-ppt-incremental-unsupported')
++  let documentContainer: PptRecord
++  try {
++    documentContainer = readRecordAt(documentStream, documentOffset)
++  } catch {
++    return skipped(input.extractConfigHash, 'legacy-ppt-incremental-unsupported')
++  }
++  if (documentContainer.type !== RECORD_TYPE_DOCUMENT) return skipped(input.extractConfigHash, 'legacy-ppt-incremental-unsupported')
++  const slides: { slide: number; text: string }[] = []
++  try {
++    for (const child of iterateRecords(documentContainer.payload)) {
++      if (child.type !== RECORD_TYPE_SLIDE_LIST) continue
++      for (const atom of iterateRecords(child.payload)) {
++        if (atom.type !== RECORD_TYPE_SLIDE_PERSIST || atom.payload.length < 20) continue
++        const slidePersistId = atom.payload.readUInt32LE(0)
++        const target = persist.get(slidePersistId)
++        if (target === undefined) throw new IncrementalPptError('slide persist id is not in the current directory')
++        const slideRecord = readRecordAt(documentStream, target)
++        if (slideRecord.type !== RECORD_TYPE_SLIDE) throw new IncrementalPptError('slide persist target is not a slide')
++        const text = collectText(slideRecord.payload)
++        slides.push({ slide: slides.length + 1, text })
++      }
++    }
++  } catch {
++    return skipped(input.extractConfigHash, 'legacy-ppt-incremental-unsupported')
++  }
++  const sections: ExtractedSection[] = slides.map((slide) => ({ headingPath: `Slide ${String(slide.slide)}`, locator: { kind: 'slide', slide: slide.slide }, text: slide.text }))
++  return {
++    format: 'ppt',
++    extractMode: 'text',
++    extractConfigHash: input.extractConfigHash,
++    status: 'indexed',
++    sections,
++    slides,
++    coordinateKind: 'slide',
++    fileLevelFallbackAllowed: false,
++  }
++}

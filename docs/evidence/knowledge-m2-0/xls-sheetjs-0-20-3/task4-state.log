@@ -1,0 +1,7 @@
+install spec: xlsx@https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz
+installed xlsx 0.20.3
+--- git status short (selected) ---
+ M dsh-plugin-huaanwork/package.json
+ M dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/index.ts
+ M yarn.lock
+?? dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/legacy-office-spike.ts

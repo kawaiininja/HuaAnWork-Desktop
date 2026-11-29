@@ -1,0 +1,7 @@
+$ node ... run.mjs install --candidate ppt-fail-closed
+{"status":"NO-OP","candidateId":"ppt-fail-closed","reason":"parser-none"}
+INSTALL_EXIT=0
+$ node ... run.mjs matrix --candidate ppt-fail-closed --output docs/evidence/knowledge-m2-0/ppt-fail-closed/matrix.json
+MATRIX_EXIT=0
+$ node ... run.mjs resources --candidate ppt-fail-closed --test-seam --output docs/evidence/knowledge-m2-0/ppt-fail-closed/resources.json
+RESOURCES_EXIT=0

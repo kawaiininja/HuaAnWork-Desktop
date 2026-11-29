@@ -1,0 +1,7 @@
+$ node ... run.mjs install --candidate xls-fail-closed
+{"status":"NO-OP","candidateId":"xls-fail-closed","reason":"parser-none"}
+INSTALL_EXIT=0
+$ node ... run.mjs matrix --candidate xls-fail-closed --output docs/evidence/knowledge-m2-0/xls-fail-closed/matrix.json
+MATRIX_EXIT=0
+$ node ... run.mjs resources --candidate xls-fail-closed --test-seam --output docs/evidence/knowledge-m2-0/xls-fail-closed/resources.json
+RESOURCES_EXIT=0

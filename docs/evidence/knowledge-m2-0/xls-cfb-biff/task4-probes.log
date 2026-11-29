@@ -1,0 +1,4 @@
+X1 SST CONTINUE row: [["跨段文本"],["X1_SST_CONTINUE_中文_完整"]]
+X1 formulaCachedValues: {"C2":4,"C3":6}
+X2 codepage: 936 sheet: "旧版中文" rows: [["项目","值"],["中文",7]]
+X3 status: partial text-truncated textBytes: 10485758 locator: {"kind":"sheet","sheet":"文本上限","rowStart":1,"rowEnd":1400} observedTextUnitsAtCap: true silentTextLoss: false sheetCoordinatesPreserved: true ms: 55 heapMB: 37

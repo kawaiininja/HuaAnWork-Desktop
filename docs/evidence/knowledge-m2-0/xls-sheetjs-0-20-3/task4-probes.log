@@ -1,0 +1,3 @@
+X1 formulaCachedValues: {"C2":4,"C3":6}
+X2 codepage: 936 codepageEvidenceRequired: true rows: [["项目","值"],["中文",7]]
+X3 status: partial text-truncated textBytes: 10485758 locator: {"kind":"sheet","sheet":"文本上限","rowStart":1,"rowEnd":1400} observedTextUnitsAtCap: true silentTextLoss: false sheetCoordinatesPreserved: true ms: 160 heapMB: 61

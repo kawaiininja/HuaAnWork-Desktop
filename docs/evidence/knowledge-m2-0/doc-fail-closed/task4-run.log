@@ -1,0 +1,7 @@
+$ node ... run.mjs install --candidate doc-fail-closed
+{"status":"NO-OP","candidateId":"doc-fail-closed","reason":"parser-none"}
+INSTALL_EXIT=0
+$ node ... run.mjs matrix --candidate doc-fail-closed --output docs/evidence/knowledge-m2-0/doc-fail-closed/matrix.json
+MATRIX_EXIT=0
+$ node ... run.mjs resources --candidate doc-fail-closed --test-seam --output docs/evidence/knowledge-m2-0/doc-fail-closed/resources.json
+RESOURCES_EXIT=0

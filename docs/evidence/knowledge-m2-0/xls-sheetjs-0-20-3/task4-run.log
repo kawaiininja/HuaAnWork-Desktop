@@ -1,0 +1,4 @@
+$ node ... run.mjs matrix --candidate xls-sheetjs-0-20-3 --output docs/evidence/knowledge-m2-0/xls-sheetjs-0-20-3/matrix.json
+MATRIX_EXIT=0
+$ node ... run.mjs resources --candidate xls-sheetjs-0-20-3 --test-seam --output docs/evidence/knowledge-m2-0/xls-sheetjs-0-20-3/resources.json
+RESOURCES_EXIT=0

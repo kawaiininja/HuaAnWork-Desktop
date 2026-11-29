@@ -1,0 +1,7 @@
+install spec: cfb@https://registry.npmjs.org/cfb/-/cfb-1.2.2.tgz
+installed cfb 1.2.2
+--- git status short (selected) ---
+ M dsh-plugin-huaanwork/package.json
+ M dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/index.ts
+ M yarn.lock
+?? dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/legacy-office-spike.ts

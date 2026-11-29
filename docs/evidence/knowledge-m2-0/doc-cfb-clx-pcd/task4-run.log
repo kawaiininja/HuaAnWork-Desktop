@@ -1,0 +1,4 @@
+$ node dsh-plugin-huaanwork/scripts/legacy-office-spike/run.mjs matrix --candidate doc-cfb-clx-pcd --output docs/evidence/knowledge-m2-0/doc-cfb-clx-pcd/matrix.json
+MATRIX_EXIT=0
+$ node dsh-plugin-huaanwork/scripts/legacy-office-spike/run.mjs resources --candidate doc-cfb-clx-pcd --test-seam --output docs/evidence/knowledge-m2-0/doc-cfb-clx-pcd/resources.json
+RESOURCES_EXIT=0

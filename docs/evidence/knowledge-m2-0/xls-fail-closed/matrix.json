@@ -1,0 +1,408 @@
+{
+  "schema": "legacy-office-matrix-v1",
+  "candidateId": "xls-fail-closed",
+  "evidence": "E2E-SYNTHETIC",
+  "platform": "darwin",
+  "arch": "arm64",
+  "config": {
+    "timeoutMs": 60000,
+    "maxOldGenerationSizeMb": 256
+  },
+  "results": [
+    {
+      "id": "X1",
+      "path": "<worktree>/docs/evidence/knowledge-m2-0/xls-fail-closed/fixtures/generated/X1.xls",
+      "sha256": "d3c9f2a670c6b03b173cdc944650a8451f27ffc8fb7d3f50777e2565ff4ba084",
+      "expected": {
+        "status": "skipped",
+        "statusReason": "legacy-xls-unsupported",
+        "sections": [],
+        "uncaughtException": false,
+        "locator": null,
+        "evidence": "E2E-SYNTHETIC",
+        "requiredText": [
+          "姓名",
+          "数值",
+          "公式缓存",
+          "X1_SST_CONTINUE_中文_完整"
+        ],
+        "forbiddenText": [],
+        "sha256": "d3c9f2a670c6b03b173cdc944650a8451f27ffc8fb7d3f50777e2565ff4ba084"
+      },
+      "actual": {
+        "kind": "document",
+        "format": "xls",
+        "extractMode": "none",
+        "extractConfigHash": "4905fac099521572fbbca44466252e4215175134444912f1deee50a2a166dd97",
+        "status": "skipped",
+        "statusReason": "legacy-xls-unsupported",
+        "sections": [],
+        "silentTextLoss": false,
+        "text": "",
+        "sha256": "d3c9f2a670c6b03b173cdc944650a8451f27ffc8fb7d3f50777e2565ff4ba084",
+        "evidence": "E2E-SYNTHETIC",
+        "truncated": false,
+        "durationMs": 48.733333,
+        "observedHeapBytes": 9926568
+      },
+      "ok": true,
+      "errors": []
+    },
+    {
+      "id": "X2",
+      "path": "<worktree>/docs/evidence/knowledge-m2-0/xls-fail-closed/fixtures/generated/X2.xls",
+      "sha256": "87a744526695180166ff322f2f66c98f90de1fac7bf7e0594d091be7146ac385",
+      "expected": {
+        "status": "skipped",
+        "statusReason": "legacy-xls-biff5-unsupported",
+        "sections": [],
+        "uncaughtException": false,
+        "locator": null,
+        "evidence": "E2E-SYNTHETIC",
+        "requiredText": [
+          "旧版中文",
+          "项目",
+          "值",
+          "中文"
+        ],
+        "forbiddenText": [],
+        "sha256": "87a744526695180166ff322f2f66c98f90de1fac7bf7e0594d091be7146ac385"
+      },
+      "actual": {
+        "kind": "document",
+        "format": "xls",
+        "extractMode": "none",
+        "extractConfigHash": "4905fac099521572fbbca44466252e4215175134444912f1deee50a2a166dd97",
+        "status": "skipped",
+        "statusReason": "legacy-xls-biff5-unsupported",
+        "sections": [],
+        "text": "",
+        "sha256": "87a744526695180166ff322f2f66c98f90de1fac7bf7e0594d091be7146ac385",
+        "evidence": "E2E-SYNTHETIC",
+        "truncated": false,
+        "durationMs": 0.9262080000000026,
+        "observedHeapBytes": 9956696
+      },
+      "ok": true,
+      "errors": []
+    },
+    {
+      "id": "X3-encrypted-xls",
+      "path": "<worktree>/docs/evidence/knowledge-m2-0/xls-fail-closed/fixtures/generated/X3-encrypted.xls",
+      "sha256": "c700240a8184bf61d938cbff4f816f69a0f4ad637c1bd9fedc2d53ee4fac0509",
+      "expected": {
+        "status": "skipped",
+        "statusReason": "encrypted",
+        "sections": [],
+        "uncaughtException": false,
+        "locator": null,
+        "evidence": "E2E-SYNTHETIC",
+        "requiredText": [],
+        "forbiddenText": [],
+        "sha256": "c700240a8184bf61d938cbff4f816f69a0f4ad637c1bd9fedc2d53ee4fac0509"
+      },
+      "actual": {
+        "kind": "document",
+        "format": "xls",
+        "extractMode": "none",
+        "extractConfigHash": "4905fac099521572fbbca44466252e4215175134444912f1deee50a2a166dd97",
+        "status": "skipped",
+        "statusReason": "encrypted",
+        "sections": [],
+        "text": "",
+        "sha256": "c700240a8184bf61d938cbff4f816f69a0f4ad637c1bd9fedc2d53ee4fac0509",
+        "evidence": "E2E-SYNTHETIC",
+        "truncated": false,
+        "durationMs": 0.7951249999999845,
+        "observedHeapBytes": 10002800
+      },
+      "ok": true,
+      "errors": []
+    },
+    {
+      "id": "X3-oversized-or-malformed-record",
+      "path": "<worktree>/docs/evidence/knowledge-m2-0/xls-fail-closed/fixtures/generated/X3-oversized.xls",
+      "sha256": "4d0aef1e1491797f1692a87eb64c2dc8bd67158daca061161daeef22cd4197f0",
+      "expected": {
+        "status": "skipped",
+        "statusReason": "legacy-xls-unsupported",
+        "lengthValidatedBeforeAllocation": true,
+        "uncaughtException": false,
+        "sections": [],
+        "locator": null,
+        "evidence": "E2E-SYNTHETIC",
+        "requiredText": [],
+        "forbiddenText": [],
+        "sha256": "4d0aef1e1491797f1692a87eb64c2dc8bd67158daca061161daeef22cd4197f0"
+      },
+      "actual": {
+        "kind": "document",
+        "format": "xls",
+        "extractMode": "none",
+        "extractConfigHash": "4905fac099521572fbbca44466252e4215175134444912f1deee50a2a166dd97",
+        "status": "skipped",
+        "statusReason": "legacy-xls-unsupported",
+        "sections": [],
+        "lengthValidatedBeforeAllocation": true,
+        "text": "",
+        "sha256": "4d0aef1e1491797f1692a87eb64c2dc8bd67158daca061161daeef22cd4197f0",
+        "evidence": "E2E-SYNTHETIC",
+        "truncated": false,
+        "durationMs": 0.5253749999999968,
+        "observedHeapBytes": 10037200
+      },
+      "ok": true,
+      "errors": []
+    },
+    {
+      "id": "X3-text-limit",
+      "path": "<worktree>/docs/evidence/knowledge-m2-0/xls-fail-closed/fixtures/generated/X3-text-limit.xls",
+      "sha256": "c46962d517df0c43d057e392802b196531648e5cf35040934518922d8edf6357",
+      "expected": {
+        "status": "skipped",
+        "statusReason": "legacy-xls-unsupported",
+        "sections": [],
+        "silentTextLoss": false,
+        "uncaughtException": false,
+        "locator": null,
+        "evidence": "E2E-SYNTHETIC",
+        "requiredText": [
+          "X3_TEXT_LIMIT_"
+        ],
+        "forbiddenText": [],
+        "sha256": "c46962d517df0c43d057e392802b196531648e5cf35040934518922d8edf6357"
+      },
+      "actual": {
+        "kind": "document",
+        "format": "xls",
+        "extractMode": "none",
+        "extractConfigHash": "4905fac099521572fbbca44466252e4215175134444912f1deee50a2a166dd97",
+        "status": "skipped",
+        "statusReason": "legacy-xls-unsupported",
+        "sections": [],
+        "silentTextLoss": false,
+        "text": "",
+        "sha256": "c46962d517df0c43d057e392802b196531648e5cf35040934518922d8edf6357",
+        "evidence": "E2E-SYNTHETIC",
+        "truncated": false,
+        "durationMs": 15.318624999999997,
+        "observedHeapBytes": 10077040
+      },
+      "ok": true,
+      "errors": []
+    },
+    {
+      "id": "M1-rtf-as-xls",
+      "path": "<worktree>/docs/evidence/knowledge-m2-0/xls-fail-closed/fixtures/generated/M1-rtf.xls",
+      "sha256": "b6077da405917779b9b6ce13367f4c1cdc7d7c1f1092fdb74936433053b25cd9",
+      "expected": {
+        "status": "skipped",
+        "statusReason": "legacy-office-container-mismatch",
+        "sections": [],
+        "extensionFallbackUsed": false,
+        "uncaughtException": false,
+        "locator": null,
+        "evidence": "E2E-SYNTHETIC",
+        "requiredText": [],
+        "forbiddenText": [
+          "M1_RTF_SENTINEL"
+        ],
+        "sha256": "b6077da405917779b9b6ce13367f4c1cdc7d7c1f1092fdb74936433053b25cd9"
+      },
+      "actual": {
+        "kind": "document",
+        "format": "xls",
+        "extractMode": "none",
+        "extractConfigHash": "4905fac099521572fbbca44466252e4215175134444912f1deee50a2a166dd97",
+        "status": "skipped",
+        "statusReason": "legacy-office-container-mismatch",
+        "sections": [],
+        "extensionFallbackUsed": false,
+        "text": "",
+        "sha256": "b6077da405917779b9b6ce13367f4c1cdc7d7c1f1092fdb74936433053b25cd9",
+        "evidence": "E2E-SYNTHETIC",
+        "truncated": false,
+        "durationMs": 0.9964170000000081,
+        "observedHeapBytes": 10098512
+      },
+      "ok": true,
+      "errors": []
+    },
+    {
+      "id": "M1-html-as-xls",
+      "path": "<worktree>/docs/evidence/knowledge-m2-0/xls-fail-closed/fixtures/generated/M1-html.xls",
+      "sha256": "9862134179cbfd1804b54e584478b08466995e8124352c65c9b2c0dfd5e8db21",
+      "expected": {
+        "status": "skipped",
+        "statusReason": "legacy-office-container-mismatch",
+        "sections": [],
+        "extensionFallbackUsed": false,
+        "uncaughtException": false,
+        "locator": null,
+        "evidence": "E2E-SYNTHETIC",
+        "requiredText": [],
+        "forbiddenText": [
+          "M1_HTML_SENTINEL"
+        ],
+        "sha256": "9862134179cbfd1804b54e584478b08466995e8124352c65c9b2c0dfd5e8db21"
+      },
+      "actual": {
+        "kind": "document",
+        "format": "xls",
+        "extractMode": "none",
+        "extractConfigHash": "4905fac099521572fbbca44466252e4215175134444912f1deee50a2a166dd97",
+        "status": "skipped",
+        "statusReason": "legacy-office-container-mismatch",
+        "sections": [],
+        "extensionFallbackUsed": false,
+        "text": "",
+        "sha256": "9862134179cbfd1804b54e584478b08466995e8124352c65c9b2c0dfd5e8db21",
+        "evidence": "E2E-SYNTHETIC",
+        "truncated": false,
+        "durationMs": 0.45579100000000494,
+        "observedHeapBytes": 10116152
+      },
+      "ok": true,
+      "errors": []
+    },
+    {
+      "id": "R1-xls-oversized-record",
+      "path": "<worktree>/docs/evidence/knowledge-m2-0/xls-fail-closed/fixtures/generated/R1-xls-oversized.xls",
+      "sha256": "4d0aef1e1491797f1692a87eb64c2dc8bd67158daca061161daeef22cd4197f0",
+      "expected": {
+        "status": "skipped",
+        "statusReason": "legacy-xls-unsupported",
+        "lengthValidatedBeforeAllocation": true,
+        "uncaughtException": false,
+        "sections": [],
+        "locator": null,
+        "evidence": "E2E-SYNTHETIC",
+        "requiredText": [],
+        "forbiddenText": [],
+        "sha256": "4d0aef1e1491797f1692a87eb64c2dc8bd67158daca061161daeef22cd4197f0"
+      },
+      "actual": {
+        "kind": "document",
+        "format": "xls",
+        "extractMode": "none",
+        "extractConfigHash": "4905fac099521572fbbca44466252e4215175134444912f1deee50a2a166dd97",
+        "status": "skipped",
+        "statusReason": "legacy-xls-unsupported",
+        "sections": [],
+        "lengthValidatedBeforeAllocation": true,
+        "text": "",
+        "sha256": "4d0aef1e1491797f1692a87eb64c2dc8bd67158daca061161daeef22cd4197f0",
+        "evidence": "E2E-SYNTHETIC",
+        "truncated": false,
+        "durationMs": 0.40229199999998855,
+        "observedHeapBytes": 10132320
+      },
+      "ok": true,
+      "errors": []
+    },
+    {
+      "id": "R1-xls-ole2-sector-loop",
+      "path": "<worktree>/docs/evidence/knowledge-m2-0/xls-fail-closed/fixtures/generated/R1-xls-loop.xls",
+      "sha256": "9ac88a9c4754ebf34a0a4fad0f6218f1da9b20bdba3d65d654702daeb527b46b",
+      "expected": {
+        "status": "skipped",
+        "statusReason": "corrupt-ole2",
+        "uncaughtException": false,
+        "sections": [],
+        "locator": null,
+        "evidence": "E2E-SYNTHETIC",
+        "requiredText": [],
+        "forbiddenText": [],
+        "sha256": "9ac88a9c4754ebf34a0a4fad0f6218f1da9b20bdba3d65d654702daeb527b46b"
+      },
+      "actual": {
+        "kind": "document",
+        "format": "xls",
+        "extractMode": "none",
+        "extractConfigHash": "4905fac099521572fbbca44466252e4215175134444912f1deee50a2a166dd97",
+        "status": "skipped",
+        "statusReason": "corrupt-ole2",
+        "sections": [],
+        "text": "",
+        "sha256": "9ac88a9c4754ebf34a0a4fad0f6218f1da9b20bdba3d65d654702daeb527b46b",
+        "evidence": "E2E-SYNTHETIC",
+        "truncated": false,
+        "durationMs": 1.0240829999999903,
+        "observedHeapBytes": 10178032
+      },
+      "ok": true,
+      "errors": []
+    },
+    {
+      "id": "R1-xls-ole2-sector-overlap",
+      "path": "<worktree>/docs/evidence/knowledge-m2-0/xls-fail-closed/fixtures/generated/R1-xls-overlap.xls",
+      "sha256": "8894fb944d29eea437c0f50ec48b97fd2c3ba733a129662e3b812f4a2122d7f9",
+      "expected": {
+        "status": "skipped",
+        "statusReason": "corrupt-ole2",
+        "uncaughtException": false,
+        "sections": [],
+        "locator": null,
+        "evidence": "E2E-SYNTHETIC",
+        "requiredText": [],
+        "forbiddenText": [],
+        "sha256": "8894fb944d29eea437c0f50ec48b97fd2c3ba733a129662e3b812f4a2122d7f9"
+      },
+      "actual": {
+        "kind": "document",
+        "format": "xls",
+        "extractMode": "none",
+        "extractConfigHash": "4905fac099521572fbbca44466252e4215175134444912f1deee50a2a166dd97",
+        "status": "skipped",
+        "statusReason": "corrupt-ole2",
+        "sections": [],
+        "text": "",
+        "sha256": "8894fb944d29eea437c0f50ec48b97fd2c3ba733a129662e3b812f4a2122d7f9",
+        "evidence": "E2E-SYNTHETIC",
+        "truncated": false,
+        "durationMs": 0.6754579999999919,
+        "observedHeapBytes": 10197264
+      },
+      "ok": true,
+      "errors": []
+    },
+    {
+      "id": "M1-ooxml-as-xls",
+      "path": "<worktree>/docs/evidence/knowledge-m2-0/xls-fail-closed/fixtures/generated/M1-ooxml.xls",
+      "sha256": "32b6e0dd998dab2697346ac9dbd7878d76c403330cbf17ee4bc26f986928f7a4",
+      "expected": {
+        "status": "skipped",
+        "statusReason": "legacy-office-container-mismatch",
+        "sections": [],
+        "extensionFallbackUsed": false,
+        "uncaughtException": false,
+        "locator": null,
+        "evidence": "E2E-SYNTHETIC",
+        "requiredText": [],
+        "forbiddenText": [
+          "M1_OOXML_SENTINEL"
+        ],
+        "sha256": "32b6e0dd998dab2697346ac9dbd7878d76c403330cbf17ee4bc26f986928f7a4"
+      },
+      "actual": {
+        "kind": "document",
+        "format": "xls",
+        "extractMode": "none",
+        "extractConfigHash": "4905fac099521572fbbca44466252e4215175134444912f1deee50a2a166dd97",
+        "status": "skipped",
+        "statusReason": "legacy-office-container-mismatch",
+        "sections": [],
+        "extensionFallbackUsed": false,
+        "text": "",
+        "sha256": "32b6e0dd998dab2697346ac9dbd7878d76c403330cbf17ee4bc26f986928f7a4",
+        "evidence": "E2E-SYNTHETIC",
+        "truncated": false,
+        "durationMs": 0.4213330000000042,
+        "observedHeapBytes": 10220672
+      },
+      "ok": true,
+      "errors": []
+    }
+  ],
+  "ok": true
+}

@@ -1,0 +1,4 @@
+$ node ... run.mjs matrix --candidate xls-cfb-biff --output docs/evidence/knowledge-m2-0/xls-cfb-biff/matrix.json
+MATRIX_EXIT=0
+$ node ... run.mjs resources --candidate xls-cfb-biff --test-seam --output docs/evidence/knowledge-m2-0/xls-cfb-biff/resources.json
+RESOURCES_EXIT=0
