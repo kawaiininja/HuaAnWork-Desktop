@@ -546,3 +546,68 @@ M-1（进度分母）仍 **owner-pending**，未擅自改产品口径；M-4、M-
 ### 12.5 验收判决
 
 **macOS 的 M1-3 核心真机链路通过；整个 M1-3 跨平台真机验收尚不能宣告完成。** 剩余是 Windows 全项、R-4 的直接看门狗时间戳证据、原生目录选择器的正常安装包复核，以及 §12.3 的既有断线误报独立处置。上述边界不否定本轮已实测通过的打包 Worker、同步、真实引用、历史回落、双路径 reveal、三标签/窄宽与整理槽结果。
+
+---
+
+## 十三、推送前终审（2026-11-29，基线 `c512e33005`）
+
+> 本节记录 `a3d9dc67af`（`master`）→ `c512e33005`（分支 HEAD，30 commits，86 文件，+20806/−282）的推送前终审。评审采用两路独立代理（计划对齐评审 + 交付风险对抗审计）加主会话独立取证；两路代理互不读取对方结论。评审时分支未推送（`git ls-remote --heads origin <branch>` 为空）、无 PR、工作树干净。
+
+### 13.1 判定
+
+- **0 Critical；0 项未闭环运行时 Important。**
+- **1 项 Important（仅文档一致性）：** `docs/superpowers/plans/2026-11-25-knowledge-base-m2-0-legacy-office-spike.md` 已在 `c512e33005` 有意提交（提交正文第 4 条明示），但本文件 §10.3 `M-13` 与 §11.1 仍写「勿误提交 / 保持未跟踪」，§10 头部「范围外：未跟踪文件」亦已过时。该文件内容无害（纯选型计划，无密钥/内网地址），且 `docs/superpowers/plans/` 下全部 knowledge 计划本就跟踪；**以本节为准更正口径：文件保留跟踪，不改代码、不改提交**。若 owner 希望恢复未跟踪状态，推送前 `git rm --cached` 即可。
+- **9 项非阻塞 Minor（`F-1`～`F-9`）** 已登记 `AGENTS.md` 台账与 §13.5。
+- **结论：达到无头交付质量基准，可推送并开 PR。** 跨平台真机验收仍未完成（§13.6），不得对外宣称 Windows/全平台真机通过。
+
+### 13.2 独立取证（主会话实跑）
+
+- **完整无头门禁：** HEAD `c512e33005` 上串行执行 `corepack yarn check`，退出码 **0**，日志 `/tmp/m1-3-push-final-check.log` 末尾显式记录 `GATE_EXIT=0`（未并发其他含 `verify:aa` 门禁）。覆盖 `check:whitespace`、`check:layout`、`test:aa-connector` 与全部 workspace `check`（build + typecheck + test + `verify:closure/bundled/cli/loader/profile/host/expert-team/aa/licenses/operations`）。
+  - `dsh-plugin-huaanwork`：**354 文件通过 / 4 跳过（358），5273 用例通过 / 15 跳过（5288）**；6 工程 typecheck 0 错误；`dsh-community-market` 13 文件/303 用例、`market-server` 14/244、`update-server` 5/88、`agent-catalog-server` 7/112 均全过。
+- **验收补丁一致性：** `git diff 6cb8912142 c512e33005 -- dsh-plugin-huaanwork packages` 的 SHA-256 为 `3a38fe785e73eeaa9d95a3697329199ee13c0364f9617e56ed306d84cecb9428`，与 §12.1 记录的「真机验收依据的产品源码/测试补丁」逐字一致 —— macOS 打包验收覆盖的正是本次将推送的代码。
+- **提交卫生：** 86 个变更文件 NUL 字节 0；新增 `.skip/.only/.todo` 0；`src` 无新增 `console.log/debugger`；无二进制/大文件；密钥特征扫描 0 命中；无文件模式异常；`git diff --check` 无空白错误。
+- **§11/§12 数字可信度：** §11.3 的 5273/15 与本次实跑一致；§12.1 补丁指纹与提交内容一致；§12 的 macOS 逐项数字（Worker dispose 1.4 ms、Cmd+Q 216/305 ms、37 s 睡眠恢复）仅有文档记录、无法从仓库复现，本次不重新背书。
+
+### 13.3 运行时安全与正确性核实
+
+两路评审与主会话抽验均未发现安全 fail-open、越权写入源目录或底层存储损毁：
+
+- **reveal：** `knowledge-routes.ts:159-208` 双侧 `realpath` + `isInsideDir` + `isFile/isDirectory`；`docId` 经存储解析；native 侧仅 `shell.showItemInFolder`（`electron-runtime.ts:963-966`），knowledge 路径全仓无 `openPath`；`knowledge-routes.spec.ts:823-878` 真起 harness、真建库外软链、真断言原生调用次数。
+- **wiki-read：** 拒绝绝对路径/盘符/NUL/`.`/`..`/空段，逐段 `lstat` 拒绝软链，256 KiB 上限，I/O 异常收敛 `file-missing`（fail-closed）。
+- **SQL/FTS：** 用户数据全参数化；FTS 词元受限于 `\p{Script=Han}+|[A-Za-z0-9_]+` 后整体加双引号（`tokenizer.ts:105-124`），无法注入；`ORDER BY` 均为字面量，`LIMIT/OFFSET` 绑定并 `clampInteger`。
+- **不写源目录：** 全部写入落在 `<profileDir>/workspace-knowledge/<kbId>`；源目录只读（`safe-read` `O_NOFOLLOW`、目录数/文件大小上限）；`paths.ts:323-325` 拒绝与 profile 重叠（含祖先）。
+- **客户端：** `client-huaanwork/` 零 `process.` 引用、零 `dangerouslySetInnerHTML`；链接白名单只放行 `#L<n>`。
+- **生命周期与迁移：** interval/stagger/stable 定时器清理、Worker 预算 terminate、1 s 退出预算、`cancelAll` 等在途结算；存储仅 `CREATE ... IF NOT EXISTS` + `PRAGMA table_info` 守卫的加列，无 DROP；0 库惰性启动、旧 profile 无 knowledge 目录可干净启动。
+- **策略：** `packages/huaanwork-policy/src/decide.ts:153-166` 未挂载 `kb_*` 即 deny、绝不送审批，有测试。
+
+### 13.4 对既有评审的纠偏（主会话独立核实）
+
+1. **对抗审计报告称「`AGENTS.md` 台账包含『`m2-0` 保持未跟踪』」不成立：** `AGENTS.md` 的 M1-3 行未提 `m2-0`；该措辞只存在于本文件 §10.3/§11.1。事实性矛盾成立，但归属需更正（见 §13.1）。
+2. **`I-4` 的闭环范围：** §11 的 `I-4` 只承诺 Wiki 树节点不暴露 `docs/<docId>.md`，该承诺已兑现；`WikiMarkdownView` 顶栏与引用预览头的 docId 回退属于其它展示面，不在 `I-4` 原范围，登记为 `F-1`，不推翻 `I-4` 闭环结论。
+3. **§12.3 断线误报：** 确为非本分支引入的既有缺陷，保留为独立生命周期修复任务，不纳入本分支阻塞项。
+
+### 13.5 Minor 登记（`F-1`～`F-9`，均非阻塞）
+
+| 编号 | 位置 | 问题 | 建议 |
+| :--- | :--- | :--- | :--- |
+| F-1 | `WikiMarkdownView.tsx:68`、`App.tsx:7235` | 顶栏在 `frontmatter.relPath` 缺失时回显 `docs/<docId>.md`；引用预览头直接显示 `citation.wikiPath`。规格 §8.3 要求卡片 frontmatter 含 `rel_path`，但 `organizerPrompt`（`organizer.ts:246-258`）未要求、`kb_org_mark_organized` 未校验 frontmatter | `host.readWikiFile` 对 `docs/<docId>.md` 经 `getDoc` 回填可读 `relPath`，或在视图侧用树节点 `displayName` 覆盖；整理提示词补一行 frontmatter 要求 |
+| F-2 | `KnowledgeBaseView.tsx:1075,1243` | `maintenanceLocked` 在 `phase === "rebuilding"` 期间禁用只读的库根/单文档定位按钮 | 将 reveal 从维护锁排除（`busy === "reveal"` 已足够） |
+| F-3 | `organizer.ts:1106-1108` | 维护取消（同步/重建）以 `preserveManualQueue=false` 清 `manualQueuedByKb`；`autoOrganize:false` 库点击「整理待处理」后再触发同步/重建，排队请求被静默丢弃 | 维护取消保留手动队列，或在 UI 明确提示需重新发起 |
+| F-4 | `App.tsx:2524-2527`、`KnowledgeBaseView.tsx:459,555` | `knowledge/changed` 不带库过滤，任何库的帧都自增全局信号，`loadBases` + 激活标签重拉（Wiki 树逐卡 `getDoc`、Docs 200 行）随之全量执行；大库首次同步期间可能每秒数次全扫描 | 按 `knowledgeBase.id` 过滤，或页内加 300–500 ms 防抖 |
+| F-5 | `logic/knowledgeLogic.ts:67-85` | `knowledge-base-not-found` / `knowledge-base-deleting` / `knowledge-base-limit-reached` / `knowledge-unavailable` 未入 `HUMANIZED_KNOWLEDGE_ERRORS`，真实路径回落英文原文 | 补四条中文映射 |
+| F-6 | `wiki-read.ts:148-169` | 逐段 `lstat` 后正文用裸 `readFile()`，未如 `safe-read.ts:266-310` 用 `O_NOFOLLOW` + `(dev,ino,size)` 复核；同用户进程可在窗口内换软链读库外内容 | 复用 safe-read 打开方式，或注释显式记为已知取舍；归安全加固波 |
+| F-7 | `storage-client.ts:224-228` | `closeKb` 先 `openedKbs.delete` 再 `await` Worker 关闭；关闭失败后库不再自动重开，后续稳定报 `index-error`（fail-closed，窄窗口） | 成功返回后再删映射 |
+| F-8 | `knowledge-routes.ts:150-152` | `isInsideDir` 为大小写敏感前缀比较；大小写不敏感卷上注册大小写与 `realpath` 归一不一致时，合法目标被 400 拒绝（假阴性，非逃逸） | 与 `paths.ts:264` 的折叠口径统一 |
+| F-9 | `knowledge-routes.ts:199-201` | `realpath` 的 EACCES/EIO 一律折叠为 404 `file-missing`，掩盖真实原因（可观测性，非安全） | 区分错误码或补日志 |
+
+### 13.6 仍 PENDING / 证据边界
+
+- **Windows：** 打包运行时、暂停→移动/重命名→重绑、文件锁、UI/reveal、R-4 全部未执行，不以 macOS 或无头测试替代。
+- **R-4：** macOS 实测休眠 37 s 后恢复完成，但 `noteSystemResume().touch()` 等直接看门狗回调时间戳仍未记录。
+- **原生目录选择器：** 正常人工启动安装包下未复核。
+- **真实模型引用端到端与 macOS 打包数字：** 仅有 §12 文档记录，本次未复跑。
+- **不得宣称：** Windows/全平台真机验收通过、R-4 证据完整、原生选择器已验证。
+
+### 13.7 终审判决
+
+**达到无头交付质量基准；可推送并开 PR。** 合并 `master` 前只需 owner 对 `m2-0` 文档口径做一次确认（保留跟踪并接受 §13 更正，或 `git rm --cached`）；`F-1`～`F-9` 与 §11.2 既有延后项进入后续 UI/安全加固波，Windows、R-4 与原生选择器按 §13.6 继续跟踪。
