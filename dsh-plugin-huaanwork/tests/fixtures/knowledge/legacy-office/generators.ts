@@ -167,17 +167,150 @@ interface DocOptions {
   readonly word6Or95?: boolean
   readonly oversizedClx?: boolean
   readonly historicalText?: string
-  readonly headerText?: string
+  readonly headerFooter?: { readonly header: string; readonly footer: string }
+  readonly tableCells?: readonly string[]
+  readonly afterTableText?: string
   readonly sectorLoop?: boolean | undefined
   readonly overlap?: boolean | undefined
+}
+
+interface DocTableInfo {
+  readonly cells: readonly { readonly start: number; readonly end: number }[]
+  readonly rowStart: number
+  readonly rowEnd: number
+}
+
+const FIB_FC_PLCF_HDD = 0xf2
+const FIB_FC_PLCF_BTE_CHPX = 0xfa
+const FIB_FC_PLCF_BTE_PAPX = 0x102
+const WORD_TEXT_START = 1024
+
+function prl(sprm: number, operand: Buffer): Buffer {
+  const header = Buffer.alloc(2)
+  header.writeUInt16LE(sprm, 0)
+  return Buffer.concat([header, operand])
+}
+
+function singleByte(value: number): Buffer {
+  return Buffer.from([value])
+}
+
+/**
+ * Builds the PAPX FKP for the D2 table. Cell paragraphs carry sprmPFInTable + sprmPItap;
+ * the row mark additionally carries sprmPFTtp and sprmTDefTable so the bytes are a real
+ * Word 97 table rather than paragraphs merely labelled as cells.
+ */
+function buildPapxFkp(paragraphStarts: readonly number[], table: DocTableInfo): Buffer {
+  const page = Buffer.alloc(512)
+  const count = paragraphStarts.length - 1
+  if (count < 1 || count > 0x1d) throw new Error('PapxFkp paragraph count out of range')
+  paragraphStarts.forEach((cp, index) => page.writeUInt32LE(WORD_TEXT_START + cp * 2, index * 4))
+  const rgbxStart = (count + 1) * 4
+  let cursor = rgbxStart + count * 13
+  const offsets = new Map<number, number>()
+  const writePapx = (paragraphIndex: number, grpprl: Buffer): void => {
+    const cb = (grpprl.length + 1) / 2
+    if (!Number.isInteger(cb) || cb > 255) throw new Error('PapxInFkp size out of range')
+    if (cursor % 2 !== 0 || cursor > 510) throw new Error('PapxInFkp offset out of range')
+    page.writeUInt8(cb, cursor)
+    grpprl.copy(page, cursor + 1)
+    offsets.set(paragraphIndex, cursor / 2)
+    cursor += 1 + grpprl.length
+  }
+  const istd = Buffer.alloc(2)
+  const cellGrpprl = Buffer.concat([
+    istd, prl(0x2416, singleByte(1)), prl(0x6649, Buffer.from([1, 0, 0, 0])),
+  ])
+  const tdefTable = Buffer.alloc(9)
+  tdefTable.writeUInt16LE(8, 0)
+  tdefTable.writeUInt8(2, 2)
+  tdefTable.writeUInt16LE(0, 3)
+  tdefTable.writeUInt16LE(5000, 5)
+  tdefTable.writeUInt16LE(10000, 7)
+  const rowGrpprl = Buffer.concat([
+    istd,
+    prl(0x2416, singleByte(1)),
+    prl(0x2417, singleByte(1)),
+    prl(0x6649, Buffer.from([1, 0, 0, 0])),
+    prl(0xd608, tdefTable),
+  ])
+  for (const cell of table.cells) {
+    const index = paragraphStarts.indexOf(cell.start)
+    if (index < 0) throw new Error('Table cell paragraph not found')
+    writePapx(index, cellGrpprl)
+  }
+  const rowIndex = paragraphStarts.indexOf(table.rowStart)
+  if (rowIndex < 0) throw new Error('Table row paragraph not found')
+  writePapx(rowIndex, rowGrpprl)
+  for (const [index, offset] of offsets) page.writeUInt8(offset, rgbxStart + index * 13)
+  page[511] = count
+  return page
+}
+
+function buildChpxFkp(textStart: number, textEnd: number): Buffer {
+  const page = Buffer.alloc(512)
+  page.writeUInt32LE(textStart, 0)
+  page.writeUInt32LE(textEnd, 4)
+  page[511] = 1
+  return page
+}
+
+function buildFkpPlc(textStart: number, textEnd: number, pageNumber: number): Buffer {
+  const plc = Buffer.alloc(12)
+  plc.writeUInt32LE(textStart, 0)
+  plc.writeUInt32LE(textEnd, 4)
+  plc.writeUInt32LE(pageNumber, 8)
+  return plc
+}
+
+/** Plcfhdd CPs for one section: six separator stories, six header/footer stories. */
+function buildPlcfHdd(headerFooter: { readonly header: string; readonly footer: string }): Buffer {
+  const firstStory = headerFooter.header.length + 2
+  const secondStory = headerFooter.footer.length + 2
+  const total = firstStory + secondStory + 1
+  const cps = [
+    0, 0, 0, 0, 0, 0, 0, 0,
+    firstStory, firstStory,
+    firstStory + secondStory, firstStory + secondStory, firstStory + secondStory,
+    total,
+  ]
+  const plc = Buffer.alloc(cps.length * 4)
+  cps.forEach((cp, index) => plc.writeUInt32LE(cp, index * 4))
+  return plc
 }
 
 /** Word 97 FIB + current CP piece table. Historical bytes, when requested, are never CP-referenced. */
 function buildDoc(pieces: readonly DocPiece[], options: DocOptions = {}): Buffer {
   const word = Buffer.alloc(4096)
   const table = Buffer.alloc(4096)
-  const ccpText = pieces.reduce((sum, piece) => sum + piece.text.length, 0)
-  const headerLength = options.headerText?.length ?? 0
+  const tableCells = options.tableCells ?? []
+  if (tableCells.length > 0) {
+    if (pieces.some(piece => piece.compressed === true)) throw new Error('Table fixtures require uncompressed body pieces')
+    if (tableCells.length > 63) throw new Error('Word table cell count exceeds 63')
+    if (options.headerFooter === undefined) throw new Error('Table fixtures require a header/footer story for PlcfHdd')
+  }
+  const mainPieces: DocPiece[] = [...pieces]
+  let tableInfo: DocTableInfo | undefined
+  if (tableCells.length > 0) {
+    const tableStart = mainPieces.reduce((sum, piece) => sum + piece.text.length, 0)
+    let cp = tableStart
+    const cells = tableCells.map(text => {
+      const start = cp
+      cp += text.length + 1
+      return { start, end: cp }
+    })
+    const rowStart = cp
+    cp += 1
+    mainPieces.push({ text: tableCells.map(text => `${text}\x07`).join('') + '\x07' })
+    if (options.afterTableText !== undefined) mainPieces.push({ text: options.afterTableText })
+    tableInfo = { cells, rowStart, rowEnd: cp }
+  }
+  const headerText = options.headerFooter === undefined
+    ? undefined
+    : `${options.headerFooter.header}\r\r${options.headerFooter.footer}\r\r\r`
+  const mainText = mainPieces.map(piece => piece.text).join('')
+  const ccpText = mainText.length
+  const headerLength = headerText?.length ?? 0
   word.writeUInt16LE(0xa5ec, 0)
   word.writeUInt16LE(options.word6Or95 === true ? 0x0065 : 0x00c1, 2)
   word.writeUInt16LE(0x0804, 6)
@@ -192,10 +325,10 @@ function buildDoc(pieces: readonly DocPiece[], options: DocOptions = {}): Buffer
   word.writeUInt32LE(headerLength, 84)
   word.writeUInt16LE(0x005d, 152)
 
-  const allPieces = options.headerText === undefined ? [...pieces] : [...pieces, { text: options.headerText }]
+  const allPieces = headerText === undefined ? [...mainPieces] : [...mainPieces, { text: headerText }]
   const cps: number[] = [0]
   const pcds: Buffer[] = []
-  let textOffset = 1024
+  let textOffset = WORD_TEXT_START
   for (const piece of allPieces) {
     const compressed = piece.compressed === true
     if (compressed && [...piece.text].some(character => (character.codePointAt(0) ?? 0) > 0xff)) {
@@ -210,7 +343,7 @@ function buildDoc(pieces: readonly DocPiece[], options: DocOptions = {}): Buffer
     cps.push((cps.at(-1) ?? 0) + piece.text.length)
     textOffset += bytes.length
   }
-  word.writeUInt32LE(1024, 24)
+  word.writeUInt32LE(WORD_TEXT_START, 24)
   word.writeUInt32LE(textOffset, 28)
   if (options.historicalText !== undefined) word.write(options.historicalText, 3000, 'utf16le')
 
@@ -229,8 +362,38 @@ function buildDoc(pieces: readonly DocPiece[], options: DocOptions = {}): Buffer
     word.writeUInt32LE(0, 418)
     word.writeUInt32LE(plc.length + 5, 422)
   }
+
+  let wordStream = word
+  if (tableInfo !== undefined && options.headerFooter !== undefined) {
+    const paragraphStarts = [0]
+    const combined = mainText + (headerText ?? '')
+    for (let index = 0; index < combined.length; index += 1) {
+      if (combined[index] === '\r' || combined[index] === '\x07') paragraphStarts.push(index + 1)
+    }
+    if (paragraphStarts.at(-1) !== combined.length) throw new Error('Table fixture must end on a paragraph mark')
+    const chpxPage = buildChpxFkp(WORD_TEXT_START, textOffset)
+    const papxPage = buildPapxFkp(paragraphStarts, tableInfo)
+    const chpxPageNumber = 4096 / CFB_SECTOR_BYTES
+    const papxPageNumber = (4096 + 512) / CFB_SECTOR_BYTES
+    const plcfHdd = buildPlcfHdd(options.headerFooter)
+    const chpxPlc = buildFkpPlc(WORD_TEXT_START, textOffset, chpxPageNumber)
+    const papxPlc = buildFkpPlc(WORD_TEXT_START, textOffset, papxPageNumber)
+    let cursor = (word.readUInt32LE(422) || 0)
+    plcfHdd.copy(table, cursor)
+    word.writeUInt32LE(cursor, FIB_FC_PLCF_HDD)
+    word.writeUInt32LE(plcfHdd.length, FIB_FC_PLCF_HDD + 4)
+    cursor += plcfHdd.length
+    chpxPlc.copy(table, cursor)
+    word.writeUInt32LE(cursor, FIB_FC_PLCF_BTE_CHPX)
+    word.writeUInt32LE(chpxPlc.length, FIB_FC_PLCF_BTE_CHPX + 4)
+    cursor += chpxPlc.length
+    papxPlc.copy(table, cursor)
+    word.writeUInt32LE(cursor, FIB_FC_PLCF_BTE_PAPX)
+    word.writeUInt32LE(papxPlc.length, FIB_FC_PLCF_BTE_PAPX + 4)
+    wordStream = Buffer.concat([word, chpxPage, papxPage])
+  }
   return buildCfb([
-    { name: 'WordDocument', data: word },
+    { name: 'WordDocument', data: wordStream },
     { name: '1Table', data: table },
   ], { sectorLoop: options.sectorLoop, overlap: options.overlap })
 }
@@ -249,8 +412,10 @@ function buildD1(): Buffer {
 }
 
 function buildD2(): Buffer {
-  return buildDoc(docLines(['D2_正文', 'D2_表格表头', 'D2_表格单元格甲', 'D2_表格单元格乙']), {
-    headerText: 'D2_页眉\rD2_页脚\r',
+  return buildDoc([{ text: 'D2_正文\r' }], {
+    tableCells: ['D2_表格表头', 'D2_表格单元格甲'],
+    afterTableText: 'D2_表格单元格乙\r',
+    headerFooter: { header: 'D2_页眉', footer: 'D2_页脚' },
   })
 }
 
@@ -478,10 +643,12 @@ function textChars(value: string): Buffer {
   ])
 }
 
-function slidePersist(persistId: number, slideId: number, text: string): Buffer {
+function slideListWithText(persistId: number, slideId: number, text: string): Buffer {
   const payload = Buffer.alloc(20)
   payload.writeUInt32LE(persistId, 0)
-  payload.writeUInt32LE(slideId, 8)
+  payload.writeUInt32LE(0, 4)
+  payload.writeUInt32LE(1, 8)
+  payload.writeUInt32LE(slideId, 12)
   return pptRecord(0x0ff0, Buffer.concat([
     pptRecord(0x03f3, payload),
     textChars(text),
@@ -505,48 +672,117 @@ function persistDirectory(entries: readonly { persistId: number; offset: number 
   return pptRecord(0x1772, payload)
 }
 
-function userEdit(persistOffset: number, persistIdSeed: number): Buffer {
-  const payload = Buffer.alloc(28)
-  payload.writeUInt32LE(256, 0)
-  payload.writeUInt16LE(1, 4)
+interface UserEditOptions {
+  readonly lastSlideId: number
+  readonly offsetLastEdit: number
+  readonly offsetPersistDirectory: number
+  readonly persistIdSeed: number
+  readonly encryptSessionPersistIdRef?: number
+}
+
+function userEdit(options: UserEditOptions): Buffer {
+  const payload = Buffer.alloc(options.encryptSessionPersistIdRef === undefined ? 28 : 32)
+  payload.writeUInt32LE(options.lastSlideId, 0)
+  payload.writeUInt16LE(0, 4)
   payload.writeUInt8(0, 6)
-  payload.writeUInt8(1, 7)
-  payload.writeUInt32LE(0, 8)
-  payload.writeUInt32LE(persistOffset, 12)
-  payload.writeUInt32LE(3, 16)
-  payload.writeUInt32LE(persistIdSeed, 20)
+  payload.writeUInt8(3, 7)
+  payload.writeUInt32LE(options.offsetLastEdit, 8)
+  payload.writeUInt32LE(options.offsetPersistDirectory, 12)
+  payload.writeUInt32LE(1, 16)
+  payload.writeUInt32LE(options.persistIdSeed, 20)
   payload.writeUInt16LE(1, 24)
+  if (options.encryptSessionPersistIdRef !== undefined) {
+    payload.writeUInt32LE(options.encryptSessionPersistIdRef, 28)
+  }
   return pptRecord(0x0ff5, payload)
 }
 
-function layoutPpt(slides: readonly string[], prefix: Buffer = Buffer.alloc(0), seed = 4): PptLayout {
-  const slideList = Buffer.concat(slides.map((text, index) => slidePersist(index + 1, 256 + index, text)))
-  const document = pptRecord(0x03e8, slideList, true)
-  const slideRecords = slides.map(text => pptRecord(0x03ee, textChars(text), true))
-  const beforeUser = Buffer.concat([prefix, document, ...slideRecords])
-  const userEditOffset = beforeUser.length
-  const persistOffset = userEditOffset + 36
-  const edit = userEdit(persistOffset, seed)
-  const entries = [
-    { persistId: 3, offset: prefix.length },
-    ...slideRecords.map((_, index) => ({
-      persistId: index + 1,
-      offset: prefix.length + document.length + slideRecords.slice(0, index).reduce((sum, item) => sum + item.length, 0),
-    })),
-  ]
-  const persist = persistDirectory(entries)
-  return { document, slides: slideRecords, userEditOffset, persistOffset, bytes: Buffer.concat([beforeUser, edit, persist]) }
+/** RC4 CryptoAPI EncryptionHeader (MS-OFFCRYPTO 2.3.5.1) used by CryptSession10Container.data. */
+function buildEncryptionHeader(): Buffer {
+  const cspName = 'Microsoft Base Cryptographic Provider v1.0'
+  const nameBytes = Buffer.from(cspName, 'utf16le')
+  const header = Buffer.alloc(32 + 4 + nameBytes.length)
+  header.writeUInt32LE(0x00000004, 0) // fCryptoAPI
+  header.writeUInt32LE(0, 4) // SizeExtra
+  header.writeUInt32LE(0x00006801, 8) // AlgID RC4
+  header.writeUInt32LE(0x00008004, 12) // AlgIDHash SHA-1
+  header.writeUInt32LE(0x00000080, 16) // KeySize 128 bits
+  header.writeUInt32LE(1, 20) // ProviderType
+  header.writeUInt32LE(0, 24) // Reserved1
+  header.writeUInt32LE(0, 28) // Reserved2
+  header.writeUInt32LE(cspName.length, 32)
+  nameBytes.copy(header, 36)
+  const verifier = Buffer.alloc(4 + 16 + 16 + 4 + 20)
+  verifier.writeUInt32LE(16, 0)
+  verifier.fill(0x11, 4, 20)
+  verifier.fill(0x22, 20, 36)
+  verifier.writeUInt32LE(20, 36)
+  verifier.fill(0x33, 40, 60)
+  const container = Buffer.alloc(12 + header.length + verifier.length)
+  container.writeUInt16LE(3, 0) // vMajor
+  container.writeUInt16LE(2, 2) // vMinor
+  container.writeUInt32LE(0x00000004, 4) // EncryptionHeader.Flags copy
+  container.writeUInt32LE(header.length, 8) // EncryptionHeaderSize
+  header.copy(container, 12)
+  verifier.copy(container, 12 + header.length)
+  return container
 }
 
-function currentUser(offsetToCurrentEdit: number): Buffer {
+interface PptOptions {
+  readonly prefix?: Buffer
+  readonly seed?: number
+  readonly offsetLastEdit?: number
+  readonly encrypted?: boolean
+}
+
+function layoutPpt(slides: readonly string[], options: PptOptions = {}): PptLayout {
+  const prefix = options.prefix ?? Buffer.alloc(0)
+  const offsetLastEdit = options.offsetLastEdit ?? 0
+  if (offsetLastEdit !== 0 && (offsetLastEdit < 0 || offsetLastEdit >= prefix.length)) {
+    throw new Error('offsetLastEdit must point inside the existing prefix')
+  }
+  const slideList = Buffer.concat(slides.map((text, index) => slideListWithText(index + 2, 256 + index, text)))
+  const document = pptRecord(0x03e8, slideList, true)
+  const slideRecords = slides.map(text => pptRecord(0x03ee, textChars(text), true))
+  const encryptionHeader = options.encrypted === true ? buildEncryptionHeader() : undefined
+  const cryptSession = encryptionHeader === undefined
+    ? undefined
+    : pptRecord(0x2f14, encryptionHeader, true)
+  const cryptSessionPersistId = slides.length + 2
+  const entries = [{ persistId: 1, offset: prefix.length }]
+  let cursor = prefix.length + document.length
+  for (const [index, record] of slideRecords.entries()) {
+    entries.push({ persistId: index + 2, offset: cursor })
+    cursor += record.length
+  }
+  if (cryptSession !== undefined) entries.push({ persistId: cryptSessionPersistId, offset: cursor })
+  const persistObjects = Buffer.concat([prefix, document, ...slideRecords, ...(cryptSession === undefined ? [] : [cryptSession])])
+  const persistOffset = persistObjects.length
+  const persist = persistDirectory(entries)
+  const userEditOffset = persistOffset + persist.length
+  const edit = userEdit({
+    lastSlideId: 256 + slides.length - 1,
+    offsetLastEdit,
+    offsetPersistDirectory: persistOffset,
+    persistIdSeed: Math.max(options.seed ?? 4, cryptSessionPersistId),
+    ...(cryptSession === undefined ? {} : { encryptSessionPersistIdRef: cryptSessionPersistId }),
+  })
+  return {
+    document, slides: slideRecords, userEditOffset, persistOffset,
+    bytes: Buffer.concat([persistObjects, persist, edit]),
+  }
+}
+
+function currentUser(offsetToCurrentEdit: number, encrypted = false): Buffer {
   const payload = Buffer.alloc(24)
-  payload.writeUInt32LE(0xe391c05f, 0)
-  payload.writeUInt32LE(offsetToCurrentEdit, 4)
-  payload.writeUInt16LE(0, 8)
-  payload.writeUInt32LE(0x03f3, 10)
-  payload.writeUInt8(1, 14)
-  payload.writeUInt8(0, 15)
-  payload.writeUInt32LE(0, 20)
+  payload.writeUInt32LE(0x14, 0)
+  payload.writeUInt32LE(encrypted ? 0xf3d1c4df : 0xe391c05f, 4)
+  payload.writeUInt32LE(offsetToCurrentEdit, 8)
+  payload.writeUInt16LE(0, 12) // lenUserName
+  payload.writeUInt16LE(0x03f4, 14)
+  payload.writeUInt8(3, 16)
+  payload.writeUInt8(0, 17)
+  payload.writeUInt32LE(0x00000008, 20) // relVersion
   return pptRecord(0x0ff6, payload)
 }
 
@@ -562,7 +798,9 @@ function buildP1(options: CfbOptions = {}): Buffer {
 
 function buildP2(): Buffer {
   const oldLayout = layoutPpt(['P2_已删除幻灯片_SENTINEL'])
-  const currentLayout = layoutPpt(['P2_当前幻灯片'], oldLayout.bytes, 6)
+  const currentLayout = layoutPpt(['P2_当前幻灯片'], {
+    prefix: oldLayout.bytes, seed: 6, offsetLastEdit: oldLayout.userEditOffset,
+  })
   return buildCfb([
     { name: 'Current User', data: currentUser(currentLayout.userEditOffset) },
     { name: 'PowerPoint Document', data: currentLayout.bytes },
@@ -570,13 +808,14 @@ function buildP2(): Buffer {
 }
 
 function buildEncryptedPpt(): Buffer {
-  const layout = layoutPpt(['P3_加密占位文本'])
-  const encryptionSummary = Buffer.alloc(64)
-  encryptionSummary.writeUInt32LE(0x00010004, 0)
+  const layout = layoutPpt(['P3_加密占位文本'], { encrypted: true })
+  // Synthetic EncryptedSummary bytes: the fixture contract is "classified as encrypted",
+  // not a decryptable Office file (Task 4 owns true Office provenance).
+  const encryptedSummary = Buffer.alloc(64, 0x55)
   return buildCfb([
-    { name: 'Current User', data: currentUser(layout.userEditOffset) },
+    { name: 'Current User', data: currentUser(layout.userEditOffset, true) },
     { name: 'PowerPoint Document', data: layout.bytes },
-    { name: 'EncryptionSummary', data: encryptionSummary },
+    { name: 'EncryptedSummary', data: encryptedSummary },
   ])
 }
 
@@ -584,10 +823,10 @@ function buildOversizedPpt(): Buffer {
   const record = Buffer.alloc(8)
   record.writeUInt16LE(0x0fa0, 2)
   record.writeUInt32LE(0x7fffffff, 4)
-  const layout = layoutPpt(['R1_PPT'])
+  const layout = layoutPpt(['R1_PPT'], { prefix: record })
   return buildCfb([
-    { name: 'Current User', data: currentUser(layout.userEditOffset + record.length) },
-    { name: 'PowerPoint Document', data: Buffer.concat([record, layout.bytes]) },
+    { name: 'Current User', data: currentUser(layout.userEditOffset) },
+    { name: 'PowerPoint Document', data: layout.bytes },
   ])
 }
 

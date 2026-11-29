@@ -23,8 +23,11 @@ import {
   auditIntroducedPackages,
   compareDependencySnapshots,
   inspectTarball,
+  parseYarnLockVersions,
+  snapshotDependencies,
 } from './audit.mjs'
 import {
+  compareInventories,
   compareTrees,
   inventoryTree,
   resolveAppRoot,
@@ -51,6 +54,89 @@ function successfulSpawn(calls) {
     return { status: 0, stdout: '', stderr: '' }
   }
 }
+
+const END_OF_CHAIN = 0xffff_fffe
+const FREE_SECTOR = 0xffff_ffff
+
+function readCfbStreams(bytes) {
+  assert.equal(bytes.subarray(0, 8).toString('hex'), 'd0cf11e0a1b11ae1')
+  const sectorSize = 1 << bytes.readUInt16LE(30)
+  assert.equal(sectorSize, 512)
+  const fatCount = bytes.readUInt32LE(44)
+  const directoryStart = bytes.readUInt32LE(48)
+  const difatStart = bytes.readUInt32LE(68)
+  const difatCount = bytes.readUInt32LE(72)
+  const fatSectors = []
+  for (let index = 0; index < 109 && fatSectors.length < fatCount; index += 1) {
+    const sector = bytes.readUInt32LE(76 + index * 4)
+    if (sector !== FREE_SECTOR) fatSectors.push(sector)
+  }
+  let difatSector = difatStart
+  for (let index = 0; index < difatCount; index += 1) {
+    const base = 512 + difatSector * sectorSize
+    for (let entry = 0; entry < sectorSize / 4 - 1 && fatSectors.length < fatCount; entry += 1) {
+      const sector = bytes.readUInt32LE(base + entry * 4)
+      if (sector !== FREE_SECTOR) fatSectors.push(sector)
+    }
+    difatSector = bytes.readUInt32LE(base + sectorSize - 4)
+  }
+  const fat = []
+  for (const sector of fatSectors) {
+    const base = 512 + sector * sectorSize
+    for (let entry = 0; entry < sectorSize / 4; entry += 1) fat.push(bytes.readUInt32LE(base + entry * 4))
+  }
+  const chain = start => {
+    const chunks = []
+    const seen = new Set()
+    let current = start
+    while (current !== END_OF_CHAIN && current !== FREE_SECTOR) {
+      if (seen.has(current)) throw new Error('CFB sector loop')
+      seen.add(current)
+      const base = 512 + current * sectorSize
+      chunks.push(bytes.subarray(base, base + sectorSize))
+      current = fat[current]
+    }
+    return Buffer.concat(chunks)
+  }
+  const directory = chain(directoryStart)
+  const streams = new Map()
+  for (let offset = 0; offset + 128 <= directory.length; offset += 128) {
+    const nameLength = directory.readUInt16LE(offset + 64)
+    if (nameLength < 2 || directory.readUInt8(offset + 66) !== 2) continue
+    const name = directory.toString('utf16le', offset, offset + nameLength - 2)
+    const start = directory.readUInt32LE(offset + 116)
+    const size = Number(directory.readBigUInt64LE(offset + 120))
+    streams.set(name, chain(start).subarray(0, size))
+  }
+  return streams
+}
+
+function pptRecords(bytes) {
+  const records = []
+  let offset = 0
+  while (offset + 8 <= bytes.length) {
+    if (bytes.subarray(offset, offset + 8).every(byte => byte === 0)) break
+    const versionInstance = bytes.readUInt16LE(offset)
+    const type = bytes.readUInt16LE(offset + 2)
+    const length = bytes.readUInt32LE(offset + 4)
+    if (offset + 8 + length > bytes.length) throw new Error(`Truncated PPT record ${type.toString(16)} at ${offset}`)
+    records.push({
+      offset, type, recVer: versionInstance & 0xf, recInstance: versionInstance >>> 4, length,
+      payload: bytes.subarray(offset + 8, offset + 8 + length),
+    })
+    offset += 8 + length
+  }
+  return records
+}
+
+function findPptRecords(bytes, type) {
+  return pptRecords(bytes).filter(record => record.type === type)
+}
+
+function decodeUtf16(bytes) {
+  return bytes.toString('utf16le')
+}
+
 
 test('matrix rejects revived deleted content and wrong evidence', () => {
   const result = validateMatrix({
@@ -146,7 +232,7 @@ test('install candidate uses exact package@source and parser:none is a no-op', a
   assert.equal(noOpCalls.length, 0)
 })
 
-test('selection install dedupes LOCKED dependencies and skips fail-closed targets', async () => {
+test('selection install batches LOCKED dependencies and skips fail-closed targets', async () => {
   const calls = []
   const selection = { selections: [
     { format: 'doc', candidateId: 'doc-word-extractor', outcome: 'LOCKED' },
@@ -163,6 +249,19 @@ test('selection install dedupes LOCKED dependencies and skips fail-closed target
     selection: { selections: [{ format: 'ppt', candidateId: 'ppt-cfb-current-persist', outcome: 'FAIL-CLOSED-ONLY' }] },
     candidates, spawn: successfulSpawn([]),
   }), /FAIL-CLOSED-ONLY.*parser:none/)
+})
+
+test('selection install dedupes identical package@source specs into one argument', async () => {
+  const calls = []
+  const selection = { selections: [
+    { format: 'doc', candidateId: 'doc-cfb-clx-pcd', outcome: 'LOCKED' },
+    { format: 'xls', candidateId: 'xls-fail-closed', outcome: 'FAIL-CLOSED-ONLY' },
+    { format: 'ppt', candidateId: 'ppt-cfb-current-persist', outcome: 'LOCKED' },
+  ] }
+  const result = await installSelection({ selection, candidates, cwd: '/repo', spawn: successfulSpawn(calls) })
+  assert.equal(calls.length, 1)
+  assert.deepEqual(calls[0].args.slice(-1), ['cfb@https://registry.npmjs.org/cfb/-/cfb-1.2.2.tgz'])
+  assert.deepEqual(result.specs, ['cfb@https://registry.npmjs.org/cfb/-/cfb-1.2.2.tgz'])
 })
 
 test('matrix removes Electron/Vitest variables before loading the real pool factory', async (t) => {
@@ -249,6 +348,39 @@ test('resource seam checks defaults, uses 100ms/500ms, and restores VITEST after
   }
 })
 
+test('resource probe restores VITEST when default assertions or disposal throw', async () => {
+  const previous = process.env.VITEST
+  process.env.VITEST = 'original'
+  const candidate = candidates.find(entry => entry.id === 'doc-fail-closed')
+  try {
+    await assert.rejects(runResourceProbe({
+      candidate, evidence: 'MOCK',
+      createPool: () => ({ config: { timeoutMs: 1, maxOldGenerationSizeMb: 256 }, dispose: async () => {} }),
+    }), /timeout/i)
+    assert.equal(process.env.VITEST, 'original')
+    let disposed = false
+    await assert.rejects(runResourceProbe({
+      candidate, evidence: 'MOCK',
+      createPool: options => (options?.timeoutMs === 100
+        ? {
+            config: { timeoutMs: 100, maxOldGenerationSizeMb: 256 },
+            activeWorkerCount: () => 1,
+            extractFile: async () => ({ ok: false, reason: 'extract-timeout' }),
+            dispose: async () => { disposed = true; throw new Error('INJECTED_DISPOSE_FAILURE') },
+          }
+        : {
+            config: { timeoutMs: 60000, maxOldGenerationSizeMb: 256 },
+            dispose: async () => {},
+          }),
+    }), /INJECTED_DISPOSE_FAILURE/)
+    assert.equal(disposed, true)
+    assert.equal(process.env.VITEST, 'original')
+  } finally {
+    if (previous === undefined) delete process.env.VITEST
+    else process.env.VITEST = previous
+  }
+})
+
 test('prepare-packaged derives absolute paths, real SHA and selected expectations', async (t) => {
   const directory = await temporaryDirectory(t)
   const selectionPath = path.join(directory, 'final-selection.json')
@@ -319,6 +451,43 @@ test('verify-packaged rejects an OK marker and validates selection, SHA and ever
   await assert.rejects(verifyPackaged({ inputPath, outputPath }), /SHA-256 mismatch/)
 })
 
+test('verify-packaged rejects empty expectations and non-document or kind-less actual results', async (t) => {
+  const directory = await temporaryDirectory(t)
+  const fixture = path.join(directory, 'sample.doc')
+  await writeFile(fixture, 'fixture')
+  const { createHash } = await import('node:crypto')
+  const sha256 = createHash('sha256').update('fixture').digest('hex')
+  const inputPath = path.join(directory, 'packaged-input.json')
+  const outputPath = path.join(directory, 'packaged-matrix.json')
+  const validExpected = { status: 'skipped', statusReason: 'encrypted', sections: [], locator: null, evidence: 'E2E-SYNTHETIC' }
+  const buildInput = expected => ({ selectionSha256: 'a'.repeat(64), samples: [{ id: 'D4-encrypted-doc', path: fixture, sha256, expected }] })
+  for (const expected of [null, {}, { status: 'skipped' }, { ...validExpected, evidence: 'NOT-A-LEVEL' }]) {
+    await writeFile(inputPath, JSON.stringify(buildInput(expected)))
+    await assert.rejects(verifyPackaged({ inputPath, outputPath }), /expected|evidence|statusReason|locator|status/u)
+  }
+  const input = buildInput(validExpected)
+  const inputText = JSON.stringify(input, null, 2)
+  await writeFile(inputPath, inputText)
+  const output = {
+    schema: 'legacy-office-packaged-matrix-v1',
+    selectionSha256: input.selectionSha256,
+    inputSha256: createHash('sha256').update(inputText).digest('hex'),
+    results: [{
+      id: 'D4-encrypted-doc', path: fixture, sha256,
+      actual: { kind: 'document', status: 'skipped', statusReason: 'encrypted', sections: [], text: '', evidence: 'E2E-SYNTHETIC' },
+    }],
+  }
+  await writeFile(outputPath, JSON.stringify(output))
+  assert.equal((await verifyPackaged({ inputPath, outputPath })).ok, true)
+  for (const actual of [
+    { ...output.results[0].actual, kind: 'pool' },
+    (({ kind, ...rest }) => rest)(output.results[0].actual),
+  ]) {
+    await writeFile(outputPath, JSON.stringify({ ...output, results: [{ ...output.results[0], actual }] }))
+    await assert.rejects(verifyPackaged({ inputPath, outputPath }), /document/u)
+  }
+})
+
 test('dependency compare reports only newly introduced direct/transitive/optional packages', () => {
   const baseline = { packages: [{ name: 'existing', version: '1.0.0', relation: 'direct' }] }
   const current = { packages: [
@@ -359,10 +528,68 @@ test('tarball inspection detects native payloads and install scripts without exe
   const result = inspectTarball(tar([
     { name: 'package/package.json', data: JSON.stringify({ scripts: { install: 'node-gyp rebuild' } }) },
     { name: 'package/prebuilds/darwin-arm64/native.node', data: 'not loaded' },
+    { name: 'package/vendor/libvips-cpp.so.42', data: 'versioned shared library' },
+    { name: 'package/vendor/libfoo.so.1.2', data: 'versioned shared library' },
   ]))
   assert.equal(result.ok, false)
   assert.match(result.violations.join('\n'), /install script/)
   assert.match(result.violations.join('\n'), /native/)
+  assert.match(result.violations.join('\n'), /libvips-cpp\.so\.42/u)
+  assert.match(result.violations.join('\n'), /libfoo\.so\.1\.2/u)
+})
+
+test('tarball inspection resolves links and long names instead of silently skipping them', async () => {
+  const { gzipSync } = await import('node:zlib')
+  const header = (name, data, type, linkName = '') => {
+    const block = Buffer.alloc(512)
+    block.write(name, 0, 100, 'utf8')
+    block.write('0000644\0', 100, 8, 'latin1')
+    block.write('0000000\0', 108, 8, 'latin1')
+    block.write('0000000\0', 116, 8, 'latin1')
+    block.write(`${data.length.toString(8).padStart(11, '0')}\0`, 124, 12, 'latin1')
+    block.write('00000000000\0', 136, 12, 'latin1')
+    block.fill(0x20, 148, 156)
+    block[156] = type
+    block.write('ustar\0', 257, 6, 'latin1')
+    block.write('00', 263, 2, 'latin1')
+    if (linkName !== '') block.write(linkName, 157, 100, 'utf8')
+    let checksum = 0
+    for (const byte of block) checksum += byte
+    block.write(`${checksum.toString(8).padStart(6, '0')}\0 `, 148, 8, 'latin1')
+    return [block, data, Buffer.alloc((512 - data.length % 512) % 512)]
+  }
+  const archive = entries => gzipSync(Buffer.concat([...entries.flat(), Buffer.alloc(1024)]))
+  const symlink = inspectTarball(archive([
+    header('package/link', Buffer.alloc(0), 0x32, '../outside/libnative.so.1'),
+  ]))
+  assert.equal(symlink.ok, false)
+  assert.match(symlink.violations.join('\n'), /symlink.*libnative\.so\.1/u)
+  const hardlink = inspectTarball(archive([
+    header('package/hard.node', Buffer.alloc(0), 0x31, 'package/other.node'),
+  ]))
+  assert.equal(hardlink.ok, false)
+  assert.match(hardlink.violations.join('\n'), /hardlink.*hard\.node|hard\.node.*hardlink/u)
+  const longName = 'package/long/'.padEnd(120, 'x') + 'hidden.dylib'
+  const gnu = inspectTarball(archive([
+    header('././@LongLink', Buffer.from(`${longName}\0`), 0x4c),
+    header('package/truncated', Buffer.from('payload'), 0x30),
+  ]))
+  assert.equal(gnu.ok, false)
+  assert.match(gnu.violations.join('\n'), /hidden\.dylib/u)
+  const paxRecord = (() => {
+    const body = `path=package/pax/very/long/path/native.node\n`
+    const length = Buffer.byteLength(body) + 5
+    return Buffer.from(`${String(length).padStart(4, '0')} ${body}`)
+  })()
+  const pax = inspectTarball(archive([
+    header('PaxHeaders.0/entry', paxRecord, 0x78),
+    header('package/pax-entry', Buffer.from('payload'), 0x30),
+  ]))
+  assert.equal(pax.ok, false)
+  assert.match(pax.violations.join('\n'), /native\.node/u)
+  assert.throws(() => inspectTarball(archive([
+    header('package/device', Buffer.alloc(0), 0x33),
+  ])), /unsupported tar entry type/iu)
 })
 
 test('closure audit enumerates target optional tarballs and fails NOT-EVALUATED on fetch/read errors', async () => {
@@ -396,7 +623,129 @@ test('closure audit enumerates target optional tarballs and fails NOT-EVALUATED 
   assert.match(evaluations.errors.join('\n'), /INJECTED_FETCH_FAILURE/)
 })
 
-test('app root resolution handles all planned platform mappings and rejects ambiguity', async (t) => {
+test('closure audit refuses guessed optional versions and records lockfile provenance', async () => {
+  const manifestFor = name => ({
+    name, version: '2.0.0', dist: { tarball: `https://example.invalid/${name}-2.0.0.tgz` },
+  })
+  const guesses = []
+  const refused = await auditIntroducedPackages({
+    introduced: [{ name: 'root-new', version: '1.0.0', relation: 'direct' }],
+    fetchMetadata: async name => (name === 'root-new'
+      ? { name, version: '1.0.0', dist: { tarball: 'https://example.invalid/root.tgz' }, optionalDependencies: { 'native-linux-x64': '^2.0.0' } }
+      : manifestFor(name)),
+    fetchTarball: async url => { guesses.push(url); return Buffer.from('tar') },
+    inspectTarball: () => ({ ok: true, violations: [], files: [] }),
+  })
+  assert.equal(refused.status, 'NOT-EVALUATED')
+  assert.match(refused.errors.join('\n'), /lockfile|resolution/u)
+  assert.equal(guesses.some(url => url.includes('native-linux-x64')), false)
+
+  const resolvedUrls = []
+  const resolved = await auditIntroducedPackages({
+    introduced: [{ name: 'root-new', version: '1.0.0', relation: 'direct' }],
+    resolveVersion: (name, range) => name === 'native-linux-x64' && range === '^2.0.0'
+      ? { version: '2.0.0', source: 'yarn.lock' }
+      : null,
+    fetchMetadata: async (name, version) => (name === 'root-new'
+      ? { name, version: '1.0.0', dist: { tarball: 'https://example.invalid/root.tgz' }, optionalDependencies: { 'native-linux-x64': '^2.0.0' } }
+      : { ...manifestFor(name), version }),
+    fetchTarball: async url => { resolvedUrls.push(url); return Buffer.from('tar') },
+    inspectTarball: () => ({ ok: true, violations: [], files: [] }),
+  })
+  assert.equal(resolved.status, 'EVALUATED')
+  assert.ok(resolvedUrls.some(url => url.includes('native-linux-x64-2.0.0.tgz')))
+  const optionalEvaluation = resolved.evaluations.find(entry => entry.name === 'native-linux-x64')
+  assert.equal(optionalEvaluation.resolution.source, 'yarn.lock')
+  assert.equal(optionalEvaluation.resolution.version, '2.0.0')
+})
+
+test('closure audit keeps every target-OS optional tarball in scope and records registry provenance', async () => {
+  const fetched = []
+  const report = await auditIntroducedPackages({
+    introduced: [{ name: 'root-new', version: '1.0.0', relation: 'direct' }],
+    resolveVersion: (name, range) => ({ version: '1.0.0', source: 'yarn.lock' }),
+    fetchMetadata: async name => (name === 'root-new'
+      ? {
+          name, version: '1.0.0', dist: { tarball: 'https://example.invalid/root.tgz' },
+          optionalDependencies: { 'native-darwin-arm64': '^1.0.0', 'native-win32-x64': '^1.0.0' },
+        }
+      : { name, version: '1.0.0', dist: { tarball: `https://example.invalid/${name}.tgz` }, os: [name.includes('win32') ? 'win32' : 'darwin'], cpu: [name.includes('arm64') ? 'arm64' : 'x64'] }),
+    fetchTarball: async url => { fetched.push(url); return Buffer.from(url) },
+    inspectTarball: buffer => (buffer.toString().includes('win32')
+      ? { ok: false, violations: ['native payload: package/win32.node'], files: [] }
+      : { ok: true, violations: [], files: [] }),
+  })
+  assert.ok(fetched.some(url => url.includes('darwin')))
+  assert.ok(fetched.some(url => url.includes('win32')))
+  assert.equal(report.status, 'NATIVE-VIOLATION')
+  const rootEvaluation = report.evaluations.find(entry => entry.name === 'root-new')
+  assert.equal(rootEvaluation.provenance.source, 'registry')
+  assert.equal(rootEvaluation.provenance.tarball, 'https://example.invalid/root.tgz')
+})
+
+test('yarn.lock parsing resolves optional ranges without guessing', () => {
+  const versions = parseYarnLockVersions([
+    '# This file is generated by running "yarn install" inside your project.',
+    '',
+    '"native-linux-x64@npm:^2.0.0, native-linux-x64@npm:~2.0.1":',
+    '  version: 2.0.2',
+    '  resolution: "native-linux-x64@npm:2.0.2"',
+    '',
+    '"@scope/native@npm:^1.0.0":',
+    '  version: 1.2.3',
+    '  resolution: "@scope/native@npm:1.2.3"',
+    '',
+  ].join('\n'))
+  assert.equal(versions.get('native-linux-x64@npm:^2.0.0'), '2.0.2')
+  assert.equal(versions.get('native-linux-x64@npm:~2.0.1'), '2.0.2')
+  assert.equal(versions.get('@scope/native@npm:^1.0.0'), '1.2.3')
+})
+
+test('dependency snapshot rethrows genuine required failures of installed optional packages', async (t) => {
+  const directory = await temporaryDirectory(t)
+  const workspace = path.join(directory, 'workspace')
+  await import('node:fs/promises').then(({ mkdir }) => mkdir(path.join(workspace, 'node_modules/optional-parent'), { recursive: true }))
+  await import('node:fs/promises').then(({ writeFile: write }) => Promise.all([
+    write(path.join(workspace, 'package.json'), JSON.stringify({
+      name: 'fixture-workspace', version: '1.0.0', optionalDependencies: { 'optional-parent': '1.0.0' },
+    })),
+    write(path.join(workspace, 'node_modules/optional-parent/package.json'), JSON.stringify({
+      name: 'optional-parent', version: '1.0.0', dependencies: { 'required-child': '1.0.0' },
+    })),
+  ]))
+  await assert.rejects(snapshotDependencies({ workspaceRoot: workspace }), /required-child/u)
+
+  const absentWorkspace = path.join(directory, 'absent')
+  await import('node:fs/promises').then(({ mkdir }) => mkdir(absentWorkspace, { recursive: true }))
+  await import('node:fs/promises').then(({ writeFile: write }) => write(path.join(absentWorkspace, 'package.json'), JSON.stringify({
+    name: 'absent-workspace', version: '1.0.0', optionalDependencies: { 'absent-native': '1.0.0' },
+  })))
+  const snapshot = await snapshotDependencies({ workspaceRoot: absentWorkspace })
+  assert.equal(snapshot.packageCount, 0)
+})
+
+test('audit closure writes a candidate-scoped NOT-EVALUATED artifact for input failures', async (t) => {
+  const directory = await temporaryDirectory(t)
+  const outputPath = path.join(directory, 'closure.json')
+  const auditScript = path.join(HERE, 'audit.mjs')
+  const { spawnSync } = await import('node:child_process')
+  const run = args => spawnSync(process.execPath, [auditScript, 'closure', ...args], { encoding: 'utf8' })
+  const unknownCandidate = run(['--candidate', 'not-a-candidate', '--baseline', path.join(directory, 'missing.json'), '--output', outputPath])
+  assert.notEqual(unknownCandidate.status, 0)
+  const unknownReport = JSON.parse(await readFile(outputPath, 'utf8'))
+  assert.equal(unknownReport.status, 'NOT-EVALUATED')
+  assert.equal(unknownReport.candidateId, 'not-a-candidate')
+  assert.match(unknownReport.errors.join('\n'), /Unknown candidate/u)
+
+  const badBaseline = run(['--candidate', 'doc-word-extractor', '--baseline', path.join(directory, 'missing.json'), '--output', outputPath])
+  assert.notEqual(badBaseline.status, 0)
+  const baselineReport = JSON.parse(await readFile(outputPath, 'utf8'))
+  assert.equal(baselineReport.status, 'NOT-EVALUATED')
+  assert.equal(baselineReport.candidateId, 'doc-word-extractor')
+  assert.equal(baselineReport.ok, false)
+})
+
+test('app root resolution handles exactly the six contract mappings and rejects anything else', async (t) => {
   const directory = await temporaryDirectory(t)
   const mappings = [
     ['mac-arm64', 'HuaAnWork.app/Contents/Resources/app'],
@@ -412,7 +761,12 @@ test('app root resolution handles all planned platform mappings and rejects ambi
     assert.equal((await resolveAppRoot(path.join(directory, outName))).appRoot, root)
   }
   await assert.rejects(resolveAppRoot(path.join(directory, 'missing')), /app root/)
-  const ambiguous = path.join(directory, 'mac-ambiguous')
+  for (const wildcard of ['mac-other', 'mac-arm64-extra', 'win-x64']) {
+    const unsupported = path.join(directory, wildcard)
+    await import('node:fs/promises').then(({ mkdir }) => mkdir(path.join(unsupported, 'HuaAnWork.app/Contents/Resources/app'), { recursive: true }))
+    await assert.rejects(resolveAppRoot(unsupported), /unsupported --app-out-dir/u)
+  }
+  const ambiguous = path.join(directory, 'mac-ambiguous', 'mac')
   await import('node:fs/promises').then(({ mkdir }) => Promise.all([
     mkdir(path.join(ambiguous, 'One.app/Contents/Resources/app'), { recursive: true }),
     mkdir(path.join(ambiguous, 'Two.app/Contents/Resources/app'), { recursive: true }),
@@ -429,19 +783,75 @@ test('package compare counts actual additions, removals, changes, bytes, budget 
     [
       { path: 'a.js', bytes: 10, sha256: 'a' }, { path: 'b.js', bytes: 20, sha256: 'b' },
       { path: 'changed.js', bytes: 12, sha256: 'new' }, { path: 'bad.node', bytes: 3, sha256: 'n' },
+      { path: 'libversioned.so.42', bytes: 4, sha256: 's' },
     ],
   )
-  assert.deepEqual(diff.added.map(entry => entry.path), ['b.js', 'bad.node'])
+  assert.deepEqual(diff.added.map(entry => entry.path), ['b.js', 'bad.node', 'libversioned.so.42'])
   assert.deepEqual(diff.removed.map(entry => entry.path), ['removed.js'])
   assert.deepEqual(diff.changed, [{
     path: 'changed.js', beforeBytes: 5, afterBytes: 12, bytesDelta: 7, beforeSha256: 'old', afterSha256: 'new',
   }])
-  assert.equal(diff.addedBytes, 23)
+  assert.equal(diff.addedBytes, 27)
   assert.equal(diff.removedBytes, 7)
-  assert.equal(diff.netBytes, 23)
-  assert.match(diff.nativeViolations.join('\n'), /bad\.node/)
+  assert.equal(diff.netBytes, 27)
+  assert.equal(diff.ok, false)
+  assert.match(diff.removalViolations.join('\n'), /removed\.js/u)
+  assert.match(diff.nativeViolations.join('\n'), /bad\.node/u)
+  assert.match(diff.nativeViolations.join('\n'), /libversioned\.so\.42/u)
   const overBudget = compareTrees([], Array.from({ length: 1501 }, (_, index) => ({ path: `${index}.js`, bytes: 1, sha256: 'x' })))
   assert.match(overBudget.budgetViolations.join('\n'), /1500/)
+})
+
+test('package compare fails removals and an empty candidate instead of reporting zero additions', () => {
+  const removed = compareTrees([{ path: 'a.js', bytes: 10, sha256: 'a' }], [])
+  assert.equal(removed.ok, false)
+  assert.equal(removed.addedFiles, 0)
+  assert.deepEqual(removed.removalViolations, ['removed file without an allowlist: a.js'])
+  const baseline = {
+    schema: 'legacy-office-package-inventory-v1', appRoot: '/baseline', platform: 'darwin', arch: 'arm64',
+    fileCount: 1, totalBytes: 10, files: [{ path: 'a.js', kind: 'file', bytes: 10, sha256: 'a'.repeat(64) }],
+  }
+  assert.throws(() => compareInventories(baseline, {
+    ...baseline, appRoot: '/candidate', fileCount: 0, totalBytes: 0, files: [],
+  }), /non-empty|empty/u)
+})
+
+test('inventory compare validates schema, counts, totals, SHA, kind, platform and arch', () => {
+  const baseline = {
+    schema: 'legacy-office-package-inventory-v1', appRoot: '/baseline', platform: 'darwin', arch: 'arm64',
+    fileCount: 1, totalBytes: 10, files: [{ path: 'a.js', kind: 'file', bytes: 10, sha256: 'a'.repeat(64) }],
+  }
+  const candidate = { ...baseline, appRoot: '/candidate' }
+  assert.equal(compareInventories(baseline, candidate).ok, true)
+  const invalidCandidates = [
+    [{ ...candidate, schema: 'other' }, /schema/u],
+    [{ ...candidate, fileCount: 2 }, /fileCount/u],
+    [{ ...candidate, totalBytes: 11 }, /totalBytes/u],
+    [{ ...candidate, platform: 'win32' }, /platform\/arch|platform/u],
+    [{ ...candidate, arch: 'ia32' }, /platform\/arch|arch/u],
+    [{ ...candidate, files: [{ ...candidate.files[0], sha256: 'zz' }] }, /sha256/ui],
+    [{ ...candidate, files: [{ ...candidate.files[0], kind: 'device' }] }, /kind/u],
+    [{ ...candidate, files: [{ ...candidate.files[0], bytes: -1 }], totalBytes: -1 }, /bytes/u],
+    [{ ...candidate, files: undefined }, /files/u],
+  ]
+  for (const [invalid, pattern] of invalidCandidates) {
+    assert.throws(() => compareInventories(baseline, invalid), pattern)
+  }
+  assert.throws(() => compareInventories(baseline, { ...candidate, files: [{ path: '/abs.js', kind: 'file', bytes: 1, sha256: 'a'.repeat(64) }], fileCount: 1, totalBytes: 1 }), /canonical/u)
+})
+
+test('package compare rejects aliasing paths and unsafe totals', () => {
+  for (const unsafe of ['/abs/a.js', '../a.js', './a.js', 'dir\\a.js', 'a//b.js', 'a/../b.js', '.']) {
+    assert.throws(
+      () => compareTrees([], [{ path: unsafe, bytes: 1, sha256: 'a' }]),
+      /canonical/u,
+      unsafe,
+    )
+  }
+  assert.throws(() => compareTrees([], [
+    { path: 'a.js', bytes: Number.MAX_SAFE_INTEGER, sha256: 'a' },
+    { path: 'b.js', bytes: Number.MAX_SAFE_INTEGER, sha256: 'b' },
+  ]), /safe/u)
 })
 
 test('inventory has no 60000-file cap and propagates lstat/read failures', async () => {
@@ -512,4 +922,175 @@ test('global resolver adds empty sections to every skipped R1/X3 outcome without
       }
     }
   }
+})
+
+test('P1 current chain follows MS-PPT CurrentUserAtom, UserEditAtom, PersistDirectoryAtom and SlidePersistAtom layouts', () => {
+  const streams = readCfbStreams(generateLegacyOfficeFixture('p1-current-slides'))
+  const current = pptRecords(streams.get('Current User'))
+  assert.equal(current.length, 1)
+  assert.equal(current[0].type, 0x0ff6)
+  const currentUser = current[0].payload
+  assert.equal(currentUser.readUInt32LE(0), 0x14, 'CurrentUserAtom size MUST be 0x14')
+  assert.equal(currentUser.readUInt32LE(4), 0xe391c05f, 'unencrypted headerToken')
+  assert.equal(currentUser.readUInt16LE(12), 0, 'lenUserName')
+  assert.equal(currentUser.readUInt16LE(14), 0x03f4, 'docFileVersion')
+  assert.equal(currentUser.readUInt8(16), 3, 'majorVersion')
+  assert.equal(currentUser.readUInt8(17), 0, 'minorVersion')
+  assert.ok([8, 9].includes(currentUser.readUInt32LE(20)), 'relVersion MUST be 8 or 9')
+
+  const document = streams.get('PowerPoint Document')
+  const records = pptRecords(document)
+  const userEditOffset = currentUser.readUInt32LE(8)
+  const userEdit = records.find(record => record.type === 0x0ff5)
+  assert.ok(userEdit, 'UserEditAtom must be reachable')
+  assert.equal(userEdit.offset, userEditOffset, 'offsetToCurrentEdit must point at the UserEditAtom')
+  const edit = userEdit.payload
+  assert.equal(edit.readUInt16LE(4), 0, 'UserEditAtom version SHOULD be 0')
+  assert.equal(edit.readUInt8(6), 0, 'minorVersion')
+  assert.equal(edit.readUInt8(7), 3, 'majorVersion MUST be 3')
+  assert.equal(edit.readUInt32LE(0), 257, 'lastSlideIdRef must identify the last slide')
+  const offsetLastEdit = edit.readUInt32LE(8)
+  const persistDirectoryOffset = edit.readUInt32LE(12)
+  assert.equal(offsetLastEdit, 0)
+  assert.ok(persistDirectoryOffset > offsetLastEdit && persistDirectoryOffset < userEdit.offset, 'persist directory must sit below UserEditAtom')
+  assert.equal(edit.readUInt32LE(16), 1, 'docPersistIdRef MUST be 1')
+  assert.ok(edit.readUInt32LE(20) > 3, 'persistIdSeed must cover all persist ids')
+
+  const persistDirectory = records.find(record => record.offset === persistDirectoryOffset)
+  assert.equal(persistDirectory.type, 0x1772)
+  const entries = []
+  for (let offset = 0; offset + 8 <= persistDirectory.payload.length; offset += 8) {
+    const identity = persistDirectory.payload.readUInt32LE(offset)
+    const count = identity >>> 20
+    assert.equal(count, 1)
+    const persistId = identity & 0xfffff
+    const target = persistDirectory.payload.readUInt32LE(offset + 4)
+    assert.ok(target >= offsetLastEdit && target < persistDirectoryOffset)
+    entries.push({ persistId, target })
+  }
+  assert.deepEqual(entries.map(entry => entry.persistId), [1, 2, 3])
+  assert.equal(entries[0].target, records[0].offset, 'DocumentContainer persist object')
+  const slideContainers = records.filter(record => record.type === 0x03ee)
+  assert.deepEqual(entries.slice(1).map(entry => entry.target), slideContainers.map(record => record.offset))
+
+  const slidePersistAtoms = []
+  const collect = record => {
+    if (record.type === 0x03f3) slidePersistAtoms.push(record)
+    if (record.type === 0x03e8 || record.type === 0x0ff0) {
+      for (const child of pptRecords(record.payload)) collect(child)
+    }
+  }
+  for (const record of records) collect(record)
+  assert.equal(slidePersistAtoms.length, 2)
+  assert.deepEqual(slidePersistAtoms.map(atom => atom.payload.readUInt32LE(8)), [1, 1], 'cTexts must be 1')
+  assert.deepEqual(slidePersistAtoms.map(atom => atom.payload.readUInt32LE(12)), [256, 257], 'slideId at documented offset')
+  assert.deepEqual(slidePersistAtoms.map(atom => atom.payload.readUInt32LE(0)), [2, 3])
+})
+
+test('P2 incremental chain links the previous edit and excludes the deleted slide from the current directory', () => {
+  const streams = readCfbStreams(generateLegacyOfficeFixture('p2-incremental-deleted-slide'))
+  const document = streams.get('PowerPoint Document')
+  const currentUser = pptRecords(streams.get('Current User'))[0].payload
+  const userEditOffset = currentUser.readUInt32LE(8)
+  assert.equal(document.readUInt16LE(userEditOffset + 2), 0x0ff5)
+  const edit = document.subarray(userEditOffset + 8, userEditOffset + 36)
+  const offsetLastEdit = edit.readUInt32LE(8)
+  const persistDirectoryOffset = edit.readUInt32LE(12)
+  assert.ok(offsetLastEdit > 0, 'incremental edit must reference the previous UserEditAtom')
+  assert.equal(document.readUInt16LE(offsetLastEdit + 2), 0x0ff5)
+  assert.ok(persistDirectoryOffset > offsetLastEdit && persistDirectoryOffset < userEditOffset)
+  const directoryLength = document.readUInt32LE(persistDirectoryOffset + 4)
+  for (let offset = persistDirectoryOffset + 8; offset + 8 <= persistDirectoryOffset + 8 + directoryLength; offset += 8) {
+    const target = document.readUInt32LE(offset + 4)
+    assert.ok(target >= offsetLastEdit && target < persistDirectoryOffset)
+  }
+})
+
+test('P3 declares encryption through CurrentUserAtom, CryptSession10Container and the EncryptedSummary stream', () => {
+  const streams = readCfbStreams(generateLegacyOfficeFixture('p3-encrypted-ppt'))
+  const currentUser = pptRecords(streams.get('Current User'))[0].payload
+  assert.equal(currentUser.readUInt32LE(4), 0xf3d1c4df, 'encrypted headerToken')
+  assert.ok(streams.has('EncryptedSummary'), 'stream name MUST be EncryptedSummary')
+  assert.equal(streams.has('EncryptionSummary'), false)
+  const document = streams.get('PowerPoint Document')
+  const records = pptRecords(document)
+  const userEdits = records.filter(record => record.type === 0x0ff5)
+  assert.equal(userEdits.length, 1, 'encrypted stream MUST contain exactly one UserEditAtom')
+  const edit = userEdits[0].payload
+  assert.equal(edit.length, 0x20, 'encrypted UserEditAtom must carry encryptSessionPersistIdRef')
+  const encryptPersistId = edit.readUInt32LE(28)
+  const persistDirectoryOffset = edit.readUInt32LE(12)
+  const persistDirectory = records.find(record => record.offset === persistDirectoryOffset)
+  assert.equal(persistDirectory.type, 0x1772)
+  let cryptSessionOffset
+  for (let offset = 0; offset + 8 <= persistDirectory.payload.length; offset += 8) {
+    const identity = persistDirectory.payload.readUInt32LE(offset)
+    if ((identity & 0xfffff) === encryptPersistId) cryptSessionOffset = persistDirectory.payload.readUInt32LE(offset + 4)
+  }
+  assert.ok(cryptSessionOffset !== undefined, 'encryptSessionPersistIdRef must resolve')
+  assert.equal(document.readUInt16LE(cryptSessionOffset + 2), 0x2f14, 'CryptSession10Container record type')
+  assert.equal(document.readUInt16LE(cryptSessionOffset) & 0xf, 0xf, 'CryptSession10Container recVer MUST be 0xF')
+})
+
+test('R1 oversized PPT shifts the whole chain by the oversized record length', () => {
+  const streams = readCfbStreams(generateLegacyOfficeFixture('r1-ppt-oversized-record'))
+  const document = streams.get('PowerPoint Document')
+  assert.equal(document.readUInt16LE(2), 0x0fa0, 'oversized record leads the stream')
+  assert.equal(document.readUInt32LE(4), 0x7fffffff)
+  const currentUser = pptRecords(streams.get('Current User'))[0].payload
+  const userEditOffset = currentUser.readUInt32LE(8)
+  assert.ok(userEditOffset > 8, 'CurrentUserAtom must point past the oversized record')
+  assert.equal(document.readUInt16LE(userEditOffset + 2), 0x0ff5)
+  const edit = document.subarray(userEditOffset + 8, userEditOffset + 36)
+  const persistDirectoryOffset = edit.readUInt32LE(12)
+  assert.ok(persistDirectoryOffset > 8 && persistDirectoryOffset < userEditOffset)
+  const directoryLength = document.readUInt32LE(persistDirectoryOffset + 4)
+  assert.ok(directoryLength > 0)
+  for (let offset = persistDirectoryOffset + 8; offset + 8 <= persistDirectoryOffset + 8 + directoryLength; offset += 8) {
+    const target = document.readUInt32LE(offset + 4)
+    assert.ok(target >= 8, 'persist offset must be shifted by the oversized record length')
+    assert.ok(target < persistDirectoryOffset)
+  }
+})
+
+test('D2 contains a real Word table (cell marks, TAP and PlcfHdd) instead of overclaimed paragraphs', () => {
+  const streams = readCfbStreams(generateLegacyOfficeFixture('d2-body-table-headers'))
+  const word = streams.get('WordDocument')
+  const table = streams.get('1Table')
+  const mainText = 'D2_正文\rD2_表格表头\x07D2_表格单元格甲\x07\x07D2_表格单元格乙\r'
+  const headerText = 'D2_页眉\r\rD2_页脚\r\r\r'
+  assert.equal(decodeUtf16(word.subarray(1024, 1024 + mainText.length * 2)), mainText)
+  assert.equal(decodeUtf16(word.subarray(1024 + mainText.length * 2, 1024 + (mainText.length + headerText.length) * 2)), headerText)
+  assert.equal(word.readUInt32LE(76), mainText.length, 'ccpText')
+  assert.equal(word.readUInt32LE(84), headerText.length, 'ccpHdd')
+
+  const plcfHddOffset = word.readUInt32LE(242)
+  const plcfHddLength = word.readUInt32LE(246)
+  assert.equal(plcfHddLength, 14 * 4)
+  const headerStories = []
+  for (let index = 0; index < 14; index += 1) headerStories.push(table.readUInt32LE(plcfHddOffset + index * 4))
+  assert.deepEqual(headerStories, [0, 0, 0, 0, 0, 0, 0, 0, 7, 7, 14, 14, 14, headerText.length])
+  assert.equal(headerStories[12], headerText.length - 1, 'second-to-last PlcfHdd CP MUST equal ccpHdd-1')
+
+  const papxPlcOffset = word.readUInt32LE(258)
+  assert.equal(word.readUInt32LE(262), 12)
+  assert.equal(table.readUInt32LE(papxPlcOffset), 1024, 'PlcBtePapx start FC')
+  assert.equal(table.readUInt32LE(papxPlcOffset + 4), 1024 + (mainText.length + headerText.length) * 2, 'PlcBtePapx end FC')
+  const papxPage = word.subarray(table.readUInt32LE(papxPlcOffset + 8) * 512)
+  assert.equal(papxPage[511], 10, 'PapxFkp cpara')
+  const offsets = [1, 2, 3].map(index => papxPage[44 + index * 13])
+  assert.ok(offsets.every(value => value > 0), 'table cell and row paragraphs must carry PAPX')
+  const props = offsets.map(value => papxPage.subarray(value * 2 + 1, value * 2 + 1 + (papxPage[value * 2] * 2 - 1)))
+  assert.ok(props[0].includes(Buffer.from([0x16, 0x24])), 'cell paragraph sprmPFInTable')
+  assert.ok(props[0].includes(Buffer.from([0x49, 0x66])), 'cell paragraph sprmPItap')
+  assert.ok(props[2].includes(Buffer.from([0x17, 0x24])), 'row mark sprmPFTtp')
+  assert.ok(props[2].includes(Buffer.from([0x08, 0xd6])), 'row mark sprmTDefTable')
+  assert.equal(papxPage[44], 0, 'body paragraph before the table stays default')
+
+  const chpxPlcOffset = word.readUInt32LE(250)
+  assert.equal(word.readUInt32LE(254), 12)
+  const chpxPage = word.subarray(table.readUInt32LE(chpxPlcOffset + 8) * 512)
+  assert.equal(chpxPage[511], 1, 'ChpxFkp crun')
+  assert.equal(chpxPage.readUInt32LE(0), 1024)
+  assert.equal(chpxPage.readUInt32LE(4), 1024 + (mainText.length + headerText.length) * 2)
 })

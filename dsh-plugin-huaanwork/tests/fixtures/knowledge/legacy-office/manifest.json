@@ -14,7 +14,7 @@
     {
       "id": "D2", "classId": "D2", "format": "doc", "path": "generated/D2.doc", "generator": "d2-body-table-headers",
       "requiredText": ["D2_正文", "D2_表格表头", "D2_表格单元格甲", "D2_表格单元格乙"], "forbiddenText": [],
-      "locator": { "kind": "file" }, "sha256": "abc90b6ebd2d8e7765224fa3eb91fade0da3ac933e0c99366f15e530a055ba13",
+      "locator": { "kind": "file" }, "sha256": "f6eb972dc556bf219a480a539d3178d3ead6c92a607aba6cfeaa57e8bb6dddb3",
       "expectedByCandidate": {
         "doc-word-extractor": { "status": "indexed", "statusReason": "legacy-doc-file-coordinates", "locator": { "kind": "file" }, "evidence": "E2E-SYNTHETIC" },
         "doc-cfb-clx-pcd": { "status": "indexed", "statusReason": "legacy-doc-file-coordinates", "locator": { "kind": "file" }, "evidence": "E2E-SYNTHETIC" },
@@ -129,7 +129,7 @@
       "id": "P1", "classId": "P1", "format": "ppt", "path": "generated/P1.ppt", "generator": "p1-current-slides",
       "requiredText": ["P1_第一页_中文", "P1_第二页_当前文本"], "forbiddenText": [],
       "locator": [{ "kind": "slide", "slide": 1 }, { "kind": "slide", "slide": 2 }],
-      "sha256": "aa1efcf5bd8ec596a26a34836230d6a1f0db503b43a002d558a04960275f66dd",
+      "sha256": "5f156b4b538ef41bb69c0d3bd68c45831ce44099af76c15c5a0a501004609119",
       "expectedByCandidate": {
         "ppt-cfb-current-persist": { "status": "indexed", "statusReason": null, "locator": [{ "kind": "slide", "slide": 1 }, { "kind": "slide", "slide": 2 }], "evidence": "E2E-SYNTHETIC" },
         "ppt-fail-closed": { "status": "skipped", "statusReason": "legacy-ppt-unsupported", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" }
@@ -139,7 +139,7 @@
       "id": "P2", "classId": "P2", "format": "ppt", "path": "generated/P2.ppt", "generator": "p2-incremental-deleted-slide",
       "requiredText": ["P2_当前幻灯片"], "forbiddenText": ["P2_已删除幻灯片_SENTINEL"],
       "locator": [{ "kind": "slide", "slide": 1 }],
-      "sha256": "d2cc585263cc3b2438030f75450c592ff60b78c863ec773004f8565e0bb8dc92",
+      "sha256": "bbfac82f333c7b2f0ca6c885db921cbee22a8e95d2000b76ee02f00948d2bd48",
       "expectedByCandidate": {
         "ppt-cfb-current-persist": { "oneOf": [
           { "status": "indexed", "statusReason": null, "locator": [{ "kind": "slide", "slide": 1 }], "evidence": "E2E-SYNTHETIC" },
@@ -151,7 +151,7 @@
     {
       "id": "P3-encrypted-ppt", "classId": "P3", "caseId": "encrypted-ppt", "format": "ppt", "path": "generated/P3-encrypted.ppt", "generator": "p3-encrypted-ppt",
       "requiredText": [], "forbiddenText": ["P3_加密占位文本"], "locator": null,
-      "sha256": "bf32e9c6fc982c6535224cdce02590ae84b97fc83d20c6c64ff7eb9505d7abfd",
+      "sha256": "a2480fde89687e5bc03300531085980d79fbed11e20a3e46af8dd48b23d23dc3",
       "expectedByCandidate": {
         "ppt-cfb-current-persist": { "status": "skipped", "statusReason": "encrypted", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
         "ppt-fail-closed": { "status": "skipped", "statusReason": "encrypted", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" }
@@ -276,7 +276,7 @@
     },
     {
       "id": "R1-ppt-oversized-record", "classId": "R1", "caseId": "oversized-record", "format": "ppt", "path": "generated/R1-ppt-oversized.ppt", "generator": "r1-ppt-oversized-record",
-      "requiredText": [], "forbiddenText": [], "locator": null, "sha256": "047fbc1c5cd7456b15dea53271c6ce7cb24ef6cf3989b4c90911692c6a6d1cd8",
+      "requiredText": [], "forbiddenText": [], "locator": null, "sha256": "9a6db43b8b4298f29a5005a53e576062fb920166e2d5db1987673bc5b4a39b05",
       "expectedByCandidate": {
         "ppt-cfb-current-persist": { "status": "skipped", "statusReason": "legacy-ppt-unsupported", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
         "ppt-fail-closed": { "status": "skipped", "statusReason": "legacy-ppt-unsupported", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" }
@@ -284,7 +284,7 @@
     },
     {
       "id": "R1-ppt-ole2-sector-loop", "classId": "R1", "caseId": "ole2-sector-loop", "format": "ppt", "path": "generated/R1-ppt-loop.ppt", "generator": "r1-ppt-sector-loop",
-      "requiredText": [], "forbiddenText": [], "locator": null, "sha256": "27bc8fe780d838f171a095e92cf2d941b50aea22413f619e18c3ceebdf07bbcd",
+      "requiredText": [], "forbiddenText": [], "locator": null, "sha256": "1b1209b91fd1c77e3b618306c8dc6bc2bce1ea5156deef190069cbf348eb562a",
       "expectedByCandidate": {
         "ppt-cfb-current-persist": { "status": "skipped", "statusReason": "corrupt-ole2", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
         "ppt-fail-closed": { "status": "skipped", "statusReason": "corrupt-ole2", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" }
@@ -292,7 +292,7 @@
     },
     {
       "id": "R1-ppt-ole2-sector-overlap", "classId": "R1", "caseId": "ole2-sector-overlap", "format": "ppt", "path": "generated/R1-ppt-overlap.ppt", "generator": "r1-ppt-sector-overlap",
-      "requiredText": [], "forbiddenText": [], "locator": null, "sha256": "bfaf1c763a3a7ab73f2dc880fd2669659bc40162e459c2bbb541bf1648971dec",
+      "requiredText": [], "forbiddenText": [], "locator": null, "sha256": "6d52e7bb57144c02fbf0e7d4f9cb2b36093f48e1b3d81a525b9d7b5c23745ccb",
       "expectedByCandidate": {
         "ppt-cfb-current-persist": { "status": "skipped", "statusReason": "corrupt-ole2", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
         "ppt-fail-closed": { "status": "skipped", "statusReason": "corrupt-ole2", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" }

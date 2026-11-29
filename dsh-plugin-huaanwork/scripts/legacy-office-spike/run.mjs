@@ -390,41 +390,47 @@ export async function executeMatrix({
 export async function runResourceProbe({ candidate, createPool, evidence = createPool === undefined ? 'E2E-SYNTHETIC' : 'MOCK' }) {
   const factory = createPool ?? defaultPoolFactory
   const previousVitest = process.env.VITEST
-  scrubPoolEnvironment()
-  const defaultPool = await factory({})
-  const defaultAssertions = {
-    timeoutMs: defaultPool.config.timeoutMs,
-    maxOldGenerationSizeMb: defaultPool.config.maxOldGenerationSizeMb,
-  }
-  assert.deepEqual(defaultAssertions, { timeoutMs: 60000, maxOldGenerationSizeMb: 256 })
-  await defaultPool.dispose()
-  let testPool
   try {
-    process.env.VITEST = '1'
-    testPool = await factory({ timeoutMs: 100 })
-    assert.equal(testPool.config.timeoutMs, 100)
-    assert.equal(testPool.config.maxOldGenerationSizeMb, 256)
-    const request = {
-      ...extractionRequest({ path: fileURLToPath(import.meta.url) }),
-      debugBusyLoopMs: 500,
-    }
-    const first = await testPool.extractFile('legacy-office-resource-spike', request)
-    const workerTerminated = first.ok === false && first.reason === 'extract-timeout' && testPool.activeWorkerCount() === 0
-    const followUpRequest = extractionRequest({ path: fileURLToPath(import.meta.url) })
-    const second = await testPool.extractFile('legacy-office-resource-spike', followUpRequest)
-    const replacementWorkerCreated = second.ok === true && testPool.activeWorkerCount() > 0
-    const shortenedSeam = {
-      timeoutMs: 100, busyLoopMs: 500, poolResult: first.reason,
-      workerTerminated, replacementWorkerCreated, mainProcessAlive: true,
-      observedHeapBytes: process.memoryUsage().heapUsed,
-    }
-    return {
-      schema: 'legacy-office-resources-v1', candidateId: candidate.id, evidence,
-      defaultAssertions, shortenedSeam,
-      ok: first.ok === false && first.reason === 'extract-timeout' && workerTerminated && replacementWorkerCreated,
+    scrubPoolEnvironment()
+    const defaultPool = await factory({})
+    try {
+      const defaultAssertions = {
+        timeoutMs: defaultPool.config.timeoutMs,
+        maxOldGenerationSizeMb: defaultPool.config.maxOldGenerationSizeMb,
+      }
+      assert.deepEqual(defaultAssertions, { timeoutMs: 60000, maxOldGenerationSizeMb: 256 })
+      let testPool
+      try {
+        process.env.VITEST = '1'
+        testPool = await factory({ timeoutMs: 100 })
+        assert.equal(testPool.config.timeoutMs, 100)
+        assert.equal(testPool.config.maxOldGenerationSizeMb, 256)
+        const request = {
+          ...extractionRequest({ path: fileURLToPath(import.meta.url) }),
+          debugBusyLoopMs: 500,
+        }
+        const first = await testPool.extractFile('legacy-office-resource-spike', request)
+        const workerTerminated = first.ok === false && first.reason === 'extract-timeout' && testPool.activeWorkerCount() === 0
+        const followUpRequest = extractionRequest({ path: fileURLToPath(import.meta.url) })
+        const second = await testPool.extractFile('legacy-office-resource-spike', followUpRequest)
+        const replacementWorkerCreated = second.ok === true && testPool.activeWorkerCount() > 0
+        const shortenedSeam = {
+          timeoutMs: 100, busyLoopMs: 500, poolResult: first.reason,
+          workerTerminated, replacementWorkerCreated, mainProcessAlive: true,
+          observedHeapBytes: process.memoryUsage().heapUsed,
+        }
+        return {
+          schema: 'legacy-office-resources-v1', candidateId: candidate.id, evidence,
+          defaultAssertions, shortenedSeam,
+          ok: first.ok === false && first.reason === 'extract-timeout' && workerTerminated && replacementWorkerCreated,
+        }
+      } finally {
+        if (testPool !== undefined) await testPool.dispose()
+      }
+    } finally {
+      await defaultPool.dispose()
     }
   } finally {
-    if (testPool !== undefined) await testPool.dispose()
     if (previousVitest === undefined) delete process.env.VITEST
     else process.env.VITEST = previousVitest
   }
@@ -459,6 +465,32 @@ export async function preparePackaged({
   return input
 }
 
+const MATRIX_STATUSES = new Set(['indexed', 'partial', 'skipped', 'error'])
+
+function validatePackagedExpectedBranch(branch, label) {
+  if (branch === null || typeof branch !== 'object' || Array.isArray(branch)) {
+    throw new Error(`Invalid packaged expected branch for ${label}`)
+  }
+  if (branch.oneOf !== undefined) {
+    if (!Array.isArray(branch.oneOf) || branch.oneOf.length === 0) throw new Error(`Invalid packaged expected oneOf for ${label}`)
+    branch.oneOf.forEach((entry, index) => validatePackagedExpectedBranch(entry, `${label}.oneOf[${index}]`))
+    return
+  }
+  if (typeof branch.status !== 'string' || !MATRIX_STATUSES.has(branch.status)) throw new Error(`Missing or invalid packaged expected status for ${label}`)
+  if (!Object.hasOwn(branch, 'statusReason')) throw new Error(`Missing packaged expected statusReason for ${label}`)
+  if (!Object.hasOwn(branch, 'locator')) throw new Error(`Missing packaged expected locator for ${label}`)
+  if (typeof branch.evidence !== 'string' || !EVIDENCE_LEVELS.has(branch.evidence)) throw new Error(`Missing or invalid packaged expected evidence for ${label}`)
+  if (branch.status === 'skipped' && !isDeepStrictEqual(branch.sections, [])) throw new Error(`Skipped packaged expected must have sections: [] for ${label}`)
+  for (const field of ['requiredText', 'forbiddenText']) {
+    if (branch[field] !== undefined && (!Array.isArray(branch[field]) || branch[field].some(value => typeof value !== 'string'))) {
+      throw new Error(`Invalid packaged expected ${field} for ${label}`)
+    }
+  }
+  if (branch.sha256 !== undefined && (typeof branch.sha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(branch.sha256))) {
+    throw new Error(`Invalid packaged expected sha256 for ${label}`)
+  }
+}
+
 function validatePackagedInput(input) {
   if (input === null || typeof input !== 'object' || !isDeepStrictEqual(Object.keys(input).sort(), ['samples', 'selectionSha256']) || !Array.isArray(input.samples)) {
     throw new Error('Invalid packaged input schema')
@@ -471,6 +503,7 @@ function validatePackagedInput(input) {
       throw new Error(`Invalid packaged sample identity or duplicate sample id: ${sample.id}`)
     }
     ids.add(sample.id)
+    validatePackagedExpectedBranch(sample.expected, sample.id)
   }
 }
 
@@ -493,6 +526,9 @@ export async function verifyPackaged({ inputPath, outputPath }) {
     remaining.delete(sample.id)
     await verifyFixtureFile(sample.path, sample.sha256)
     if (result.path !== sample.path || result.sha256 !== sample.sha256) throw new Error(`packaged sample SHA/path mismatch for ${sample.id}`)
+    if (result.actual === null || typeof result.actual !== 'object' || result.actual.kind !== 'document') {
+      throw new Error(`packaged actual result for ${sample.id} must be a document outcome with kind 'document'`)
+    }
     const validation = validateMatrix({ actual: result.actual, expected: sample.expected })
     if (!validation.ok) throw new Error(`packaged actual result mismatch for ${sample.id}: ${validation.errors.join('; ')}`)
   }

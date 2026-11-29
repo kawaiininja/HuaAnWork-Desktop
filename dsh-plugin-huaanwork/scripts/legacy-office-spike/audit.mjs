@@ -28,7 +28,6 @@ async function fetchJson(url) {
 async function defaultFetchMetadata(name, version) {
   const packument = await fetchJson(`https://registry.npmjs.org/${registryName(name)}`)
   const selected = packument.versions?.[version]
-    ?? packument.versions?.[semver.maxSatisfying(Object.keys(packument.versions ?? {}), version)]
   if (selected === undefined) throw new Error(`Registry has no ${name}@${version} manifest`)
   return selected
 }
@@ -64,13 +63,40 @@ function validateTarChecksum(block, offset) {
   if (actual !== declared) throw new Error(`Invalid tar checksum at byte ${offset}`)
 }
 
+function nativePathReason(value) {
+  const lower = value.toLowerCase()
+  if (/\.(?:node|dll|dylib|so(?:\.\d+)*|exe)$/u.test(lower)) return `native payload: ${value}`
+  if (/(?:^|\/)binding\.gyp$/u.test(lower)) return `native build definition: ${value}`
+  if (/(?:^|\/)prebuilds?\//u.test(lower)) return `prebuilt native payload directory: ${value}`
+  return null
+}
+
 function fileViolations(file) {
-  const lower = file.path.toLowerCase()
   const violations = []
-  if (/\.(?:node|dll|dylib|so|exe)$/u.test(lower)) violations.push(`native payload: ${file.path}`)
-  if (/(?:^|\/)binding\.gyp$/u.test(lower)) violations.push(`native build definition: ${file.path}`)
-  if (/(?:^|\/)prebuilds?\//u.test(lower)) violations.push(`prebuilt native payload directory: ${file.path}`)
+  for (const candidate of [file.path, file.target].filter(value => typeof value === 'string' && value !== '')) {
+    const reason = nativePathReason(candidate)
+    if (reason !== null) violations.push(file.target === undefined ? reason : `${file.kind} ${file.path}: ${reason}`)
+  }
   return violations
+}
+
+function parsePaxRecords(data) {
+  const records = new Map()
+  let offset = 0
+  while (offset < data.length) {
+    const space = data.indexOf(0x20, offset)
+    if (space === -1) break
+    const length = Number.parseInt(data.toString('latin1', offset, space), 10)
+    if (!Number.isSafeInteger(length) || length <= space - offset + 1) throw new Error('Invalid PAX record length')
+    const end = offset + length
+    if (end > data.length) throw new Error('Truncated PAX record')
+    const record = data.toString('utf8', space + 1, end - 1)
+    const equals = record.indexOf('=')
+    if (equals === -1) throw new Error('Invalid PAX record')
+    records.set(record.slice(0, equals), record.slice(equals + 1))
+    offset = end
+  }
+  return records
 }
 
 /** Read-only gzip/tar inspection. No package code or lifecycle script is executed. */
@@ -85,6 +111,9 @@ export function inspectTarball(tarball) {
   const manifests = []
   let offset = 0
   let entries = 0
+  let pendingLongName = null
+  let pendingLongLink = null
+  let pendingPax = null
   while (offset < archive.length) {
     if (offset + 512 > archive.length) throw new Error('Truncated tar header')
     const block = archive.subarray(offset, offset + 512)
@@ -96,22 +125,58 @@ export function inspectTarball(tarball) {
     const size = tarNumber(archive, offset + 124, 12)
     const name = tarString(archive, offset, 100)
     const prefix = tarString(archive, offset + 345, 155)
-    const filePath = prefix === '' ? name : `${prefix}/${name}`
+    const headerLink = tarString(archive, offset + 157, 100)
     const type = archive[offset + 156]
     const dataStart = offset + 512
     const dataEnd = dataStart + size
-    if (dataEnd > archive.length) throw new Error(`Truncated tar entry: ${filePath}`)
-    if ((type === 0 || type === 0x30) && filePath !== '') {
-      const data = archive.subarray(dataStart, dataEnd)
-      files.push({ path: filePath, bytes: size })
-      if (/(?:^|\/)package\.json$/u.test(filePath)) {
-        try { manifests.push(JSON.parse(data.toString('utf8'))) } catch (error) {
-          throw new Error(`Invalid ${filePath}: ${error.message}`, { cause: error })
-        }
-      }
-    }
+    if (dataEnd > archive.length) throw new Error(`Truncated tar entry: ${name}`)
+    const data = archive.subarray(dataStart, dataEnd)
     entries += 1
     if (entries > 1_000_000) throw new Error('Tar entry count exceeds audit safety bound')
+
+    if (type === 0x4c) {
+      pendingLongName = data.toString('utf8').replace(/\0+$/u, '')
+      if (pendingLongName === '') throw new Error('Empty GNU long name entry')
+    } else if (type === 0x4b) {
+      pendingLongLink = data.toString('utf8').replace(/\0+$/u, '')
+      if (pendingLongLink === '') throw new Error('Empty GNU long link entry')
+    } else if (type === 0x78) {
+      pendingPax = parsePaxRecords(data)
+    } else if (type === 0x67) {
+      throw new Error('Global PAX headers cannot be evaluated safely')
+    } else if (type === 0x35) {
+      pendingLongName = null
+      pendingLongLink = null
+      pendingPax = null
+    } else if (type === 0 || type === 0x30 || type === 0x31 || type === 0x32) {
+      const filePath = pendingPax?.get('path') ?? pendingLongName ?? (prefix === '' ? name : `${prefix}/${name}`)
+      if (filePath === '') throw new Error('Tar entry has an empty path')
+      const linkTarget = pendingPax?.get('linkpath') ?? pendingLongLink ?? (headerLink === '' ? null : headerLink)
+      if (type === 0 || type === 0x30) {
+        files.push({ path: filePath, kind: 'file', bytes: size })
+        if (/(?:^|\/)package\.json$/u.test(filePath)) {
+          try { manifests.push(JSON.parse(data.toString('utf8'))) } catch (error) {
+            throw new Error(`Invalid ${filePath}: ${error.message}`, { cause: error })
+          }
+        }
+      } else {
+        if (linkTarget === null || linkTarget === '') throw new Error(`Tar link entry ${filePath} has no target path`)
+        if (/(?:^|\/)package\.json$/u.test(filePath) || /(?:^|\/)package\.json$/u.test(linkTarget)) {
+          throw new Error(`Cannot evaluate tar link ${filePath} to ${linkTarget}: package.json content is not directly readable`)
+        }
+        files.push({
+          path: filePath,
+          kind: type === 0x31 ? 'hardlink' : 'symlink',
+          bytes: 0,
+          target: linkTarget,
+        })
+      }
+      pendingLongName = null
+      pendingLongLink = null
+      pendingPax = null
+    } else {
+      throw new Error(`Unsupported tar entry type 0x${type.toString(16)} for ${name}; cannot evaluate safely`)
+    }
     offset = dataStart + Math.ceil(size / 512) * 512
   }
   if (files.length === 0) throw new Error('Tarball contains no regular files')
@@ -128,6 +193,19 @@ function snapshotRelation(relations) {
   if (relations.has('direct')) return 'direct'
   if (relations.has('transitive')) return 'transitive'
   return 'optional'
+}
+
+const PACKAGE_NOT_FOUND_CODE = 'LEGACY_OFFICE_PACKAGE_NOT_FOUND'
+
+function packageNotFound(name, fromDirectory) {
+  const error = new Error(`Unable to locate installed dependency ${name} from ${fromDirectory}`)
+  error.code = PACKAGE_NOT_FOUND_CODE
+  error.packageName = name
+  return error
+}
+
+function isMissingOptional(error, dependency) {
+  return error.code === PACKAGE_NOT_FOUND_CODE && error.packageName === dependency
 }
 
 export async function snapshotDependencies({ workspaceRoot = WORKSPACE_ROOT } = {}) {
@@ -149,7 +227,7 @@ export async function snapshotDependencies({ workspaceRoot = WORKSPACE_ROOT } = 
       if (path.resolve(current) === path.resolve(REPOSITORY_ROOT) || path.dirname(current) === current) break
       current = path.dirname(current)
     }
-    throw new Error(`Unable to locate installed dependency ${name} from ${fromDirectory}`)
+    throw packageNotFound(name, fromDirectory)
   }
 
   async function addPackage(name, range, relation, fromDirectory, ancestry) {
@@ -181,8 +259,9 @@ export async function snapshotDependencies({ workspaceRoot = WORKSPACE_ROOT } = 
       try {
         await addPackage(dependency, dependencyRange, 'optional', directory, identity)
       } catch (error) {
-        // Optional packages for other OS/CPU targets are evaluated from registry metadata by closure.
-        if (!error.message.startsWith('Unable to locate installed dependency')) throw error
+        // Only a genuinely absent optional package is treated as an out-of-target optional.
+        // Required-dependency failures inside an installed optional package must stay fatal.
+        if (!isMissingOptional(error, dependency)) throw error
         record.missingOptional ??= []
         record.missingOptional.push({ name: dependency, range: dependencyRange, reason: error.message })
       }
@@ -195,7 +274,7 @@ export async function snapshotDependencies({ workspaceRoot = WORKSPACE_ROOT } = 
   for (const [name, range] of optional) {
     if (required.some(([requiredName]) => requiredName === name)) continue
     try { await addPackage(name, range, 'optional', absoluteWorkspace, 'root') } catch (error) {
-      if (!error.message.startsWith('Unable to locate installed dependency')) throw error
+      if (!isMissingOptional(error, name)) throw error
     }
   }
   return {
@@ -227,12 +306,37 @@ export function compareDependencySnapshots(baseline, current) {
   }
 }
 
-function selectedOptionalManifest(metadata, range) {
-  if (metadata.versions === undefined) return metadata
-  const version = semver.valid(range) ?? semver.maxSatisfying(Object.keys(metadata.versions), range)
-  const selected = version === null ? undefined : metadata.versions[version]
-  if (selected === undefined) throw new Error(`Unable to resolve optional dependency range ${range}`)
-  return selected
+/** Parse Yarn Berry lockfile descriptors into name@range -> resolved version. */
+export function parseYarnLockVersions(lockText) {
+  const versions = new Map()
+  let descriptors = []
+  for (const line of lockText.split('\n')) {
+    if (line === '' || line.startsWith('#')) continue
+    if (!line.startsWith(' ') && line.trimEnd().endsWith(':')) {
+      descriptors = line.trimEnd().slice(0, -1).split(',').map(part => part.trim().replaceAll('"', ''))
+      continue
+    }
+    if (descriptors.length > 0 && line.startsWith('  version:')) {
+      const version = line.trim().slice('version:'.length).trim().replaceAll('"', '')
+      if (!/^\d+\.\d+\.\d+(?:[-+].*)?$/u.test(version)) throw new Error(`Invalid lockfile version ${version}`)
+      for (const descriptor of descriptors) versions.set(descriptor, version)
+      descriptors = []
+      continue
+    }
+  }
+  return versions
+}
+
+function exactManifestFor(metadata, version, label) {
+  if (metadata?.versions !== undefined) {
+    const selected = metadata.versions[version]
+    if (selected === undefined) throw new Error(`Registry metadata has no ${label}@${version}`)
+    return selected
+  }
+  if (metadata?.version !== undefined && metadata.version !== version) {
+    throw new Error(`Resolved ${label} version ${version} differs from metadata ${metadata.version}`)
+  }
+  return metadata
 }
 
 export async function auditIntroducedPackages({
@@ -241,6 +345,7 @@ export async function auditIntroducedPackages({
   fetchMetadata = defaultFetchMetadata,
   fetchTarball = defaultFetchTarball,
   inspectTarball: inspect = inspectTarball,
+  resolveVersion,
 }) {
   const baselineKeys = new Set(baseline.packages.map(packageKey))
   const evaluations = []
@@ -254,17 +359,36 @@ export async function auditIntroducedPackages({
     seen.add(identity)
     let metadata
     let tarballUrl
+    const optionalResolution = []
     try {
-      metadata = entry.dist?.tarball === undefined
-        ? selectedOptionalManifest(await fetchMetadata(entry.name, entry.version), entry.version)
-        : entry
+      let provenance
+      if (entry.dist?.tarball === undefined) {
+        metadata = await fetchMetadata(entry.name, entry.version)
+        if (metadata?.versions !== undefined) metadata = exactManifestFor(metadata, entry.version, identity)
+        provenance = {
+          source: 'registry',
+          registry: 'https://registry.npmjs.org',
+          tarball: metadata?.dist?.tarball,
+        }
+      } else {
+        metadata = entry
+        provenance = { source: 'installed-or-pinned', tarball: entry.dist.tarball }
+      }
       tarballUrl = metadata.dist?.tarball
       if (typeof tarballUrl !== 'string') throw new Error(`No tarball URL for ${identity}`)
       const optionalDependencies = Object.entries(metadata.optionalDependencies ?? {})
       for (const [name, range] of optionalDependencies) {
-        const optionalMetadata = selectedOptionalManifest(await fetchMetadata(name, range), range)
-        if (typeof optionalMetadata.version !== 'string') throw new Error(`No resolved version for optional ${name}@${range}`)
-        queue.push({ ...optionalMetadata, relation: 'optional', optional: true })
+        // Ruling: every target OS/CPU optional tarball is in scope; never filter by host.
+        const resolution = resolveVersion === undefined
+          ? (semver.valid(range) === range ? { version: range, source: 'exact-range' } : null)
+          : await resolveVersion(name, range)
+        if (resolution === null || resolution === undefined) {
+          throw new Error(`No lockfile/installed resolution for optional dependency ${name}@${range}; refusing to guess a version`)
+        }
+        const pinned = exactManifestFor(await fetchMetadata(name, resolution.version), resolution.version, name)
+        if (typeof pinned.version !== 'string') throw new Error(`No resolved version for optional ${name}@${range}`)
+        optionalResolution.push({ name, range, version: resolution.version, source: resolution.source })
+        queue.push({ ...pinned, relation: 'optional', optional: true, resolution: { version: resolution.version, source: resolution.source } })
       }
       const bytes = await fetchTarball(tarballUrl)
       const inspection = inspect(bytes)
@@ -274,6 +398,7 @@ export async function auditIntroducedPackages({
         optional: entry.optional === true || entry.relation === 'optional', tarball: tarballUrl, target,
         status: inspection.ok ? 'EVALUATED' : 'NATIVE-VIOLATION',
         files: inspection.files, violations: inspection.violations,
+        provenance, optionalResolution, resolution: entry.resolution,
       })
       violations.push(...inspection.violations.map(violation => `${identity}: ${violation}`))
     } catch (error) {
@@ -282,7 +407,7 @@ export async function auditIntroducedPackages({
       evaluations.push({
         name: entry.name, version: entry.version, relation: entry.relation,
         optional: entry.optional === true || entry.relation === 'optional', tarball: tarballUrl,
-        status: 'NOT-EVALUATED', error: message, files: [], violations: [],
+        status: 'NOT-EVALUATED', error: message, files: [], violations: [], optionalResolution,
       })
     }
   }
@@ -313,41 +438,89 @@ async function writeJson(outputPath, value) {
   await writeFile(absolute, `${JSON.stringify(value, null, 2)}\n`)
 }
 
+function notEvaluatedReport(candidateId, error) {
+  return {
+    schema: 'legacy-office-native-audit-v1',
+    status: 'NOT-EVALUATED',
+    ok: false,
+    candidateId: candidateId ?? null,
+    introducedCount: 0,
+    evaluations: [],
+    errors: [error.message ?? String(error)],
+    violations: [],
+  }
+}
+
+async function writeFailureArtifact(outputPath, candidateId, error) {
+  if (outputPath === undefined) return
+  try {
+    await writeJson(outputPath, notEvaluatedReport(candidateId, error))
+  } catch {
+    // The original failure is more informative than a second write failure.
+  }
+}
+
+async function optionalLockResolver() {
+  try {
+    const lockText = await readFile(path.join(REPOSITORY_ROOT, 'yarn.lock'), 'utf8')
+    const versions = parseYarnLockVersions(lockText)
+    return (name, range) => {
+      for (const descriptor of [`${name}@${range}`, `${name}@npm:${range}`]) {
+        const version = versions.get(descriptor)
+        if (version !== undefined) return { version, source: 'yarn.lock' }
+      }
+      return null
+    }
+  } catch {
+    return null
+  }
+}
+
 async function main() {
   const { command, options } = parseArgs(process.argv.slice(2))
   if (command === 'snapshot') {
-    await writeJson(options.output, await snapshotDependencies())
+    try {
+      await writeJson(options.output, await snapshotDependencies())
+    } catch (error) {
+      await writeFailureArtifact(options.output, null, error)
+      throw error
+    }
     return
   }
   if (command === 'closure') {
-    if (!options.candidate || !options.baseline) throw new Error('closure requires --candidate and --baseline')
-    const candidates = JSON.parse(await readFile(path.join(FIXTURE_DIR, 'candidates.json'), 'utf8')).candidates
-    const candidate = candidates.find(entry => entry.id === options.candidate)
-    if (candidate === undefined) throw new Error(`Unknown candidate: ${options.candidate}`)
-    if (candidate.parser === 'none') {
-      await writeJson(options.output, { schema: 'legacy-office-native-audit-v1', status: 'EVALUATED', ok: true, candidateId: candidate.id, introducedCount: 0, evaluations: [], errors: [], violations: [] })
+    try {
+      if (!options.candidate || !options.baseline) throw new Error('closure requires --candidate and --baseline')
+      const candidates = JSON.parse(await readFile(path.join(FIXTURE_DIR, 'candidates.json'), 'utf8')).candidates
+      const candidate = candidates.find(entry => entry.id === options.candidate)
+      if (candidate === undefined) throw new Error(`Unknown candidate: ${options.candidate}`)
+      if (candidate.parser === 'none') {
+        await writeJson(options.output, { schema: 'legacy-office-native-audit-v1', status: 'EVALUATED', ok: true, candidateId: candidate.id, introducedCount: 0, evaluations: [], errors: [], violations: [] })
+        return
+      }
+      const baseline = JSON.parse(await readFile(path.resolve(options.baseline), 'utf8'))
+      const current = await snapshotDependencies()
+      const comparison = compareDependencySnapshots(baseline, current)
+      const introduced = comparison.introduced.map(entry => entry.name === candidate.package && candidate.source
+        ? { ...entry, dist: { tarball: candidate.source } }
+        : entry)
+      const rootIntroduced = introduced.some(entry => entry.name === candidate.package && entry.version === candidate.version)
+      const report = rootIntroduced ? {
+        ...await auditIntroducedPackages({ introduced, baseline, resolveVersion: await optionalLockResolver() ?? undefined }),
+        candidateId: candidate.id,
+        removed: comparison.removed,
+      } : {
+        schema: 'legacy-office-native-audit-v1', status: 'NOT-EVALUATED', ok: false,
+        candidateId: candidate.id, introducedCount: introduced.length, evaluations: [],
+        errors: [`Candidate root ${candidate.package}@${candidate.version} is not newly introduced; baseline or installation is not reproducible`],
+        violations: [], removed: comparison.removed,
+      }
+      await writeJson(options.output, report)
+      if (!report.ok) process.exitCode = 1
       return
+    } catch (error) {
+      await writeFailureArtifact(options.output, options.candidate, error)
+      throw error
     }
-    const baseline = JSON.parse(await readFile(path.resolve(options.baseline), 'utf8'))
-    const current = await snapshotDependencies()
-    const comparison = compareDependencySnapshots(baseline, current)
-    const introduced = comparison.introduced.map(entry => entry.name === candidate.package && candidate.source
-      ? { ...entry, dist: { tarball: candidate.source } }
-      : entry)
-    const rootIntroduced = introduced.some(entry => entry.name === candidate.package && entry.version === candidate.version)
-    const report = rootIntroduced ? {
-      ...await auditIntroducedPackages({ introduced, baseline }),
-      candidateId: candidate.id,
-      removed: comparison.removed,
-    } : {
-      schema: 'legacy-office-native-audit-v1', status: 'NOT-EVALUATED', ok: false,
-      candidateId: candidate.id, introducedCount: introduced.length, evaluations: [],
-      errors: [`Candidate root ${candidate.package}@${candidate.version} is not newly introduced; baseline or installation is not reproducible`],
-      violations: [], removed: comparison.removed,
-    }
-    await writeJson(options.output, report)
-    if (!report.ok) process.exitCode = 1
-    return
   }
   throw new Error(`Unknown audit command: ${command ?? '(missing)'}; expected snapshot or closure`)
 }
