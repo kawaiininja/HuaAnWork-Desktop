@@ -586,6 +586,10 @@ export async function sendToAgent(
       }
     }
 
+    // I-3：确定性默认会话被删后经空标签首条发送重建时，`dispatchAt` / `followup` 先于
+    // `rememberSessionKnowledgeMount` 产生引用；在回合开始前同步退掉旧删除墓碑。
+    sessionCitationTombstoneRetirer?.(routeCtx.profileDir, sessionId, routeCtx.logger)
+
     if (atName && atKind === 'expert-team') {
       // typed 团队目标:只走专家团启动,typed token 永不回退成同名 `@<slug>` 智能体。
       // 团队校验、运行创建、租约与观察器都在 followup 之前完成;回合锚由下方统一登记。
@@ -1550,6 +1554,28 @@ export function setSessionKnowledgeWriter(writer: SessionKnowledgeWriter | undef
     if (disposed) return
     disposed = true
     if (sessionKnowledgeWriter === writer) sessionKnowledgeWriter = undefined
+  }
+}
+
+/** 回合启动前同步退掉该会话引用删除墓碑的注入入口（I-3，按函数身份注销）。 */
+export type SessionCitationTombstoneRetirer = (
+  profileDir: string,
+  sessionId: string,
+  logger?: (message: string) => void,
+) => void
+
+let sessionCitationTombstoneRetirer: SessionCitationTombstoneRetirer | undefined
+
+/** 注入同步退墓碑入口，返回按身份校验的 disposer。 */
+export function setSessionCitationTombstoneRetirer(
+  retirer: SessionCitationTombstoneRetirer | undefined,
+): () => void {
+  sessionCitationTombstoneRetirer = retirer
+  let disposed = false
+  return () => {
+    if (disposed) return
+    disposed = true
+    if (sessionCitationTombstoneRetirer === retirer) sessionCitationTombstoneRetirer = undefined
   }
 }
 

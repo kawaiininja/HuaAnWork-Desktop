@@ -137,6 +137,21 @@ async function mount(props: Partial<KnowledgeBaseViewProps> = {}): Promise<HTMLD
   return container;
 }
 
+async function rerenderView(props: Partial<KnowledgeBaseViewProps> = {}): Promise<void> {
+  if (root === undefined) throw new Error("KnowledgeBaseView not mounted");
+  const full: KnowledgeBaseViewProps = {
+    platform: "darwin",
+    knowledgeChangeSignal: 0,
+    onGoToChat: () => undefined,
+    ...props,
+  };
+  const target = root;
+  await act(async () => {
+    target.render(createElement(KnowledgeBaseView, full));
+  });
+  await flush();
+}
+
 function buttonByText(scope: ParentNode, text: string): HTMLButtonElement | null {
   const match = Array.from(scope.querySelectorAll("button")).find(
     (button) => (button.textContent ?? "").trim() === text,
@@ -357,9 +372,32 @@ describe("KnowledgeBaseView 卡片状态行与异常", () => {
       "knowledge.sync": () => ({ accepted: true }),
     });
     const view = await mount();
-    expect(view.textContent).toContain("知识视图正在重置");
+    expect(view.textContent).toContain("知识视图待重置");
     await click(buttonByText(view, "重试"));
     expect(callsOf("knowledge.sync")).toEqual([[{ id: "kb-1" }]]);
+  });
+
+  it("avoids duplicate or contradictory watch status in the detail subtitle (M-2)", async () => {
+    stubRpc({
+      "knowledge.list": () => ({
+        knowledgeBases: [
+          summary({ id: "kb-1", name: "正常库", phase: "watching", watchPaused: false }),
+          summary({ id: "kb-2", name: "监听失败库", phase: "watch-failed", watchPaused: false }),
+          summary({ id: "kb-3", name: "整理暂停库", phase: "organizing", watchPaused: true }),
+        ],
+      }),
+      "knowledge.wikiTree": () => ({ nodes: [] }),
+    });
+    const view = await mount();
+    expect(view.textContent).toContain("当前状态：监听中");
+    expect(view.textContent).not.toContain("监听中 · 监听中");
+
+    await click(Array.from(view.querySelectorAll("button")).find((b) => (b.textContent ?? "").includes("监听失败库")) ?? null);
+    expect(view.textContent).toContain("当前状态：监听异常（已降级为定时同步）");
+    expect(view.textContent).not.toContain("已降级为定时同步） · 监听中");
+
+    await click(Array.from(view.querySelectorAll("button")).find((b) => (b.textContent ?? "").includes("整理暂停库")) ?? null);
+    expect(view.textContent).toContain("当前状态：整理中 · 监听已暂停");
   });
 });
 
@@ -382,16 +420,18 @@ describe("KnowledgeBaseView 文档与索引", () => {
             organizedSha256: "aaa",
           }),
           doc({ docId: "doc-c", relPath: "docs/summary.md", status: "indexed", extractMode: "text", lastOrganizeError: "模型超时" }),
+          doc({ docId: "doc-d", relPath: "docs/pending.md", status: "indexed", extractMode: "text" }),
         ],
-        total: 3,
+        total: 4,
       }),
     });
     const view = await mount();
     await click(buttonByText(view, "文档与索引"));
     const text = view.textContent ?? "";
-    expect(text).toContain("共 3 份");
+    expect(text).toContain("共 4 份");
     expect(text).toContain("跳过 1");
     expect(text).toContain("提取：无");
+    expect(text).toContain("整理：不参与");
     expect(text).toContain("整理：待整理");
     expect(text).toContain("跳过原因：unsupported-media");
     expect(text).toContain("已解析前 50/182 页");
@@ -399,6 +439,9 @@ describe("KnowledgeBaseView 文档与索引", () => {
     expect(text).toContain("整理：已整理");
     expect(text).toContain("整理失败：模型超时");
     expect(text).toContain("整理：失败");
+    const docRows = Array.from(view.querySelectorAll(".kb-doc"));
+    expect(buttonByText(docRows[0]!, "重试整理")?.disabled).toBe(true);
+    expect(buttonByText(docRows[3]!, "重试整理")?.disabled).toBe(false);
     expect(callsOf("knowledge.docs")[0]).toEqual([{ id: "kb-1", limit: 200, offset: 0 }]);
   });
 
@@ -749,18 +792,28 @@ describe("KnowledgeBaseView 右栏操作", () => {
 });
 
 describe("KnowledgeBaseView 知识视图与请求序号", () => {
-  it("shows displayName and relPath in the collapsible tree and renders the selected wiki file", async () => {
+  it("shows readable names without exposing docs/<docId>.md and collapses the wiki tree (I-4, I-8)", async () => {
     stubRpc({
       "knowledge.list": () => ({ knowledgeBases: [summary()] }),
       "knowledge.wikiTree": () => ({
         nodes: [
           {
             name: "docs",
-            displayName: "文档",
+            displayName: "docs",
             relPath: "docs",
             isDir: true,
             children: [
-              { name: "4f7c2a90-uuid.md", displayName: "季度报告", relPath: "docs/report.md", isDir: false },
+              // 真实后端格式：displayName/name 是可读源相对路径，relPath 是内部 docs/<docId>.md。
+              { name: "reports/q4.md", displayName: "reports/q4.md", relPath: "docs/4f7c2a90-uuid.md", isDir: false },
+            ],
+          },
+          {
+            name: "topics",
+            displayName: "topics",
+            relPath: "topics",
+            isDir: true,
+            children: [
+              { name: "arch.md", displayName: "arch.md", relPath: "topics/arch.md", isDir: false },
             ],
           },
         ],
@@ -769,15 +822,91 @@ describe("KnowledgeBaseView 知识视图与请求序号", () => {
     });
     const view = await mount();
     const text = view.textContent ?? "";
-    expect(text).toContain("文档");
-    expect(text).toContain("季度报告");
-    expect(text).toContain("docs/report.md");
-    expect(text).not.toContain("4f7c2a90-uuid.md");
+    expect(text).toContain("q4.md");
+    expect(text).toContain("reports/q4.md");
+    expect(text).toContain("topics/arch.md");
+    expect(text).not.toContain("4f7c2a90-uuid");
 
-    await click(view.querySelector('button[title="docs/report.md"]'));
-    expect(callsOf("knowledge.wikiFile")).toEqual([[{ id: "kb-1", path: "docs/report.md" }]]);
+    const q4Button = view.querySelector<HTMLButtonElement>('button[title="reports/q4.md"]');
+    expect(q4Button).not.toBeNull();
+    expect(view.querySelector('button[title="docs/4f7c2a90-uuid.md"]')).toBeNull();
+    await click(q4Button);
+    expect(callsOf("knowledge.wikiFile")).toEqual([[{ id: "kb-1", path: "docs/4f7c2a90-uuid.md" }]]);
     expect(view.textContent).toContain("季度总结");
     expect(view.textContent).toContain("正文内容");
+
+    // I-8：收起目录与展开目录切换。
+    const toggle = buttonByText(view, "收起目录");
+    expect(toggle?.getAttribute("aria-expanded")).toBe("true");
+    expect(view.querySelector(".kb-wiki-tree")).not.toBeNull();
+    await click(toggle);
+    expect(buttonByText(view, "展开目录")?.getAttribute("aria-expanded")).toBe("false");
+    expect(view.querySelector(".kb-wiki-tree")).toBeNull();
+    expect(view.querySelector(".kb-wiki.tree-collapsed")).not.toBeNull();
+    await click(buttonByText(view, "展开目录"));
+    expect(view.querySelector(".kb-wiki-tree")).not.toBeNull();
+  });
+
+  it("refreshes active wiki and docs tabs when knowledgeChangeSignal increments or maintenance finishes (I-7)", async () => {
+    let wikiCalls = 0;
+    let docsCalls = 0;
+    stubRpc({
+      "knowledge.list": () => ({ knowledgeBases: [summary()] }),
+      "knowledge.wikiTree": () => {
+        wikiCalls += 1;
+        return {
+          nodes: wikiCalls === 1
+            ? []
+            : [{ name: "INDEX.md", displayName: "INDEX.md", relPath: "INDEX.md", isDir: false }],
+        };
+      },
+      "knowledge.docs": () => {
+        docsCalls += 1;
+        return {
+          docs: [doc({ docId: `doc-${docsCalls}`, relPath: `docs/item-${docsCalls}.md` })],
+          total: 1,
+        };
+      },
+      "knowledge.sync": () => ({ accepted: true }),
+      "knowledge.rebuild": () => ({ accepted: true }),
+    });
+
+    const view = await mount({ knowledgeChangeSignal: 0 });
+    expect(view.textContent).toContain("还没有生成知识视图");
+    await rerenderView({ knowledgeChangeSignal: 1 });
+    expect(view.textContent).toContain("INDEX.md");
+    expect(wikiCalls).toBe(2);
+
+    await click(buttonByText(view, "文档与索引"));
+    expect(view.textContent).toContain("docs/item-1.md");
+    await rerenderView({ knowledgeChangeSignal: 2 });
+    expect(view.textContent).toContain("docs/item-2.md");
+    await click(buttonByText(view, "同步文件"));
+    expect(view.textContent).toContain("docs/item-3.md");
+  });
+
+  it("keeps maintenance buttons and rename locked when mounted or switched into a rebuilding KB (I-9)", async () => {
+    stubRpc({
+      "knowledge.list": () => ({
+        knowledgeBases: [
+          summary({ id: "kb-1", name: "正常库", phase: "watching" }),
+          summary({ id: "kb-2", name: "重建中库", phase: "rebuilding", syncingProgress: { completed: 1, total: 5 } }),
+        ],
+      }),
+      "knowledge.wikiTree": () => ({ nodes: [] }),
+    });
+    const view = await mount();
+    expect(buttonByText(view, "重命名")?.disabled).toBe(false);
+    expect(buttonByText(view, "同步文件")?.disabled).toBe(false);
+
+    await click(
+      Array.from(view.querySelectorAll("button")).find((b) => (b.textContent ?? "").includes("重建中库")) ?? null,
+    );
+    expect(buttonByText(view, "重命名")?.disabled).toBe(true);
+    expect(buttonByText(view, "同步文件")?.disabled).toBe(true);
+    expect(buttonByText(view, "重建索引")?.disabled).toBe(true);
+    expect(buttonByText(view, "删除知识库")?.disabled).toBe(true);
+    expect(buttonByText(view, "整理待处理")?.disabled).toBe(true);
   });
 
   it("keeps the newer selection when an older docs response arrives late", async () => {

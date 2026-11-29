@@ -320,7 +320,8 @@ describe("humanizeKnowledgeError", () => {
     expect(humanizeKnowledgeError(withCode("version-mismatch"))).toBe("内容已更新，已回落显示保存时的摘录");
     expect(humanizeKnowledgeError(withCode("chunk-missing"))).toBe("切片已不存在，已回落显示保存时的摘录");
     expect(humanizeKnowledgeError(withCode("file-too-large"))).toBe("文件超过大小上限，无法预览");
-    expect(humanizeKnowledgeError(withCode("wiki-reset-pending"))).toBe("知识视图正在重置，请稍后重试");
+    expect(humanizeKnowledgeError(withCode("wiki-reset-pending"))).toBe("知识视图待重置，请重试继续完成");
+    expect(humanizeKnowledgeError(withCode("knowledge-base-busy"))).toBe("知识库正在执行维护任务，请稍后重试");
     expect(humanizeKnowledgeError(withCode("source-unavailable"))).toBe("知识库源文件夹不可用，请重新选择");
   });
 

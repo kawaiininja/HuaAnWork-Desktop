@@ -71,13 +71,21 @@ import { makeKnowledgeAttachmentClaimed } from '../../src/huaanwork-host/knowled
 import type { ChildTurnKnowledge, FrozenTurnKnowledge } from '../../src/huaanwork-host/knowledge/freeze.ts'
 import { setKnowledgeHost } from '../../src/huaanwork-host/knowledge/host-ref.ts'
 import { KB_ORG_TOOLS } from '../../src/huaanwork-host/knowledge/org-tools.ts'
-import { setSessionKnowledge, type SessionKnowledgeMount } from '../../src/huaanwork-host/knowledge/session-store.ts'
+import {
+  appendSessionCitation,
+  readSessionCitations,
+  removeSessionCitations,
+  retireSessionCitationTombstone,
+  setSessionKnowledge,
+  type SessionKnowledgeMount,
+} from '../../src/huaanwork-host/knowledge/session-store.ts'
 import { KB_QUERY_TOOLS } from '../../src/huaanwork-host/knowledge/tool-names.ts'
 import type { RouteContext } from '../../src/huaanwork-host/routes.ts'
 import {
   sendToAgent,
   sessionCancel,
   sessionSend,
+  setSessionCitationTombstoneRetirer,
   setSessionKnowledgeWriter,
   type ListedAgent,
   type SessionRuntimeContext,
@@ -88,8 +96,11 @@ import { createTurnScheduler, type TurnScheduler } from '../../src/huaanwork-hos
 const dirs: string[] = []
 let unregisterHost: (() => void) | undefined
 let unregisterWriter: (() => void) | undefined
+let unregisterCitationRetirer: (() => void) | undefined
 
 afterEach(() => {
+  unregisterCitationRetirer?.()
+  unregisterCitationRetirer = undefined
   unregisterWriter?.()
   unregisterWriter = undefined
   unregisterHost?.()
@@ -839,4 +850,56 @@ test('a queued first send never overwrites an explicit clear received while wait
   // 写回被版本仲裁挡下：显式清空保持，首条消息不复活挂载、不落盘。
   expect(h.mounts.get('s4')).toMatchObject({ kbIds: [], version: 1 })
   expect(existsSync(h.knowledgeFile())).toBe(false)
+})
+
+test('retires deletion tombstone before dispatchAt/followup on a rebuilt deterministic session and guards late disposers (I-3)', async () => {
+  const h = await makeHarness()
+  const project = h.project('deterministic-citation-retire')
+  const sessionId = 'work-deterministic-1'
+  h.roots.set(sessionId, project)
+  h.liveKbs.set('kb-1', { name: 'Alpha' })
+
+  const retiredCalls: string[] = []
+  const disposeOld = setSessionCitationTombstoneRetirer(() => {
+    retiredCalls.push('old')
+  })
+  unregisterCitationRetirer = setSessionCitationTombstoneRetirer((profileDir, id, logger) => {
+    retiredCalls.push(`real:${id}`)
+    retireSessionCitationTombstone(profileDir, id, logger)
+  })
+  // 旧 disposer 晚到不得卸除新注册。
+  disposeOld()
+
+  await removeSessionCitations(h.root, sessionId)
+
+  // 模拟 `@agent` 在 `followup` 期间（早于 `rememberSessionKnowledgeMount` 返回）产生引用并落盘。
+  h.addAgent(sessionId, {
+    followup: (message) => {
+      h.followups.push({ sessionId, id: (message as { id: string }).id, text: 'ask' })
+      void appendSessionCitation(h.root, sessionId, {
+        kind: 'chunk',
+        clientMessageId: (message as { id: string }).id,
+        kbId: 'kb-1',
+        kbName: 'Alpha',
+        docId: 'doc-1',
+        relPath: 'a.md',
+        sha256: 'sha-1',
+        extractConfigHash: 'cfg-1',
+        ordinal: 0,
+        locator: { kind: 'line', startLine: 1, endLine: 2 },
+        excerpt: '早期引用必须落盘',
+        searchMode: 'fts',
+        stale: false,
+        sourceUnavailable: false,
+      })
+    },
+  })
+
+  await expect(
+    h.send({ text: 'ask', sessionId, tabId: 'tab-det', modelId: 'm1', kbIds: ['kb-1'] }),
+  ).resolves.toMatchObject({ started: true })
+  expect(retiredCalls).toEqual([`real:${sessionId}`])
+  await vi.waitFor(async () => {
+    expect(await readSessionCitations(h.root, sessionId)).toHaveLength(1)
+  })
 })

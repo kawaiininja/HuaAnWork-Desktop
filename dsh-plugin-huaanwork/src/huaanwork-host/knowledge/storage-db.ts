@@ -1146,20 +1146,19 @@ export function recordOrganizeFailure(
   return { attempts, retryAfter }
 }
 
-/** 清零整理失败计数：给定 `docId` 只清该文档，否则清全库。 */
+/** 清零整理失败计数：给定 `docId` 只清该文档，否则清全库；保留原 `updated_at` 排序。 */
 export function resetOrganizeFailures(db: DatabaseSync, docId?: string): void {
-  const now = Date.now()
   if (docId === undefined) {
     db.prepare(
       `UPDATE documents SET organize_attempts = 0, organize_retry_after = NULL,
-         last_organize_error = NULL, updated_at = ?`,
-    ).run(now)
+         last_organize_error = NULL`,
+    ).run()
     return
   }
   db.prepare(
     `UPDATE documents SET organize_attempts = 0, organize_retry_after = NULL,
-       last_organize_error = NULL, updated_at = ? WHERE doc_id = ?`,
-  ).run(now, docId)
+       last_organize_error = NULL WHERE doc_id = ?`,
+  ).run(docId)
 }
 
 /**

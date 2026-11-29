@@ -114,6 +114,10 @@ function profileQueueKey(profileDir: string): string {
   return join(resolve(profileDir), SESSION_KNOWLEDGE_FILE)
 }
 
+function citationQueueKey(profileDir: string, sessionId: string): string {
+  return resolve(sessionCitationsPath(profileDir, sessionId))
+}
+
 /**
  * 串行排队：后一个任务总在前一个落定后开始（前一个失败也继续）。队列自身只留
  * 已兜错的 tail，调用方拿到的是自己的 `next`（`set` 的写失败在其内部转成日志）。
@@ -230,21 +234,20 @@ async function writeSessionKnowledgeMap(
 }
 
 /**
- * 退掉该会话的引用删除墓碑：显式挂载 = 该 sessionId 又活过来了（稳定 id 的默认会话
- * 被删后在同一个 Host 进程内重建正是这条路径），迟到追加不得再被永久抑制。
- * 取消挂载（`kbIds = []`）同样经 `setSessionKnowledge`，也视为会话存活证据；
- * 删库/删除会话产生的排队写回另有版本仲裁，不靠墓碑兜底。
+ * 退掉该会话的引用删除墓碑：显式挂载或同一确定性 `sessionId` 新回合启动 = 该会话
+ * 又活过来了（稳定 id 的默认会话被删后在同一个 Host 进程内重建正是这两条路径），
+ * 迟到追加不得再被永久抑制。
  * 非法 sessionId 无需处理：追加路径用同一校验失败并记日志，本来就不会落盘。
  */
-function retireCitationTombstone(profileDir: string, sessionId: string, logger?: Logger): void {
-  let filePath: string
+export function retireSessionCitationTombstone(profileDir: string, sessionId: string, logger?: Logger): void {
+  let queueKey: string
   try {
-    filePath = sessionCitationsPath(profileDir, sessionId)
+    queueKey = citationQueueKey(profileDir, sessionId)
   } catch (error) {
     logger?.(`[knowledge] invalid citation session id on remount: ${errorMessage(error)}`)
     return
   }
-  removedCitationFiles.delete(filePath)
+  removedCitationFiles.delete(queueKey)
 }
 
 /**
@@ -260,7 +263,7 @@ export async function setSessionKnowledge(
 ): Promise<void> {
   const deduped = [...new Set(kbIds.filter(id => typeof id === 'string' && id.length > 0))]
   // 同步退墓碑（早于入队）：之后到达的追加必须能重新落盘。
-  retireCitationTombstone(profileDir, sessionId, logger)
+  retireSessionCitationTombstone(profileDir, sessionId, logger)
   return enqueueSerial(profileQueues, profileQueueKey(profileDir), async () => {
     try {
       const read = await loadSessionKnowledgeMap(profileDir, logger)
@@ -462,8 +465,9 @@ export async function appendSessionCitation(
   }
   const normalized = normalizeCitation(citation)
   const dedupeKey = citationDedupeKey(normalized)
-  return enqueueSerial(citationQueues, filePath, async () => {
-    if (removedCitationFiles.has(filePath)) {
+  const queueKey = resolve(filePath)
+  return enqueueSerial(citationQueues, queueKey, async () => {
+    if (removedCitationFiles.has(queueKey)) {
       // 会话已删：迟到追加被墓碑挡住。这条日志是该路径上的唯一诊断——
       // 稳定 id 重建时会话若未重新挂载，这里能直接看到引用为什么没落盘。
       logger?.(`[knowledge] skipped citation append for removed session ${sessionId}`)
@@ -501,13 +505,42 @@ export async function removeSessionCitations(
     logger?.(`[knowledge] invalid citation session id: ${errorMessage(error)}`)
     return
   }
-  removedCitationFiles.add(filePath)
-  return enqueueSerial(citationQueues, filePath, async () => {
+  const queueKey = resolve(filePath)
+  removedCitationFiles.add(queueKey)
+  return enqueueSerial(citationQueues, queueKey, async () => {
     try {
       await rm(filePath, { force: true })
     } catch (error) {
       if (errorCode(error) !== 'ENOENT') {
         logger?.(`[knowledge] failed to remove session citations ${filePath}: ${errorMessage(error)}`)
+      }
+    }
+  })
+}
+
+/**
+ * 剪枝孤儿引用文件但不登记进程期删除墓碑：若同确定性 id 的默认会话随后被创建，
+ * 启动剪枝不应阻断它的新引用落盘。
+ */
+async function removeOrphanSessionCitations(
+  profileDir: string,
+  sessionId: string,
+  logger?: Logger,
+): Promise<void> {
+  let filePath: string
+  try {
+    filePath = sessionCitationsPath(profileDir, sessionId)
+  } catch (error) {
+    logger?.(`[knowledge] invalid citation session id: ${errorMessage(error)}`)
+    return
+  }
+  const queueKey = resolve(filePath)
+  return enqueueSerial(citationQueues, queueKey, async () => {
+    try {
+      await rm(filePath, { force: true })
+    } catch (error) {
+      if (errorCode(error) !== 'ENOENT') {
+        logger?.(`[knowledge] failed to remove orphan session citations ${filePath}: ${errorMessage(error)}`)
       }
     }
   })
@@ -608,7 +641,7 @@ export async function pruneOrphanSessionKnowledge(
       if (!name.endsWith('.json')) continue
       const sessionId = name.slice(0, -'.json'.length)
       if (sessionId.length === 0 || liveSessionIds.has(sessionId)) continue
-      await removeSessionCitations(profileDir, sessionId, logger)
+      await removeOrphanSessionCitations(profileDir, sessionId, logger)
     }
   }
 

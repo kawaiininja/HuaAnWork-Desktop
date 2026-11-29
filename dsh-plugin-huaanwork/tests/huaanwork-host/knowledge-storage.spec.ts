@@ -23,6 +23,7 @@ import {
   recordOrganizeFailure,
   recoverKnowledgeDbDir,
   renameDocument,
+  resetOrganizeFailures,
   retryPendingWikiReset,
   searchFts,
   upsertDocumentWithChunks,
@@ -629,6 +630,21 @@ describe('knowledge SQLite storage, rebuild commit-point, and Storage Worker', (
       expect(listDocs(db, { organizeState: 'pending' }).docs.map(d => d.docId)).toEqual([docPartial.docId])
       expect(listDocs(db, { organizeState: 'failed' }).docs.map(d => d.docId)).toEqual([docIndexed.docId])
       expect(getPendingOrganizeBatch(db, { nowMs: 999_999 }).docs.map(d => d.docId)).toEqual([docPartial.docId])
+
+      // I-2：定向 resetOrganizeFailures 不覆写 updated_at，旧文档保留原排队优先序。
+      const originalRow = db.prepare('SELECT updated_at FROM documents WHERE doc_id = ?').get(docIndexed.docId) as { updated_at: number }
+      for (let idx = 0; idx < 10; idx += 1) {
+        upsertDocumentWithChunks(db, {
+          relPath: `newer-${idx}.md`, normPath: `newer-${idx}.md`, sha256: `sha-newer-${idx}`,
+          size: 20, mtimeMs: 100 + idx, format: 'md', extractMode: 'text', extractConfigHash: 'c1',
+          status: 'indexed', chunks: [sampleChunk(0, `较晚文档 ${idx}`)],
+        })
+      }
+      resetOrganizeFailures(db, docIndexed.docId)
+      const afterResetRow = db.prepare('SELECT updated_at FROM documents WHERE doc_id = ?').get(docIndexed.docId) as { updated_at: number }
+      expect(afterResetRow.updated_at).toBe(originalRow.updated_at)
+      const nextBatchIds = getPendingOrganizeBatch(db, { nowMs: 1_000_000 }).docs.map(d => d.docId)
+      expect(nextBatchIds[0]).toBe(docIndexed.docId)
     } finally {
       db.close()
       rmSync(kbDir, { recursive: true, force: true })

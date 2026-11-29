@@ -416,3 +416,133 @@ M-1（进度分母）仍 **owner-pending**，未擅自改产品口径；M-4、M-
    - **目标回归与 6 工程 typecheck：** 7 文件 155/155 通过，`dsh-plugin-huaanwork typecheck` 6 工程退出码 0。
    - **完整无头门禁：** `corepack yarn check` 退出码 **0**，日志 `/tmp/m1-3-owner-rulings-full-check.log` 末尾显式记录 `GATE_EXIT=0`（未并发其他含 `verify:aa` 命令）；桌面 Vitest 为 **354 文件通过 / 4 跳过，5259 用例通过 / 15 跳过**。
    - **仍 PENDING：** 真机/GUI、真实安装包与 afterPack 冒烟、Windows 验收（含 `knowledge.reveal` 文件与库根文件夹双路径真机实测）。
+
+---
+
+## 十、独立合入前代码评审（2026-11-29，基线 6cb8912142）
+
+> 本节记录 `a3d9dc67af`（`master`）→ `6cb8912142`（分支 `HEAD`，28 commits，85 文件）全量对照 [2026-11-24-knowledge-base-design.md](../specs/2026-11-24-knowledge-base-design.md)（v2.5）与 [2026-11-25-knowledge-base-m1-3-session-mount-ui-citations.md](./2026-11-25-knowledge-base-m1-3-session-mount-ui-citations.md)（Tasks 0–9）的独立合入前评审结论。修复落地与复验见 §十一。
+
+### 10.1 评审基线与判定结论
+
+- **评审基线无头复验（`6cb8912142` 实跑，全部退出码 0）：**
+  - `corepack yarn check:whitespace`、`check:layout`、`test:aa-connector`：退出码 **0**
+  - `corepack yarn workspace @huaanwork/policy test`：**68 通过 / 0 失败 / 2 跳过**（70），退出码 **0**
+  - `corepack yarn workspace dsh-plugin-huaanwork typecheck`（6 个工程）：退出码 **0**
+  - `corepack yarn workspace dsh-plugin-huaanwork test`：**354 文件通过 / 4 跳过（358），5259 用例通过 / 15 跳过（5274）**，退出码 **0**
+  - `/tmp/m1-3-owner-rulings-full-check.log`（时间线晚于 `6cb8912142` 源码/测试/规格改动）：`corepack yarn check` `GATE_EXIT=0`
+- **评审判定：** **有条件合入（With fixes）** —— **0 Critical**，**11 Important**（`I-1`–`I-11`，其中 `I-10` 含 `I-10a` / `I-10b`），**13 Minor**（`M-1`–`M-13`）。未发现安全 fail-open、越权写入源目录或底层存储损毁缺陷，但 11 项 Important 涉及状态机、真实主路径契约或关键测试盲区，须修复后再合入 `master`。
+
+### 10.2 Important 发现清单（11 项，优先级 1）
+
+| 编号 | 模块 / 位置 | 问题描述与根因 | 计划处置 |
+| :--- | :--- | :--- | :--- |
+| I-1 | `knowledge/organizer.ts`（`observePendingSignature`、`runCandidate`、`cancelForKb`） | `user-stop` 抑制闩在两种真实时序下仍被解除并立即重启：1）活跃批次进行中同步新文档后用户点击停止，`cancelForKb` 未刷新停止时刻签名基线，结算释放槽位后的 `scheduleEvaluate()` 相对旧基线误判为新增工作而解闩重启；2）`await peekPendingOrganizeBatch` 期间到达 `user-stop` 时，返回后未先查 `cancelReasonByKb` 即调用 `observePendingSignature` 抹除刚挂上的闩，且继续走到 `admit`/`open`/`createAgent` | 优先修：在 `peek`/`open` 后立即检查 `cancelReasonByKb`；`user-stop` 退出与 `inFlight === undefined` 停止时受保护地采集当前权威待整理签名作为新基线 |
+| I-2 | `knowledge/organizer.ts`、`host.ts`、`storage-db.ts`（`resetOrganizeFailures`） | 1）`autoOrganize: false` 库手动整理遇到并发满额进 `waiting-turn-slot` 跳过后，`releaseSlot → scheduleEvaluate()` 不带 `manualKbIds`，请求被静默丢弃且相位永久卡在 `waiting-turn-slot`；2）`startClaim` 续批也不带 `manualKbIds`，超 1 批（>10 份或 >80 KiB）手动整理在 Batch 1 后停止，且 `resetOrganizeFailures` 覆写 `updated_at = Date.now()` 把定向重试的 `docId` 排到旧待整理文档队尾；3）`waiting-turn-slot` / `blocked-*` 在 `inFlight === undefined` 的 `cancelForKb` 或 `autoOrganize: true→false` 时未清理，还连带抑制 `quarantined-errors` 派生 | 优先修：`organizer.ts` 维护持久化待续集合 `manualQueuedByKb`；取消/`userStopLatch`/`backoffBlocked` 早退与 `autoOrganize: true→false` 时清理过期整理相位；`resetOrganizeFailures` 保留原 `updated_at` 排序 |
+| I-3 | `knowledge/session-store.ts`、`sessions.ts`、`index.ts` | 确定性默认会话（`fresh: false`，复用 `sessionIdFor(cwd)`）在同进程被删除后于空标签勾选知识库发首条消息（经 `session.send({ kbIds })` 直接发送），`sendToAgent` 在 `rememberSessionKnowledgeMount → setSessionKnowledge` 之前就执行 `dispatchAt` 与 `agent.followup`，致使期间工具追加的引用命中 `removedCitationFiles` 墓碑被静默跳过落盘；此外启动期 `pruneOrphanSessionKnowledge` 调用 `removeSessionCitations` 也会提前污染确定性会话墓碑 | 优先修：导出并在 `sendToAgent` 启动回合前（早于 `dispatchAt`/`followup`）同步退掉引用墓碑；`pruneOrphanSessionKnowledge` 删孤儿引用文件时不写进程期永久墓碑 |
+| I-4 | `KnowledgeBaseView.tsx`、`KnowledgeBaseView.spec.tsx`（对照 `host.ts`） | 后端 `host.ts` 为 `docs/<docId>.md` 返回 `{ name: doc.relPath, displayName: doc.relPath, relPath: 'docs/<uuid>.md', isDir: false }`（`relPath` 为读取键），但前端 `WikiTreeNodes` 直接将 `node.relPath` 渲染到 `.kb-tree-path` 与 `title`，违反规格 §9.4「不显示 `<docId>.md`」；且 `KnowledgeBaseView.spec.tsx` 用反向假桩掩盖了该契约错位 | 优先修：`KnowledgeBaseView.tsx` 对 `docs/` 条目仅展示可读文档名/源相对路径且禁止在可见文本与 `title` 暴露 `docs/<docId>.md`，保持点击传给 `knowledge.wikiFile` 的加载路径不变，并按真实后端线缆格式改写单测 |
+| I-5 | `logic/sessionChannel.ts`、`knowledge-chat-citations.spec.tsx` | `holdEarlyEvent` 将早到 `knowledge/citation` 存入 `buffered`，但 `takeEarlyPendingEvents`（排队或 D1 抢占出队窗口）完全缺少 `knowledge/citation` 保留分支，导致窗口内早到的实时引用被静默丢弃 | 优先修：`takeEarlyPendingEvents` 保留匹配 `pendingClientMessageId` 的 `knowledge/citation`（区分 `queue-start` 前后与窗口关闭），并补直接函数级单测 |
+| I-6 | `knowledge/sync-engine.ts`、`host.ts` | `onIndexCommitted` 仅在 `settlePhase` 清掉 `progress` 并恢复 `watching` 后触发，`host.rebuild` 仅在成功完成时推送，导致进入 `syncing`/`rebuilding`、推进 `runtime.progress` 及后台进入 `watch-failed`/`source-unavailable`/`index-error` 时均不推 `knowledge/changed` | 优先修：为 `SyncEngine` 增加 `onStateChanged` 接至 `host.notifyChanged`（继续复用 200 ms 合并窗口），并在 `host.rebuild` 的 `finally` 中也通知状态变化 |
+| I-7 | `KnowledgeBaseView.tsx` | `knowledgeChangeSignal` 仅重拉 `loadBases()`，同步/重建/重选源目录完成与后台 `knowledge/changed` 到来后「知识视图」与「文档与索引」标签页不自动刷新，仍停留空态或旧列表 | 优先修：对当前激活的 `wiki` / `docs` 标签监听 `knowledgeChangeSignal` 并在 `sync`/`rebuild`/`reselectSource` 后主动重拉 |
+| I-8 | `KnowledgeBaseView.tsx`、`styles.css`、`styles.generated.ts` | 未实现规格 §9.4 要求的「1280 px 宽度下知识视图的树可以收起」，仅靠 `<= 900px` 媒体查询竖排 | 优先修：在知识视图标签加入目录栏收起/展开开关（`aria-expanded`、`收起目录` / `展开目录`）及单列网格样式，并重新生成 `styles.generated.ts` |
+| I-9 | `KnowledgeBaseView.tsx`、`logic/knowledgeLogic.ts` | `maintenanceLocked` 仅判断组件局部 `busy !== null`：在 `phase === "rebuilding"` 期间切库或切到对话页再返回后维护按钮全部解锁；「重命名」与顶部重试/重选按钮也未受维护锁门控；`HUMANIZED_KNOWLEDGE_ERRORS` 缺 `knowledge-base-busy` 映射 | 优先修：`maintenanceLocked = busy !== null \|\| active?.phase === "rebuilding"`，同步锁定「重命名」与横幅操作按钮，并补充 `knowledge-base-busy` 中文映射 |
+| I-10a | `WikiMarkdownView.tsx`、`App.tsx` | `WikiMarkdownView` 无条件向 `MarkdownDelegateProvider` 传递非空 `openFile`，使未传入 `onOpenWikiFile` 的右侧 `KnowledgeCitationPreview` 将 `INDEX.md`/`topics/*.md` 内部链接渲染成点击无反应的死按钮 | 优先修：`WikiMarkdownView` 仅在存在 `onOpenWikiFile` 时提供 `openFile` 回调，并补无回调渲染非按钮文本的单测验证 |
+| I-10b | `App.tsx`（`changeKnowledgeMount`、`restoreSessionKnowledge`） | 连续快速修改会话挂载时 `changeKnowledgeMount` 缺少按 `tabId` 的请求序号守卫（旧响应或旧报错会覆盖/回滚新选择），且发起 `session.knowledge.set` 时未递增 `knowledgeEpochBySessionRef`，在途 `restoreSessionKnowledge` 可能覆写新挂载 | 优先修：引入 `knowledgeMountSeqByTabRef` 守卫提交与回滚，并在发起 `session.knowledge.set` 时递增会话 epoch |
+| I-11 | `tests/huaanwork-host/knowledge-m1-e2e.spec.ts` | 真实 PDF 在 `sync-engine.ts` 常规 `sync` 与 `rebuild` 两条路径透传 `parsedPages`/`totalPages` 至 `documents` 行缺少测试断言覆盖 | 优先修：在 `knowledge-m1-e2e.spec.ts` 常规同步与重建索引场景中对 `compliance.pdf` 补充 `parsedPages` / `totalPages` 精确断言 |
+
+### 10.3 Minor 发现清单（13 项：4 项本批优先级 2 同修，9 项延后登记）
+
+| 编号 | 位置 | 问题描述 | 本批处置 |
+| :--- | :--- | :--- | :--- |
+| M-1 | `huaanwork-guardrails/skills.ts` | legacy `@agent` 包装在 `tools.schemas()` 之后才挂 `KB_QUERY_TOOLS`（与包路径及规格 §9.2 顺序相反；生产 `rc.1` 靠 pre-hook 兜住） | 延后登记 |
+| M-2 | `KnowledgeBaseView.tsx` | 详情副标题同时拼 `{indexLine(active)} · {watchPaused ? ... : "监听中"}`，常态显示「监听中 · 监听中」，降级/断盘显示「… · 监听中」 | **优先级 2 本批修复** |
+| M-3 | `logic/knowledgeLogic.ts` | `HUMANIZED_KNOWLEDGE_ERRORS["wiki-reset-pending"]` 仍为「知识视图正在重置，请稍后重试」，与 M-17「知识视图待重置」不一致 | **优先级 2 本批修复** |
+| M-4 | `KnowledgeBaseView.tsx` | `organizeStateOf` 将 `skipped` / `error` 文档仍标为「整理：待整理」且可点「重试整理」 | **优先级 2 本批修复** |
+| M-5 | `App.tsx`（`KnowledgeCitationPreview`） | Wiki 预览丢弃 `sourceUnavailable` 徽标、`reveal()` 缺 `seqRef` 守卫、「正在读取最新…」死文案 | 延后登记 |
+| M-6 | `App.tsx`（`refreshKnowledgeBases`） | 每次刷新置 `knowledgeBasesLoading = true` 且缺序号守卫，后台刷新会闪现卸载已打开选择器 | 延后登记 |
+| M-7 | `logic/knowledgeLogic.ts`、`WikiMarkdownView.tsx` | Wiki 链接 `%23` 先解码再切 `#` 与二次百分号解码（均 fail-closed，无安全绕过） | 延后登记 |
+| M-8 | `knowledge/storage-db.ts`（`getChunkWithWindow`） | 缺 `ordinal <= ?` 上界且 `-0.5` 截断成 `-0` 逃过 `< 0` 检查 | 延后登记 |
+| M-9 | `knowledge/sync-engine.ts` | `runtime.progress` 精度细节（重命名回退未同步增 `total`、重建循环提取前自增、`settlePhase` 早退未清 `progress`） | 延后登记 |
+| M-10 | `knowledge/host.ts`、`knowledge-routes.ts` | `assertOrganizeAllowed` 漏掉 `assertNotDisposed()`；`knowledge.organize` 未先 `waitRegistryLoaded` | 延后登记 |
+| M-11 | `organizer.ts`、`org-tools.ts`、`session-store.ts`、`wiki-read.ts` | `organizer.ts:806` 开批失败分支仍置 `scheduleNext = true`；`org-tools.ts` 未对 `processed` 去重；`session-store.ts` 队列键未统一 `resolve(profileDir)`；`wiki-read.ts` 存在重复分支 | I-3 顺带统一队列键规范化；其余延后登记 |
+| M-12 | `App.tsx`、`KnowledgeBaseView.tsx`、`rpc-types.ts` | `restoreQueuedKbPick` 缺链式排队交接、删子任务/自动化运行未顺手清理会话知识内存态；切 Wiki 文件未清旧正文、`confirmRemove` `finally` 无条件清 `busy`；`RpcRequest["method"]` 未列 16 条新方法 | 延后登记 |
+| M-13 | `knowledge-organizer.spec.ts`、`organizer-ref.ts`、`index.ts` | `knowledge-organizer.spec.ts` L279/L2116 含 2 个字面 `0x00` NUL 字节导致文本工具识别为二进制；`organizer-ref.ts:5` 与 `index.ts:366` 残留「列表进度」过时注释；工作区保留未跟踪的 `m2-0` spike 计划勿误提交 | **优先级 2 本批修复**（清理 NUL 字节与过时注释；保持 `m2-0` 文件原样不删不提交） |
+
+---
+
+## 十一、2026-11-29 评审修复落地与复验
+
+> 本节记录按 §10.2（全部 11 项 Important）与 §10.3（优先级 2 的 4 项 Minor）依次修复后的实现摘要、回归覆盖、延后登记与最终完整门禁结果。
+
+### 11.1 已闭环项与修复摘要
+
+| 编号 | 实际修复内容 | 新增/更新回归验证 |
+| :--- | :--- | :--- |
+| I-1 | `organizer.ts` 在 `peekPendingOrganizeBatch` 与 `openOrganizeBatch` 后立刻检查 `cancelReasonByKb` 早退（先于 `observePendingSignature` / `admitKbOrganize` / `createAgent`）；新增 `captureUserStopBaseline` 与 `userStopCapturingGenByKb`，在 `user-stop` 停止退场（`releaseSlot` 前）与 `inFlight === undefined` 停止时采集停止时刻权威待整理基线，仅被停后真实新工作或手动请求解闩 | `knowledge-organizer.spec.ts` 新增 2 条测试：活跃批进行中同步新文档后 `user-stop` 仍保持抑制直至后续 `d3`；`peek` 异步窗口内到达 `user-stop` 绝不解闩也不调用 `createAgent`（均通过先红后绿） |
+| I-2 | `organizer.ts` 新增持久化手动候选集合 `manualQueuedByKb`，拆出 `cancelForKbInternal(kbId, reason, preserveManualQueue)`：生产 `TurnScheduler` `onPreempt` 保留 `manualQueuedByKb` 以便前台完成后恢复，外部显式 `cancelForKb`（含单测直调 `'preempt'`）与非取消终止（空批 / `userStopLatch` / `backoffBlocked` / 模型异常 / 正常耗尽）均正确清理；在无在途批次的 `cancelForKb`、`userStopLatch`/`isBackoffBlocked` 早退，以及 `host.ts` `autoOrganize: true→false` 提交时清理过期 `waiting-turn-slot`/`blocked-*` 相位；`storage-db.ts` `resetOrganizeFailures` 不再覆写 `updated_at` | `knowledge-organizer.spec.ts` 新增 3 条、`knowledge-storage.spec.ts` 新增定向重试保序断言、`knowledge-lifecycle.spec.ts` 新增 `autoOrganize: true→false` 清过期相位断言（先红后绿） |
+| I-3 | `session-store.ts` 导出 `retireSessionCitationTombstone`、按 `resolve(profileDir)` 规范化 `citationQueues` / `removedCitationFiles` 键（顺带关闭 `M-11` 队列键小瑕），并将 `pruneOrphanSessionKnowledge` 改用不登记永久墓碑的 `removeOrphanSessionCitations`；`sessions.ts` 增加按身份注销的 `setSessionCitationTombstoneRetirer` 并在 `sendToAgent` 调用 `dispatchExpertTeam` / `dispatchAt` / `followup` 前同步退墓碑；`index.ts` 生产接线与退场卸除 | `knowledge-session-store.spec.ts` 覆盖启动剪枝后重用同 id、直接 `retireSessionCitationTombstone` 及未规范化路径兼容；`knowledge-turn-freeze.spec.ts` 覆盖旧 disposer 保全与确定性会话经空标签发送重建时 `@`/回合内早期引用落盘 |
+| I-4 | `KnowledgeBaseView.tsx` 新增 `wikiNodeDisplay` 与 `WikiTreeNodes`：保持传入 `knowledge.wikiFile` 的内部 `relPath` 加载键不变，对 `docs/` 节点仅展示可读文档名与 `displayName` 源路径，禁止将 `docs/<docId>.md` 写入文本或 `title` | `KnowledgeBaseView.spec.tsx` 按真实后端 `host.ts` 节点结构（`displayName: "reports/q4.md"`, `relPath: "docs/4f7c2a90-uuid.md"`）改写断言并验证 DOM 文本与 `title` 均不含 UUID 且点击仍请求真实 Wiki 路径 |
+| I-5 | `logic/sessionChannel.ts` `takeEarlyPendingEvents` 补充 `knowledge/citation` 分支，按 `pendingClientMessageId` 保留 `queue-start` 前后窗口内的实时引用，并在 `queue-fail` 或下一回合开启窗口关闭后正确丢弃/截断 | `knowledge-chat-citations.spec.tsx` 直接调 `takeEarlyPendingEvents` 覆盖早到、窗内、异 `clientMessageId`、`queue-fail` 与跨窗口 5 种路径 |
+| I-6 | `sync-engine.ts` 新增 `onStateChanged`（接 `host.notifyChanged` 并继续复用 200 ms 合并窗口），覆盖 `syncing`/`rebuilding` 相位切换、`runtime.progress` 推进，以及 `watch-failed`/`source-unavailable`/`source_restored`/`index-error`/`wiki-reset-pending`；`host.ts` 在 `rebuild` 的失败分支也触发统计刷新失败容错后的状态推送 | `knowledge-lifecycle.spec.ts` 验证后台 `watch-failed`、`syncing`/`rebuilding` + 进度、以及失败 `rebuild` 的实时 `onChanged` 推送；`knowledge-routes.spec.ts` 与 `knowledge-m1-e2e.spec.ts` 场景 6 的同批合并 1 帧断言保持全绿 |
+| I-7 | `KnowledgeBaseView.tsx` 对当前激活的 `wiki` / `docs` 标签监听 `knowledgeChangeSignal`，并在 `runSync`、`runRebuild`（同步清旧已选 Wiki 正文与序号）、`reselectSource` 成功后主动刷新当前标签内容 | `KnowledgeBaseView.spec.tsx` 验证 `knowledgeChangeSignal` 递增与维护操作触发 Wiki/Docs 自动重拉 |
+| I-8 | `KnowledgeBaseView.tsx` 与 `styles.css`（同步执行 `gen:styles` 更新 `styles.generated.ts`）增加 Wiki 目录栏 `收起目录` / `展开目录` 切换按钮（`aria-expanded`、`aria-controls`）及 `.kb-wiki.tree-collapsed` 单列样式 | `KnowledgeBaseView.spec.tsx` 验证收起/展开目录切换 DOM、类名与 `aria-expanded` 状态 |
+| I-9 | `KnowledgeBaseView.tsx` 将 `maintenanceLocked` 扩为 `busy !== null \|\| active?.phase === "rebuilding"`，并将「重命名」、重选源目录与各横幅重试按钮纳入同一锁；`logic/knowledgeLogic.ts` 增加 `knowledge-base-busy` 人话映射 | `KnowledgeBaseView.spec.tsx` 验证切换/挂载到 `rebuilding` 库后「重命名」与全部维护按钮保持禁用；`knowledgeLogic.spec.ts` 验证 `knowledge-base-busy` 文案 |
+| I-10a | `WikiMarkdownView.tsx` 仅在传入 `onOpenWikiFile` 时向 `MarkdownDelegateProvider` 提供 `openFile` 回调，避免只读引用预览出现无响应死按钮 | `WikiMarkdownView.spec.tsx` 验证不传 `onOpenWikiFile` 时相对链接渲染为纯文本而非 `<button>` |
+| I-10b | `App.tsx` 引入按标签递增的 `knowledgeMountSeqByTabRef`（随 `pruneTabBookkeeping` 清理）并抽出 `executeKnowledgeMountSet` 守卫并发改选的提交与回滚，同时在发起 `session.knowledge.set` 前递增 `knowledgeEpochBySessionRef` | `knowledge-chat-citations.spec.tsx` 直接驱动 `executeKnowledgeMountSet` 验证慢请求晚到/晚错不覆写或误回滚新挂载且同步推高 epoch，并钉住 `App.tsx` 接线与 `pruneTabBookkeeping` 清理 |
+| I-11 | `tests/huaanwork-host/knowledge-m1-e2e.spec.ts` 在场景 1 常规同步与场景 5 `host.rebuild` 恢复后对真实 `compliance.pdf` 断言 `parsedPages: 1`、`totalPages: 1` | `knowledge-m1-e2e.spec.ts` 两条链路实跑通过 |
+| M-2 / M-3 / M-4 / M-13 | `KnowledgeBaseView.tsx` 新增 `detailStatusLine` 消除重复/矛盾副标题，`organizeStateOf` 对 `skipped`/`error` 返回 `"na"`（展示「整理：不参与」并禁用「重试整理」）；`knowledgeLogic.ts` 将 `wiki-reset-pending` 报错统一为「知识视图待重置，请重试继续完成」；清理 `knowledge-organizer.spec.ts` L279/L2116 的 2 个字面 `0x00` 字节及 `organizer-ref.ts:5`/`index.ts:366` 过时注释 | `KnowledgeBaseView.spec.tsx` 与 `knowledgeLogic.spec.ts` 更新并新增对应断言；`knowledge-organizer.spec.ts` 零 `0x00` 字节；`m2-0` 未跟踪文档保持原样 |
+
+### 11.2 仍延后跟踪与真机 PENDING 项
+
+- **延后 Minor（见 §10.3 与 `AGENTS.md` 台账）：** 2026-11-28 轮次的 M-4（删库不自动刷新独立 composer 目录）、M-6（未重启已删会话的进程期引用墓碑）、M-8（已受理未 claim 取消的 `pending` 条目残留）、M-12 弹窗硬化（Escape/`aria-modal`/焦点陷阱）、M-14 预览内联重试、未纳入 `tsconfig.tests.knowledge.json` 的历史 guardrails spec；2026-11-29 轮次的 `M-1`、`M-5`–`M-10`、剩余 `M-11`（`organizer.ts` 开批失败 `scheduleNext`、`org-tools.ts` `processed` 去重、`wiki-read.ts` 重复分支）与 `M-12`。
+- **真机 / 打包验收 PENDING：** macOS / Windows 打包环境 `node:sqlite`/FTS5/Workers/asar（含 `afterPack` 损坏 `.asar` 源文档冒烟与打包应用整理槽端到端）、Windows 暂停→移动→重绑、1280 px 三栏+目录收起+输入区换行、引用预览、`knowledge.reveal`（单文件与库根文件夹）及 R-4 休眠唤醒时序。
+
+### 11.3 修复后复验与完整无头门禁
+
+- **目标测试、策略测试与 6 工程类型检查（全部退出码 0）：**
+  - Step 2 宿主整理/存储/生命周期 3 套件（103/103 通过）；Step 3 宿主会话存储/冻结/生命周期/路由/E2E 5 套件（97/97 通过）；Step 5 客户端/生产接线/路由契约 7 套件（231/231 通过）；`corepack yarn workspace @huaanwork/policy test`（68 通过 / 0 失败 / 2 跳过）；`corepack yarn workspace dsh-plugin-huaanwork typecheck`（6 工程 0 错误）。
+- **完整无头门禁（`corepack yarn check`）：** 串行复跑退出码 **0**，日志 `/tmp/m1-3-review-fixes-full-check-2.log` 末尾显式记录 `GATE_EXIT=0`（未并发其他含 `verify:aa` 门禁）；`dsh-plugin-huaanwork` Vitest 为 **354 文件通过 / 4 跳过（358），5273 用例通过 / 15 跳过（5288）**（较基线 `5259` 净增 14 个回归用例），其余 workspace 测试（`dsh-community-market` 13 文件 / 303 用例、`market-server` 14 文件 / 244 用例、`update-server` 5 文件 / 88 用例、`agent-catalog-server` 7 文件 / 112 用例及全部 `node --test` 与架构/空白/双语检查）均 0 失败。
+  - 首轮全量跑 `/tmp/m1-3-review-fixes-full-check.log`（`GATE_EXIT=1`）仅在未修改的无关测试 `tests/huaanwork-host/agent-package-runtime.spec.ts:370` 出现单次端口文件竞态抖动（`expected [ 63618 ] to deeply equal [ +0 ]`，其余 353 文件 / 5272 用例通过）；串行复跑后清零通过。
+- **复验判定：** 无头代码基准已满足合入 `master` 质量要求（`0 Critical`、`0` 未闭环 `Important`；其余非阻塞 `Minor` 与真机/打包验收 PENDING 项已同步登记于 §11.2 与 `AGENTS.md`）。
+
+---
+
+## 十二、macOS 真机与打包验收（2026-11-29）
+
+### 12.1 被测基线、隔离与产物
+
+- **被测对象不是纯 HEAD：** 分支 `feat/knowledge-base-m1-3-session-mount-ui-citations`，HEAD `6cb8912142`，连同当前未提交的 §十一修复一起验收。完整 `git diff` 的 Git blob 指纹为 `dde1480b0ba2378807c0e403de37ffe96e363793`，补丁 SHA-256 为 `1f5e3c332d22fc421281b91cf47e17eb235d619115587bacc396942b8ae1fbc5`；构建前后与走查结束时（追加本节前）的 diff 指纹一致；追加本节后产品源码/测试补丁仍与原始补丁逐字一致（SHA-256 `3a38fe785e73eeaa9d95a3697329199ee13c0364f9617e56ed306d84cecb9428`），未整理、暂存或提交用户改动。
+- **真实打包产物：** `dsh-plugin-huaanwork/dist/mac-smoke/HuaAnWork-0.1.8-universal.dmg`，SHA-256 `2daf3b41ddfffac49cf8b55c74e55f77da230f04df2fb6c1f5b09600b34702cd`。构建、`afterPack`、DMG 挂载校验总命令退出码 **0**，日志 `/tmp/m1-3-real-acceptance-20261129/package.log` 末尾 `PACKAGE_EXIT=0`。
+- **隔离边界：** 所有 GUI 与真实模型验收均使用临时 `DSH_HOME=/tmp/m1-3-real-acceptance-20261129/runtime/dsh-home` 和独立 `userData`；只复制生产配置，不复制生产会话/项目/任务/知识库注册表。临时 Profile 的默认模型改为 `deepseek-chat`，未改生产设置，未安装或替换 `/Applications`。
+- **运行路径说明：** 独立底层冒烟从 DMG 挂载后复制的应用运行。GUI 主走查使用同一构建的 `dist/mac-smoke/mac-universal/HuaAnWork.app`，因为 `/tmp` 副本出现 `sandbox_extension_issue_file...Operation not permitted`；换到工作区打包路径后这些错误消失。两者都是 `asar:false`、真实 `utilityProcess.fork` Host 的打包应用，不是开发实例。
+
+### 12.2 逐项实测结果
+
+| 验收项 | 结果 | 实测证据 |
+| --- | --- | --- |
+| 打包 `node:sqlite` / FTS5 / Storage Worker / Extraction Worker / `disableAsarArchiveView` | **PASS** | `afterPack` 随打包成功；随后从 DMG 副本独立运行 `lib/packaged-runtime-smoke.js`，退出码 **0**、输出 `DSH_PACKAGED_RUNTIME_OK`，实际完成损坏 `.asar` 源文档提取、中文 CID PDF 提取、SQLite 入库与中文 FTS5 命中。日志 `/tmp/m1-3-real-acceptance-20261129/standalone-smoke.log`。 |
+| 1 秒退场预算 | **PASS** | 两个知识库 Worker `disposeMs=1.4`；含真实 watcher 与引用会话的打包应用两次真实 `Cmd+Q` 分别 **216 ms / 305 ms** 退出，后台命令均退出码 0。 |
+| 新增、修改、重命名、删除的防抖与事件汇总 | **PASS** | 六文件新增在 1 秒时无事件，约 **3.43 秒**后只新增 `sync_completed(count=6)`，不逐文件刷屏；同批修改/删除正确。首个组合批有两条消失路径，按设计不做重命名猜配；随后单独一对一重命名产生 `file_renamed`，`docId=f08824cd-22d0-4ecf-ad7b-a101ff8b7b07`、SHA 均保持不变。事件页同步展示汇总与分组。 |
+| 1280 px 三标签、目录收起与 composer；320 px 折行 | **PASS（DOM/几何判据）** | 1280 px 下「知识视图 / 文档与索引 / 整理事件」均可操作；「收起目录」实际切到 `tree-collapsed` 单列，展开恢复。真实 CDP 同会话设置 320 px 后 `innerWidth=320`、`scrollWidth=320`、`flex-wrap=wrap`，发送按钮与「知识库 (1)」均在视口内。截图已保存，但本会话 Read 不支持视觉读图，故不把截图当作人工视觉审查。 |
+| 真实检索引用与右侧预览 | **PASS** | 临时 Profile 使用真实 `deepseek-chat`；用户回合实际调用 `kb_search`，正确回答「极光-7319」，落盘 2 条带 `sha256` / `extractConfigHash` 的 chunk 引用。点击 `starbridge.md` 后右侧显示命中切片、全文检索标记与定位按钮。会话 `huaanwork-72e87696ccf04874-e364ad08`。 |
+| 应用重启后的历史引用与源文档变更回落 | **PASS** | 真实退出并重启同一隔离 Profile，重开历史后挂载数与 2 条引用恢复，旧引用可正常打开。追加 `starbridge.md` 并真实重索引后，旧芯片显示「内容已更新，已回落显示保存时的摘录」及原摘录；预览内定位仍选中当前源文件。 |
+| `knowledge.reveal` 单文件与库根目录 | **PASS** | 单文件路径与引用失配回落页均让 Finder 选中 `/private/tmp/.../source/starbridge.md`；库根按钮让 Finder 选中 `/private/tmp/.../source/`。前台进程为 Finder，CotEditor 无新增窗口，符合只定位不打开文件。 |
+| 打包应用整理槽端到端 | **PASS** | 手动整理 7 份文档，`organize_started → organize_completed` 用时 **23.829 秒**，生成 `INDEX.md`、2 个专题与 7 篇文档 Wiki；待整理归零。`session.list` 只有 2 个用户会话，无内部整理会话；界面无伪 `1/1`。Wiki 树只显示可读源文件名，不暴露 `docs/<uuid>.md`，正文摘要/表格/关联可打开。 |
+| R-4 macOS 休眠唤醒与看门狗 | **部分通过，保留可观测性边界** | 真实电源日志：**09:21:08** 开始单文档整理，**09:21:13** 进入 Sleep，**09:21:50** HID 唤醒（约 37 秒），**09:21:57** `organize_completed`，无 `knowledge-organize-idle-timeout`；唤醒后 Host `phase=ok`、`/status ready=true`。实现没有直接记录 `noteSystemResume().touch()` 的时间戳，因此「powerMonitor → 看门狗 touch → 对账」的源码顺序有证据，但真机回调级先后时间线不能仅凭上述结果宣称完整证明。 |
+| Windows 全部真机项 | **BLOCKED** | 本会话只有 macOS arm64，没有 Windows 主机；Windows 打包运行时、暂停→移动/重命名→重绑、文件锁、UI/reveal 与 R-4 均未执行，不以 macOS 或无头测试替代。 |
+
+### 12.3 新发现：既有断线误报（非本分支引入，但本分支仍可复现）
+
+- **现象：** R-4 唤醒后，已完成的历史会话新增「执行进程已结束。结果可能不完整。」脚注，并曾观察到「会话已失败」横幅；Host 实际已恢复为 `phase=ok`，状态路由 200/`ready=true`，知识库整理也正常完成。
+- **根因定位：** `client-huaanwork/api.ts` 的 WebSocket `onclose` 对任意断线调用 `onSidecarExit({ready:false})`；`App.tsx` 的 `onSidecarExit` 对所有非空标签调用 `hostExitNotice(false)`，写入失败脚注并把 `sessionFailed=true`。重连后的 `sidecar/status ready=true` 只清 `sidecarDead`，不清这个失败标记。Git blame 显示这两条路径来自 2026-09/2026-10 的既有提交，不是知识库 M1-3 新增代码。
+- **处置边界：** 本轮按 Task 9「R-4 只采集证据，不改唤醒实现」的要求，没有擅自修改该生命周期行为。建议另开生命周期修复任务，用真实断线/重连与已完成会话做回归，区分“Host 进程真退出”与“短暂 socket 断开”，并在恢复后清除误报状态。
+
+### 12.4 环境异常与证据边界
+
+- 新建知识库的源路径输入为 `readOnly`，不能伪填成正常 UI 输入。当前 CDP 启动方式下，macOS Open/Save Panel 服务进程会创建，但面板没有 AX window、不能接管焦点，键盘会落回渲染页；提前激活应用后仍复现。因此本轮通过真实同源 `knowledge.create` 路由建立隔离库，**原生目录选择器不记 PASS，也不据此直接判产品 FAIL**；需在正常人工启动的安装包上单独复核。
+- 文件新增通过真实文件系统复制触发，验证的是生产 watcher/防抖/提取/入库链路，**不宣称执行了 Finder 鼠标拖拽手势**。直接 Finder AppleEvent 初次超时（-1712），System Events 可用；实际 reveal 后 Finder 选择读取成功。320 px 首轮读数因 CDP 短连接导致视口覆盖随断开恢复而无效，已在同一 CDP 会话内重测并覆盖截图，没有把无效读数纳入结论。
+- 截图 `00-boot.png` 至 `07-knowledge-events.png`、矩阵 `matrix.json`、各同步/整理/R-4 JSON 与日志均位于 `/tmp/m1-3-real-acceptance-20261129/`。含复制密钥的临时 Profile、应用副本与冒烟 home 已删除；公开 Host/main 日志、引用记录和事件分别保存为 `host.log`、`main.log`、`citation-record.json`、`session-knowledge.json`、`knowledge-events.jsonl`。本轮未创建任何 Git 提交；仅追加本节验收记录并同步台账，未改动产品源码或测试。
+
+### 12.5 验收判决
+
+**macOS 的 M1-3 核心真机链路通过；整个 M1-3 跨平台真机验收尚不能宣告完成。** 剩余是 Windows 全项、R-4 的直接看门狗时间戳证据、原生目录选择器的正常安装包复核，以及 §12.3 的既有断线误报独立处置。上述边界不否定本轮已实测通过的打包 Worker、同步、真实引用、历史回落、双路径 reveal、三标签/窄宽与整理槽结果。

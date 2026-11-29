@@ -28,6 +28,7 @@ import {
   setReevaluateDueAutomations,
   setReevaluateKbOrganize,
   setSessionKnowledgeCleaner,
+  setSessionCitationTombstoneRetirer,
   setSessionKnowledgeWriter,
   releaseAndDrain,
   type SessionRuntimeContext,
@@ -63,6 +64,7 @@ import {
   createSessionKnowledgeCleanupQueue,
   pruneDeletedKbFromSessions,
   pruneOrphanSessionKnowledge,
+  retireSessionCitationTombstone,
   setSessionKnowledge,
 } from './knowledge/session-store.ts'
 import { setRegisteredKnowledgeBaseIdsProvider } from './writable-root.ts'
@@ -363,7 +365,7 @@ export async function apply(ctx: Context, config: HuaanworkHostConfig): Promise<
     })
     // provider 保存实时 getter：注册/删库后下一次可写根推导立即反映。
     const unregisterKnowledgeHost = setKnowledgeHost(knowledgeHost)
-    // 整理门面同样按身份注销：knowledge.organize/organizeCancel 路由与列表进度
+    // 整理门面同样按身份注销：knowledge.organize / organizeCancel 路由
     // 经 getKnowledgeOrganizer() 读取，不捕获本 effect 的局部实例。
     const unregisterKnowledgeOrganizer = setKnowledgeOrganizer(organizer)
     const unregisterKnowledgeIds = setRegisteredKnowledgeBaseIdsProvider(
@@ -403,6 +405,7 @@ export async function apply(ctx: Context, config: HuaanworkHostConfig): Promise<
     // M1-3:空标签首回合的默认挂载写回入口。sessions.ts 不反向 import session-store,
     // 与 cleaner 同一注入方式;退场同样按函数身份卸下。
     const unregisterSessionKnowledgeWriter = setSessionKnowledgeWriter(setSessionKnowledge)
+    const unregisterSessionCitationRetirer = setSessionCitationTombstoneRetirer(retireSessionCitationTombstone)
     const unregisterRemovalHook = knowledgeHost.setRemovalHook(async (kbId) => {
       // 先改内存:删库已提交,任何后续回合边界/工具执行都不得再看到该库。
       for (const [sessionId, entry] of [...ctx.huaanworkSessionKnowledge]) {
@@ -463,6 +466,7 @@ export async function apply(ctx: Context, config: HuaanworkHostConfig): Promise<
         unregisterRemovalHook()
         unregisterSessionKnowledgeCleaner()
         unregisterSessionKnowledgeWriter()
+        unregisterSessionCitationRetirer()
       }
     }
   }, 'huaanwork: knowledge host')

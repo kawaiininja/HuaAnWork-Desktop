@@ -345,6 +345,11 @@ export function takeEarlyPendingEvents(
       }
       continue;
     }
+    if (event.event === "knowledge/citation" && event.citation.clientMessageId === pendingClientMessageId) {
+      if (index < startIndex) preStartTools.push(event);
+      else if (!windowClosed) postStartEvents.push(event);
+      continue;
+    }
     if (index <= startIndex || windowClosed) continue;
     if (event.event === "session/queue-start" && "sessionId" in event && event.sessionId === startedSessionId) {
       windowClosed = true;

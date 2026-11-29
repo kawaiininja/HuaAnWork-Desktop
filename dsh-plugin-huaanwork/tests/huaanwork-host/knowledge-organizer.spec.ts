@@ -276,7 +276,7 @@ class FakeOrganizerHost {
     return (this.docs.get(kbId) ?? [])
       .filter((doc) => {
         if (organized.has(doc.docId)) return false
-        return (this.attempts.get(`${kbId} ${doc.docId}`)?.attempts ?? 0) < 3
+        return (this.attempts.get(`${kbId}\u0000${doc.docId}`)?.attempts ?? 0) < 3
       })
       .map(doc => ({ docId: doc.docId, sha256: doc.sha256 ?? `sha-${doc.docId}` }))
   }
@@ -2113,7 +2113,7 @@ describe('user-stop suppression latch (M-1)', () => {
     const harness = createHarness()
     const evaluations = trackEvaluations(harness)
     harness.host.setDocs('kb1', [{ docId: 'd1' }])
-    harness.host.attempts.set('kb1 d1', {
+    harness.host.attempts.set('kb1\u0000d1', {
       attempts: 1,
       retryAfter: harness.clock.now + 60_000,
       lastError: 'temporary',
@@ -2319,5 +2319,196 @@ describe('manual organize generation handoff (D-1)', () => {
 
     expect(harness.host.resetCalls).toHaveLength(1)
     expect(harness.createAgent).not.toHaveBeenCalled()
+  })
+})
+
+describe('I-1 and I-2 organizer suppression baseline & manual persistence regressions', () => {
+  it('captures stop-time baseline so docs synced mid-batch stay latched after user-stop until later new work (I-1a)', async () => {
+    const harness = createHarness()
+    const evaluations = trackEvaluations(harness)
+    harness.host.setDocs('kb1', [{ docId: 'd1' }])
+
+    const first = harness.organizer.scheduleEvaluate()
+    await waitForFollowup(harness, 1, 0)
+
+    // Batch 1 运行期间入库 d2，并像生产 onIndexCommitted 一样触发排队评估。
+    harness.host.setDocs('kb1', [{ docId: 'd1' }, { docId: 'd2' }])
+    void harness.organizer.scheduleEvaluate()
+
+    await harness.organizer.cancelForKb('kb1', 'user-stop')
+    await first
+    await evaluations.settleAll()
+
+    // 停止后的 releaseSlot 释放链与后续无变更评估都不得重启，直到之后又有真实新文档 d3。
+    expect(harness.createAgent).toHaveBeenCalledTimes(1)
+    harness.host.setDocs('kb1', [{ docId: 'd1' }, { docId: 'd2' }, { docId: 'd3' }])
+    const resumed = harness.organizer.scheduleEvaluate()
+    await waitForFollowup(harness, 1, 1)
+    harness.host.markOrganized('kb1', 'd1')
+    harness.host.markOrganized('kb1', 'd2')
+    harness.host.markOrganized('kb1', 'd3')
+    resolveIdle(harness, 1)
+    await resumed
+    await evaluations.settleAll()
+    expect(harness.createAgent).toHaveBeenCalledTimes(2)
+  })
+
+  it('aborts before observing signature or admitting when user-stop arrives mid-peek (I-1b)', async () => {
+    const harness = createHarness()
+    const evaluations = trackEvaluations(harness)
+    // 先跑完一轮让 lastPendingSignatureByKb 记下 [d1]；随后 d2 触发新一轮 peek，
+    // 在 peekPendingOrganizeBatch 挂起期间收到 user-stop，若先跑 observePendingSignature
+    // 会误将新挂上的闩清掉并重开。
+    harness.host.setDocs('kb1', [{ docId: 'd1' }])
+    const first = harness.organizer.scheduleEvaluate()
+    await waitForFollowup(harness, 1, 0)
+    harness.host.markOrganized('kb1', 'd1')
+    resolveIdle(harness, 0)
+    await first
+    await evaluations.settleAll()
+
+    harness.host.setDocs('kb1', [{ docId: 'd1' }, { docId: 'd2' }])
+    const peekGate = deferred<void>()
+    let gated = true
+    const originalPeek = harness.host.peekPendingOrganizeBatch.bind(harness.host)
+    vi.spyOn(harness.host, 'peekPendingOrganizeBatch').mockImplementation(async (kbId, nowMs) => {
+      if (gated) {
+        gated = false
+        await peekGate.promise
+      }
+      return await originalPeek(kbId, nowMs)
+    })
+
+    const evalPromise = harness.organizer.scheduleEvaluate()
+    await vi.waitFor(() => expect(harness.host.peekPendingOrganizeBatch).toHaveBeenCalledTimes(1))
+    const stopPromise = harness.organizer.cancelForKb('kb1', 'user-stop')
+    peekGate.resolve()
+    await stopPromise
+    await evalPromise
+    await evaluations.settleAll()
+
+    expect(harness.createAgent).toHaveBeenCalledTimes(1)
+    expect(harness.host.phases.get('kb1')).toBeUndefined()
+
+    // 之后再次评估（同一 {d2}）仍保持抑制；新增 d3 后才解闩。
+    await harness.organizer.scheduleEvaluate()
+    expect(harness.createAgent).toHaveBeenCalledTimes(1)
+
+    harness.host.setDocs('kb1', [{ docId: 'd1' }, { docId: 'd2' }, { docId: 'd3' }])
+    const resumed = harness.organizer.scheduleEvaluate()
+    await waitForFollowup(harness, 1, 1)
+    harness.host.markOrganized('kb1', 'd2')
+    harness.host.markOrganized('kb1', 'd3')
+    resolveIdle(harness, 1)
+    await resumed
+    await evaluations.settleAll()
+    expect(harness.createAgent).toHaveBeenCalledTimes(2)
+  })
+
+  it('queues and drains autoOrganize=false manual organize after waiting-turn-slot and across multiple batches (I-2)', async () => {
+    const harness = createHarness({
+      records: [makeRecord('kb-manual', '手动库', false)],
+      maxConcurrentTurns: 1,
+    })
+    const evaluations = trackEvaluations(harness)
+    harness.host.setDocs('kb-manual', [{ docId: 'd1' }, { docId: 'd2' }])
+    // 让第一批只开出 [d1]，迫使多批续跑（Batch 2 处理 d2）。
+    harness.host.openOverrides.set('kb-manual', [pendingBatch([{ docId: 'd1' }])])
+
+    // 前台占满唯一名额：手动请求必须进入 waiting-turn-slot，而不是被静默丢弃。
+    const fg = harness.scheduler.admitUserTurn({
+      sessionId: 'user-s1',
+      tabId: 't1',
+      text: 'hi',
+      root: join(harness.root, 'ws'),
+      modelId: 'm1',
+    })
+    expect(fg.kind).toBe('start')
+
+    await harness.organizer.requestManual('kb-manual')
+    await evaluations.settleAll()
+    expect(harness.host.phases.get('kb-manual')).toBe('waiting-turn-slot')
+    expect(harness.createAgent).not.toHaveBeenCalled()
+
+    // 前台结束后，释放链只调用无参 scheduleEvaluate()，手动库必须自动唤醒并跑完两批！
+    harness.scheduler.release('user-s1')
+    void harness.organizer.scheduleEvaluate()
+    await waitForFollowup(harness, 1, 0)
+    harness.host.markOrganized('kb-manual', 'd1')
+    resolveIdle(harness, 0)
+
+    await waitForFollowup(harness, 1, 1)
+    harness.host.markOrganized('kb-manual', 'd2')
+    resolveIdle(harness, 1)
+    await vi.waitFor(() => expect(harness.host.phases.get('kb-manual')).toBeUndefined())
+    await evaluations.settleAll()
+
+    expect(harness.createAgent).toHaveBeenCalledTimes(2)
+    expect(harness.host.organized.get('kb-manual')?.has('d1')).toBe(true)
+    expect(harness.host.organized.get('kb-manual')?.has('d2')).toBe(true)
+  })
+
+  it('clears stale waiting-turn-slot or blocked phase on cancelForKb when no batch is in-flight (I-2)', async () => {
+    const harness = createHarness({
+      records: [makeRecord('kb-manual', '手动库', false)],
+    })
+    harness.host.setDocs('kb-manual', [{ docId: 'd1' }])
+
+    const fg = harness.scheduler.admitUserTurn({
+      sessionId: 'user-s1',
+      tabId: 't1',
+      text: 'hi',
+      root: join(harness.root, 'ws'),
+      modelId: 'm1',
+    })
+    expect(fg.kind).toBe('start')
+
+    await harness.organizer.requestManual('kb-manual')
+    expect(harness.host.phases.get('kb-manual')).toBe('waiting-turn-slot')
+
+    await harness.organizer.cancelForKb('kb-manual', 'user-stop')
+    expect(harness.host.phases.get('kb-manual')).toBeUndefined()
+
+    // 前台结束后的重评估也不再替已被取消的手动请求开批。
+    harness.scheduler.release('user-s1')
+    await harness.organizer.scheduleEvaluate()
+    expect(harness.createAgent).not.toHaveBeenCalled()
+  })
+
+  it('resumes a manual autoOrganize=false organize batch after TurnScheduler preemption finishes (I-2)', async () => {
+    const harness = createHarness({
+      records: [makeRecord('kb-manual', '手动库', false)],
+      maxConcurrentTurns: 1,
+    })
+    const evaluations = trackEvaluations(harness)
+    harness.host.setDocs('kb-manual', [{ docId: 'd1' }])
+
+    const manualDone = harness.organizer.triggerManual('kb-manual')
+    await waitForFollowup(harness, 1, 0)
+
+    // 真实前抢占：TurnScheduler.admitUserTurn 取消整理并占住名额。
+    const fg = harness.scheduler.admitUserTurn({
+      sessionId: 'user-s1',
+      tabId: 't1',
+      text: 'urgent',
+      root: join(harness.root, 'ws'),
+      modelId: 'm1',
+    })
+    expect(fg.kind).toBe('start')
+    await manualDone
+    await evaluations.settleAll()
+    expect(harness.createAgent).toHaveBeenCalledTimes(1)
+    expect(harness.host.phases.get('kb-manual')).toBe('waiting-turn-slot')
+
+    // 前台完成后，无参 scheduleEvaluate() 恢复未完成的手动整理。
+    harness.scheduler.release('user-s1')
+    void harness.organizer.scheduleEvaluate()
+    await waitForFollowup(harness, 1, 1)
+    harness.host.markOrganized('kb-manual', 'd1')
+    resolveIdle(harness, 1)
+    await vi.waitFor(() => expect(harness.host.phases.get('kb-manual')).toBeUndefined())
+    await evaluations.settleAll()
+    expect(harness.createAgent).toHaveBeenCalledTimes(2)
+    expect(harness.host.organized.get('kb-manual')?.has('d1')).toBe(true)
   })
 })

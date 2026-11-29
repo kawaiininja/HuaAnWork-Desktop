@@ -125,4 +125,29 @@ describe("WikiMarkdownView", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  test("renders internal relative links as inert text without button controls when onOpenWikiFile is omitted (I-10a)", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () =>
+        root.render(
+          createElement(WikiMarkdownView, {
+            content,
+            wikiPath: "docs/report.md",
+          }),
+        ),
+      );
+      expect(container.querySelector('button[title="../topics/security.md"]')).toBeNull();
+      expect(container.querySelector('button[title="topics/guide.md"]')).toBeNull();
+      expect(container.textContent).toContain("内部");
+      expect(container.textContent).toContain("根相对");
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+      vi.unstubAllGlobals();
+    }
+  });
 });

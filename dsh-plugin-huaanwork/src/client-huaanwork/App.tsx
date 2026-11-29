@@ -690,6 +690,8 @@ export default function App() {
   const [kbMountNotice, setKbMountNotice] = useState<{ tabId: string; text: string } | null>(null);
   /** `session.knowledge.get` 的每会话递增序号：过期应答不覆盖新状态（历史重开与重连共用）。 */
   const knowledgeEpochBySessionRef = useRef<Map<string, number>>(new Map());
+  /** `session.knowledge.set` 的每标签递增序号：并发改选只允许最新一次提交或回滚。 */
+  const knowledgeMountSeqByTabRef = useRef<Map<string, number>>(new Map());
   /** 技能页挂载时打开的标签：“前往我的技能”置 mine，普通导航留在技能中心。 */
   const [skillsInitialTab, setSkillsInitialTab] = useState<SkillTab>("center");
   const [atCursor, setAtCursor] = useState(0);
@@ -951,6 +953,7 @@ export default function App() {
    */
   function pruneTabBookkeeping(tabId: string): void {
     pendingSendsRef.current.delete(tabId);
+    knowledgeMountSeqByTabRef.current.delete(tabId);
     for (const [queueItemId, owner] of queueOwnersRef.current) {
       if (owner.tabId === tabId) queueOwnersRef.current.delete(queueItemId);
     }
@@ -1880,6 +1883,8 @@ export default function App() {
    * 写入失败回到改选前的落点并显示原因。
    */
   async function changeKnowledgeMount(tabId: string, requestedKbIds: readonly string[]): Promise<void> {
+    const seq = (knowledgeMountSeqByTabRef.current.get(tabId) ?? 0) + 1;
+    knowledgeMountSeqByTabRef.current.set(tabId, seq);
     const tab = chatTabsRef.current.find((candidate) => candidate.id === tabId);
     // 已删除的库不能写进选择或会话默认表：写前与实时目录求交；目录尚未加载或读取
     // 失败时保留原值，由宿主按存活库兜底，不把「未知」当成删库。
@@ -1894,26 +1899,36 @@ export default function App() {
       return;
     }
     setKbMountNotice(action.nextTurnNotice ? { tabId, text: "下一条消息生效" } : null);
-    try {
-      await rpcCall<{ kbIds: readonly string[]; version: number }>("session.knowledge.set", {
-        sessionId: action.sessionId,
-        kbIds,
-      });
-      // 宿主已记住默认表：本地记录与它同值即可（仍保留，供排队项回滚与芯片计数）。
-      setSessionKnowledgeBySession((prev) => (
-        sameKbIds(prev[action.sessionId], kbIds) ? prev : { ...prev, [action.sessionId]: [...kbIds] }
-      ));
-    } catch (error) {
-      setKbPickByTab((prev) => {
-        if (previous === undefined) {
-          const next = { ...prev };
-          delete next[tabId];
-          return next;
-        }
-        return kbPickWithSelection(prev, tabId, previous);
-      });
-      setKbMountNotice({ tabId, text: humanizeKnowledgeError(error) });
-    }
+    await executeKnowledgeMountSet({
+      tabId,
+      sessionId: action.sessionId,
+      kbIds,
+      previous,
+      isCurrentSeq: () => knowledgeMountSeqByTabRef.current.get(tabId) === seq,
+      bumpSessionEpoch: (sessionId) => {
+        knowledgeEpochBySessionRef.current.set(sessionId, (knowledgeEpochBySessionRef.current.get(sessionId) ?? 0) + 1);
+      },
+      setMount: (sessionId, nextKbIds) => {
+        setSessionKnowledgeBySession((prev) => (
+          sameKbIds(prev[sessionId], nextKbIds) ? prev : { ...prev, [sessionId]: [...nextKbIds] }
+        ));
+      },
+      rollbackPick: (targetTabId, prevSelection) => {
+        setKbPickByTab((prev) => {
+          if (prevSelection === undefined) {
+            const next = { ...prev };
+            delete next[targetTabId];
+            return next;
+          }
+          return kbPickWithSelection(prev, targetTabId, prevSelection);
+        });
+      },
+      setNotice: (notice) => setKbMountNotice(notice),
+      persistMount: (sessionId, nextKbIds) => rpcCall<{ kbIds: readonly string[]; version: number }>("session.knowledge.set", {
+        sessionId,
+        kbIds: nextKbIds,
+      }),
+    });
   }
 
   /** 打开知识引用预览：与 Artifact / 附件预览互斥，展开右栏并切到「预览」。 */
@@ -7064,6 +7079,31 @@ type KnowledgePreviewView =
  * - 定位按钮按平台文案调用 `knowledge.reveal({ kbId, docId })`（不是 `id`）；
  * - 预览请求带序号：切换引用后旧应答直接丢弃。
  */
+export async function executeKnowledgeMountSet(deps: {
+  tabId: string;
+  sessionId: string;
+  kbIds: readonly string[];
+  previous: readonly string[] | undefined;
+  isCurrentSeq: () => boolean;
+  bumpSessionEpoch: (sessionId: string) => void;
+  setMount: (sessionId: string, kbIds: readonly string[]) => void;
+  rollbackPick: (tabId: string, previous: readonly string[] | undefined) => void;
+  setNotice: (notice: { tabId: string; text: string }) => void;
+  persistMount: (sessionId: string, kbIds: readonly string[]) => Promise<unknown>;
+}): Promise<void> {
+  // 写入发起前先递增会话 epoch，防止在途 restoreSessionKnowledge 回填覆盖新挂载（I-10b）。
+  deps.bumpSessionEpoch(deps.sessionId);
+  try {
+    await deps.persistMount(deps.sessionId, deps.kbIds);
+    if (!deps.isCurrentSeq()) return;
+    deps.setMount(deps.sessionId, deps.kbIds);
+  } catch (error) {
+    if (!deps.isCurrentSeq()) return;
+    deps.rollbackPick(deps.tabId, deps.previous);
+    deps.setNotice({ tabId: deps.tabId, text: humanizeKnowledgeError(error) });
+  }
+}
+
 export function KnowledgeCitationPreview({
   citation,
   platform,

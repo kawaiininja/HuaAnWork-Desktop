@@ -80,7 +80,7 @@ type KnowledgeWikiFileWire = {
 type KnowledgeTab = "wiki" | "docs" | "events";
 type KnowledgeEventFilter = "all" | "alerts" | "organize" | "sync";
 type DocStatus = "indexed" | "partial" | "skipped" | "error";
-type OrganizeState = "pending" | "organized" | "failed";
+type OrganizeState = "pending" | "organized" | "failed" | "na";
 type BusyLabel =
   | "rename"
   | "auto"
@@ -118,6 +118,7 @@ const ORGANIZE_STATE_LABELS: Readonly<Record<OrganizeState, string>> = {
   pending: "待整理",
   organized: "已整理",
   failed: "失败",
+  na: "不参与",
 };
 
 const DOC_STATUS_OPTIONS: ReadonlyArray<{ value: "" | DocStatus; label: string }> = [
@@ -167,8 +168,16 @@ function indexLine(kb: KnowledgeBaseSummaryWire): string {
   return indexPhaseLabel(kb.phase);
 }
 
-/** 文档整理状态由已落盘的整理结果推导；指纹变化意味着需要重新整理。 */
+/** 详情副标题：不重复「监听中 · 监听中」，也不在异常态矛盾拼接「· 监听中」。 */
+function detailStatusLine(kb: KnowledgeBaseSummaryWire): string {
+  const base = indexLine(kb);
+  if (kb.watchPaused && kb.phase !== "watch-paused") return `${base} · 监听已暂停`;
+  return base;
+}
+
+/** 文档整理状态由已落盘的整理结果推导；未索引文档不参与整理阶段。 */
 function organizeStateOf(doc: KnowledgeDocWire): OrganizeState {
+  if (doc.status === "skipped" || doc.status === "error") return "na";
   if (doc.lastOrganizeError !== null) return "failed";
   if (doc.wikiNotePath !== null && doc.organizedSha256 === doc.sha256) return "organized";
   return "pending";
@@ -239,7 +248,25 @@ function groupSyncBatches(events: readonly KnowledgeEventWire[]): EventRow[] {
   return rows;
 }
 
-/** 递归渲染可折叠 Wiki 树；只显示 `displayName` 与 `relPath`，绝不显示 `<docId>.md`。 */
+/** 计算 Wiki 树节点展示文案：`docs/<docId>.md` 绝不进入可见文本或悬停 title（I-4）。 */
+function wikiNodeDisplay(node: KnowledgeWikiNodeWire): { label: string; subPath?: string; title: string } {
+  if (!node.isDir && node.relPath.startsWith("docs/")) {
+    const slash = node.displayName.lastIndexOf("/");
+    const label = slash >= 0 ? node.displayName.slice(slash + 1) : node.displayName;
+    return {
+      label,
+      ...(slash >= 0 ? { subPath: node.displayName } : {}),
+      title: node.displayName,
+    };
+  }
+  return {
+    label: node.displayName,
+    ...(node.relPath !== node.displayName ? { subPath: node.relPath } : {}),
+    title: node.relPath,
+  };
+}
+
+/** 递归渲染可折叠 Wiki 树；`docs/` 文档节点只展示源文档名与源路径，不暴露 `<docId>.md`。 */
 function WikiTreeNodes({
   nodes,
   selectedPath,
@@ -251,13 +278,14 @@ function WikiTreeNodes({
 }) {
   return (
     <ul className="kb-tree">
-      {nodes.map((node) =>
-        node.isDir ? (
+      {nodes.map((node) => {
+        const display = wikiNodeDisplay(node);
+        return node.isDir ? (
           <li key={node.relPath}>
             <details open>
               <summary className="kb-tree-dir">
-                <span>{node.displayName}</span>
-                <span className="kb-tree-path">{node.relPath}</span>
+                <span>{display.label}</span>
+                {display.subPath !== undefined ? <span className="kb-tree-path">{display.subPath}</span> : null}
               </summary>
               {node.children !== undefined && node.children.length > 0 ? (
                 <WikiTreeNodes nodes={node.children} selectedPath={selectedPath} onOpen={onOpen} />
@@ -269,15 +297,15 @@ function WikiTreeNodes({
             <button
               type="button"
               className={node.relPath === selectedPath ? "kb-tree-file on" : "kb-tree-file"}
-              title={node.relPath}
+              title={display.title}
               onClick={() => onOpen(node.relPath)}
             >
-              <span>{node.displayName}</span>
-              <span className="kb-tree-path">{node.relPath}</span>
+              <span>{display.label}</span>
+              {display.subPath !== undefined ? <span className="kb-tree-path">{display.subPath}</span> : null}
             </button>
           </li>
-        ),
-      )}
+        );
+      })}
     </ul>
   );
 }
@@ -309,6 +337,7 @@ export default function KnowledgeBaseView({
   const [renameValue, setRenameValue] = useState("");
 
   // 知识视图
+  const [wikiTreeCollapsed, setWikiTreeCollapsed] = useState(false);
   const [wikiNodes, setWikiNodes] = useState<KnowledgeWikiNodeWire[]>([]);
   const [wikiLoading, setWikiLoading] = useState(false);
   const [wikiError, setWikiError] = useState("");
@@ -461,7 +490,7 @@ export default function KnowledgeBaseView({
 
   useEffect(() => {
     if (tab === "wiki" && activeId !== null) void loadWikiTree(activeId);
-  }, [tab, activeId, loadWikiTree]);
+  }, [tab, activeId, knowledgeChangeSignal, loadWikiTree]);
 
   const openWikiFile = useCallback(async (id: string, path: string): Promise<void> => {
     const seq = wikiFileSeq.current + 1;
@@ -527,7 +556,7 @@ export default function KnowledgeBaseView({
     if (tab === "docs" && activeId !== null) {
       void loadDocs(activeId, docQueryApplied, docStatus, 0, false);
     }
-  }, [tab, activeId, docQueryApplied, docStatus, loadDocs]);
+  }, [tab, activeId, docQueryApplied, docStatus, knowledgeChangeSignal, loadDocs]);
 
   const loadEvents = useCallback(async (id: string, filter: KnowledgeEventFilter): Promise<void> => {
     const seq = eventsSeq.current + 1;
@@ -600,6 +629,8 @@ export default function KnowledgeBaseView({
       if (activeIdRef.current !== id) return;
       setActionNotice("同步完成");
       void loadBases();
+      if (tab === "wiki") void loadWikiTree(id);
+      else if (tab === "docs") void loadDocs(id, docQueryApplied, docStatus, 0, false);
     } catch (error) {
       if (activeIdRef.current === id) setActionError(humanizeKnowledgeError(error));
     } finally {
@@ -617,8 +648,15 @@ export default function KnowledgeBaseView({
     try {
       await rpcCall<{ accepted: boolean }>("knowledge.rebuild", { id });
       if (activeIdRef.current !== id) return;
+      wikiFileSeq.current += 1;
+      setSelectedWikiPath(null);
+      setWikiBody(null);
+      setWikiFileError("");
+      setWikiFileNotice("");
       setActionNotice("索引重建完成");
       void loadBases();
+      if (tab === "wiki") void loadWikiTree(id);
+      else if (tab === "docs") void loadDocs(id, docQueryApplied, docStatus, 0, false);
     } catch (error) {
       if (activeIdRef.current === id) setActionError(humanizeKnowledgeError(error));
     } finally {
@@ -726,6 +764,8 @@ export default function KnowledgeBaseView({
       if (activeIdRef.current !== id) return;
       if (result.knowledgeBase !== undefined) applyRecord(result.knowledgeBase);
       setActionNotice("源文件夹已重新绑定，未变更的文档会保留索引与知识视图");
+      if (tab === "wiki") void loadWikiTree(id);
+      else if (tab === "docs") void loadDocs(id, docQueryApplied, docStatus, 0, false);
     } catch (error) {
       if (activeIdRef.current === id) setActionError(humanizeKnowledgeError(error));
     } finally {
@@ -830,7 +870,7 @@ export default function KnowledgeBaseView({
   }, [bases, search]);
 
   const eventRows = useMemo(() => groupSyncBatches(events), [events]);
-  const maintenanceLocked = busy !== null;
+  const maintenanceLocked = busy !== null || active?.phase === "rebuilding";
   const activePhase = active?.phase ?? null;
 
   return (
@@ -912,7 +952,7 @@ export default function KnowledgeBaseView({
                         value={renameValue}
                         onChange={(event) => setRenameValue(event.target.value)}
                       />
-                      <button type="button" className="btn" disabled={busy !== null} onClick={() => void saveRename()}>
+                      <button type="button" className="btn" disabled={maintenanceLocked} onClick={() => void saveRename()}>
                         保存
                       </button>
                       <button type="button" className="btn" onClick={() => setRenameOpen(false)}>
@@ -926,6 +966,7 @@ export default function KnowledgeBaseView({
                       <button
                         type="button"
                         className="filter-tab"
+                        disabled={maintenanceLocked}
                         onClick={() => {
                           setRenameValue(active.name);
                           setRenameOpen(true);
@@ -938,7 +979,7 @@ export default function KnowledgeBaseView({
                 </div>
 
                 <p className="hint">
-                  当前状态：{indexLine(active)} · {active.watchPaused ? "监听已暂停" : "监听中"}
+                  当前状态：{detailStatusLine(active)}
                 </p>
 
                 {activePhase === "source-unavailable" ? (
@@ -947,7 +988,7 @@ export default function KnowledgeBaseView({
                     {platform === "win32" ? (
                       <span className="hint">Windows 上请先暂停监听并等待「释放占用中…」完成后再移动文件夹。</span>
                     ) : null}
-                    <button type="button" className="btn" disabled={busy !== null} onClick={() => void reselectSource()}>
+                    <button type="button" className="btn" disabled={maintenanceLocked} onClick={() => void reselectSource()}>
                       {busy === "reselect" ? "选择中…" : "重新选择文件夹"}
                     </button>
                   </div>
@@ -961,7 +1002,7 @@ export default function KnowledgeBaseView({
                         ? "重试会继续完成知识视图重置并重新同步。"
                         : "重试会重新打开索引并继续同步。"}
                     </span>
-                    <button type="button" className="btn" disabled={busy !== null} onClick={() => void runSync()}>
+                    <button type="button" className="btn" disabled={maintenanceLocked} onClick={() => void runSync()}>
                       {busy === "sync" ? "重试中…" : "重试"}
                     </button>
                   </div>
@@ -973,7 +1014,7 @@ export default function KnowledgeBaseView({
                     <button
                       type="button"
                       className="btn"
-                      disabled={busy !== null}
+                      disabled={maintenanceLocked}
                       onClick={() => void runOrganize({ retryFailed: true })}
                     >
                       重试失败文档
@@ -1065,53 +1106,68 @@ export default function KnowledgeBaseView({
                 </div>
 
                 {tab === "wiki" ? (
-                  <div className="kb-wiki">
-                    <div className="kb-wiki-tree">
-                      {wikiLoading ? <p className="panel-empty">加载中…</p> : null}
-                      {wikiError !== "" ? (
-                        <p className="banner error" role="alert">
-                          {wikiError}
-                        </p>
-                      ) : null}
-                      {!wikiLoading && wikiError === "" && wikiNodes.length === 0 ? (
-                        <div className="kb-wiki-empty">
-                          <p className="panel-empty">
-                            文件已经可以被对话检索，还没有生成知识视图。点击「整理待处理」让整理 Agent 生成。
-                          </p>
-                          <button type="button" className="btn" disabled={maintenanceLocked} onClick={() => void runOrganize()}>
-                            整理待处理
-                          </button>
-                        </div>
-                      ) : (
-                        <WikiTreeNodes
-                          nodes={wikiNodes}
-                          selectedPath={selectedWikiPath}
-                          onOpen={(path) => {
-                            if (activeId !== null) void openWikiFile(activeId, path);
-                          }}
-                        />
-                      )}
+                  <div className="kb-wiki-pane">
+                    <div className="kb-wiki-bar">
+                      <button
+                        type="button"
+                        className="filter-tab"
+                        aria-expanded={!wikiTreeCollapsed}
+                        aria-controls="kb-wiki-tree"
+                        onClick={() => setWikiTreeCollapsed((prev) => !prev)}
+                      >
+                        {wikiTreeCollapsed ? "展开目录" : "收起目录"}
+                      </button>
                     </div>
-                    <div className="kb-wiki-body">
-                      {wikiFileError !== "" ? (
-                        <p className="banner error" role="alert">
-                          {wikiFileError}
-                        </p>
+                    <div className={wikiTreeCollapsed ? "kb-wiki tree-collapsed" : "kb-wiki"}>
+                      {!wikiTreeCollapsed ? (
+                        <div className="kb-wiki-tree" id="kb-wiki-tree">
+                          {wikiLoading ? <p className="panel-empty">加载中…</p> : null}
+                          {wikiError !== "" ? (
+                            <p className="banner error" role="alert">
+                              {wikiError}
+                            </p>
+                          ) : null}
+                          {!wikiLoading && wikiError === "" && wikiNodes.length === 0 ? (
+                            <div className="kb-wiki-empty">
+                              <p className="panel-empty">
+                                文件已经可以被对话检索，还没有生成知识视图。点击「整理待处理」让整理 Agent 生成。
+                              </p>
+                              <button type="button" className="btn" disabled={maintenanceLocked} onClick={() => void runOrganize()}>
+                                整理待处理
+                              </button>
+                            </div>
+                          ) : (
+                            <WikiTreeNodes
+                              nodes={wikiNodes}
+                              selectedPath={selectedWikiPath}
+                              onOpen={(path) => {
+                                if (activeId !== null) void openWikiFile(activeId, path);
+                              }}
+                            />
+                          )}
+                        </div>
                       ) : null}
-                      {wikiFileNotice !== "" ? <p className="hint">{wikiFileNotice}</p> : null}
-                      {wikiFileBusy && wikiBody === null ? <p className="panel-empty">加载中…</p> : null}
-                      {selectedWikiPath !== null && wikiBody !== null ? (
-                        <WikiMarkdownView
-                          content={wikiBody}
-                          wikiPath={selectedWikiPath}
-                          onOpenWikiFile={(path) => {
-                            if (activeId !== null) void openWikiFile(activeId, path);
-                          }}
-                        />
-                      ) : null}
-                      {selectedWikiPath === null && !wikiFileBusy ? (
-                        <p className="panel-empty">从左侧选择一篇知识视图查看正文。</p>
-                      ) : null}
+                      <div className="kb-wiki-body">
+                        {wikiFileError !== "" ? (
+                          <p className="banner error" role="alert">
+                            {wikiFileError}
+                          </p>
+                        ) : null}
+                        {wikiFileNotice !== "" ? <p className="hint">{wikiFileNotice}</p> : null}
+                        {wikiFileBusy && wikiBody === null ? <p className="panel-empty">加载中…</p> : null}
+                        {selectedWikiPath !== null && wikiBody !== null ? (
+                          <WikiMarkdownView
+                            content={wikiBody}
+                            wikiPath={selectedWikiPath}
+                            onOpenWikiFile={(path) => {
+                              if (activeId !== null) void openWikiFile(activeId, path);
+                            }}
+                          />
+                        ) : null}
+                        {selectedWikiPath === null && !wikiFileBusy ? (
+                          <p className="panel-empty">从左侧选择一篇知识视图查看正文。</p>
+                        ) : null}
+                      </div>
                     </div>
                   </div>
                 ) : null}
@@ -1184,13 +1240,13 @@ export default function KnowledgeBaseView({
                               ) : null}
                             </div>
                             <div className="kb-doc-actions">
-                              <button type="button" className="btn" disabled={busy !== null} onClick={() => void revealDoc(item.docId)}>
+                              <button type="button" className="btn" disabled={maintenanceLocked} onClick={() => void revealDoc(item.docId)}>
                                 {revealFolderButtonLabel(platform)}
                               </button>
                               <button
                                 type="button"
                                 className="btn"
-                                disabled={busy !== null}
+                                disabled={maintenanceLocked || organizeState === "na"}
                                 onClick={() => void runOrganize({ docId: item.docId })}
                               >
                                 重试整理

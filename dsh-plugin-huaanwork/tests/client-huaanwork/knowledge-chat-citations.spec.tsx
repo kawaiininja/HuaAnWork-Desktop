@@ -31,6 +31,7 @@ import {
   KnowledgeMountChip,
   citationBarAnchors,
   citationChipLabel,
+  executeKnowledgeMountSet,
   kbIdsForSend,
   kbPickWithSelection,
   knowledgeMountAction,
@@ -41,7 +42,11 @@ import {
   withTabPreview,
   type QueuedModelOwner,
 } from "../../src/client-huaanwork/App.tsx";
-import { buildSessionSendParams } from "../../src/client-huaanwork/logic/sessionChannel.ts";
+import {
+  buildSessionSendParams,
+  takeEarlyPendingEvents,
+} from "../../src/client-huaanwork/logic/sessionChannel.ts";
+import type { RpcEvent } from "../../src/client-huaanwork/rpc-types.ts";
 import { toolDescription } from "../../src/client-huaanwork/logic/toolPanel.ts";
 import type { ResultAttachmentFile } from "../../src/client-huaanwork/logic/runResultAttachments.ts";
 import type {
@@ -289,6 +294,60 @@ describe("排队项取消与失败回滚", () => {
     expect(APP_SOURCE).toContain("setKbPickByTab((prev) => restoreQueuedKbPick(prev, owners, queueItemId))");
     const prune = appSourceSection("function pruneTabBookkeeping", "function pendingSendOfTab");
     expect(prune).toContain("delete next[tabId];");
+    expect(prune).toContain("knowledgeMountSeqByTabRef.current.delete(tabId);");
+  });
+
+  it("changeKnowledgeMount 用按标签序号守卫并递增 session epoch，防并发覆写或误回滚 (I-10b)", async () => {
+    const slow1 = deferred<void>();
+    const slow2 = deferred<void>();
+    let seq = 0;
+    let mounts: Readonly<Record<string, readonly string[]>> = { "s-1": [] };
+    let picks: Readonly<Record<string, readonly string[]>> = { "t-1": ["kb-1"] };
+    let notice: { tabId: string; text: string } | null = null;
+    const epochBySession = new Map<string, number>();
+
+    seq = 1;
+    const req1 = executeKnowledgeMountSet({
+      tabId: "t-1",
+      sessionId: "s-1",
+      kbIds: ["kb-1"],
+      previous: [],
+      isCurrentSeq: () => seq === 1,
+      bumpSessionEpoch: (id) => epochBySession.set(id, (epochBySession.get(id) ?? 0) + 1),
+      setMount: (id, ids) => { mounts = { ...mounts, [id]: [...ids] }; },
+      rollbackPick: (id, prev) => { picks = { ...picks, [id]: prev ?? [] }; },
+      setNotice: (next) => { notice = next; },
+      persistMount: () => slow1.promise,
+    });
+    expect(epochBySession.get("s-1")).toBe(1);
+
+    // 连续勾选 kb-2 发起第二次改选（序号推进到 2，epoch 同步推进到 2）。
+    seq = 2;
+    picks = { "t-1": ["kb-1", "kb-2"] };
+    const req2 = executeKnowledgeMountSet({
+      tabId: "t-1",
+      sessionId: "s-1",
+      kbIds: ["kb-1", "kb-2"],
+      previous: ["kb-1"],
+      isCurrentSeq: () => seq === 2,
+      bumpSessionEpoch: (id) => epochBySession.set(id, (epochBySession.get(id) ?? 0) + 1),
+      setMount: (id, ids) => { mounts = { ...mounts, [id]: [...ids] }; },
+      rollbackPick: (id, prev) => { picks = { ...picks, [id]: prev ?? [] }; },
+      setNotice: (next) => { notice = next; },
+      persistMount: () => slow2.promise,
+    });
+    expect(epochBySession.get("s-1")).toBe(2);
+
+    slow2.resolve();
+    await req2;
+    expect(mounts["s-1"]).toEqual(["kb-1", "kb-2"]);
+
+    // 较慢的 #1 报错也不得把选择回滚回 [] 或覆盖 notice。
+    slow1.reject(new Error("stale failure"));
+    await req1;
+    expect(picks["t-1"]).toEqual(["kb-1", "kb-2"]);
+    expect(mounts["s-1"]).toEqual(["kb-1", "kb-2"]);
+    expect(notice).toBeNull();
   });
 });
 
@@ -390,6 +449,67 @@ describe("事件接线", () => {
     expect(holdBody).toContain('incoming.event === "knowledge/citation"');
     expect(holdBody).toContain("findPendingSendByClientMessageId");
     expect(APP_SOURCE).toContain("mergeTurnCitations(prev[event.sessionId], citation)");
+  });
+
+  it("takeEarlyPendingEvents 在排队/D1 抢占出队窗口保留匹配 clientMessageId 的 citation 并过滤过期与失败 (I-5)", () => {
+    const isQueueControl = (event: RpcEvent): boolean =>
+      event.event.startsWith("session/queue-") && "queueItemId" in event && event.queueItemId === "q-1";
+    const startEvent: RpcEvent = {
+      event: "session/queue-start",
+      sessionId: "s-1",
+      tabId: "t-1",
+      queueItemId: "q-1",
+    };
+    const nextTurnStart: RpcEvent = {
+      event: "session/queue-start",
+      sessionId: "s-1",
+      tabId: "t-1",
+      queueItemId: "q-2",
+    };
+    const earlyCitation: RpcEvent = {
+      event: "knowledge/citation",
+      sessionId: "s-1",
+      citation: chunkCitation({ clientMessageId: "cm-1", docId: "doc-early" }),
+    };
+    const lateWindowCitation: RpcEvent = {
+      event: "knowledge/citation",
+      sessionId: "s-1",
+      citation: chunkCitation({ clientMessageId: "cm-1", docId: "doc-window" }),
+    };
+    const otherTurnCitation: RpcEvent = {
+      event: "knowledge/citation",
+      sessionId: "s-1",
+      citation: chunkCitation({ clientMessageId: "cm-other", docId: "doc-other" }),
+    };
+    const afterNextTurnCitation: RpcEvent = {
+      event: "knowledge/citation",
+      sessionId: "s-1",
+      citation: chunkCitation({ clientMessageId: "cm-1", docId: "doc-after" }),
+    };
+
+    const replayed = takeEarlyPendingEvents(
+      { waiting: false, started: false, queueItemId: "q-1" },
+      [earlyCitation, otherTurnCitation, startEvent, lateWindowCitation, nextTurnStart, afterNextTurnCitation],
+      "cm-1",
+      isQueueControl,
+    );
+    expect(replayed).toEqual([startEvent, earlyCitation, lateWindowCitation]);
+
+    // queue-fail 未开出任何回合时丢弃 citation，只保留队列控制事件。
+    const failEvent: RpcEvent = {
+      event: "session/queue-fail",
+      sessionId: "s-1",
+      tabId: "t-1",
+      queueItemId: "q-1",
+      reason: "boom",
+    };
+    const failed = takeEarlyPendingEvents(
+      { waiting: true, started: false, queueItemId: "q-1" },
+      [earlyCitation, failEvent],
+      "cm-1",
+      isQueueControl,
+    );
+    expect(failed).toEqual([failEvent]);
   });
 
   it("历史重开、运行回填与重连都重新读取会话知识状态（带递增序号）", () => {
@@ -776,10 +896,12 @@ describe("四个 kb_* 工具的中文名", () => {
   });
 });
 
-function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (error: unknown) => void } {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => {
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((done, fail) => {
     resolve = done;
+    reject = fail;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }

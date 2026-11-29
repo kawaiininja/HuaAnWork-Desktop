@@ -80,7 +80,7 @@ function WikiMarkdownView({ content, wikiPath, onOpenWikiFile }: WikiMarkdownVie
         ) : null}
       </div>
       <div className="artifact-markdown">
-        <MarkdownDelegateProvider openFile={openFile}>
+        <MarkdownDelegateProvider {...(onOpenWikiFile === undefined ? {} : { openFile })}>
           <MarkdownText text={sanitized} streaming={false} labels={labels} />
         </MarkdownDelegateProvider>
       </div>

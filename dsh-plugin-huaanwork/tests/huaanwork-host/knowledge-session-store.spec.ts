@@ -27,6 +27,7 @@ import {
   readSessionKnowledgeMap,
   removeSessionCitations,
   removeSessionKnowledge,
+  retireSessionCitationTombstone,
   sessionCitationsDir,
   sessionCitationsPath,
   sessionKnowledgePath,
@@ -522,6 +523,15 @@ describe('session-citations store', () => {
     const citations = await readSessionCitations(profileDir, sessionId)
     expect(citations).toHaveLength(1)
     expect(citations[0]?.clientMessageId).toBe('after-remount')
+
+    // I-3：无显式 setSessionKnowledge，直接经确定性 sessionId 重建前调用 retireSessionCitationTombstone
+    // （且兼容未规范化的 ../ 路径形式）也必须退掉同一墓碑。
+    await removeSessionCitations(profileDir, sessionId)
+    expect(existsSync(sessionCitationsPath(profileDir, sessionId))).toBe(false)
+    retireSessionCitationTombstone(join(profileDir, 'nested', '..'), sessionId)
+    await appendSessionCitation(profileDir, sessionId, chunkCitation({ clientMessageId: 'after-direct-retire' }))
+    const retiredCitations = await readSessionCitations(profileDir, sessionId)
+    expect(retiredCitations.map(item => item.clientMessageId)).toEqual(['after-direct-retire'])
   })
 
   test('concurrent appends serialize without losing records', async () => {
@@ -850,6 +860,14 @@ describe('seven deletion and prune convergences', () => {
     const surviving = await pruneOrphanSessionKnowledge(workspace.profileDir, workspace.sessionsRoot)
     expect(Object.keys(surviving)).toEqual(['live-session'])
     await waitForAsync(() => !existsSync(sessionCitationsPath(workspace.profileDir, 'swept-session')))
+
+    // I-3：启动/清扫剪枝只清孤儿磁盘文件，不得留下进程内永久墓碑挡住同确定性 id 的后续会话写入。
+    await appendSessionCitation(
+      workspace.profileDir,
+      'swept-session',
+      chunkCitation({ clientMessageId: 'after-orphan-prune' }),
+    )
+    expect(await readSessionCitations(workspace.profileDir, 'swept-session')).toHaveLength(1)
   })
 })
 

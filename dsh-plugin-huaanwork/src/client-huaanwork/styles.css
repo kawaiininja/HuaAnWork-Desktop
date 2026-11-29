@@ -5063,11 +5063,26 @@ button {
   padding-bottom: 6px;
 }
 
+.kb-wiki-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.kb-wiki-bar {
+  display: flex;
+  align-items: center;
+}
+
 .kb-wiki {
   display: grid;
   grid-template-columns: minmax(180px, 32%) minmax(0, 1fr);
   gap: 16px;
   min-height: 260px;
+}
+
+.kb-wiki.tree-collapsed {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .kb-wiki-tree {

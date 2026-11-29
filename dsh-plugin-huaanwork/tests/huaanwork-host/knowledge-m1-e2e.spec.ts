@@ -646,6 +646,8 @@ describe('scenario 1: three formats index, a search hits, and auto-organize writ
       expect(docs.docs.find((doc) => doc.relPath === 'compliance.pdf')).toMatchObject({
         format: 'pdf',
         status: 'indexed',
+        parsedPages: 1,
+        totalPages: 1,
       })
       expect(docs.docs.find((doc) => doc.relPath === 'spec.docx')).toMatchObject({ format: 'docx', status: 'indexed' })
       expect(docs.docs.find((doc) => doc.relPath === 'notes.md')).toMatchObject({ format: 'md', status: 'indexed' })
@@ -876,9 +878,16 @@ describe('scenario 5: rebuild crash recovery and removal side effects', () => {
 
       failNext = false
       await h.host.rebuild(h.kbId)
-      const recovered = (await h.host.listDocs(h.kbId)).docs.find((doc) => doc.relPath === 'crash.md')
+      const afterRebuildDocs = (await h.host.listDocs(h.kbId)).docs
+      const recovered = afterRebuildDocs.find((doc) => doc.relPath === 'crash.md')
       expect(recovered?.status).toBe('indexed')
       expect(recovered?.chunkCount).toBeGreaterThan(0)
+      expect(afterRebuildDocs.find((doc) => doc.relPath === 'compliance.pdf')).toMatchObject({
+        format: 'pdf',
+        status: 'indexed',
+        parsedPages: 1,
+        totalPages: 1,
+      })
       expect(h.host.get(h.kbId)?.phase).toBe('watching')
     } finally {
       extractSpy.mockRestore()

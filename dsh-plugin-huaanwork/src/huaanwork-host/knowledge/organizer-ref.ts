@@ -2,7 +2,7 @@
  * 知识库整理门面的进程内引用（M1-3 Task 5，对齐 `host-ref.ts` 的按身份注销）。
  *
  * 整理器在顶层 knowledge effect 中创建；`knowledge.organize` / `knowledge.organizeCancel`
- * 路由与列表进度读取都在后面的路由表里。路由执行时经本模块取当前门面，不捕获
+ * 路由在后面的路由表里。路由执行时经本模块取当前门面，不捕获
  * effect 局部变量，也不另建第二个整理器。
  *
  * setter 返回按门面身份注销的 disposer：旧 Host 的晚到退场不得摘除新门面。

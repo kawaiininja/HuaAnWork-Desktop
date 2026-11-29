@@ -118,6 +118,11 @@ export interface KnowledgeSyncEngineOptions {
    */
   readonly onIndexCommitted?: (kbId: string) => void
   /**
+   * 相位切换或同步/重建进度变化时的轻量状态通知（I-6：`syncing`/`rebuilding`、进度、
+   * 以及后台 `watch-failed`/`source-unavailable`/`index-error`/`wiki-reset-pending`）。
+   */
+  readonly onStateChanged?: (kbId: string) => void
+  /**
    * 事件落盘提交后的实时监听（`knowledge/event` 推送）。异常只告警：事件已写入，
    * 监听失败不得回滚同步主流程。
    */
@@ -322,7 +327,12 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
   const probeCloud = opts.detectCloudPlaceholder ?? ((filePath: string) => detectCloudPlaceholder(filePath))
   const cancelOrganizerForKb = opts.cancelOrganizerForKb
   const onIndexCommitted = opts.onIndexCommitted
+  const onStateChanged = opts.onStateChanged
   const onEventCommitted = opts.onEventCommitted
+
+  function notifyStateChanged(runtime: Runtime): void {
+    if (isRuntimeLive(runtime)) onStateChanged?.(runtime.record.id)
+  }
 
   const runtimes = new Map<string, Runtime>()
   const startInFlight = new Map<string, Promise<void>>()
@@ -520,6 +530,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
       runtime.watchFailed = true
       runtime.lastError = describeError(error)
       settlePhase(runtime)
+      notifyStateChanged(runtime)
       void appendRuntimeEvent(runtime, {
         kind: 'watch_failed',
         level: 'warn',
@@ -533,6 +544,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
     runtime.watchFailed = true
     runtime.lastError = describeError(error)
     settlePhase(runtime)
+    notifyStateChanged(runtime)
     void appendRuntimeEvent(runtime, {
       kind: 'watch_failed',
       level: 'warn',
@@ -632,15 +644,18 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
       if (!opened.ok) {
         runtime.phase = 'index-error'
         runtime.lastError = opened.error
+        notifyStateChanged(runtime)
         throw new KnowledgeSyncError('index-error', opened.error)
       }
       runtime.phase = opened.wikiResetPending ? 'wiki-reset-pending' : idlePhase(runtime)
+      notifyStateChanged(runtime)
     }
     if (runtime.phase === 'wiki-reset-pending') {
       const reset = await storage.retryPendingWikiReset(kbId, kbDir)
       if (!reset.ok) {
         runtime.phase = 'wiki-reset-pending'
         runtime.lastError = reset.error
+        notifyStateChanged(runtime)
         await appendEvent(kbDir, {
           kind: 'wiki_reset_failed',
           level: 'error',
@@ -649,6 +664,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
         throw new KnowledgeSyncError('wiki-reset-pending', reset.error)
       }
       runtime.phase = idlePhase(runtime)
+      notifyStateChanged(runtime)
     }
   }
 
@@ -969,7 +985,10 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
     const kbId = kb.id
     const kbDir = kbDirOf(kbId)
     if (runtime.epoch !== epoch || !isRuntimeLive(runtime)) return
-    if (isSteadyPhase(runtime.phase)) runtime.phase = 'syncing'
+    if (isSteadyPhase(runtime.phase)) {
+      runtime.phase = 'syncing'
+      notifyStateChanged(runtime)
+    }
 
     const walked = await walkSourceDirectory(kb.sourceDir, {
       caseSensitive: runtime.caseSensitive,
@@ -985,6 +1004,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
         runtime.lastError = 'source directory is not readable'
         closeWatcher(runtime)
         settlePhase(runtime)
+        notifyStateChanged(runtime)
         await appendRuntimeEvent(runtime, {
           kind: 'source_unavailable',
           level: 'warn',
@@ -992,6 +1012,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
         })
       } else {
         settlePhase(runtime)
+        notifyStateChanged(runtime)
       }
       return
     }
@@ -999,6 +1020,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
       runtime.sourceUnavailable = false
       await appendRuntimeEvent(runtime, { kind: 'source_restored', level: 'info', summary: `源目录恢复可读: ${kb.sourceDir}` })
       ensureWatcher(runtime)
+      notifyStateChanged(runtime)
     }
     if (opts.trigger !== 'periodic' && opts.trigger !== 'debounce') {
       // 遍历层跳过（越界符号链接 / 环 / 非普通文件）只在启动、手动同步与重绑时
@@ -1020,6 +1042,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
     } catch (error) {
       runtime.phase = 'index-error'
       runtime.lastError = describeError(error)
+      notifyStateChanged(runtime)
       await appendRuntimeEvent(runtime, {
         kind: 'file_error',
         level: 'error',
@@ -1035,7 +1058,9 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
 
     const plan = await planReconcile(runtime, opts, docs, walked.files, report, epoch)
     if (runtime.epoch !== epoch || !isRuntimeLive(runtime)) return
-    runtime.progress = { completed: 0, total: plan.deletes.length + plan.upserts.length + plan.caseRenames.length }
+    const syncTotal = plan.deletes.length + plan.upserts.length + plan.caseRenames.length
+    runtime.progress = { completed: 0, total: syncTotal }
+    if (syncTotal > 0) notifyStateChanged(runtime)
 
     if (plan.capSkipped > 0) {
       report.alertEvents.push({
@@ -1086,7 +1111,10 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
         toRelPath: entry.file.relPath,
         toNormPath: normalizeRelPath(runtime, entry.file.relPath),
       })
-      if (runtime.progress !== undefined) runtime.progress.completed += 1
+      if (runtime.progress !== undefined) {
+        runtime.progress.completed += 1
+        notifyStateChanged(runtime)
+      }
       if (renamed.renamed) {
         report.changeCount += 1
         report.infoEvents.push({
@@ -1116,7 +1144,10 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
     for (const doc of plan.deletes) {
       if (runtime.epoch !== epoch || !isRuntimeLive(runtime)) return
       const deleted = await storage.deleteDocument(kbId, doc.relPath)
-      if (runtime.progress !== undefined) runtime.progress.completed += 1
+      if (runtime.progress !== undefined) {
+        runtime.progress.completed += 1
+        notifyStateChanged(runtime)
+      }
       if (!deleted.deleted) continue
       report.changeCount += 1
       report.infoEvents.push({
@@ -1130,7 +1161,10 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
     for (const entry of plan.upserts) {
       if (runtime.epoch !== epoch || !isRuntimeLive(runtime)) return
       const outcome = await prepareFile(runtime, entry.file, entry.existing, report, epoch)
-      if (runtime.progress !== undefined) runtime.progress.completed += 1
+      if (runtime.progress !== undefined) {
+        runtime.progress.completed += 1
+        notifyStateChanged(runtime)
+      }
       if (outcome.kind === 'aborted') return
       if (outcome.kind === 'short-circuit') continue
       if (outcome.kind === 'indexed') {
@@ -1576,6 +1610,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
           throw new KnowledgeSyncError('knowledge-base-busy', `knowledge base ${kbId} was stopped during rebuild`)
         }
         runtime.phase = 'rebuilding'
+        notifyStateChanged(runtime)
         // I-7 / I-6：正常重建前先读取既有文档键集，存活已入库文档始终保留，新文件仅占剩余配额。
         let existingKeys = new Set<string>()
         try {
@@ -1628,11 +1663,15 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
         let failedFiles = 0
         let probeLogged = false
         runtime.progress = { completed: 0, total: files.length }
+        if (files.length > 0) notifyStateChanged(runtime)
         for (const file of files) {
           if (!isRuntimeLive(runtime)) {
             throw new KnowledgeSyncError('rebuild-failed', 'knowledge sync engine disposed during rebuild')
           }
-          if (runtime.progress !== undefined) runtime.progress.completed += 1
+          if (runtime.progress !== undefined) {
+            runtime.progress.completed += 1
+            notifyStateChanged(runtime)
+          }
           const probe = probeCloud(file.absPath)
           if (probe === 'dehydrated') {
             await storage.upsertRebuildDocument(kbId, skippedInput(runtime, file, CLOUD_DEHYDRATED_REASON))
@@ -1735,7 +1774,10 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
         }
         const result = await storage.commitRebuild(kbId, kbDir, commitOptions)
         if (!result.ok) {
-          if (result.code === 'index-error') runtime.phase = 'index-error'
+          if (result.code === 'index-error') {
+            runtime.phase = 'index-error'
+            notifyStateChanged(runtime)
+          }
           throw new KnowledgeSyncError(
             result.code === 'index-error' ? 'index-error' : 'rebuild-failed',
             result.error,
@@ -1746,6 +1788,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
           // 提交已成功但 Wiki 重置失败：保留 pending 与 `wiki-reset-pending` 阶段，
           // 由后续 sync（ensureStorageReady）幂等续做（规格 §6.4）。
           runtime.phase = 'wiki-reset-pending'
+          notifyStateChanged(runtime)
           await appendRuntimeEvent(runtime, {
             kind: 'wiki_reset_failed',
             level: 'error',
@@ -1753,6 +1796,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
           })
         } else {
           runtime.phase = idlePhase(runtime)
+          notifyStateChanged(runtime)
         }
         const countsSuffix = skippedFiles === 0 && failedFiles === 0
           ? `，共 ${String(rebuilt)} 个文件`
@@ -1792,6 +1836,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
         summary: `索引重建失败: ${describeError(error)}`,
       })
       if (!needsRecovery(runtime.phase)) settlePhase(runtime)
+      notifyStateChanged(runtime)
       throw error instanceof KnowledgeSyncError
         ? error
         : new KnowledgeSyncError('rebuild-failed', describeError(error))
@@ -1800,6 +1845,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
       release()
       ensureWatcher(runtime)
       settlePhase(runtime)
+      notifyStateChanged(runtime)
     }
   }
 

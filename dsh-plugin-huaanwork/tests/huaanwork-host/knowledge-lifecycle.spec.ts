@@ -850,4 +850,146 @@ describe('KnowledgeHost lifecycle, remove, rebuild, source recovery, limits, sta
       await host.dispose()
     }
   })
+
+  it('clears stale waiting-turn-slot or blocked-no-model phase when autoOrganize flips from true to false (I-2)', async () => {
+    const root = realpathSync(makeLifecycleTempDir('kb-host-i2-auto-off-'))
+    const profileDir = join(root, 'profile')
+    const sourceDir = join(root, 'docs')
+    mkdirSync(profileDir, { recursive: true })
+    mkdirSync(sourceDir, { recursive: true })
+    writeFileSync(join(sourceDir, 'doc.md'), '文档内容')
+
+    const host = createKnowledgeHost({ profileDir })
+    await host.start()
+    try {
+      const kb = await host.create({ name: '开关切换库', sourceDir, autoOrganize: true })
+      await host.update(kb.id, { watchPaused: true })
+      await host.sync(kb.id)
+      await host.update(kb.id, { watchPaused: false })
+
+      expect(host.setOrganizerPhase(kb.id, 'waiting-turn-slot')).toBe(true)
+      expect(host.get(kb.id)?.phase).toBe('waiting-turn-slot')
+      const updated = await host.update(kb.id, { autoOrganize: false })
+      expect(updated.autoOrganize).toBe(false)
+      expect(host.get(kb.id)?.phase).toBe('watching')
+
+      // blocked-no-model 同样在关闭 autoOrganize 后恢复。
+      const docs2 = join(root, 'docs2')
+      mkdirSync(docs2, { recursive: true })
+      const kb2 = await host.create({ name: '缺模型库', sourceDir: docs2, autoOrganize: true })
+      expect(host.setOrganizerPhase(kb2.id, 'blocked-no-model')).toBe(true)
+      await host.update(kb2.id, { autoOrganize: false })
+      expect(host.get(kb2.id)?.phase).toBe('watching')
+    } finally {
+      await host.dispose()
+    }
+  })
+
+  it('pushes onChanged transitions for watch-failed, syncing/rebuilding progress, and failed rebuilds (I-6)', async () => {
+    const root = realpathSync(makeLifecycleTempDir('kb-host-i6-changed-'))
+    const profileDir = join(root, 'profile')
+    const sourceDir = join(root, 'docs')
+    mkdirSync(profileDir, { recursive: true })
+    mkdirSync(sourceDir, { recursive: true })
+    writeFileSync(join(sourceDir, 'alpha.md'), '# Alpha\n\n第一份文档。\n')
+    writeFileSync(join(sourceDir, 'beta.md'), '# Beta\n\n第二份文档。\n')
+
+    const handlers = new Map<string, Array<(arg: unknown) => void>>()
+    const fakeWatcher = {
+      on(event: string, listener: (arg: unknown) => void) {
+        const list = handlers.get(event) ?? []
+        list.push(listener)
+        handlers.set(event, list)
+        return fakeWatcher
+      },
+      close: vi.fn(),
+    }
+
+    const pool = createExtractionPool({ maxWorkers: 1 })
+    const realExtract = pool.extractFile.bind(pool)
+    let holdBetaResolve: (() => void) | undefined
+    let holdBeta = false
+    const releaseHeldExtract = (): void => {
+      holdBeta = false
+      const resolve = holdBetaResolve
+      holdBetaResolve = undefined
+      resolve?.()
+    }
+    const extractSpy = vi.spyOn(pool, 'extractFile').mockImplementation(async (kbId, req, signal) => {
+      if (holdBeta && req.relPath === 'beta.md') {
+        await new Promise<void>(resolve => { holdBetaResolve = resolve })
+      }
+      return await realExtract(kbId, req, signal)
+    })
+
+    const host = createKnowledgeHost({
+      profileDir,
+      poolOverrideForTest: pool,
+      reconcileIntervalMs: 600_000,
+      watchFactory: (() => fakeWatcher) as never,
+    })
+    const phasesSeen: Array<{ phase: string; progress?: { completed: number; total: number } }> = []
+    const unsub = host.onChanged((summary) => {
+      phasesSeen.push({
+        phase: summary.phase,
+        ...(summary.syncingProgress === undefined ? {} : { progress: summary.syncingProgress }),
+      })
+    })
+
+    await host.start()
+    try {
+      const kb = await host.create({ name: '推送库', sourceDir, autoOrganize: false })
+      await host.sync(kb.id)
+      // 等创建/同步合并窗口（200 ms）完全冲刷完毕，确保后续捕获到的都是增量事件本身。
+      await new Promise(resolve => setTimeout(resolve, 260))
+      phasesSeen.length = 0
+
+      // 1. 后台 Watcher error → 必须推送 watch-failed，不得等到下一次手工同步。
+      for (const listener of handlers.get('error') ?? []) listener(new Error('EMFILE watcher'))
+      await vi.waitFor(() => expect(phasesSeen.some(item => item.phase === 'watch-failed')).toBe(true), {
+        timeout: 2_000,
+      })
+
+      // 2. 同步与重建期间挂起提取超过 200ms 合并窗口 → 必须推送 syncing/rebuilding + syncingProgress。
+      phasesSeen.length = 0
+      writeFileSync(join(sourceDir, 'beta.md'), '# Beta\n\n更新触发同步进度。\n')
+      holdBeta = true
+      const syncPromise = host.sync(kb.id)
+      await vi.waitFor(() => expect(holdBetaResolve).toBeDefined(), { timeout: 2_000 })
+      await vi.waitFor(() => expect(phasesSeen.some(item => item.phase === 'syncing' && item.progress !== undefined)).toBe(true), {
+        timeout: 2_000,
+      })
+      releaseHeldExtract()
+      await syncPromise
+
+      phasesSeen.length = 0
+      holdBeta = true
+      const rebuildPromise = host.rebuild(kb.id)
+      await vi.waitFor(() => expect(holdBetaResolve).toBeDefined(), { timeout: 2_000 })
+      await vi.waitFor(() => expect(phasesSeen.some(item => item.phase === 'rebuilding')).toBe(true), {
+        timeout: 2_000,
+      })
+      releaseHeldExtract()
+      await rebuildPromise
+
+      // 3. 失败 rebuild 也必须在收尾推送最新相位（源不可用 / index-error），不得保持假进度。
+      await new Promise(resolve => setTimeout(resolve, 260))
+      phasesSeen.length = 0
+      if (process.platform !== 'win32' && process.getuid?.() !== 0) {
+        chmodSync(sourceDir, 0o000)
+        try {
+          await expect(host.rebuild(kb.id)).rejects.toThrow(/source-unavailable/u)
+        } finally {
+          chmodSync(sourceDir, 0o700)
+        }
+        await vi.waitFor(() => expect(phasesSeen.some(item => item.phase === 'source-unavailable')).toBe(true), {
+          timeout: 2_000,
+        })
+      }
+    } finally {
+      unsub()
+      extractSpy.mockRestore()
+      await host.dispose()
+    }
+  }, 60_000)
 })

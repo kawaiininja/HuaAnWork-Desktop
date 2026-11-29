@@ -331,6 +331,9 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
       // 对账提交点是对外推送的唯一时机：批次内多次文件写入合并成一帧。
       notifyChanged(kbId)
     },
+    onStateChanged: (kbId: string) => {
+      notifyChanged(kbId)
+    },
     onEventCommitted: (kbId: string, event: KnowledgeEventRecord) => {
       notifyEvent(kbId, event)
     },
@@ -802,7 +805,14 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
       }
       // D-3：以成功提交后的记录判定 false→true；`watchPaused=true` 时周期对账会
       // 跳过该库，打开自动整理本身必须负责唤醒。
+      // I-2：`true→false` 提交后，清理尚未进入整理回合的阻塞/占位整理相位。
       autoOrganizeEnabled = !autoOrganizeWasEnabled && next.autoOrganize
+      if (autoOrganizeWasEnabled && !next.autoOrganize) {
+        const phase = engine.getState(kbId)?.phase
+        if (phase === 'waiting-turn-slot' || phase === 'blocked-no-model' || phase === 'blocked-network') {
+          engine.clearOrganizerPhase(kbId)
+        }
+      }
       updateSucceeded = true
       return next
     } finally {
@@ -891,15 +901,19 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
     } finally {
       maintainingIds.delete(kbId)
     }
-    await refreshStats(kbId)
-    // 只有成功重建且不在两种恢复相位时才排期；失败路径不通知。
+    try {
+      await refreshStats(kbId)
+    } catch {
+      // 重建失败路径（例如 index-error）仍要推送最新相位，统计刷新失败不阻断。
+    }
+    // 只有成功重建且不在两种恢复相位时才排期；成功与失败均推送最新状态帧。
     if (rebuilt) {
       const phase = engine.getState(kbId)?.phase
       if (phase !== 'wiki-reset-pending' && phase !== 'index-error') {
         notifyOrganizerPending(kbId)
       }
-      notifyChanged(kbId)
     }
+    if (!disposed) notifyChanged(kbId)
   }
 
   async function listDocs(kbId: string, filter?: ListDocsFilter): Promise<ListDocsResult> {
