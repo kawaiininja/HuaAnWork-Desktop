@@ -1,0 +1,130 @@
+diff --git a/dsh-plugin-huaanwork/src/packaged-runtime-smoke.ts b/dsh-plugin-huaanwork/src/packaged-runtime-smoke.ts
+index 25e5292439..11c02be321 100644
+--- a/dsh-plugin-huaanwork/src/packaged-runtime-smoke.ts
++++ b/dsh-plugin-huaanwork/src/packaged-runtime-smoke.ts
+@@ -1,6 +1,7 @@
+ /** Real Electron RunAsNode smoke for Profile CJS/ESM resolution and native binaries. */
+
+ import { execFileSync } from 'node:child_process'
++import { createHash } from 'node:crypto'
+ import {
+   existsSync,
+   lstatSync,
+@@ -8,12 +9,13 @@ import {
+   mkdtempSync,
+   readdirSync,
+   readFileSync,
++  renameSync,
+   rmSync,
+   writeFileSync,
+ } from 'node:fs'
+ import { createRequire } from 'node:module'
+ import { tmpdir } from 'node:os'
+-import { join } from 'node:path'
++import { basename, dirname, join } from 'node:path'
+ import { fileURLToPath, pathToFileURL } from 'node:url'
+ import type {} from '@deepseek-ai/dsh-session-persistence'
+ import { verifyBundledSkills } from './packaged-filesystem-smoke.ts'
+@@ -450,5 +452,102 @@ await verifyBundledSkills(fileURLToPath(new URL('./', installAnchor)))
+ await smokeSessionMigration()
+ await smokeDiagnosticExportWorker()
+ await smokeKnowledgeWorkers()
++await smokeLegacyOfficeSpike()
+
+ process.stdout.write(OK_MARKER)
++
++/** TEMPORARY M2-0 packaged smoke hook; runs only when both spike env vars are set. */
++async function smokeLegacyOfficeSpike(): Promise<void> {
++  const manifestPath = process.env['HUAANWORK_LEGACY_OFFICE_SPIKE_MANIFEST']
++  const outputPath = process.env['HUAANWORK_LEGACY_OFFICE_SPIKE_OUTPUT']
++  if (!manifestPath || !outputPath) return
++
++  const inputText = readFileSync(manifestPath, 'utf8')
++  const input = JSON.parse(inputText) as {
++    readonly selectionSha256: string
++    readonly samples: readonly {
++      readonly id: string
++      readonly path: string
++      readonly sha256: string
++    }[]
++  }
++  const inputSha256 = createHash('sha256').update(inputText).digest('hex')
++  const pool = createExtractionPool({
++    maxWorkers: 1,
++    workerUrl: resolveKnowledgeWorkerUrl('extraction-worker'),
++  })
++  const results: {
++    readonly id: string
++    readonly path: string
++    readonly sha256: string
++    readonly actual: Record<string, unknown>
++  }[] = []
++  try {
++    for (const sample of input.samples) {
++      const started = performance.now()
++      let actual: Record<string, unknown>
++      try {
++        const extracted = await pool.extractFile('legacy-office-packaged-spike', {
++          sourceRoot: dirname(sample.path),
++          filePath: sample.path,
++          relPath: basename(sample.path),
++          maxBytes: 50 * 1024 * 1024,
++          maxDocTextBytes: 10 * 1024 * 1024,
++        })
++        const durationMs = performance.now() - started
++        const observedHeapBytes = process.memoryUsage().heapUsed
++        if (extracted.ok && extracted.hashOnly !== true) {
++          const text = extracted.doc.sections.map(section => section.text ?? '').join('\n')
++          actual = {
++            kind: 'document',
++            ...extracted.doc,
++            text,
++            sha256: extracted.sha256,
++            evidence: 'E2E-SYNTHETIC',
++            truncated: extracted.truncated,
++            durationMs,
++            observedHeapBytes,
++          }
++        } else {
++          actual = {
++            kind: 'pool',
++            ok: false,
++            reason: extracted.ok ? 'hash-only' : extracted.reason,
++            error: extracted.ok ? 'unexpected hashOnly result' : (extracted.error ?? 'extraction failed'),
++            durationMs,
++            observedHeapBytes,
++          }
++        }
++      } catch (error) {
++        actual = {
++          kind: 'pool',
++          ok: false,
++          reason: 'worker-crashed',
++          error: error instanceof Error ? error.message : String(error),
++          durationMs: performance.now() - started,
++          observedHeapBytes: process.memoryUsage().heapUsed,
++        }
++      }
++      results.push({
++        id: sample.id,
++        path: sample.path,
++        sha256: sample.sha256,
++        actual,
++      })
++    }
++  } finally {
++    await pool.dispose()
++  }
++
++  mkdirSync(dirname(outputPath), { recursive: true })
++  const temporary = `${outputPath}.${String(process.pid)}.${String(Date.now())}.tmp`
++  writeFileSync(temporary, `${JSON.stringify({
++    schema: 'legacy-office-packaged-matrix-v1',
++    selectionSha256: input.selectionSha256,
++    inputSha256,
++    platform: process.platform,
++    arch: process.arch,
++    results,
++  }, null, 2)}\n`)
++  renameSync(temporary, outputPath)
++}

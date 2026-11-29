@@ -1,0 +1,80 @@
+➤ YN0000: · Yarn 4.18.0
+➤ YN0000: ┌ Resolution step
+➤ YN0085: │ + cfb@https://registry.npmjs.org/cfb/-/cfb-1.2.2.tgz, xlsx@https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz, adler-32@npm:1.3.1, crc-32@npm:1.2.2
+➤ YN0000: └ Completed in 0s 901ms
+➤ YN0000: ┌ Post-resolution validation
+➤ YN0060: │ node-addon-require-builtin is listed by your project with version 0.1.6 (p16f465), which doesn't satisfy what @deepseek-ai/cordis-plugin-loader requests (~0.1.9).
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market [5d275] doesn't provide @deepseek-ai/cordis-plugin-group (p951b16), requested by @deepseek-ai/dsh-app-boot.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market [5d275] doesn't provide @deepseek-ai/cordis-plugin-include (pdf25d5), requested by @deepseek-ai/cordis and other dependencies.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market [5d275] doesn't provide @deepseek-ai/cordis-plugin-loader (p582e2b), requested by @deepseek-ai/cordis and other dependencies.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market [5d275] doesn't provide @deepseek-ai/dsh-agent-default-model (pe84304), requested by @deepseek-ai/dsh-api-session-controller.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market [5d275] doesn't provide @deepseek-ai/dsh-anonymous-user-id (p997ad8), requested by @deepseek-ai/dsh-command-feedback.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market [5d275] doesn't provide @deepseek-ai/dsh-compaction (p968569), requested by @deepseek-ai/dsh-session-reference.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market [5d275] doesn't provide @deepseek-ai/dsh-fs (p8b712d), requested by @deepseek-ai/dsh-api-session-controller.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market [5d275] doesn't provide @deepseek-ai/dsh-launch-environment (p3c2977), requested by @deepseek-ai/dsh-app-boot.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market [5d275] doesn't provide @deepseek-ai/dsh-native-command (pda4129), requested by @deepseek-ai/dsh-api-session-controller and other dependencies.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market [5d275] doesn't provide @deepseek-ai/dsh-output-retention (pb5b372), requested by @deepseek-ai/dsh-session-reference.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market [5d275] doesn't provide @deepseek-ai/dsh-ptc-runtime (p9b73c2), requested by @deepseek-ai/dsh-tools.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market [5d275] doesn't provide @deepseek-ai/dsh-sandbox (pe9760e), requested by @deepseek-ai/dsh-plugin-manager and other dependencies.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market [5d275] doesn't provide @deepseek-ai/dsh-sandbox-policy (p9b6a01), requested by @deepseek-ai/dsh-plugin-manager and other dependencies.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market [5d275] doesn't provide @deepseek-ai/dsh-scope (p9e05a4), requested by @deepseek-ai/dsh-agent and other dependencies.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market [5d275] doesn't provide @deepseek-ai/dsh-session-query (p3c5dd2), requested by @deepseek-ai/dsh-api-session-controller and other dependencies.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market [5d275] doesn't provide @deepseek-ai/dsh-session-title (pddd7a3), requested by @deepseek-ai/dsh-api-session-controller and other dependencies.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market [5d275] doesn't provide @deepseek-ai/dsh-skill (pa72ccd), requested by @deepseek-ai/dsh-api-session-controller.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market [5d275] doesn't provide @deepseek-ai/dsh-subprocess (p212545), requested by @deepseek-ai/dsh-api-terminal-controller and other dependencies.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market [5d275] doesn't provide @deepseek-ai/dsh-system-prompt (pf9f1b4), requested by @deepseek-ai/dsh-agent and other dependencies.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market [5d275] doesn't provide @deepseek-ai/dsh-timeout (p540fd7), requested by @deepseek-ai/dsh-llm-retry and other dependencies.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market [5d275] doesn't provide @deepseek-ai/dsh-user-approval (p3fff13), requested by @deepseek-ai/dsh-plugin-manager and other dependencies.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market [5d275] doesn't provide @deepseek-ai/dsh-util-time (pe9ad94), requested by @deepseek-ai/dsh-api-session-controller and other dependencies.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market [5d275] doesn't provide @deepseek-ai/dsh-util-values (pd9bde7), requested by @deepseek-ai/dsh-agent and other dependencies.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market [5d275] doesn't provide @deepseek-ai/dsh-util-workspace-path (p7a05a7), requested by @deepseek-ai/dsh-api-session-controller.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market [5d275] doesn't provide @deepseek-ai/dsh-working-directory (p9acba4), requested by @deepseek-ai/dsh-api-session-controller and other dependencies.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market [a815b] doesn't provide @deepseek-ai/dsh-anonymous-user-id (p9f4c84), requested by @deepseek-ai/dsh-command-feedback.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market [a815b] doesn't provide @deepseek-ai/dsh-compaction (pf70bfb), requested by @deepseek-ai/dsh-session-reference.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market [a815b] doesn't provide @deepseek-ai/dsh-output-retention (p0614c7), requested by @deepseek-ai/dsh-session-reference.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market [a815b] doesn't provide @deepseek-ai/dsh-ptc-runtime (p75a629), requested by @deepseek-ai/dsh-tools.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market [a815b] doesn't provide @deepseek-ai/dsh-sandbox (p812d45), requested by @deepseek-ai/dsh-tools.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market [a815b] doesn't provide @deepseek-ai/dsh-sandbox-policy (pdbb896), requested by @deepseek-ai/dsh-tools.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market [a815b] doesn't provide @deepseek-ai/dsh-scope (p76179c), requested by @deepseek-ai/dsh-tools.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market [a815b] doesn't provide @deepseek-ai/dsh-session-query (p80d78e), requested by @deepseek-ai/dsh-session-reference.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market [a815b] doesn't provide @deepseek-ai/dsh-session-title (pc9fff6), requested by @deepseek-ai/dsh-session-reference.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market [a815b] doesn't provide @deepseek-ai/dsh-subprocess (p3d47ea), requested by @deepseek-ai/dsh-api-terminal-controller.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market [a815b] doesn't provide @deepseek-ai/dsh-system-prompt (p1486b1), requested by @deepseek-ai/dsh-session-reference and other dependencies.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market [a815b] doesn't provide @deepseek-ai/dsh-timeout (p64fde7), requested by @deepseek-ai/dsh-llm-retry.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market [a815b] doesn't provide @deepseek-ai/dsh-user-approval (pf7ad69), requested by @deepseek-ai/dsh-tools.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market [a815b] doesn't provide @deepseek-ai/dsh-working-directory (p7b7a7e), requested by @deepseek-ai/dsh-tools.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market doesn't provide @deepseek-ai/cordis-plugin-group (p4f350d), requested by @deepseek-ai/dsh-app-boot.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market doesn't provide @deepseek-ai/cordis-plugin-include (p8e868d), requested by @deepseek-ai/cordis and other dependencies.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market doesn't provide @deepseek-ai/cordis-plugin-loader (p801782), requested by @deepseek-ai/cordis and other dependencies.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market doesn't provide @deepseek-ai/dsh-agent-default-model (pbecdf4), requested by @deepseek-ai/dsh-api-session-controller.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market doesn't provide @deepseek-ai/dsh-anonymous-user-id (p7540b4), requested by @deepseek-ai/dsh-command-feedback.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market doesn't provide @deepseek-ai/dsh-compaction (pbdf273), requested by @deepseek-ai/dsh-session-reference.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market doesn't provide @deepseek-ai/dsh-fs (p15e49d), requested by @deepseek-ai/dsh-api-session-controller.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market doesn't provide @deepseek-ai/dsh-launch-environment (p06fbb5), requested by @deepseek-ai/dsh-app-boot.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market doesn't provide @deepseek-ai/dsh-native-command (p418e53), requested by @deepseek-ai/dsh-api-session-controller and other dependencies.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market doesn't provide @deepseek-ai/dsh-output-retention (pb2a1a5), requested by @deepseek-ai/dsh-session-reference.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market doesn't provide @deepseek-ai/dsh-ptc-runtime (pca18e8), requested by @deepseek-ai/dsh-tools.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market doesn't provide @deepseek-ai/dsh-sandbox (p6b9b80), requested by @deepseek-ai/dsh-plugin-manager and other dependencies.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market doesn't provide @deepseek-ai/dsh-sandbox-policy (peb0cb2), requested by @deepseek-ai/dsh-plugin-manager and other dependencies.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market doesn't provide @deepseek-ai/dsh-scope (pb08857), requested by @deepseek-ai/dsh-agent-preset-registry and other dependencies.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market doesn't provide @deepseek-ai/dsh-session-query (p6e35fa), requested by @deepseek-ai/dsh-api-session-controller and other dependencies.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market doesn't provide @deepseek-ai/dsh-session-title (p9658cc), requested by @deepseek-ai/dsh-api-session-controller and other dependencies.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market doesn't provide @deepseek-ai/dsh-skill (p4d5e14), requested by @deepseek-ai/dsh-api-session-controller.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market doesn't provide @deepseek-ai/dsh-subprocess (p6e4f09), requested by @deepseek-ai/dsh-api-terminal-controller and other dependencies.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market doesn't provide @deepseek-ai/dsh-system-prompt (p1dc324), requested by @deepseek-ai/dsh-agent-preset-registry and other dependencies.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market doesn't provide @deepseek-ai/dsh-timeout (p2049d6), requested by @deepseek-ai/dsh-llm-retry and other dependencies.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market doesn't provide @deepseek-ai/dsh-user-approval (paf8c7b), requested by @deepseek-ai/dsh-plugin-manager and other dependencies.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market doesn't provide @deepseek-ai/dsh-util-time (p87155e), requested by @deepseek-ai/dsh-api-session-controller and other dependencies.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market doesn't provide @deepseek-ai/dsh-util-values (p92dea2), requested by @deepseek-ai/dsh-agent and other dependencies.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market doesn't provide @deepseek-ai/dsh-util-workspace-path (p5e43ea), requested by @deepseek-ai/dsh-api-session-controller.
+➤ YN0002: │ dsh-community-market@workspace:dsh-community-market doesn't provide @deepseek-ai/dsh-working-directory (pa01317), requested by @deepseek-ai/dsh-api-session-controller and other dependencies.
+➤ YN0086: │ Some peer dependencies are incorrectly met by your project; run yarn explain peer-requirements <hash> for details, where <hash> is the six-letter p-prefixed code.
+➤ YN0086: │ Some peer dependencies are incorrectly met by dependencies; run yarn explain peer-requirements for details.
+➤ YN0000: └ Completed
+➤ YN0000: ┌ Fetch step
+➤ YN0000: └ Completed in 0s 579ms
+➤ YN0000: ┌ Link step
+➤ YN0000: └ Completed in 0s 447ms
+➤ YN0000: · Done with warnings in 2s 86ms
+{"status":"INSTALLED","specs":["cfb@https://registry.npmjs.org/cfb/-/cfb-1.2.2.tgz","xlsx@https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"]}
+EXIT_CODE=0

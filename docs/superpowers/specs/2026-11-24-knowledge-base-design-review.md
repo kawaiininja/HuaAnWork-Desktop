@@ -465,3 +465,37 @@ Worker 消息协议、源码文件如何拆开、1280px 断点，仍由实施计
 
 - **M1 实施计划准入：`APPROVED`（通过）**。`K6-I1`–`K6-I3` 已全部在 [`2026-11-24-knowledge-base-design.md`](./2026-11-24-knowledge-base-design.md)（v2.5）闭环，可直接启动 M1 三份实施计划（**M1-1 注册、隔离与索引 / M1-2 单槽整理与调度 / M1-3 会话挂载、五类子代理与可溯源预览**）。
 - **M2 实施计划准入：`GATED BY M2-0`**。撰写 M2 实施计划前先完成 `K5-I6` 对应的 **`M2-0` 旧版 Office 技术选型与样本验证门禁**并回填 §6.2。
+
+---
+
+## 18. M2-0 闭环（2026-11-29）
+
+本节在保持 §§1–17 历史评审记录原样不动的前提下，追加记录 `M2-0` 旧版 Office（`.doc` / `.xls` / `.ppt`）前置技术选型与样本验证门禁的最终锁定结论与回填情况（详见主报告 [`2026-11-25-knowledge-base-m2-0-legacy-office-report.md`](../plans/2026-11-25-knowledge-base-m2-0-legacy-office-report.md)）。
+
+### 18.1 逐格式锁定结论与合规摘要
+
+| 格式 | 锁定方案 (`final-selection.json`) | 精确依赖与获取渠道 | SPDX 许可证与净新增包 | 能力边界与溯源坐标 |
+| :--- | :--- | :--- | :--- | :--- |
+| `.doc` | `doc-cfb-clx-pcd` | `cfb@1.2.2`（npmjs）+ 自研 MS-DOC Clx/Pcd | `Apache-2.0`：3 包（`cfb@1.2.2`、`adler-32@1.3.1`、`crc-32@1.2.2`） | 压缩 8 位片段仅按 MS-DOC 映射（非 GBK 猜测）；`FibBase.fComplex = 1`（FastSave）与不支持页眉页脚分别 fail-closed 为 `skipped: legacy-doc-fastsave-unsupported` 与 `partial: legacy-doc-headers-footers-unsupported`；坐标 `{ kind: 'file' }`（`legacy-doc-file-coordinates`） |
+| `.xls` | `xls-sheetjs-0-20-3` | SheetJS CE `xlsx@0.20.3`（官方 CDN CJS `https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz`）+ 自研有界 OLE2/BIFF/`FILEPASS` 预检 | `Apache-2.0`：1 包（0 传递依赖）；严禁 npm `0.18.5` 或浮动标签 | 覆盖 formula 缓存、SST 跨 `CONTINUE`、BIFF5 codepage `936` 与 `10 MB` 截断（`partial: text-truncated`）；不支持的 BIFF5 codepage / 加密分别返回 `legacy-xls-biff5-unsupported` / `encrypted`；坐标 `{ kind: 'sheet', sheet, rowStart, rowEnd }` |
+| `.ppt` | `ppt-cfb-current-persist` | 复用 `cfb@1.2.2` + 自研 current-persist | 0 边际新增包（与 `.doc` 共享 3 包） | 仅从 `CurrentUserAtom` → 最新 `UserEditAtom` → `PersistDirectoryAtom` → `Slide` 提取；`offsetLastEdit !== 0` 增量编辑链收窄为 `skipped: legacy-ppt-incremental-unsupported`，绝不扫描历史原子；坐标 `{ kind: 'slide', slide }` |
+
+三格式合计仅新增 **4 个纯 JS `Apache-2.0` 包**，静态核查与跨平台 tarball 检查均实现 **0 原生二进制**、**0 新增或升级 npm bulk advisory**（见 [advisory-corrected-comparison.json](../../evidence/knowledge-m2-0/advisory-corrected-comparison.json) 与 [controller-adjudications.md](../../evidence/knowledge-m2-0/controller-adjudications.md) 裁决 A/B/C；基线存量 43 条记录未获豁免，独立跟踪）。`darwin/arm64` 真实 `package:dir` 发货文件树净增 **`addedFiles: 43`、`addedBytes: 8,436,837` B（约 8.05 MiB）、`removedFiles: 0`、`netBytes: +8,530,156` B、`nativeViolations: []`**（[package-delta.json](../../evidence/knowledge-m2-0/package-delta.json)；工作树 `uv` 权限恢复与 `fs-ext` 同尺寸重编说明见主报告 §C.2）。30 个合成样本在真实打包 Electron `RunAsNode` Worker 内 30/30 通过（[packaged-matrix.json](../../evidence/knowledge-m2-0/final-combination/packaged-matrix.json)），池默认常量 `timeoutMs = 60000` / `maxOldGenerationSizeMb = 256` 与 `100 ms`/`500 ms` 测试缝超时代替均已实证（`*/resources.json`）。
+
+### 18.2 诚实披露的未验证边界
+
+1. **`E2E-REAL: BLOCKED`**：当前无隔离 Office VM 与正版 Office 产品，`office-produced/` 真样本未产出且未入库（[`provenance.json`](../../../dsh-plugin-huaanwork/tests/fixtures/knowledge/legacy-office/office-produced/provenance.json)）。全部 30 个样本均为 `E2E-SYNTHETIC`。对应 `.doc` FastSave 与 `.ppt` 增量保存均主动收窄为 fail-closed，真 Office 多版本、真加密与多态页眉页脚/文本框统一归入设计规格 §11.2 真机验收必测项。
+2. **`PACKAGED-PENDING`**：打包 Worker 冒烟与真实 App 文件树增量仅实测 **`darwin/arm64`**；`win32/x64`、`darwin/x64`、`darwin/universal`、`linux/x64`、`linux/arm64` 须在 M2 对应打包机与真机验收补齐。
+3. **生产零污染**：临时 `legacy-office-spike.ts` 与试装依赖已清理完毕，`dsh-plugin-huaanwork/package.json`、`yarn.lock`、`THIRD_PARTY_NOTICES.md`、`extractors/index.ts` 与 `packaged-runtime-smoke.ts` 已回滚至与生产基线零 diff（[task6-restore.log](../../evidence/knowledge-m2-0/final-combination/task6-restore.log)）；主工作树 `corepack yarn check` 与 `git diff --check` 结果将在 Task 6 Step 3 完成后补充实测退出码与日志链接。
+
+### 18.3 M2 实施计划与代码合入强制前置义务
+
+1. **逐行源码与边界审计**：自研 `.doc` Clx/Pcd 必须先校验 `encrypted`、`nFib` 与 `fib.fastSave`（`FibBase.fComplex = 1`），**之后**再调用 `parseClx`，过滤 Word 字段码 `\x13...\x14...\x15`，明确 `PlcfHdd` 边界与 `partial: legacy-doc-headers-footers-unsupported` 触发逻辑；`.ppt` current-persist 须校验 `cPersist >= 1` 多条目、递归深度上限并在全格式统一实施 `MAX_DOC_TEXT_BYTES` 截断；`.xls` 必须保留有界 OLE2 + BIFF + `FILEPASS` 预检再进入 `XLSX.read`；所有 13 个 locked `statusReason` 常量必须在 [`knowledge-extractors.spec.ts`](../../../dsh-plugin-huaanwork/tests/huaanwork-host/knowledge-extractors.spec.ts) 及同级 Worker 回归测试中钉死。
+2. **SheetJS Advisory 合入前重查（裁决 B）**：正式写入 `xlsx@https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz` 前必须重跑 `xlsx@0.20.3` 的官网通告、OSV 与 npm bulk 查询；若届时存在影响 `0.20.3` 读路径且无缓解的新高危洞，本选型结论自动失效并须重新评审。
+
+### 18.4 签字与最新准入结论
+
+- **独立报告评审签字**：`m2-0-report-reviewer`（Subagent `af04c986-3abc-4ee5-a604-fc9efb1da7c6`）于 2026-11-29 复审完报告与全部新增实证日志后给出 **`Re-Audit Verdict: GO`（0 Blockers / 0 Important / 0 Minors）**。
+- **最新准入结论（Final Disposition）**：
+  - **`M2-0` 门禁：`DONE`（2026-11-29）**，设计规格 [`2026-11-24-knowledge-base-design.md`](./2026-11-24-knowledge-base-design.md) 头状态、§6.2、§11.1(3) 与 §12 已回填完毕。
+  - **M2 实施计划准入：`UNBLOCKED FOR WRITING-PLANS`（前置技术选型阻塞已解除）**，可启动 M2 实施计划撰写与后续实施，执行时强制落实 §18.2 真机/跨平台补齐与 §18.3 代码审计/Advisory 重查义务。

@@ -1176,3 +1176,51 @@ test('D2 contains a real Word table (cell marks, TAP and PlcfHdd) instead of ove
   assert.equal(chpxPage.readUInt32LE(0), 1024)
   assert.equal(chpxPage.readUInt32LE(4), 1024 + (mainText.length + headerText.length) * 2)
 })
+
+test('package compare keeps rebuilt pre-existing native strict by default and allows only exact same-size file rebuilds when opted in', () => {
+  const nativePath = 'node_modules/fs-ext/prebuilds/darwin-arm64/electron.abi149.node'
+  const beforeSha = '1'.repeat(64)
+  const afterSha = '2'.repeat(64)
+  const baseline = [{ path: nativePath, kind: 'file', bytes: 62312, sha256: beforeSha }]
+  const candidateSameBytes = [{ path: nativePath, kind: 'file', bytes: 62312, sha256: afterSha }]
+
+  const strictDiff = compareTrees(baseline, candidateSameBytes)
+  assert.equal(strictDiff.ok, false)
+  assert.deepEqual(strictDiff.nativeViolations, [`native payload added or changed: ${nativePath}`])
+  assert.deepEqual(strictDiff.rebuiltPreexistingNativeAllowed, [])
+
+  const optedInDiff = compareTrees(baseline, candidateSameBytes, { allowRebuiltPreexistingNative: [nativePath] })
+  assert.equal(optedInDiff.ok, true)
+  assert.deepEqual(optedInDiff.nativeViolations, [])
+  assert.deepEqual(optedInDiff.rebuiltPreexistingNativeAllowed, [{
+    path: nativePath,
+    bytes: 62312,
+    beforeSha256: beforeSha,
+    afterSha256: afterSha,
+    reason: 'pre-existing native prebuild rebuilt with identical byte size',
+  }])
+
+  const addedSamePath = compareTrees([], candidateSameBytes, { allowRebuiltPreexistingNative: [nativePath] })
+  assert.equal(addedSamePath.ok, false)
+  assert.deepEqual(addedSamePath.nativeViolations, [`native payload added or changed: ${nativePath}`])
+  assert.deepEqual(addedSamePath.rebuiltPreexistingNativeAllowed, [])
+
+  const sizeChanged = compareTrees(baseline, [{ path: nativePath, kind: 'file', bytes: 62313, sha256: afterSha }], {
+    allowRebuiltPreexistingNative: [nativePath],
+  })
+  assert.equal(sizeChanged.ok, false)
+  assert.deepEqual(sizeChanged.nativeViolations, [`native payload added or changed: ${nativePath}`])
+
+  const symlinkChanged = compareTrees(
+    [{ path: nativePath, kind: 'symlink', bytes: 0, target: 'a.node', sha256: beforeSha }],
+    [{ path: nativePath, kind: 'symlink', bytes: 0, target: 'b.node', sha256: afterSha }],
+    { allowRebuiltPreexistingNative: [nativePath] },
+  )
+  assert.equal(symlinkChanged.ok, false)
+  assert.deepEqual(symlinkChanged.nativeViolations, [`native payload added or changed: ${nativePath}`])
+
+  for (const invalid of ['node_modules/fs-ext/*.node', 'node_modules/fs-ext/prebuilds/darwin-arm64/electron.abi14?.node', '../escape.node', '/abs.node', 'a\\b.node']) {
+    assert.throws(() => compareTrees(baseline, candidateSameBytes, { allowRebuiltPreexistingNative: [invalid] }), /Unsafe|canonical/u)
+  }
+  assert.throws(() => compareTrees(baseline, candidateSameBytes, { allowRebuiltPreexistingNative: [nativePath, nativePath] }), /Duplicate/u)
+})

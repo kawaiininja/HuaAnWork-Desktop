@@ -173,16 +173,33 @@ function safeSumInventory(entries, label) {
   return total
 }
 
-export function compareInventories(baseline, candidate) {
+function normalizeAllowRebuiltPreexistingNative(paths) {
+  if (!Array.isArray(paths)) throw new Error('Invalid allow-rebuilt-preexisting-native option: expected an array')
+  const allowed = new Set()
+  for (const rawPath of paths) {
+    if (typeof rawPath !== 'string' || rawPath.includes('*') || rawPath.includes('?')) {
+      throw new Error(`Unsafe allow-rebuilt-preexisting-native path (wildcards disallowed): ${String(rawPath)}`)
+    }
+    const canonical = canonicalRelativePath(rawPath, 'allow-rebuilt-preexisting-native')
+    if (allowed.has(canonical)) {
+      throw new Error(`Duplicate allow-rebuilt-preexisting-native path: ${canonical}`)
+    }
+    allowed.add(canonical)
+  }
+  return allowed
+}
+
+export function compareInventories(baseline, candidate, options = {}) {
   validateInventory(baseline, { label: 'baseline' })
   validateInventory(candidate, { label: 'candidate' })
   if (baseline.platform !== candidate.platform || baseline.arch !== candidate.arch) {
     throw new Error(`Inventory platform/arch mismatch: ${baseline.platform}/${baseline.arch} vs ${candidate.platform}/${candidate.arch}`)
   }
-  return compareTrees(baseline.files, candidate.files)
+  return compareTrees(baseline.files, candidate.files, options)
 }
 
-export function compareTrees(baselineEntries, candidateEntries) {
+export function compareTrees(baselineEntries, candidateEntries, options = {}) {
+  const allowRebuiltSet = normalizeAllowRebuiltPreexistingNative(options.allowRebuiltPreexistingNative ?? [])
   const baseline = uniqueMap(baselineEntries, 'baseline')
   const candidate = uniqueMap(candidateEntries, 'candidate')
   const added = []
@@ -226,7 +243,34 @@ export function compareTrees(baselineEntries, candidateEntries) {
     budgetViolations.push(`added bytes ${addedBytes} exceed ${SPIKE_ADDED_BYTE_BUDGET}`)
   }
   const removalViolations = removed.map(entry => `removed file without an allowlist: ${entry.path}`)
-  const nativeViolations = [...added, ...changed].map(nativeReason).filter(Boolean)
+  const nativeViolations = []
+  const rebuiltPreexistingNativeAllowed = []
+  for (const entry of added) {
+    const reason = nativeReason(entry)
+    if (reason !== null) nativeViolations.push(reason)
+  }
+  for (const entry of changed) {
+    const before = baseline.get(entry.path)
+    const after = candidate.get(entry.path)
+    const reason = nativeReason(after)
+    if (reason === null) continue
+    if (
+      allowRebuiltSet.has(entry.path)
+      && entry.bytesDelta === 0
+      && before?.kind === 'file'
+      && after?.kind === 'file'
+    ) {
+      rebuiltPreexistingNativeAllowed.push({
+        path: entry.path,
+        bytes: entry.afterBytes,
+        beforeSha256: entry.beforeSha256,
+        afterSha256: entry.afterSha256,
+        reason: 'pre-existing native prebuild rebuilt with identical byte size',
+      })
+    } else {
+      nativeViolations.push(reason)
+    }
+  }
   return {
     schema: 'legacy-office-package-delta-v1',
     added, removed, changed,
@@ -235,7 +279,7 @@ export function compareTrees(baselineEntries, candidateEntries) {
     changedFiles: changed.length,
     addedBytes, removedBytes, changedBytes, netBytes,
     budget: { maxAddedFiles: SPIKE_ADDED_FILE_BUDGET, maxAddedBytes: SPIKE_ADDED_BYTE_BUDGET },
-    budgetViolations, removalViolations, nativeViolations,
+    budgetViolations, removalViolations, nativeViolations, rebuiltPreexistingNativeAllowed,
     ok: budgetViolations.length === 0 && removalViolations.length === 0 && nativeViolations.length === 0,
   }
 }
@@ -246,7 +290,13 @@ function parseArgs(argv) {
   for (let index = 0; index < rest.length; index += 2) {
     const key = rest[index]
     if (!key?.startsWith('--') || rest[index + 1] === undefined) throw new Error(`Invalid arguments: ${argv.join(' ')}`)
-    options[key.slice(2)] = rest[index + 1]
+    const name = key.slice(2)
+    if (name === 'allow-rebuilt-preexisting-native') {
+      options[name] ??= []
+      options[name].push(rest[index + 1])
+    } else {
+      options[name] = rest[index + 1]
+    }
   }
   return { command, options }
 }
@@ -269,7 +319,9 @@ async function main() {
     if (!options.baseline || !options.candidate || !options.output) throw new Error('compare requires --baseline, --candidate and --output')
     const baseline = JSON.parse(await readFile(path.resolve(options.baseline), 'utf8'))
     const candidate = JSON.parse(await readFile(path.resolve(options.candidate), 'utf8'))
-    const diff = compareInventories(baseline, candidate)
+    const diff = compareInventories(baseline, candidate, {
+      allowRebuiltPreexistingNative: options['allow-rebuilt-preexisting-native'] ?? [],
+    })
     await writeJson(options.output, diff)
     if (!diff.ok) process.exitCode = 1
     return

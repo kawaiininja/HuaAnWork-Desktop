@@ -1,0 +1,57 @@
+# Proof: pre-existing fs-ext native prebuild Mach-O rebuild non-determinism
+
+## 1. git diff -U0 -- yarn.lock dsh-plugin-huaanwork/package.json | grep -i fs-ext
+(empty: zero +/- diff lines mentioning fs-ext; grep exit 1)
+
+## 2. SHA-256 comparison of all node_modules/fs-ext/ files between baseline and candidate
+node_modules/fs-ext/LICENSE.txt: bytes=1023->1023 shaEqual=true before=cb5aedb296c5246d1f22e9099f925a65146f9f0d6b4eebba97fd27a6cdbbab2d after=cb5aedb296c5246d1f22e9099f925a65146f9f0d6b4eebba97fd27a6cdbbab2d
+node_modules/fs-ext/example.js: bytes=1294->1294 shaEqual=true before=8d1e535d6ddfc399b983ac2de02d8bbf621a50d85fdfaf80b4b99934521828b8 after=8d1e535d6ddfc399b983ac2de02d8bbf621a50d85fdfaf80b4b99934521828b8
+node_modules/fs-ext/fs-ext.js: bytes=3754->3754 shaEqual=true before=266494d1c8f67fec60427a10fd4805641e31e6a00a81d8689480be8afaa23996 after=266494d1c8f67fec60427a10fd4805641e31e6a00a81d8689480be8afaa23996
+node_modules/fs-ext/install.js: bytes=356->356 shaEqual=true before=bb7970f6a3f202214fa96ba989c3ff39904c322b90fde57f2a1ac7cfcbcf8206 after=bb7970f6a3f202214fa96ba989c3ff39904c322b90fde57f2a1ac7cfcbcf8206
+node_modules/fs-ext/package.json: bytes=548->548 shaEqual=true before=8721d1acfe60dd0df330f6146902eb33779efbc67cd9007adedb0418f1d60914 after=8721d1acfe60dd0df330f6146902eb33779efbc67cd9007adedb0418f1d60914
+node_modules/fs-ext/prebuilds/darwin-arm64/electron.abi149.node: bytes=62312->62312 shaEqual=false before=838b29a365b207b776502a2b753a89d70ff9e53b2ab4396d34a540b9f8ce1024 after=fac57ef14291a33ea6ac25f934cac0c6c50625d9a18fc80725f745d51e0658d0
+node_modules/fs-ext/run_tests.js: bytes=346->346 shaEqual=true before=4721d269221f18803855331508ea0d554f7be177c88dbd0288617a9adf4a6574 after=4721d269221f18803855331508ea0d554f7be177c88dbd0288617a9adf4a6574
+node_modules/fs-ext/wscript: bytes=316->316 shaEqual=true before=1abcfd6bdd0a5a2a241b8a7a32384e8598bf1113cbad25b3baebab7090fd7fef after=1abcfd6bdd0a5a2a241b8a7a32384e8598bf1113cbad25b3baebab7090fd7fef
+
+## 3. otool -l LC_UUID / LC_CODE_SIGNATURE on candidate electron.abi149.node
+     cmd LC_UUID
+ cmdsize 24
+    uuid 05CE723F-8FFD-3414-AF9C-684E994DFD33
+Load command 8
+--
+      cmd LC_CODE_SIGNATURE
+  cmdsize 16
+  dataoff 61680
+ datasize 632
+
+## 4. Confirm worker-integration.patch and cfb/xlsx do not reference fs-ext
+(no fs-ext reference in worker-integration.patch; grep exit 1)
+cfb@1.2.2: deps={"adler-32":"~1.3.0","crc-32":"~1.2.0"} optDeps={}
+adler-32@1.3.1: deps={} optDeps={}
+crc-32@1.2.2: deps={} optDeps={}
+xlsx@0.20.3: deps={} optDeps={}
+
+## 5. Strict default measure.mjs compare (without --allow-rebuilt-preexisting-native)
+STRICT_COMPARE_EXIT=1
+{
+  "ok": false,
+  "addedFiles": 43,
+  "addedBytes": 8436837,
+  "removedFiles": 0,
+  "changedFiles": 6,
+  "budgetViolations": [],
+  "removalViolations": [],
+  "nativeViolations": [
+    "native payload added or changed: node_modules/fs-ext/prebuilds/darwin-arm64/electron.abi149.node"
+  ],
+  "changedNative": [
+    {
+      "path": "node_modules/fs-ext/prebuilds/darwin-arm64/electron.abi149.node",
+      "beforeBytes": 62312,
+      "afterBytes": 62312,
+      "bytesDelta": 0,
+      "beforeSha256": "838b29a365b207b776502a2b753a89d70ff9e53b2ab4396d34a540b9f8ce1024",
+      "afterSha256": "fac57ef14291a33ea6ac25f934cac0c6c50625d9a18fc80725f745d51e0658d0"
+    }
+  ]
+}

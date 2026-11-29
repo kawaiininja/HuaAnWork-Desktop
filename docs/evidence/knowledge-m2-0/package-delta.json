@@ -1,0 +1,338 @@
+{
+  "schema": "legacy-office-package-delta-v1",
+  "added": [
+    {
+      "path": "node_modules/adler-32/adler32.js",
+      "kind": "file",
+      "bytes": 2417,
+      "sha256": "f2465cedbd906ae9e7f104adb0a38a44d42184aea5fde2b0eb884feb2dc99e70"
+    },
+    {
+      "path": "node_modules/adler-32/LICENSE",
+      "kind": "file",
+      "bytes": 11355,
+      "sha256": "c542ba7851b5d39a5face477e47a27cb7c00a9759e321b66824e79718bffe1ac"
+    },
+    {
+      "path": "node_modules/adler-32/package.json",
+      "kind": "file",
+      "bytes": 771,
+      "sha256": "da209e3702e98604afa09752eadc72a92f1d09dba8a6c2797ee6d15a5e8e2c49"
+    },
+    {
+      "path": "node_modules/adler-32/types/tsconfig.json",
+      "kind": "file",
+      "bytes": 384,
+      "sha256": "1d7b4712c511335fad9e57bce6d83db35e4e4013a2067722b647876ffc0c6610"
+    },
+    {
+      "path": "node_modules/adler-32/types/tslint.json",
+      "kind": "file",
+      "bytes": 370,
+      "sha256": "b39c36337d0b274053137726feba9bf30a7f9f532d784c4ddd5b2213444e7d4a"
+    },
+    {
+      "path": "node_modules/cfb/cfb.js",
+      "kind": "file",
+      "bytes": 62164,
+      "sha256": "239f7fb9d74b0cb8856e0b1a182bdf310f9fcf5b75a958e84edc158cd387dab2"
+    },
+    {
+      "path": "node_modules/cfb/dist/cfb.js",
+      "kind": "file",
+      "bytes": 62164,
+      "sha256": "239f7fb9d74b0cb8856e0b1a182bdf310f9fcf5b75a958e84edc158cd387dab2"
+    },
+    {
+      "path": "node_modules/cfb/dist/cfb.min.js",
+      "kind": "file",
+      "bytes": 34209,
+      "sha256": "c843298014fa8e5b8b5449ebca1bd510091da37a1f04c37555e644f5a4406e35"
+    },
+    {
+      "path": "node_modules/cfb/dist/cfb.min.map",
+      "kind": "file",
+      "bytes": 57273,
+      "sha256": "ff35495e4816da08457d86281f7caf05a58941b297f962b1631bf835b9c21b6a"
+    },
+    {
+      "path": "node_modules/cfb/dist/LICENSE",
+      "kind": "file",
+      "bytes": 11355,
+      "sha256": "279ce5f639ecd1767f96948f9fbe6f0aa8145cb280cf98473fb366eab5e6de26"
+    },
+    {
+      "path": "node_modules/cfb/dist/xlscfb.js",
+      "kind": "file",
+      "bytes": 60650,
+      "sha256": "ce44d2643cd578977cf0aaa1aba413e3c706f852c6c0788ffef36a7ed4d709ef"
+    },
+    {
+      "path": "node_modules/cfb/LICENSE",
+      "kind": "file",
+      "bytes": 11355,
+      "sha256": "279ce5f639ecd1767f96948f9fbe6f0aa8145cb280cf98473fb366eab5e6de26"
+    },
+    {
+      "path": "node_modules/cfb/package.json",
+      "kind": "file",
+      "bytes": 1107,
+      "sha256": "65720717c05801a3ee55cbeec3b9049a29f491fde7bff9bbd418c1ae29482d11"
+    },
+    {
+      "path": "node_modules/cfb/types/tsconfig.json",
+      "kind": "file",
+      "bytes": 379,
+      "sha256": "619e74c641fc7e7990f91f8f3cceb088a3caa4b978c526fcefbd87085bd0375d"
+    },
+    {
+      "path": "node_modules/cfb/xlscfb.flow.js",
+      "kind": "file",
+      "bytes": 60650,
+      "sha256": "ce44d2643cd578977cf0aaa1aba413e3c706f852c6c0788ffef36a7ed4d709ef"
+    },
+    {
+      "path": "node_modules/crc-32/bin/crc32.njs",
+      "kind": "file",
+      "bytes": 3919,
+      "sha256": "b76d04e65703660f18386c8446015dc7e3e47095769ac45f783c99154e1205d0"
+    },
+    {
+      "path": "node_modules/crc-32/crc32.js",
+      "kind": "file",
+      "bytes": 3566,
+      "sha256": "8450a98f18b8a24ed088d07d64c5134896e54079757f783945054167a9d2e75e"
+    },
+    {
+      "path": "node_modules/crc-32/crc32c.js",
+      "kind": "file",
+      "bytes": 3584,
+      "sha256": "5ad325e444f5bf52764f0d8d1100e4a7b28cefb411821a8bd82c20851d8ffe86"
+    },
+    {
+      "path": "node_modules/crc-32/LICENSE",
+      "kind": "file",
+      "bytes": 11355,
+      "sha256": "c542ba7851b5d39a5face477e47a27cb7c00a9759e321b66824e79718bffe1ac"
+    },
+    {
+      "path": "node_modules/crc-32/package.json",
+      "kind": "file",
+      "bytes": 1002,
+      "sha256": "9184d1399e063efb09fc7dee26278b56af45f36e7a45a28d40431b87c3d88140"
+    },
+    {
+      "path": "node_modules/crc-32/types/tsconfig.json",
+      "kind": "file",
+      "bytes": 345,
+      "sha256": "f7ff5aea489b787f15fd45bff352c0bceac43121a0aa4100fe013f6f4923e8d0"
+    },
+    {
+      "path": "node_modules/crc-32/types/tslint.json",
+      "kind": "file",
+      "bytes": 261,
+      "sha256": "d854d5ad549b41d13350fca474c4f3f9982952d9b083a48e19929d5d50d93802"
+    },
+    {
+      "path": "node_modules/xlsx/bin/xlsx.njs",
+      "kind": "file",
+      "bytes": 11005,
+      "sha256": "8cddcbeb2758a525fb44d6dccbf2db7d983f5a5b23f97336d193289d34714392"
+    },
+    {
+      "path": "node_modules/xlsx/bower.json",
+      "kind": "file",
+      "bytes": 296,
+      "sha256": "63b28b7e07b3115ade3374d8b837b1390e724493cdc70c71a99a6d0c2dc42496"
+    },
+    {
+      "path": "node_modules/xlsx/dist/cpexcel.full.mjs",
+      "kind": "file",
+      "bytes": 472893,
+      "sha256": "7a7bba23b6b6f23b5c69fbb631f78d1d455f74b57e4aa54e9a2f81a8ab844964"
+    },
+    {
+      "path": "node_modules/xlsx/dist/cpexcel.js",
+      "kind": "file",
+      "bytes": 471759,
+      "sha256": "5f0cc8cc3c764e924a2877f32dcd93709756d0b6c26d2471bfd911ce6f8e81c2"
+    },
+    {
+      "path": "node_modules/xlsx/dist/LICENSE",
+      "kind": "file",
+      "bytes": 11355,
+      "sha256": "4d2a38ac35cda06a555c84074a819d413339cd3691b822cae50f8f322fe01f64"
+    },
+    {
+      "path": "node_modules/xlsx/dist/shim.min.js",
+      "kind": "file",
+      "bytes": 5651,
+      "sha256": "0c16091947c28ec153e281cd303d8b3867bd1d964607af6ad4f264ccd9e512e7"
+    },
+    {
+      "path": "node_modules/xlsx/dist/xlsx.core.min.js",
+      "kind": "file",
+      "bytes": 507212,
+      "sha256": "197255b0c278588117e45c14c1b25398562864cd9ffa9752c4b4d29f6d9bfd27"
+    },
+    {
+      "path": "node_modules/xlsx/dist/xlsx.core.min.map",
+      "kind": "file",
+      "bytes": 788253,
+      "sha256": "e949df46ad6bab5be8ed891e875b0e40598f7503760affb4e81fcc16bbc59872"
+    },
+    {
+      "path": "node_modules/xlsx/dist/xlsx.extendscript.js",
+      "kind": "file",
+      "bytes": 983192,
+      "sha256": "e6f93cdb02690f1fcdcfc273eee6fedf02436528b3aa49ce1a9050b0b9e6bcef"
+    },
+    {
+      "path": "node_modules/xlsx/dist/xlsx.full.min.js",
+      "kind": "file",
+      "bytes": 951904,
+      "sha256": "cc015130aa8521e7f088f88898eba949ccdcbfb38df0bd129b44b7273c3a6f41"
+    },
+    {
+      "path": "node_modules/xlsx/dist/xlsx.full.min.map",
+      "kind": "file",
+      "bytes": 903606,
+      "sha256": "9408633a9f036649c6a3739edb5bca8a4cc83d9a1715475f41d80de2d2e4a24d"
+    },
+    {
+      "path": "node_modules/xlsx/dist/xlsx.mini.min.js",
+      "kind": "file",
+      "bytes": 279523,
+      "sha256": "0cb353f830d7288385492c83d277b058ddeac664ca51cf1393aa1fd3e2b70939"
+    },
+    {
+      "path": "node_modules/xlsx/dist/xlsx.mini.min.map",
+      "kind": "file",
+      "bytes": 394838,
+      "sha256": "7249e62ed7ebe8f44df2d7ed867fc17f48e5cab95ca6a850ce900a198954a0c3"
+    },
+    {
+      "path": "node_modules/xlsx/dist/xlsx.zahl.js",
+      "kind": "file",
+      "bytes": 127392,
+      "sha256": "939b4f5edf30cad904e3f1fcb04d3f8ec78e427a5ed2a8a9aa2661c676553eee"
+    },
+    {
+      "path": "node_modules/xlsx/dist/xlsx.zahl.mjs",
+      "kind": "file",
+      "bytes": 127186,
+      "sha256": "22ffe9c03a2c47e6d7e76c0c560f9409a9d059bc69df668b383b19bdc2cdc232"
+    },
+    {
+      "path": "node_modules/xlsx/LICENSE",
+      "kind": "file",
+      "bytes": 11355,
+      "sha256": "4d2a38ac35cda06a555c84074a819d413339cd3691b822cae50f8f322fe01f64"
+    },
+    {
+      "path": "node_modules/xlsx/package.json",
+      "kind": "file",
+      "bytes": 4076,
+      "sha256": "b542adfde9684007ee9a1ff48fd445bd575d220906a4a842ef90a20171e16c88"
+    },
+    {
+      "path": "node_modules/xlsx/types/tsconfig.json",
+      "kind": "file",
+      "bytes": 380,
+      "sha256": "6d9aa161334f6e452f744096020034803fb15bf025fe8f578535d6889d52e6c7"
+    },
+    {
+      "path": "node_modules/xlsx/xlsx.js",
+      "kind": "file",
+      "bytes": 975564,
+      "sha256": "fd159f1e2d694e12cd0709c1ec1b63c6e1f045d2c4ce857a346f9b965798cbfa"
+    },
+    {
+      "path": "node_modules/xlsx/xlsx.mjs",
+      "kind": "file",
+      "bytes": 1008308,
+      "sha256": "1a0fb062ee9781b13f6687371b202aaefc53b6ce55b530c027e01f9c087b77db"
+    },
+    {
+      "path": "node_modules/xlsx/xlsxworker.js",
+      "kind": "file",
+      "bytes": 454,
+      "sha256": "ef112678f0b48219de630faa7a36094f605ce17d64c7115da82b500b0febc538"
+    }
+  ],
+  "removed": [],
+  "changed": [
+    {
+      "path": "lib/huaanwork-host/knowledge/extraction-worker.js",
+      "beforeBytes": 57273,
+      "afterBytes": 86514,
+      "bytesDelta": 29241,
+      "beforeSha256": "bc9ae436f22f10cbdf47cad0b6b092bfe8ee4bb58f1f681ad3ffdb8a8b754233",
+      "afterSha256": "44b118fea243644edc5dc7510f7a0c495c09f7e6ee6ef997f6db0cca0e3a078e"
+    },
+    {
+      "path": "lib/huaanwork-host/knowledge/extraction-worker.js.map",
+      "beforeBytes": 105103,
+      "afterBytes": 161393,
+      "bytesDelta": 56290,
+      "beforeSha256": "c02478434fc0e15c9b13b791f515e4f0ef574992dc9b6409e7ebf82763961b56",
+      "afterSha256": "10dcc4efc4098e4d501303337d63e0589c5991e4ae1ed53c84c494364690941b"
+    },
+    {
+      "path": "lib/packaged-runtime-smoke.js",
+      "beforeBytes": 22732,
+      "afterBytes": 25419,
+      "bytesDelta": 2687,
+      "beforeSha256": "9145650a2db8eb5f988e89b22d868784126a0f8b2dc75345b3a5d527802cfb3d",
+      "afterSha256": "743a44b0705216eea737d9ccf7e45a7185efec4e36b53c33832e814c5c9a4bc7"
+    },
+    {
+      "path": "lib/packaged-runtime-smoke.js.map",
+      "beforeBytes": 38078,
+      "afterBytes": 43051,
+      "bytesDelta": 4973,
+      "beforeSha256": "2356530087b7a29f9360ba60a19a7c3645db5f1ef351442df58fa3fbb0963c97",
+      "afterSha256": "4255a97fe17afd108e588b7a87658196e8757831e5eb9aef21dfd1308cc078ab"
+    },
+    {
+      "path": "node_modules/fs-ext/prebuilds/darwin-arm64/electron.abi149.node",
+      "beforeBytes": 62312,
+      "afterBytes": 62312,
+      "bytesDelta": 0,
+      "beforeSha256": "838b29a365b207b776502a2b753a89d70ff9e53b2ab4396d34a540b9f8ce1024",
+      "afterSha256": "fac57ef14291a33ea6ac25f934cac0c6c50625d9a18fc80725f745d51e0658d0"
+    },
+    {
+      "path": "package.json",
+      "beforeBytes": 16514,
+      "afterBytes": 16642,
+      "bytesDelta": 128,
+      "beforeSha256": "6d98ab95cf8ae22fd92be91352288611484d89331c5c0d6a0766ac8244aa3206",
+      "afterSha256": "111f7ce1c0f9d6c206bf41f97ffe81e08bd96fac26d6f72cce0f75ef91b5e69f"
+    }
+  ],
+  "addedFiles": 43,
+  "removedFiles": 0,
+  "changedFiles": 6,
+  "addedBytes": 8436837,
+  "removedBytes": 0,
+  "changedBytes": 93319,
+  "netBytes": 8530156,
+  "budget": {
+    "maxAddedFiles": 1500,
+    "maxAddedBytes": 134217728
+  },
+  "budgetViolations": [],
+  "removalViolations": [],
+  "nativeViolations": [],
+  "rebuiltPreexistingNativeAllowed": [
+    {
+      "path": "node_modules/fs-ext/prebuilds/darwin-arm64/electron.abi149.node",
+      "bytes": 62312,
+      "beforeSha256": "838b29a365b207b776502a2b753a89d70ff9e53b2ab4396d34a540b9f8ce1024",
+      "afterSha256": "fac57ef14291a33ea6ac25f934cac0c6c50625d9a18fc80725f745d51e0658d0",
+      "reason": "pre-existing native prebuild rebuilt with identical byte size"
+    }
+  ],
+  "ok": true
+}

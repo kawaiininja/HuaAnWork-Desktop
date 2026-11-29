@@ -1,0 +1,129 @@
+# Static Read-Only Inspection: ppt-to-text@1.0.1 (Shortlist Rejection Evidence)
+tarball_url: https://registry.npmjs.org/ppt-to-text/-/ppt-to-text-1.0.1.tgz
+tarball_sha256: fced9a79a67a112fb5e7b0f41a74892d1499f8d4d348acb5593e3a867431b63e
+tarball_bytes: 19045
+package_files: [".gitmodules",".jscs.json",".jshintrc","LICENSE","README.md","bin","package.json","ppt.js","scripts","test"]
+package_name: ppt-to-text
+package_version: 1.0.1
+package_license: Apache-2.0
+main: ./ppt (resolved file: ./ppt.js)
+direct_dependencies: {"codepage":"~1.3.4","cfb":">=0.10.0","commander":""}
+transitive_external_closure_count: 14
+total_packages_including_root: 15
+
+## Resolved Dependency Closure (npm view read-only, no install)
+- adler-32@1.3.1 (Apache-2.0)
+- buffer-from@1.1.2 (MIT)
+- cfb@1.2.2 (Apache-2.0)
+- codepage@1.3.8 (Apache-2.0)
+- commander@15.1.0 (MIT)
+- concat-stream@2.0.0 (MIT)
+- crc-32@1.2.2 (Apache-2.0)
+- inherits@2.0.4 (ISC)
+- ppt-to-text@1.0.1 (Apache-2.0)
+- readable-stream@3.6.2 (MIT)
+- safe-buffer@5.2.1 (MIT)
+- string_decoder@1.4.0 (MIT)
+- typedarray@0.0.6 (MIT)
+- util-deprecate@1.0.2 (MIT)
+- voc@1.2.0 (Apache-2.0)
+
+## ./ppt.js Key Implementation Excerpt (total 1048 lines)
+  16: function recordhopper(blob, cb, end, opts) {
+  44: 	recordhopper(blob, function oadggc(R, val) {
+  54: 	recordhopper(blob, function oadgc(R, val) {
+  68: 	recordhopper(blob, function oasc(R, val) {
+  88: 	recordhopper(blob, function oasgc(R, val) {
+ 177: /* CString (UTF-16LE unicode string) */
+ 178: function parse_CString(blob, length, opts) {
+ 194: /* [MS-PPT] 2.3.2 CurrentUserAtom */
+ 195: function parse_CurrentUserAtom(blob, length, opts) {
+ 202: /* [MS-PPT] 2.3.3 UserEditAtom */
+ 203: function parse_UserEditAtom(blob, length, opts) {
+ 207: 	o.offsetPersistDirectory = blob.read_shift(4);
+ 212: /* [MS-PPT] 2.3.4 PersistDirectoryAtom */
+ 213: function parse_PersistDirectoryAtom(blob, length, opts) {
+ 215: 	var idcnt, pId, cPersist, cnt, i;
+ 218: 	/* 2.3.5 PersistDirectoryEntry[] */
+ 222: 		cPersist = idcnt >>> 20;
+ 225: 		/* 2.3.6 PersistOffsetEntry[] */
+ 227: 		for(i = 0; i < cPersist; ++i) dir[pId + i] = blob.read_shift(4);
+ 238: 	recordhopper(blob, function doc(R, val, len) {
+ 240: 			case 'RT_DocumentAtom': break;
+ 243: 			case 'RT_SlideListWithText': o.slideList = val; break;
+ 249: 			case 'RT_SlideShowDocInfoAtom': break;
+ 265: 	recordhopper(blob, function dilist(R, val) {
+ 268: 			case 'RT_SlideViewInfo': break;
+ 288: 	recordhopper(blob, function slwt(R, val) {
+ 290: 			case 'RT_SlidePersistAtom': break;
+ 294: 			case 'RT_TextBytesAtom':
+ 295: 			case 'RT_TextCharsAtom':
+ 303: /* [MS-PPT] 2.4.14.5 SlidePersistAtom */
+ 304: function parse_SlidePersistAtom(blob, length, opts) {
+ 311: 	return { persistIdRef: pId, cTexts: cTexts, slideId: slideId };
+ 335: 	recordhopper(blob, function rtslide(R, val) {
+ 337: 			case 'RT_SlideAtom': break;
+ 352: 	recordhopper(blob, function mmaster(R, val) {
+ 354: 			case 'RT_SlideAtom': break;
+ 365: 			case 'RT_CString': break;
+ 375: 	recordhopper(blob, function notes(R, val) {
+ 410: 	recordhopper(blob, function dc(R, val) {
+ 439: 	recordhopper(blob, function env(R, val) {
+ 479: /* [MS-PPT] 2.9.42 TextCharsAtom */
+ 480: var parse_TextCharsAtom = parse_CString;
+ 482: /* [MS-PPT] 2.9.43 TextBytesAtom */
+ 483: function parse_TextBytesAtom(blob, length, opts) {
+ 507: 	recordhopper(blob, function oact(R, val) {
+ 509: 			case 'RT_TextBytesAtom':
+ 510: 			case 'RT_TextCharsAtom':
+ 520: 			case 'RT_SlideNumberMetaCharAtom':
+ 580: 	0x03E8: { n:"RT_Document", f:parse_DocumentContainer },
+ 581: 	0x03E9: { n:"RT_DocumentAtom", f:parse_DocumentAtom },
+ 583: 	0x03EE: { n:"RT_Slide", f:parse_SlideContainer },
+ 584: 	0x03EF: { n:"RT_SlideAtom", f:parse_SlideAtom },
+ 588: 	0x03F3: { n:"RT_SlidePersistAtom", f:parse_SlidePersistAtom },
+ 590: 	0x03F9: { n:"RT_SlideShowSlideInfoAtom", f:parsenoop },
+ 591: 	0x03FA: { n:"RT_SlideViewInfo", f:parse_SlideViewInfo$ },
+ 594: 	0x03FE: { n:"RT_SlideViewInfoAtom", f:parsenoop },
+ 597: 	0x0401: { n:"RT_SlideShowDocInfoAtom", f:parse_SlideShowDocInfoAtom },
+ 646: 	0x0FA0: { n:"RT_TextCharsAtom", f:parse_TextCharsAtom },
+ 654: 	0x0FA8: { n:"RT_TextBytesAtom", f:parse_TextBytesAtom },
+ 671: 	0x0FBA: { n:"RT_CString", f:parse_CString },
+ 684: 	0x0FD8: { n:"RT_SlideNumberMetaCharAtom", f:parse_SlideNumberMCAtom },
+ 691: 	0x0FF0: { n:"RT_SlideListWithText", f:parse_SlideListWithTextContainer },
+ 695: 	0x0FF5: { n:"RT_UserEditAtom", f:parse_UserEditAtom },
+ 696: 	0x0FF6: { n:"RT_CurrentUserAtom", f:parse_CurrentUserAtom },
+ 721: 	0x1772: { n:"RT_PersistDirectoryAtom", f:parse_PersistDirectoryAtom },
+ 750: 	0x2EEA: { n:"RT_SlideFlags10Atom", f:parsenoop },
+ 751: 	0x2EEB: { n:"RT_SlideTime10Atom", f:parsenoop },
+ 755: 	0x2EEF: { n:"RT_SlideListTableSize10Atom", f:parsenoop },
+ 756: 	0x2EF0: { n:"RT_SlideListEntry10Atom", f:parsenoop },
+ 757: 	0x2EF1: { n:"RT_SlideListTable10", f:parsenoop },
+ 860: 	recordhopper(cublob, function pptdoc1(R, val, len) {
+ 861: 		if(cu) throw "unexpected second RT_CurrentUserAtom in Current User stream";
+ 864: 		records: ['RT_CurrentUserAtom']
+ 871: 	var ueas = [], persists = [], state = 0;
+ 872: 	recordhopper(pptblob, function pptdoc2(R, val, len) {
+ 873: 		if(R.n === 'RT_UserEditAtom') {
+ 878: 			pptblob.l = val.offsetPersistDirectory;
+ 881: 			persists.push(val);
+ 887: 		records: ['RT_PersistDirectoryAtom', 'RT_UserEditAtom']
+ 892: 		console.log(persists);
+ 894: 	opts.persist = persists;
+ 901: 	/* second pass */
+ 902: 	pptblob.l = 0;
+ 903: 	recordhopper(pptblob, function pptdoc3(R, val, len) {
+ 905: 			case 'RT_Slide': o.slides.push(val); break;
+ 906: 			case 'RT_Document': o.docs.push(val); break;
+ 911: 			case 'RT_PersistDirectoryAtom': break;
+ 912: 			case 'RT_UserEditAtom': break;
+
+## Cross-check with Task 1 Commit cf7091136f Shortlist Report
+Registry 搜索找到并核实了真正面向 PowerPoint 97–2003 的纯 JavaScript 包 `ppt-to-text@1.0.1`，不是虚构包：
+- 来源：https://registry.npmjs.org/ppt-to-text/-/ppt-to-text-1.0.1.tgz；根 SPDX Apache-2.0；2026-01-13 发布，仓库最新提交 `9d7aa527fed86b458a130c9327400c0873b6e0e8` 同日。
+- `cfb@1.2.2` 及其 2 个精确依赖返回空结果；`ppt-to-text@1.0.1` 及其已解析闭包也返回空结果，但 PPT 包已因当前页保证被独立拒绝。
+4. `ppt-to-text` 的排除是静态源码结论，尚未运行样本；即便如此，“扫描全部历史记录而不用 persist 筛选”已足以否定当前幻灯片保证，不能用未执行矩阵来反向宣称它通过或失败某个具体 fixture。
+
+## Conclusion
+ppt-to-text@1.0.1 parses CurrentUserAtom/UserEditAtom/PersistDirectoryAtom in pass 1, then resets pptblob.l = 0 and scans all records over the full PowerPoint Document stream without filtering RT_Slide/RT_Document by opts.persist / live PersistDirectory entries.
+STATIC_INSPECTION_EXIT=0

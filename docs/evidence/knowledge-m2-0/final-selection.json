@@ -1,0 +1,19 @@
+{
+  "selections": [
+    {
+      "format": "doc",
+      "candidateId": "doc-cfb-clx-pcd",
+      "outcome": "LOCKED"
+    },
+    {
+      "format": "xls",
+      "candidateId": "xls-sheetjs-0-20-3",
+      "outcome": "LOCKED"
+    },
+    {
+      "format": "ppt",
+      "candidateId": "ppt-cfb-current-persist",
+      "outcome": "LOCKED"
+    }
+  ]
+}
