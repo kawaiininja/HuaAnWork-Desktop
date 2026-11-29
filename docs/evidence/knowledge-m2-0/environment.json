@@ -1,0 +1,85 @@
+{
+  "capturedAt": "2026-11-29T07:37:27.589Z",
+  "cwd": "/Users/amonmiao/Downloads/cursor/智能办公平台/HuaAnWork-Desktop/.worktrees/knowledge-base-m2-0-legacy-office",
+  "commands": [
+    {
+      "command": "git status --short",
+      "exitCode": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "command": "git rev-parse HEAD",
+      "exitCode": 0,
+      "stdout": "c4fe65a62cd14c7df58643174bed71fdf8686300",
+      "stderr": ""
+    },
+    {
+      "command": "git branch --show-current",
+      "exitCode": 0,
+      "stdout": "feat/knowledge-base-m2-0-legacy-office-execution",
+      "stderr": ""
+    },
+    {
+      "command": "git submodule status deepseek-harness",
+      "exitCode": 0,
+      "stdout": " 1600d8a1e140dcde43a1a0941940a0480712c011 deepseek-harness (dsh-v0.2.1-alpha.2-981-g1600d8a1e1)",
+      "stderr": ""
+    },
+    {
+      "command": "node --version",
+      "exitCode": 0,
+      "stdout": "v22.23.2",
+      "stderr": ""
+    },
+    {
+      "command": "corepack yarn --version",
+      "exitCode": 0,
+      "stdout": "4.18.0",
+      "stderr": ""
+    },
+    {
+      "command": "uname -s",
+      "exitCode": 0,
+      "stdout": "Darwin",
+      "stderr": ""
+    },
+    {
+      "command": "uname -m",
+      "exitCode": 0,
+      "stdout": "arm64",
+      "stderr": ""
+    },
+    {
+      "command": "sw_vers",
+      "exitCode": 0,
+      "stdout": "ProductName:\t\tmacOS\nProductVersion:\t\t27.0.1\nBuildVersion:\t\t26A434",
+      "stderr": ""
+    }
+  ],
+  "baseline": {
+    "head": "c4fe65a62cd14c7df58643174bed71fdf8686300",
+    "branch": "feat/knowledge-base-m2-0-legacy-office-execution",
+    "gitStatusShort": "",
+    "workingTreeCleanAtCapture": true,
+    "submodulePath": "deepseek-harness",
+    "submodulePin": "1600d8a1e140dcde43a1a0941940a0480712c011",
+    "submoduleStatusPrefix": " ",
+    "submoduleModified": false
+  },
+  "runtime": {
+    "node": "v22.23.2",
+    "yarn": "4.18.0",
+    "os": "macOS",
+    "osVersion": "27.0.1",
+    "osBuild": "26A434",
+    "kernel": "Darwin",
+    "arch": "arm64"
+  },
+  "electronRunAsNode": {
+    "presentAtCapture": false,
+    "valueAtCapture": null,
+    "futureSpikeCommandPolicy": "Use env -u ELECTRON_RUN_AS_NODE for each spike command; do not edit user profiles.",
+    "userProfileModified": false
+  }
+}
