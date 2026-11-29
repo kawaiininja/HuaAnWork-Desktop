@@ -87,6 +87,7 @@ SheetJS 不得以 npm `xlsx@0.18.5` 作为最新版；当前官方 NodeJS 文档
 - `run.mjs install --candidate "${CANDIDATE_ID}"`：读取 candidates.json 的 `package/source`，以 workspace `add --exact package@source` 重装；`parser:none` 目标成功 no-op。`install --selection final-selection.json` 去重后一次安装全部 `LOCKED` 依赖并跳过 fail-closed 格式。
 - `run.mjs matrix --candidate "${CANDIDATE_ID}" --output MATRIX_JSON`：经真实 `createExtractionPool` 执行 manifest；动态 import 前删除 `ELECTRON_RUN_AS_NODE` 和 `VITEST`。
 - `run.mjs resources --candidate "${CANDIDATE_ID}" --test-seam`：断言默认 `timeoutMs === 60000`、`maxOldGenerationSizeMb === 256`；仅创建该测试 Worker 前局部设置 `VITEST=1`，dispose 后立即恢复，再以 100 ms 超时/500 ms busy-loop 验证 `extract-timeout`。matrix/packaged 不得继承此变量。
+- `run.mjs prepare-packaged --selection final-selection.json --output packaged-input.json`：按最终选择集生成绝对样本路径、SHA-256 和精确期望，包含 D1/X1/P1、各 fail-closed 及可得的 D3/P2，不写死示例结果。
 - `run.mjs verify-packaged --input packaged-input.json --output packaged-matrix.json`：校验 packaged 输出文件存在、schema/选择集/样本 SHA 与期望完整匹配，不能只检查 OK marker。
 - `audit.mjs snapshot|closure`：比较候选新增闭包，枚举所有 OS/CPU optional tarball；任何获取或读取失败为 `NOT-EVALUATED`，不得静默通过。
 - `measure.mjs inventory|compare`：从 `--app-out-dir` 按平台解析实际 app root，递归 lstat 全部文件，读错即失败，无 60,000 条上限；输出 added/removed/changed 文件与字节。
@@ -200,7 +201,7 @@ git diff --exit-code -- dsh-plugin-huaanwork/package.json yarn.lock dsh-plugin-h
 
 Task 3 已逐候选恢复依赖，因此每个真实候选在接线前必须重新精确安装，不能依赖可能残留的 `node_modules`。三个 fail-closed 目标由 install 成功 no-op，但必须有各自的临时 detector：校验容器/版本/加密或增量标志并返回 candidates.json 中的精确 reason，而不是调用任何被拒解析器。
 
-把临时生产 diff 写入 worker-integration.patch 后执行：
+把临时生产 diff 写入 worker-integration.patch 后执行。patch 必须同时包含 tracked dispatcher diff 和新建 adapter 的完整字节：`git diff -- .../extractors/index.ts > worker-integration.patch` 后，再以 `git diff --no-index /dev/null .../legacy-office-spike.ts >> worker-integration.patch` 追加（该命令差异时预期退出码 1）；不得只用会漏掉 untracked 文件的普通 `git diff`。
 
 ```bash
 export CANDIDATE_ID=doc-word-extractor
@@ -259,6 +260,9 @@ node dsh-plugin-huaanwork/scripts/legacy-office-spike/measure.mjs inventory --ap
 
 ```bash
 node dsh-plugin-huaanwork/scripts/legacy-office-spike/run.mjs install --selection docs/evidence/knowledge-m2-0/final-selection.json
+node dsh-plugin-huaanwork/scripts/legacy-office-spike/run.mjs prepare-packaged \
+  --selection docs/evidence/knowledge-m2-0/final-selection.json \
+  --output docs/evidence/knowledge-m2-0/final-combination/packaged-input.json
 HUAANWORK_LEGACY_OFFICE_SPIKE_MANIFEST="$PWD/docs/evidence/knowledge-m2-0/final-combination/packaged-input.json" \
 HUAANWORK_LEGACY_OFFICE_SPIKE_OUTPUT="$PWD/docs/evidence/knowledge-m2-0/final-combination/packaged-matrix.json" \
   corepack yarn workspace dsh-plugin-huaanwork package:dir 2>&1 | tee docs/evidence/knowledge-m2-0/final-combination/package-dir.log
