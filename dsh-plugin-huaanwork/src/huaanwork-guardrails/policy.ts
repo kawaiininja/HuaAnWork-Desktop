@@ -11,6 +11,7 @@ import { GIT_SNAPSHOT_BUDGET_MS } from "./git-budget.ts";
 import { sessionWorkspaceRoot } from "./sandbox-cwd.ts";
 import { parentSessionOf } from "../huaanwork-host/child-sessions.ts";
 import { isKbOrganizeSessionId } from "../huaanwork-host/knowledge/session-ids.ts";
+import { KB_QUERY_TOOLS } from "../huaanwork-host/knowledge/tool-names.ts";
 
 /**
  * 按会话挂载的创建/运行工具:智能体创建挂 agent_propose/agent_commit,`@slug` 运行
@@ -30,6 +31,12 @@ import { isKbOrganizeSessionId } from "../huaanwork-host/knowledge/session-ids.t
  * `kb_org_get_delta` / `kb_org_read_doc` / `kb_org_mark_organized` 是知识库整理槽的
  * 三个宿主工具:整理会话没有审批界面、也绝不登记无人值守,所以同样走"挂载即 allow、
  * 未挂载 deny"的显式分支,永不落到 ask。
+ *
+ * `kb_list_docs` / `kb_search` / `kb_read_chunk` / `kb_read_wiki` 是回合挂载知识库的
+ * 四条只读检索工具(M1-3):附件由 `agent/inbox/claimed` 按本回合冻结集同步,普通
+ * 会话、`@智能体`、专家团与系统技能子代理都可能在用户在场时调用;与 `result_present`
+ * 同一显式分支——挂载即 allow,未挂载在 ask/smart/full 与无人值守下一律 deny,绝不
+ * 送进审批。
  */
 const SESSION_ATTACHED_TOOLS: ReadonlySet<string> = new Set([
   "agent_propose",
@@ -43,6 +50,7 @@ const SESSION_ATTACHED_TOOLS: ReadonlySet<string> = new Set([
   "kb_org_get_delta",
   "kb_org_read_doc",
   "kb_org_mark_organized",
+  ...KB_QUERY_TOOLS,
 ]);
 
 type ToolExecution = { // 上游未导出;已逐字比对 0.1.6-alpha.2:core/tools/src/index.ts:376

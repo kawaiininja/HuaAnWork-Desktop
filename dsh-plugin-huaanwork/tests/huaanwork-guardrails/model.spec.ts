@@ -879,6 +879,20 @@ test("skill creation tools survive the static tool filter", () => {
   assert.equal(isRegisteredToolName("skill_unknown"), false);
 });
 
+test("knowledge query tools survive the static tool filter", () => {
+  for (const name of ["kb_list_docs", "kb_search", "kb_read_chunk", "kb_read_wiki"]) {
+    assert.equal(isRegisteredToolName(name), true, name);
+  }
+  // 原生调用必须被解析成 tool-call，而不是静默丢弃退化成 NO_ACTION / EMPTY_RESPONSE。
+  const payloads = [
+    JSON.stringify({
+      choices: [{ delta: { tool_calls: [{ index: 0, id: "kb1", function: { name: "kb_search", arguments: "{\"query\":\"政策\"}" } }] } }],
+    }),
+  ];
+  assert.equal(parseSseToolCalls(payloads, isRegisteredToolName).length, 1);
+  assert.equal(isRegisteredToolName("kb_unknown"), false);
+});
+
 test("result_present survives the static tool filter and streams as a tool-call instead of NO_ACTION", async () => {
   assert.equal(isRegisteredToolName("result_present"), true);
   const argsJson = JSON.stringify({ title: "验收报告", format: "markdown", content: "## 结论\n- 通过" });

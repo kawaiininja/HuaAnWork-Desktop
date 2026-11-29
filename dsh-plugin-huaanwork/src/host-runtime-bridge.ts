@@ -7,6 +7,7 @@ import type {
   DesktopTrayItem,
   DesktopTrayItemRegistration,
   DesktopUpdateAdapter,
+  KnowledgeNativeCapability,
 } from './runtime.ts'
 import type { ArtifactRef } from './client-huaanwork/rpc-types.ts'
 import { isArtifactFrameName } from './artifact-window.ts'
@@ -72,7 +73,7 @@ export function runtimeSnapshot(runtime: DesktopRuntime): RuntimeSnapshot {
 export function createHostRuntime(
   rpc: HostRpc,
   snapshot: RuntimeSnapshot,
-): ConfirmedRestartRuntime & KeepAwakeRuntime & ArtifactNativeCapability & SystemResumeRuntime {
+): ConfirmedRestartRuntime & KeepAwakeRuntime & ArtifactNativeCapability & KnowledgeNativeCapability & SystemResumeRuntime {
   let sequence = 0
   let locale = snapshot.locale
   const calls = new Set<Promise<unknown>>()
@@ -111,10 +112,15 @@ export function createHostRuntime(
     saveArtifact: input => send('native:saveArtifact', [input]),
     prepareArtifactFrame: input => send('native:prepareArtifactFrame', [input]),
   }
-  const runtime: ConfirmedRestartRuntime & KeepAwakeRuntime & ArtifactNativeCapability & SystemResumeRuntime = {
+  // 知识库原生能力:默认隔离 Host 的唯一装配点;只转发,不加任何行为。
+  const knowledgeNativeMethods: KnowledgeNativeCapability = {
+    revealInFolder: path => send('native:revealKnowledgePath', [path]),
+  }
+  const runtime: ConfirmedRestartRuntime & KeepAwakeRuntime & ArtifactNativeCapability & KnowledgeNativeCapability & SystemResumeRuntime = {
     platform: snapshot.platform,
     get locale() { return locale },
     ...artifactNativeMethods,
+    ...knowledgeNativeMethods,
     updates: {
       ...snapshot.updates,
       request: async (url, init) => {
@@ -291,6 +297,14 @@ export function narrowArtifactNativeCapability(
     : undefined
 }
 
+/** 检查唯一的窄方法后返回知识库原生能力;缺失即未装配(无头环境由路由明确报 503)。 */
+export function narrowKnowledgeNativeCapability(
+  runtime: DesktopRuntime,
+): KnowledgeNativeCapability | undefined {
+  const candidate = runtime as Partial<KnowledgeNativeCapability>
+  return typeof candidate.revealInFolder === 'function' ? candidate as KnowledgeNativeCapability : undefined
+}
+
 export interface HostNativeRuntimeBinding {
   /** Keep the mounted shell when the old Host gracefully disposes its effects. */
   retainShell(): void
@@ -376,6 +390,13 @@ export function bindNativeRuntime(rpc: HostRpc, runtime: DesktopRuntime): HostNa
   handle('native:openProfileCreateWindow', ([id]) => runtime.openProfileCreateWindow({
     onSubmit: name => callback(`${id}:submit`, [name]), onCancel: () => report(callback(`${id}:cancel`)),
   }))
+  // 知识库「在文件夹中显示」:缺窄方法即无头装配,按明确错误拒绝,绝不回落打开文件。
+  handle('native:revealKnowledgePath', ([path]) => {
+    if (typeof path !== 'string' || path === '') throw new Error('native:revealKnowledgePath requires a path')
+    const capability = narrowKnowledgeNativeCapability(runtime)
+    if (capability === undefined) throw new Error('knowledge-native-unavailable')
+    return capability.revealInFolder(path)
+  })
   handle('shell:schedule', ([id, data, locale, theme, remoteControl, setupSettings]) => {
     if (shells.has(id)) throw new Error('Duplicate Host shell')
     const state = { locale, theme }

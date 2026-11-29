@@ -73,7 +73,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-// —— 与 huaanwork-host/routes.ts ROUTE_TABLE 一一对应的期望表(92 项)——
+// —— 与 huaanwork-host/routes.ts ROUTE_TABLE 一一对应的期望表(108 项)——
 const EXPECTED_ROUTES: Record<string, { http: string; path: string }> = {
   'workspace.open': { http: 'POST', path: '/huaanwork/workspace/open' },
   'workspace.close': { http: 'POST', path: '/huaanwork/workspace/close' },
@@ -167,11 +167,27 @@ const EXPECTED_ROUTES: Record<string, { http: string; path: string }> = {
   'expertTeam.invocableList': { http: 'GET', path: '/huaanwork/expert-team/invocable' },
   'expertTeam.runList': { http: 'GET', path: '/huaanwork/expert-team/run/list' },
   'expertTeam.cancel': { http: 'POST', path: '/huaanwork/expert-team/cancel' },
+  'knowledge.list': { http: 'GET', path: '/huaanwork/knowledge/list' },
+  'knowledge.create': { http: 'POST', path: '/huaanwork/knowledge/create' },
+  'knowledge.update': { http: 'POST', path: '/huaanwork/knowledge/update' },
+  'knowledge.remove': { http: 'POST', path: '/huaanwork/knowledge/remove' },
+  'knowledge.sync': { http: 'POST', path: '/huaanwork/knowledge/sync' },
+  'knowledge.rebuild': { http: 'POST', path: '/huaanwork/knowledge/rebuild' },
+  'knowledge.organize': { http: 'POST', path: '/huaanwork/knowledge/organize' },
+  'knowledge.organizeCancel': { http: 'POST', path: '/huaanwork/knowledge/organizeCancel' },
+  'knowledge.docs': { http: 'GET', path: '/huaanwork/knowledge/docs' },
+  'knowledge.wikiTree': { http: 'GET', path: '/huaanwork/knowledge/wikiTree' },
+  'knowledge.wikiFile': { http: 'GET', path: '/huaanwork/knowledge/wikiFile' },
+  'knowledge.events': { http: 'GET', path: '/huaanwork/knowledge/events' },
+  'knowledge.chunk': { http: 'GET', path: '/huaanwork/knowledge/chunk' },
+  'knowledge.reveal': { http: 'POST', path: '/huaanwork/knowledge/reveal' },
+  'session.knowledge.get': { http: 'GET', path: '/huaanwork/session/knowledge/get' },
+  'session.knowledge.set': { http: 'POST', path: '/huaanwork/session/knowledge/set' },
 }
 
 describe('rpcCall 路由映射', () => {
-  test('全表 92 项与 ROUTE_TABLE 一一对应', () => {
-    expect(Object.keys(ROUTES)).toHaveLength(92)
+  test('全表 108 项与 ROUTE_TABLE 一一对应', () => {
+    expect(Object.keys(ROUTES)).toHaveLength(108)
     const actual = Object.fromEntries(
       Object.entries(ROUTES).map(([method, route]) => [method, { http: route.http, path: route.path }]),
     )

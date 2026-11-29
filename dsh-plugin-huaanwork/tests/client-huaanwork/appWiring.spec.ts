@@ -136,6 +136,13 @@ test("answering writes the card into the tab that holds it, not the live tab", (
 });
 
 const APP_SOURCE = readFileSync(new URL("../../src/client-huaanwork/App.tsx", import.meta.url), "utf8");
+/**
+ * 排队归属记录的接线：本次送出的模型/知识库快照与发送前的两项选择都必须随 owner 记下，
+ * 排队项没真正开始（queue-fail / 取消等待）时才回滚得到发送前的状态。
+ * 字段顺序即 App.tsx 的写入顺序；对象内的单行注释不算接线变化。
+ */
+const QUEUE_OWNER_WIRING =
+  /queueOwnersRef\.current\.set\(queueItemId, \{\s*tabId: chatId,\s*userId: userMsg\.id,\s*\.\.\.\(modelId \? \{ modelId \} : \{\}\),\s*\.\.\.\(previousModelPick \? \{ previousModelPick \} : \{\}\),\s*(?:\/\/[^\n]*\n\s*)*\.\.\.\(sendingKbIds === undefined \? \{\} : \{ kbIds: sendingKbIds \}\),\s*\.\.\.\(previousKbPick === undefined \? \{\} : \{ previousKbPick \}\),\s*\}\)/;
 const PROJECTS_PANEL_SOURCE = readFileSync(new URL("../../src/client-huaanwork/ProjectsPanel.tsx", import.meta.url), "utf8");
 const AUTOMATION_RUN_LINK_SOURCE = readFileSync(
   new URL("../../src/client-huaanwork/logic/automationRunLink.ts", import.meta.url),
@@ -1581,16 +1588,16 @@ test("every non-starting send path rolls the implicit pick back, a started one k
     /setModelPickByTab\(\(prev\) => restoreModelPick\(prev, chatId, modelId, previousModelPick\)\)/,
     "a response that neither started nor queued the turn rolls its pick back",
   );
-  // 排队中失败/取消走归属记录里的模型与发送前选择；归属记录本身也要带上这两项。
+  // 排队中失败/取消走归属记录里的模型、知识库与两项发送前选择；归属记录本身也要带上它们。
   assert.match(
     body,
-    /queueOwnersRef\.current\.set\(queueItemId, \{\s*tabId: chatId,\s*userId: userMsg\.id,\s*\.\.\.\(modelId \? \{ modelId \} : \{\}\),\s*\.\.\.\(previousModelPick \? \{ previousModelPick \} : \{\}\),\s*\}\)/,
-    "the queue owner carries the sent model and the pre-send pick",
+    QUEUE_OWNER_WIRING,
+    "the queue owner carries the sent model/knowledge set and the pre-send picks",
   );
   assert.match(
     APP_SOURCE,
-    /function rollbackQueuedModelPick\(queueItemId: string\): void \{\s*const owner = queueOwnersRef\.current\.get\(queueItemId\);\s*if \(!owner\) return;\s*const owners = new Map\(Array\.from\(queueOwnersRef\.current, \(\[id, entry\]\) => \[id, \{ \.\.\.entry \}\]\)\);\s*restoreQueuedModelPick\(\{\}, queueOwnersRef\.current, queueItemId\);\s*setModelPickByTab\(\(prev\) => restoreQueuedModelPick\(prev, owners, queueItemId\)\);\s*\}/,
-    "the queued rollback hands off synchronously on queueOwnersRef and restores through the queue-aware helper",
+    /function rollbackQueuedModelPick\(queueItemId: string\): void \{\s*const owner = queueOwnersRef\.current\.get\(queueItemId\);\s*if \(!owner\) return;\s*const owners = new Map\(Array\.from\(queueOwnersRef\.current, \(\[id, entry\]\) => \[id, \{ \.\.\.entry \}\]\)\);\s*restoreQueuedModelPick\(\{\}, queueOwnersRef\.current, queueItemId\);\s*setModelPickByTab\(\(prev\) => restoreQueuedModelPick\(prev, owners, queueItemId\)\);\s*setKbPickByTab\(\(prev\) => restoreQueuedKbPick\(prev, owners, queueItemId\)\);\s*\}/,
+    "the queued rollback hands off synchronously on queueOwnersRef and restores both model and knowledge picks through the queue-aware helpers",
   );
 
   const failBody = functionBody("function failQueuedTurn(", "function discardBufferedStopEnds(");
@@ -2007,7 +2014,8 @@ test("a queued response backfills the inserted user message", () => {
   assert.ok(backfillAt > stateAt, "the queue item id is written back onto the already inserted message");
   assert.match(
     body,
-    /queueOwnersRef\.current\.set\(queueItemId, \{\s*tabId: chatId,\s*userId: userMsg\.id,\s*\.\.\.\(modelId \? \{ modelId \} : \{\}\),\s*\.\.\.\(previousModelPick \? \{ previousModelPick \} : \{\}\),\s*\}\)/,
+    QUEUE_OWNER_WIRING,
+    "the queue owner records this send's model/knowledge set and the pre-send picks",
   );
   // 宿主没启动也没有排队项：这条消息只标 notStarted，不写等待、不占回合。
   assert.match(body, /} else if \(!sent\.started\) \{/);

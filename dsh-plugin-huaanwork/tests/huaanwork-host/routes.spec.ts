@@ -48,13 +48,15 @@ const ALL_METHODS = [
   'artifact.get', 'artifact.content', 'artifact.list',
   'artifact.openFullscreen', 'artifact.download', 'artifact.prepareFrame',
   'expertTeam.list', 'expertTeam.get', 'expertTeam.create', 'expertTeam.update', 'expertTeam.setEnabled', 'expertTeam.remove', 'expertTeam.invocableList', 'expertTeam.runList', 'expertTeam.cancel',
+  'knowledge.list', 'knowledge.create', 'knowledge.update', 'knowledge.remove', 'knowledge.sync', 'knowledge.rebuild', 'knowledge.organize', 'knowledge.organizeCancel', 'knowledge.docs', 'knowledge.wikiTree', 'knowledge.wikiFile', 'knowledge.events', 'knowledge.chunk', 'knowledge.reveal',
+  'session.knowledge.get', 'session.knowledge.set',
 ]
 
 describe('ROUTE_TABLE registry', () => {
-  test('92 个方法全部登记,无遗漏无重复', () => {
+  test('108 个方法全部登记,无遗漏无重复', () => {
     expect(ROUTE_TABLE.map((r) => r.method).sort()).toEqual([...ALL_METHODS].sort())
     expect(new Set(ROUTE_TABLE.map((r) => routeKey(r.http, r.path))).size).toBe(ROUTE_TABLE.length)
-    expect(ROUTE_TABLE).toHaveLength(92)
+    expect(ROUTE_TABLE).toHaveLength(108)
   })
 
   test('automation.stop 登记为 POST /huaanwork/automation/stop 并校验 params.id', async () => {
@@ -125,7 +127,7 @@ describe('ROUTE_TABLE registry', () => {
     }
   })
 
-  test('除已实现的 92 个方法外其余 0 个方法均返回 501', async () => {
+  test('除已实现的 108 个方法外其余 0 个方法均返回 501', async () => {
     const implemented = new Set([
       'status.get',
       'settings.get',
@@ -229,8 +231,25 @@ describe('ROUTE_TABLE registry', () => {
       'expertTeam.invocableList',
       'expertTeam.runList',
       'expertTeam.cancel',
+      // Task 5 (M1-3 知识库):16 条表内路由
+      'knowledge.list',
+      'knowledge.create',
+      'knowledge.update',
+      'knowledge.remove',
+      'knowledge.sync',
+      'knowledge.rebuild',
+      'knowledge.organize',
+      'knowledge.organizeCancel',
+      'knowledge.docs',
+      'knowledge.wikiTree',
+      'knowledge.wikiFile',
+      'knowledge.events',
+      'knowledge.chunk',
+      'knowledge.reveal',
+      'session.knowledge.get',
+      'session.knowledge.set',
     ])
-    expect(implemented).toHaveLength(92)
+    expect(implemented).toHaveLength(108)
     let notImplementedCount = 0
     for (const route of ROUTE_TABLE) {
       if (implemented.has(route.method)) continue

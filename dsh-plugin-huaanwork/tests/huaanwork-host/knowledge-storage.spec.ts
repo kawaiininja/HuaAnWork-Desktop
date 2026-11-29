@@ -6,19 +6,24 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   abortRebuildStaging,
   beginRebuildStaging,
+  CHUNK_WINDOW_MAX_CHUNKS,
+  KNOWLEDGE_DB_SCHEMA_VERSION,
   commitRebuildStaging,
   deleteDocument,
   getChunkWithWindow,
+  getDoc,
   getDocChunks,
   getPendingOrganizeBatch,
   getStats,
   listDocs,
+  listPendingOrganizeDocs,
   markOrganizedAtomic,
   openCommittedKnowledgeDb,
   openKnowledgeDb,
   recordOrganizeFailure,
   recoverKnowledgeDbDir,
   renameDocument,
+  resetOrganizeFailures,
   retryPendingWikiReset,
   searchFts,
   upsertDocumentWithChunks,
@@ -132,6 +137,84 @@ describe('knowledge SQLite storage, rebuild commit-point, and Storage Worker', (
     const tombs = db.prepare('SELECT doc_id, wiki_note_path FROM organize_tombstones').all() as Array<{ doc_id: string; wiki_note_path: string | null }>
     expect(tombs).toEqual([{ doc_id: first.docId, wiki_note_path: `docs/${first.docId}.md` }])
     db.close()
+  })
+
+  it('migrates a v1 database to schema v2 by adding nullable page columns to existing rows', () => {
+    const kbDir = makeStorageTempDir('kb-schema-v2-')
+    const opened = openKnowledgeDb(kbDir)
+    expect(opened.ok).toBe(true)
+    if (!opened.ok) return
+    // v2 库先写入一条旧文档，再把两列删掉并回退 user_version，还原 v1 库形状。
+    const legacy = upsertDocumentWithChunks(opened.db, {
+      relPath: 'legacy.md', normPath: 'legacy.md', sha256: 'sha-legacy', size: 12, mtimeMs: 1,
+      format: 'md', extractMode: 'text', extractConfigHash: 'c1', status: 'indexed',
+      chunks: [sampleChunk(0, '旧文档')],
+    })
+    opened.db.exec('ALTER TABLE documents DROP COLUMN parsed_pages')
+    opened.db.exec('ALTER TABLE documents DROP COLUMN total_pages')
+    opened.db.exec('PRAGMA user_version = 1')
+    const v1Columns = opened.db.prepare('PRAGMA table_info(documents)').all() as Array<{ name: string }>
+    expect(v1Columns.map(column => column.name)).not.toContain('parsed_pages')
+    opened.db.close()
+
+    const upgraded = openKnowledgeDb(kbDir)
+    expect(upgraded.ok).toBe(true)
+    if (!upgraded.ok) return
+    try {
+      const { db } = upgraded
+      expect(db.prepare('PRAGMA user_version').get()?.['user_version']).toBe(KNOWLEDGE_DB_SCHEMA_VERSION)
+      expect(KNOWLEDGE_DB_SCHEMA_VERSION).toBe(2)
+      const columns = (db.prepare('PRAGMA table_info(documents)').all() as Array<{ name: string }>)
+        .map(column => column.name)
+      expect(columns).toContain('parsed_pages')
+      expect(columns).toContain('total_pages')
+      // 旧行保留，新增两列为 NULL；单文档查询与列表投影都暴露可空页数。
+      expect(getDoc(db, legacy.docId)).toMatchObject({ relPath: 'legacy.md', parsedPages: null, totalPages: null })
+      expect(listDocs(db, { limit: 10 }).docs).toEqual([
+        expect.objectContaining({ relPath: 'legacy.md', parsedPages: null, totalPages: null }),
+      ])
+      expect(getDoc(db, 'missing-doc')).toBeNull()
+    } finally {
+      upgraded.db.close()
+    }
+  })
+
+  it('persists PDF page counts through both the regular upsert and the rebuild staging path', () => {
+    const kbDir = makeStorageTempDir('kb-page-counts-')
+    const opened = openKnowledgeDb(kbDir)
+    expect(opened.ok).toBe(true)
+    if (!opened.ok) return
+    const regular = upsertDocumentWithChunks(opened.db, {
+      relPath: 'report.pdf', normPath: 'report.pdf', sha256: 'sha-report', size: 42, mtimeMs: 1,
+      format: 'pdf', extractMode: 'text', extractConfigHash: 'c1', status: 'partial',
+      parsedPages: 50, totalPages: 182,
+      chunks: [sampleChunk(0, '前 50 页已解析')],
+    })
+    expect(getDoc(opened.db, regular.docId)).toMatchObject({ parsedPages: 50, totalPages: 182 })
+    expect(listDocs(opened.db, { limit: 10 }).docs[0]).toMatchObject({ parsedPages: 50, totalPages: 182 })
+    opened.db.close()
+
+    // 重建路径经 staging.upsert → commitRebuildStaging，同样透传页数。
+    const staging = beginRebuildStaging(kbDir)
+    const rebuilt = staging.upsert({
+      relPath: 'report.pdf', normPath: 'report.pdf', sha256: 'sha-report-2', size: 48, mtimeMs: 2,
+      format: 'pdf', extractMode: 'text', extractConfigHash: 'c1', status: 'partial',
+      parsedPages: 3, totalPages: 9,
+      chunks: [sampleChunk(0, '重建后解析 3/9 页')],
+    })
+    expect(rebuilt.docId).toBe(regular.docId)
+    const committed = commitRebuildStaging(kbDir, staging)
+    expect(committed.ok).toBe(true)
+
+    const reopened = openCommittedKnowledgeDb(kbDir)
+    expect(reopened.ok).toBe(true)
+    if (!reopened.ok) return
+    try {
+      expect(getDoc(reopened.db, regular.docId)).toMatchObject({ parsedPages: 3, totalPages: 9 })
+      expect(listDocs(reopened.db, { limit: 10 }).docs[0]).toMatchObject({ parsedPages: 3, totalPages: 9 })
+    } finally {
+      reopened.db.close()
+    }
   })
 
   it('defaults listDocs to 50 rows and clamps limit above 200', () => {
@@ -442,6 +525,36 @@ describe('knowledge SQLite storage, rebuild commit-point, and Storage Worker', (
     expect(existsSync(join(kbDir, 'wiki-reset.pending'))).toBe(false)
   })
 
+  it('lists the complete pending-work signature without retry or batch-window filtering', () => {
+    const kbDir = makeStorageTempDir('kb-pending-signature-')
+    const opened = openKnowledgeDb(kbDir)
+    expect(opened.ok).toBe(true)
+    if (!opened.ok) return
+    const { db } = opened
+    try {
+      const docIds: string[] = []
+      for (let index = 0; index < 11; index += 1) {
+        const doc = upsertDocumentWithChunks(db, {
+          relPath: `${index}.md`, normPath: `${index}.md`, sha256: `sha-${index}`,
+          size: 20, mtimeMs: index, format: 'md', extractMode: 'text', extractConfigHash: 'c1',
+          status: 'indexed', chunks: [sampleChunk(0, `内容 ${index}`)],
+        })
+        docIds.push(doc.docId)
+      }
+      const failed = recordOrganizeFailure(db, {
+        docId: docIds[0]!, sha256: 'sha-0', error: 'temporary', nowMs: 10_000,
+      })
+      expect(failed.retryAfter).toBe(70_000)
+      expect(getPendingOrganizeBatch(db, { nowMs: 20_000 }).docs).toHaveLength(10)
+
+      const signature = listPendingOrganizeDocs(db)
+      expect(signature.map(doc => doc.docId).sort()).toEqual([...docIds].sort())
+      expect(signature.find(doc => doc.docId === docIds[0])?.sha256).toBe('sha-0')
+    } finally {
+      db.close()
+    }
+  })
+
   it('keeps backoff-retrying and partial-with-chunks docs in pendingOrganizeDocs without double-counting failedOrganizeDocs', () => {
     const kbDir = mkdtempSync(join(tmpdir(), 'kb-org-sql-'))
     const opened = openKnowledgeDb(kbDir)
@@ -517,6 +630,21 @@ describe('knowledge SQLite storage, rebuild commit-point, and Storage Worker', (
       expect(listDocs(db, { organizeState: 'pending' }).docs.map(d => d.docId)).toEqual([docPartial.docId])
       expect(listDocs(db, { organizeState: 'failed' }).docs.map(d => d.docId)).toEqual([docIndexed.docId])
       expect(getPendingOrganizeBatch(db, { nowMs: 999_999 }).docs.map(d => d.docId)).toEqual([docPartial.docId])
+
+      // I-2：定向 resetOrganizeFailures 不覆写 updated_at，旧文档保留原排队优先序。
+      const originalRow = db.prepare('SELECT updated_at FROM documents WHERE doc_id = ?').get(docIndexed.docId) as { updated_at: number }
+      for (let idx = 0; idx < 10; idx += 1) {
+        upsertDocumentWithChunks(db, {
+          relPath: `newer-${idx}.md`, normPath: `newer-${idx}.md`, sha256: `sha-newer-${idx}`,
+          size: 20, mtimeMs: 100 + idx, format: 'md', extractMode: 'text', extractConfigHash: 'c1',
+          status: 'indexed', chunks: [sampleChunk(0, `较晚文档 ${idx}`)],
+        })
+      }
+      resetOrganizeFailures(db, docIndexed.docId)
+      const afterResetRow = db.prepare('SELECT updated_at FROM documents WHERE doc_id = ?').get(docIndexed.docId) as { updated_at: number }
+      expect(afterResetRow.updated_at).toBe(originalRow.updated_at)
+      const nextBatchIds = getPendingOrganizeBatch(db, { nowMs: 1_000_000 }).docs.map(d => d.docId)
+      expect(nextBatchIds[0]).toBe(docIndexed.docId)
     } finally {
       db.close()
       rmSync(kbDir, { recursive: true, force: true })
@@ -582,7 +710,7 @@ describe('knowledge SQLite storage, rebuild commit-point, and Storage Worker', (
         format: 'md', extractMode: 'text', extractConfigHash: 'c1', status: 'indexed',
         chunks: [sampleChunk(0, '第一片 公共词条'), sampleChunk(1, '第二片 公共词条')],
       })
-      // I-8：窗口为 3 时请求不存在的 ordinal=2 必须返回 chunk-missing，而非拿 ordinal=1 顶替 ok。
+      // I-8：半径为 3 时请求不存在的 ordinal=2 必须返回 chunk-missing，而非拿 ordinal=1 顶替 ok。
       expect(getChunkWithWindow(opened.db, { docId: doc.docId, ordinal: 1, window: 3 }).status).toBe('ok')
       expect(getChunkWithWindow(opened.db, { docId: doc.docId, ordinal: 2, window: 3 }).status).toBe('chunk-missing')
 
@@ -817,12 +945,16 @@ describe('knowledge SQLite storage, rebuild commit-point, and Storage Worker', (
       expect(searchFts(db, { kbId: 'k', kbName: 'K', query: '基金税率' })).toHaveLength(1)
       expect(searchFts(db, { kbId: 'k', kbName: 'K', query: '不存在的词' })).toHaveLength(0)
 
-      // I-6：负值与 NaN ordinal 返回 chunk-missing，window 钳制在 5 以内。
+      // I-6：负值与 NaN ordinal 返回 chunk-missing；window 是半径，99 钳制到 5。
       expect(getChunkWithWindow(db, { docId: doc.docId, ordinal: -1, window: 3 }).status).toBe('chunk-missing')
       expect(getChunkWithWindow(db, { docId: doc.docId, ordinal: Number.NaN, window: 3 }).status).toBe('chunk-missing')
       const clampedWindow = getChunkWithWindow(db, { docId: doc.docId, ordinal: 3, window: 99 })
       expect(clampedWindow.status).toBe('ok')
-      if (clampedWindow.status === 'ok') expect(clampedWindow.chunks.length).toBeLessThanOrEqual(5)
+      if (clampedWindow.status === 'ok') {
+        // 半径 5：ordinal ∈ [max(0, 3 - 5), 3 + 5]，本库 7 片全返回，且绝不超过 11 片。
+        expect(clampedWindow.chunks.map(chunk => chunk.ordinal)).toEqual([0, 1, 2, 3, 4, 5, 6])
+        expect(clampedWindow.chunks.length).toBeLessThanOrEqual(11)
+      }
       expect(getDocChunks(db, doc.docId, Number.NaN, Number.NaN).length).toBe(7)
       expect(listDocs(db, { offset: Number.NaN }).docs).toHaveLength(1)
 
@@ -858,6 +990,44 @@ describe('knowledge SQLite storage, rebuild commit-point, and Storage Worker', (
           cnOpened.db.close()
         }
       }
+    } finally {
+      db.close()
+    }
+  })
+
+  it('treats getChunkWithWindow window as a radius: default 1, clamp [0, 5], at most 11 chunks', () => {
+    const kbDir = makeStorageTempDir('kb-window-radius-')
+    const opened = openKnowledgeDb(kbDir)
+    expect(opened.ok).toBe(true)
+    if (!opened.ok) return
+    const { db } = opened
+    try {
+      const doc = upsertDocumentWithChunks(db, {
+        relPath: 'radius.md', normPath: 'radius.md', sha256: 'sha-radius', size: 40, mtimeMs: 1,
+        format: 'md', extractMode: 'text', extractConfigHash: 'c1', status: 'indexed',
+        chunks: Array.from({ length: 20 }, (_, ordinal) => sampleChunk(ordinal, `半径切片 ${String(ordinal)}`)),
+      })
+      const ordinalsAt = (radius: number, ordinal = 10): number[] => {
+        const result = getChunkWithWindow(db, { docId: doc.docId, ordinal, window: radius })
+        expect(result.status).toBe('ok')
+        return result.status === 'ok' ? result.chunks.map(chunk => chunk.ordinal) : []
+      }
+
+      // 缺省（非有限值回落默认）与显式半径 1：目标片前后各一片。
+      expect(ordinalsAt(Number.NaN)).toEqual([9, 10, 11])
+      expect(ordinalsAt(1)).toEqual([9, 10, 11])
+      // 半径 0：只有目标片；文首只有目标片与其后一片。
+      expect(ordinalsAt(0)).toEqual([10])
+      expect(ordinalsAt(1, 0)).toEqual([0, 1])
+      // 半径 5：[5, 15] 正好 11 片（硬上限常量）；文首受 start=0 限制。
+      expect(ordinalsAt(5)).toEqual([5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])
+      expect(ordinalsAt(5).length).toBe(CHUNK_WINDOW_MAX_CHUNKS)
+      expect(ordinalsAt(5, 0)).toEqual([0, 1, 2, 3, 4, 5])
+      // 超上限钳制到 5，负数钳制到 0；旧「window 是总片数」的语义不再存在。
+      expect(ordinalsAt(99)).toEqual(ordinalsAt(5))
+      expect(ordinalsAt(-4)).toEqual([10])
+      // 目标片必须实际存在：20 片文档请求 ordinal=20 仍是 chunk-missing。
+      expect(getChunkWithWindow(db, { docId: doc.docId, ordinal: 20, window: 5 }).status).toBe('chunk-missing')
     } finally {
       db.close()
     }

@@ -149,6 +149,10 @@ export interface UpsertDocumentInput {
   readonly status: 'indexed' | 'partial' | 'skipped' | 'error'
   readonly statusReason?: string
   readonly chunks: readonly ChunkDraft[]
+  /** PDF 总页数（其它格式为 `undefined`，落库为 NULL）。 */
+  readonly totalPages?: number
+  /** PDF 已解析页数（视觉截断时小于总页数；其它格式为 `undefined`）。 */
+  readonly parsedPages?: number
 }
 
 export interface DocumentRecordSummary {
@@ -170,7 +174,26 @@ export interface DocumentRecordSummary {
   readonly lastOrganizeError: string | null
   readonly updatedAt: number
   readonly chunkCount: number
+  /** 可空页数列（schema v2）；非 PDF 或旧行为 NULL。 */
+  readonly totalPages: number | null
+  readonly parsedPages: number | null
 }
+
+/** Wiki 树节点（`knowledge.wikiTree`）：`displayName` 绝不用 `docId` 顶替文档名。 */
+export interface KnowledgeWikiTreeNode {
+  readonly name: string
+  readonly displayName: string
+  /** 相对 `wiki/` 根的 POSIX 路径。 */
+  readonly relPath: string
+  readonly isDir: boolean
+  readonly children?: readonly KnowledgeWikiTreeNode[]
+}
+
+/** Wiki 树读取结果：reset pending 与已删库显式拒绝，不返回半棵树。 */
+export type KnowledgeWikiTreeResult =
+  | { readonly status: 'ok'; readonly nodes: readonly KnowledgeWikiTreeNode[] }
+  | { readonly status: 'wiki-reset-pending' }
+  | { readonly status: 'kb-removed' }
 
 export interface ListDocsFilter {
   readonly status?: 'indexed' | 'partial' | 'skipped' | 'error'
@@ -233,7 +256,6 @@ export interface KnowledgeBaseSummary extends KnowledgeBaseRecord {
   readonly lastSyncedAt?: string
   readonly lastError?: string
   readonly syncingProgress?: { readonly completed: number; readonly total: number }
-  readonly organizeProgress?: { readonly currentBatch: number; readonly totalBatches: number }
 }
 
 export interface OrganizeTombstoneRecord {
@@ -251,7 +273,15 @@ export interface PendingOrganizeItem {
   readonly charCount: number
 }
 
+/** `user-stop` 解闩所用的权威工作项：不受 retry 到期、批量或字节预算影响。 */
+export type PendingOrganizeSignatureItem = Pick<PendingOrganizeItem, 'docId' | 'sha256'>
+
 export interface PendingOrganizeBatch {
   readonly docs: readonly PendingOrganizeItem[]
   readonly tombstones: readonly OrganizeTombstoneRecord[]
+}
+
+/** 同一次 peek 同时返回开批窗口与完整解闩签名，避免跨请求时序与快照漂移。 */
+export interface PendingOrganizePeek extends PendingOrganizeBatch {
+  readonly signatureDocs: readonly PendingOrganizeSignatureItem[]
 }

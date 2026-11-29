@@ -47,6 +47,7 @@ import type {
   DesktopTrayItemGroup,
   DesktopTrayItemRegistration,
   DesktopUpdateAdapter,
+  KnowledgeNativeCapability,
 } from './runtime.ts'
 import type { ArtifactRef } from './client-huaanwork/rpc-types.ts'
 import type { RendererBootReport } from './renderer-boot-contract.ts'
@@ -193,7 +194,7 @@ export function requestDesktopArtifact(url: string, init: RequestInit): Promise<
 }
 
 /** Native adapter used by the DSH Desktop launcher and owned by its Cordis shell plugin. */
-export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCapability, SystemResumeRuntime {
+export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCapability, KnowledgeNativeCapability, SystemResumeRuntime {
   setupOnboarding?: import('./setup-onboarding-bridge.ts').DesktopOnboardingBridge
   readonly platform: DesktopPlatform
   private readonly platformStrategy: ElectronPlatformStrategy
@@ -951,6 +952,17 @@ export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCap
     const generation = this.generation
     if (generation === undefined) throw new Error('artifact-window-unavailable')
     generation.registerArtifactFrame(input.frameName)
+  }
+
+  /**
+   * @inheritdoc
+   *
+   * 只定位不打开：路径的库内包含性（`realpath` 在 `sourceDir` 内）由 Host 路由
+   * 校验后才调用这里，Electron 侧绝不 `shell.openPath` 文件内容。
+   */
+  async revealInFolder(path: string): Promise<void> {
+    if (typeof path !== 'string' || path === '') throw new Error('knowledge-reveal-path-required')
+    shell.showItemInFolder(path)
   }
 
   /** @inheritdoc */

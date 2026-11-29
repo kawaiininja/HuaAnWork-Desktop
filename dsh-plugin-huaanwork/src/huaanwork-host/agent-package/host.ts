@@ -26,12 +26,15 @@ import {
   type TeamMemberDispatchResult,
 } from '../expert-team/dispatch.ts'
 import { renderMemberOutput } from '../expert-team/text-protocol.ts'
+import type { ChildTurnKnowledge, FrozenTurnKnowledge } from '../knowledge/freeze.ts'
+import { KB_QUERY_TOOLS } from '../knowledge/tool-names.ts'
 import {
   resolveSubagents,
   type SubagentActivationHandle,
   type SubagentsService,
 } from '../subagents-service.ts'
 import type { SubagentRunRegistry } from '../subagent-runs.ts'
+import type { TurnAnchorStore } from '../turn-anchors.ts'
 import { AGENT_PACKAGE_VERIFY_FAILURE, recoverCatalogPackageInstalls } from './catalog-install.ts'
 import { agentPackageRevokedMessage, type AgentCatalogSecurity } from './catalog-security.ts'
 import {
@@ -101,6 +104,14 @@ export type AgentPackageDispatchContext = {
    * 共用的实例;缺席时 `dispatch()` 响亮拒绝,不产生不可见、不可取消的回合。
    */
   huaanworkSubagentRuns?: SubagentRunRegistry
+  /**
+   * M1-3 知识库 holder(holders.ts 注入,均可缺席)。`dispatch()` / `dispatchTeamMember()`
+   * 据此写入子会话专属冻结上下文;缺席时按无知识库处理(不挂 `kb_*`、不写伪快照)。
+   */
+  huaanworkFrozenTurnKb?: Map<string, FrozenTurnKnowledge>
+  huaanworkChildTurnKnowledge?: Map<string, ChildTurnKnowledge>
+  /** 本次派发的回合锚点:团队派工回落 `clientMessageId` 时读父会话当前锚点。 */
+  huaanworkTurnAnchors?: TurnAnchorStore
 }
 
 export type AgentPackageDispatchInput = {
@@ -111,6 +122,16 @@ export type AgentPackageDispatchInput = {
   remainder: string
   /** 发起本次 @ 的用户消息 id;只随 run 投影原样返回,不参与身份或权限判断。 */
   clientMessageId?: string
+  /**
+   * 本次派发独立的回合 id(M1-3)。`sessions.ts` 恒传确定值,`ChildTurnKnowledge`
+   * 与引用归属只认它,不复用可缺省的 `clientMessageId`。
+   */
+  followupId?: string
+  /**
+   * 本次 @ 定稿的冻结知识库快照(M1-3)。空集也传对象:按预留 id 写空条目,
+   * 但绝不挂 `kb_*`、绝不并入 allow(防止回落到父会话尚未更新的旧冻结对象)。
+   */
+  turnKnowledge?: FrozenTurnKnowledge
   /** 解析当前会话 agent 作为子代理 parent;失败时不启动子代理。 */
   resolveParent?: () => Promise<unknown>
 }
@@ -670,6 +691,16 @@ export function createAgentPackageHost(options: CreateAgentPackageHostOptions): 
         /** 本回合 allow 数组的引用;血缘表按引用同一性清理,不误删并发回合。 */
         let turnAllow: readonly string[] | undefined
         /**
+         * 本回合写入 `huaanworkChildTurnKnowledge` 的条目(M1-3)。
+         *
+         * 只按对象引用同一性清理:provider 换 id、深度 2 孙代复制同一引用,清理时
+         * 扫描全部键即可覆盖预留 id 与实际 id;并发回合不会误删。
+         */
+        let childKnowledgeEntry: ChildTurnKnowledge | undefined
+        /** `input.turnKnowledge` 非空才把 `kb_*` 并入 allow 并预挂到预留子会话。 */
+        const knowledgeMountRequested =
+          input.turnKnowledge !== undefined && input.turnKnowledge.kbIds.length > 0
+        /**
          * 权威 `activation.result` 是否已结算(子会话真正终结)。
          *
          * 未结算前,预算耗尽的清理不得清血缘条目:仍在运行的子会话会失去 C5
@@ -840,13 +871,34 @@ export function createAgentPackageHost(options: CreateAgentPackageHostOptions): 
           const current = runtime
           // Detach exactly what `skills.ts` attached to each child; `request.allow`
           // omits tools the package does not enable, so it cannot mirror the attachment.
-          const childNames = [...new Set([...AGENT_PACKAGE_CHILD_TOOLS, ...(current?.mcpNames ?? [])])]
+          // `kb_*` 只在本回合挂过,未挂回合的 detach 是 no-op。
+          const childNames = [
+            ...new Set([...AGENT_PACKAGE_CHILD_TOOLS, ...(current?.mcpNames ?? []), ...KB_QUERY_TOOLS]),
+          ]
           for (const childSessionId of boundChildren) {
             if (current !== undefined && registry.get(childSessionId) === current) registry.delete(childSessionId)
             if (ctx.huaanworkAttachments !== undefined) {
               detachAgentTools(ctx.huaanworkAttachments, childSessionId, childNames)
             }
             refreshAgentRestrict(ctx as never, childSessionId)
+          }
+          // M1-3:按对象引用同一性清理本回合写入的冻结上下文,覆盖预留 id、换 id 后的
+          // 实际 id 与深度 2 孙代;匹配键不在 boundChildren 时补摘 kb_* 并刷新可见性。
+          if (childKnowledgeEntry !== undefined && ctx.huaanworkChildTurnKnowledge !== undefined) {
+            const table = ctx.huaanworkChildTurnKnowledge
+            const matched: string[] = []
+            for (const [childSessionId, entry] of [...table]) {
+              if (entry !== childKnowledgeEntry) continue
+              matched.push(childSessionId)
+              table.delete(childSessionId)
+            }
+            for (const childSessionId of matched) {
+              if (boundChildren.has(childSessionId)) continue
+              if (ctx.huaanworkAttachments !== undefined) {
+                detachAgentTools(ctx.huaanworkAttachments, childSessionId, KB_QUERY_TOOLS)
+              }
+              refreshAgentRestrict(ctx as never, childSessionId)
+            }
           }
           boundChildren.clear()
           // Clear the policy's marker for every id this turn bound. `Set.delete` is
@@ -1088,7 +1140,9 @@ export function createAgentPackageHost(options: CreateAgentPackageHostOptions): 
             refreshAgentRestrict(ctx as never, sessionId)
           }
 
-          const allow = composeAgentPackageToolAllowList(manifest, mcpNames, runtime.skillScripts)
+          const composedAllow = composeAgentPackageToolAllowList(manifest, mcpNames, runtime.skillScripts)
+          // M1-3:只有本回合冻结集非空才把 kb_* 并入运行时 allow;空集只写空条目。
+          const allow = knowledgeMountRequested ? [...composedAllow, ...KB_QUERY_TOOLS] : composedAllow
           // Before either `bindChild` call below: lineage entries carry this reference.
           turnAllow = allow
           const prompt = input.remainder.trim() || pkg.description || '开始协助工作。'
@@ -1103,6 +1157,16 @@ export function createAgentPackageHost(options: CreateAgentPackageHostOptions): 
           const reservedChildId: SessionId = brandString<SessionId>(randomUUID())
           // 预留 id 先归到本 run:provider 沿用则 activity 从第一条就落在选中卡片上。
           subagentRuns.reserveChild(runId, reservedChildId)
+          // M1-3:确定的 turnKnowledge 一律写条目(空集也写),Step 1 按预留 id 精确
+          // 命中本回合冻结集;只有非空集才随 allow/附件挂 kb_*。
+          if (input.turnKnowledge !== undefined) {
+            childKnowledgeEntry = {
+              rootSessionId: sessionId,
+              clientMessageId: input.followupId,
+              knowledge: input.turnKnowledge,
+            }
+            ctx.huaanworkChildTurnKnowledge?.set(reservedChildId, childKnowledgeEntry)
+          }
           const childToolNames = agentPackageChildAttachmentNames(allow, mcpNames)
           if (ctx.huaanworkAttachments !== undefined && childToolNames.length > 0) {
             attachAgentTools(ctx.huaanworkAttachments, reservedChildId, childToolNames)
@@ -1190,6 +1254,23 @@ export function createAgentPackageHost(options: CreateAgentPackageHostOptions): 
               // provider 忽略预留 id 时,同一批名字也要挂在它实际分配的 id 上。
               attachAgentTools(ctx.huaanworkAttachments, activationChildId, childToolNames)
             }
+            // M1-3:provider 换 id 的主路径已由 `subagent/start` 提前重键;这里保留
+            // 幂等补挂与 restrict 刷新(适配不派发 subagent/start 的测试桩)。
+            if (childKnowledgeEntry !== undefined) {
+              const table = ctx.huaanworkChildTurnKnowledge
+              if (table !== undefined) {
+                const currentEntry = table.get(activationChildId)
+                if (currentEntry !== childKnowledgeEntry && table.get(reservedChildId) === childKnowledgeEntry) {
+                  table.delete(reservedChildId)
+                  table.set(activationChildId, childKnowledgeEntry)
+                }
+              }
+              if (knowledgeMountRequested && ctx.huaanworkAttachments !== undefined) {
+                detachAgentTools(ctx.huaanworkAttachments, reservedChildId, KB_QUERY_TOOLS)
+                attachAgentTools(ctx.huaanworkAttachments, activationChildId, KB_QUERY_TOOLS)
+              }
+              refreshAgentRestrict(ctx as never, activationChildId)
+            }
             bindChild(activationChildId)
           }
           return { text: prompt, afterIdle: () => cleanup('idle') }
@@ -1233,9 +1314,29 @@ export function createAgentPackageHost(options: CreateAgentPackageHostOptions): 
         teamRunId: input.teamRunId,
         ...(input.clientMessageId === undefined ? {} : { clientMessageId: input.clientMessageId }),
       })
+      /**
+       * 本成员写入 `huaanworkChildTurnKnowledge` 的条目(M1-3)。团队路径读父会话
+       * 已冻结的 `huaanworkFrozenTurnKb`;只按对象引用同一性清理。
+       */
+      let childKnowledgeEntry: ChildTurnKnowledge | undefined
+      const frozenKnowledge = ctx.huaanworkFrozenTurnKb?.get(sessionId)
+      /** 父会话本回合冻结集非空才把 `kb_*` 并入允许表并预挂到预留子会话。 */
+      const knowledgeMountRequested =
+        frozenKnowledge !== undefined && frozenKnowledge.kbIds.length > 0
       // 预留 id 早于 createRuntime:runtime 与 MCP 只绑定这个子会话,不触碰父会话。
       const reservedChildId: SessionId = brandString<SessionId>(randomUUID())
       subagentRuns.reserveChild(runId, reservedChildId)
+      // M1-3:父会话已冻结快照时写成员专属条目(空集也写,成员 Step 1 精确命中本回合
+      // 快照而不回落);只有非空集才把 `kb_*` 并入允许表并按预留 id 预挂。
+      if (frozenKnowledge !== undefined) {
+        childKnowledgeEntry = {
+          rootSessionId: sessionId,
+          clientMessageId:
+            input.clientMessageId ?? ctx.huaanworkTurnAnchors?.current(sessionId)?.clientMessageId,
+          knowledge: frozenKnowledge,
+        }
+        ctx.huaanworkChildTurnKnowledge?.set(reservedChildId, childKnowledgeEntry)
+      }
 
       /** 本成员清理失败(带稳定 code);只在本成员资源范围内聚合。 */
       const cleanupFailures: AgentPackageCleanupFailure[] = []
@@ -1380,7 +1481,12 @@ export function createAgentPackageHost(options: CreateAgentPackageHostOptions): 
       const releaseChildBindings = (): void => {
         const current = runtime
         const childNames = [
-          ...new Set([...AGENT_PACKAGE_CHILD_TOOLS, ...(current?.mcpNames ?? []), ...(mountedMcpNames ?? [])]),
+          ...new Set([
+            ...AGENT_PACKAGE_CHILD_TOOLS,
+            ...(current?.mcpNames ?? []),
+            ...(mountedMcpNames ?? []),
+            ...KB_QUERY_TOOLS,
+          ]),
         ]
         for (const childSessionId of boundChildren) {
           if (current !== undefined && registry.get(childSessionId) === current) registry.delete(childSessionId)
@@ -1388,6 +1494,24 @@ export function createAgentPackageHost(options: CreateAgentPackageHostOptions): 
             detachAgentTools(ctx.huaanworkAttachments, childSessionId, childNames)
           }
           refreshAgentRestrict(ctx as never, childSessionId)
+        }
+        // M1-3:按对象引用同一性清理本成员写入的冻结上下文(预留 id / 实际 id /
+        // 深度 2 孙代都复制同一引用),匹配键不在 boundChildren 时补摘 kb_*。
+        if (childKnowledgeEntry !== undefined && ctx.huaanworkChildTurnKnowledge !== undefined) {
+          const table = ctx.huaanworkChildTurnKnowledge
+          const matched: string[] = []
+          for (const [childSessionId, entry] of [...table]) {
+            if (entry !== childKnowledgeEntry) continue
+            matched.push(childSessionId)
+            table.delete(childSessionId)
+          }
+          for (const childSessionId of matched) {
+            if (boundChildren.has(childSessionId)) continue
+            if (ctx.huaanworkAttachments !== undefined) {
+              detachAgentTools(ctx.huaanworkAttachments, childSessionId, KB_QUERY_TOOLS)
+            }
+            refreshAgentRestrict(ctx as never, childSessionId)
+          }
         }
         boundChildren.clear()
         for (const childSessionId of packageChildSessions) {
@@ -1607,7 +1731,9 @@ export function createAgentPackageHost(options: CreateAgentPackageHostOptions): 
         // allow 使用挂载实际返回的 names(生产路径 runtime.mcpNames 就是 mounted.names),
         // 不按 serverName 手工拼接公开工具名。
         const mcpNames = mountedMcpNames ?? runtime.mcpNames ?? []
-        const allow = composeAgentPackageToolAllowList(manifest, mcpNames, runtime.skillScripts)
+        const composedAllow = composeAgentPackageToolAllowList(manifest, mcpNames, runtime.skillScripts)
+        // M1-3:与 dispatch() 对称,父会话冻结集非空才并入 kb_*。
+        const allow = knowledgeMountRequested ? [...composedAllow, ...KB_QUERY_TOOLS] : composedAllow
         turnAllow = allow
         const childToolNames = agentPackageChildAttachmentNames(allow, mcpNames)
         if (ctx.huaanworkAttachments !== undefined && childToolNames.length > 0) {
@@ -1679,6 +1805,22 @@ export function createAgentPackageHost(options: CreateAgentPackageHostOptions): 
         ) {
           // provider 忽略预留 id 时,同一批名字也要挂在它实际分配的 id 上。
           attachAgentTools(ctx.huaanworkAttachments, activationChildId, childToolNames)
+        }
+        // M1-3:与 dispatch() 对称的幂等重键安全网(主路径由 `subagent/start` 提前完成)。
+        if (childKnowledgeEntry !== undefined) {
+          const table = ctx.huaanworkChildTurnKnowledge
+          if (table !== undefined) {
+            const currentEntry = table.get(activationChildId)
+            if (currentEntry !== childKnowledgeEntry && table.get(reservedChildId) === childKnowledgeEntry) {
+              table.delete(reservedChildId)
+              table.set(activationChildId, childKnowledgeEntry)
+            }
+          }
+          if (knowledgeMountRequested && ctx.huaanworkAttachments !== undefined) {
+            detachAgentTools(ctx.huaanworkAttachments, reservedChildId, KB_QUERY_TOOLS)
+            attachAgentTools(ctx.huaanworkAttachments, activationChildId, KB_QUERY_TOOLS)
+          }
+          refreshAgentRestrict(ctx as never, activationChildId)
         }
         bindChild(activationChildId)
         const actualChildId: SessionId =

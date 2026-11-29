@@ -108,6 +108,10 @@
       "types": "./lib/types/huaanwork-guardrails/thinking-prompt.d.ts",
       "default": "./lib/huaanwork-guardrails/thinking-prompt.js"
     },
+    "./huaanwork-guardrails/knowledge-prompt": {
+      "types": "./lib/types/huaanwork-guardrails/knowledge-prompt.d.ts",
+      "default": "./lib/huaanwork-guardrails/knowledge-prompt.js"
+    },
     "./huaanwork-guardrails/git": {
       "types": "./lib/types/huaanwork-guardrails/git.d.ts",
       "default": "./lib/huaanwork-guardrails/git.js"
@@ -185,7 +189,7 @@
   },
   "scripts": {
     "build": "node scripts/generate-mac-app-icon.mjs && node scripts/generate-tray-icons.mjs && node scripts/gen-windows-ico.mjs && node scripts/clean.mjs && tsdown && vite build --config vite.client.config.ts && vite build --config vite.native-ui.config.ts && tsc -p tsconfig.json --emitDeclarationOnly && tsc -p tsconfig.client.json --emitDeclarationOnly",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.client.json --noEmit && tsc -p tsconfig.native-ui.json --noEmit && tsc -p tsconfig.tests.json --noEmit && tsc -p tsconfig.tests.client.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.client.json --noEmit && tsc -p tsconfig.native-ui.json --noEmit && tsc -p tsconfig.tests.json --noEmit && tsc -p tsconfig.tests.client.json --noEmit && tsc -p tsconfig.tests.knowledge.json --noEmit",
     "test": "vitest run",
     "test:artifact-sandbox": "vitest run --config vitest.artifact-sandbox.config.ts",
     "test:host-liveness-win": "vitest run tests/host-liveness-win.spec.ts",

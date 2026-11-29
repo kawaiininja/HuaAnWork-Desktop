@@ -12,9 +12,23 @@ import { dirname, join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { apply, type HuaanworkHostConfig } from '../../src/huaanwork-host/index.ts'
 
+export interface CapturedWebServerRoute {
+  path: string
+  handler?: (req: unknown, res: unknown) => unknown
+}
+
+export interface BootHuaanworkHostHooks {
+  /** `apply()` 之前触达真实 Context(如包装 `ctx.on` 捕获注册选项);不得替换 Context 本身。 */
+  beforeApply?: (ctx: Context) => void
+  /** 追加到 `desktopRuntime` 桩上的原生能力(如 `revealInFolder`),供窄接口判定命中。 */
+  desktopRuntime?: Record<string, unknown>
+}
+
 export interface BootedHuaanworkHost {
   ctx: Context
   registeredPaths: string[]
+  /** `webServer.register` 收到的完整路由对象(prefix 路由的 handler 在其上)。 */
+  registeredRoutes: CapturedWebServerRoute[]
   upgradePaths: string[]
 }
 
@@ -27,16 +41,21 @@ export function hostConfig(root: string): HuaanworkHostConfig {
   }
 }
 
-export async function bootHuaanworkHost(config: HuaanworkHostConfig): Promise<BootedHuaanworkHost> {
+export async function bootHuaanworkHost(
+  config: HuaanworkHostConfig,
+  hooks: BootHuaanworkHostHooks = {},
+): Promise<BootedHuaanworkHost> {
   mkdirSync(config.profileDir, { recursive: true })
   mkdirSync(config.dshHome, { recursive: true })
   const registeredPaths: string[] = []
+  const registeredRoutes: CapturedWebServerRoute[] = []
   const upgradePaths: string[] = []
   const ctx = new Context()
   ctx.provide('webServer', {
     port: 43_120,
-    register: (route: { path: string }) => {
+    register: (route: CapturedWebServerRoute) => {
       registeredPaths.push(route.path)
+      registeredRoutes.push(route)
       return () => {}
     },
     registerUpgrade: (options: { path: string }) => {
@@ -44,9 +63,13 @@ export async function bootHuaanworkHost(config: HuaanworkHostConfig): Promise<Bo
       return () => {}
     },
   } as never)
-  ctx.provide('desktopRuntime', { requestConfirmedRestart: async () => true } as never)
+  ctx.provide('desktopRuntime', {
+    requestConfirmedRestart: async () => true,
+    ...hooks.desktopRuntime,
+  } as never)
+  hooks.beforeApply?.(ctx)
   await apply(ctx, config)
-  return { ctx, registeredPaths, upgradePaths }
+  return { ctx, registeredPaths, registeredRoutes, upgradePaths }
 }
 
 /** 三级布局会话日志:`<sessionsRoot>/<cwdKey>/<sessionId>/session.jsonl`,返回会话目录。 */

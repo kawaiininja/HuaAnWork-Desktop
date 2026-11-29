@@ -36,6 +36,40 @@ export function parentSessionOf(childSessionId: string): string | undefined {
   return undefined
 }
 
+/** 上溯默认深度上限(M1-3;规格 §9.2「深度按产品现有子代理上限」)。 */
+export const SESSION_CHAIN_MAX_DEPTH = 8
+
+/**
+ * 从会话自身开始沿父链上溯,返回 `[self, parent, ..., root]`。
+ *
+ * `parentSessionOf` 只走一跳;检索工具与提示词需要的是根会话,不能把一次
+ * `parentSessionOf` 的结果当成根(深度 2 孙代、包血缘都会少上一级)。本函数:
+ * - 用 `visited` 集合防环(登记表脏数据不得变成死循环);
+ * - 深度上限 `maxDepth`(默认 8),到上限即停,返回当时的最后一跳;
+ * - 没有父登记时原样返回当前链,末项就是根。
+ *
+ * @param sessionId - 起始会话 id
+ * @param maxDepth - 最多上溯的层数(不含自身)
+ * @returns 至少含 `sessionId` 的链;同一 id 不重复出现
+ */
+export function sessionChainOf(
+  sessionId: string,
+  maxDepth: number = SESSION_CHAIN_MAX_DEPTH,
+): readonly string[] {
+  const chain = [sessionId]
+  const visited = new Set(chain)
+  const limit = Number.isFinite(maxDepth) ? Math.max(0, Math.trunc(maxDepth)) : SESSION_CHAIN_MAX_DEPTH
+  let current = sessionId
+  while (chain.length - 1 < limit) {
+    const parent = parentSessionOf(current)
+    if (parent === undefined || visited.has(parent)) break
+    chain.push(parent)
+    visited.add(parent)
+    current = parent
+  }
+  return chain
+}
+
 /** 父会话删除后不再需要它的子会话名单;重新登记时从空表开始。 */
 export function forgetChildSessions(parentSessionId: string): void {
   registry().children.delete(parentSessionId)

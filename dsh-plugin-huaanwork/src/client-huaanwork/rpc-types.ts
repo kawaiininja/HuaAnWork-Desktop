@@ -731,6 +731,129 @@ export type SubagentRunSnapshot = { generation: string; revision: number; runs: 
 /** `subagent.cancel` 的结果；`already-terminal` 不重新取消。 */
 export type SubagentCancelResult = { status: 'accepted' | 'already-terminal'; runId: string }
 
+// ---------------------------------------------------------------------------
+// 知识库（M1-3）：列表摘要、事件与引用推送的线缆载荷
+// ---------------------------------------------------------------------------
+
+/** 知识库展示相位（与服务端 `KnowledgePhase` 同字面）。 */
+export type KnowledgePhaseWire =
+  | 'watching'
+  | 'syncing'
+  | 'rebuilding'
+  | 'watch-paused'
+  | 'watch-failed'
+  | 'source-unavailable'
+  | 'index-error'
+  | 'wiki-reset-pending'
+  | 'waiting-turn-slot'
+  | 'organizing'
+  | 'blocked-no-model'
+  | 'blocked-network'
+  | 'quarantined-errors'
+
+/** 知识库计数摘要（`knowledge.list` 与 `knowledge/changed` 共用）。 */
+export type KnowledgeBaseStatsWire = {
+  totalDocs: number
+  indexedDocs: number
+  partialDocs: number
+  skippedDocs: number
+  errorDocs: number
+  pendingOrganizeDocs: number
+  failedOrganizeDocs: number
+  totalChunks: number
+}
+
+/** `knowledge/changed` 携带的库摘要；`syncingProgress` 只在同步/重建相位出现。 */
+export type KnowledgeBaseSummaryWire = {
+  id: string
+  name: string
+  sourceDir: string
+  autoOrganize: boolean
+  watchPaused: boolean
+  createdAt: string
+  phase: KnowledgePhaseWire
+  stats: KnowledgeBaseStatsWire
+  lastSyncedAt?: string
+  lastError?: string
+  syncingProgress?: { completed: number; total: number }
+}
+
+/** `events.jsonl` 中的一条记录（`knowledge/event` 原样携带已落盘记录）。 */
+export type KnowledgeEventWire = {
+  id: string
+  at: string
+  kind:
+    | 'sync_started'
+    | 'sync_completed'
+    | 'file_indexed'
+    | 'file_renamed'
+    | 'file_deleted'
+    | 'file_skipped'
+    | 'file_error'
+    | 'source_rebound'
+    | 'rebuild_completed'
+    | 'rebuild_failed'
+    | 'wiki_reset_failed'
+    | 'organize_started'
+    | 'organize_completed'
+    | 'organize_failed'
+    | 'organize_cancelled'
+    | 'source_unavailable'
+    | 'source_restored'
+    | 'watch_failed'
+    | 'cloud_probe_unavailable'
+  level: 'info' | 'warn' | 'error'
+  summary: string
+  detail?: string
+  relPath?: string
+  count?: number
+}
+
+/** 溯源定位（与服务端 `ChunkLocator` 同字面）。 */
+export type KnowledgeChunkLocatorWire =
+  | { kind: 'line'; startLine: number; endLine: number }
+  | { kind: 'section'; section: string }
+  | { kind: 'sheet'; sheet: string; rowStart: number; rowEnd: number }
+  | { kind: 'slide'; slide: number }
+  | { kind: 'page'; page: number; mode: 'text' | 'vision' }
+  | { kind: 'image' }
+  | { kind: 'file' }
+
+/** 切片引用（`kb_search` / `kb_read_chunk`）。 */
+export type KnowledgeChunkCitationWire = {
+  kind: 'chunk'
+  clientMessageId: string
+  childSessionId?: string
+  kbId: string
+  kbName: string
+  docId: string
+  relPath: string
+  sha256: string
+  extractConfigHash: string
+  ordinal: number
+  locator: KnowledgeChunkLocatorWire
+  excerpt: string
+  searchMode: 'fts' | 'fts-backfilling' | 'fts-fallback' | 'hybrid' | 'chunk'
+  stale: boolean
+  sourceUnavailable: boolean
+}
+
+/** Wiki 引用（`kb_read_wiki`；`wikiSha256` 识别同路径的新内容）。 */
+export type KnowledgeWikiCitationWire = {
+  kind: 'wiki'
+  clientMessageId: string
+  childSessionId?: string
+  kbId: string
+  kbName: string
+  wikiPath: string
+  wikiSha256: string
+  title?: string
+  excerpt: string
+  sourceUnavailable: boolean
+}
+
+export type KnowledgeCitationWire = KnowledgeChunkCitationWire | KnowledgeWikiCitationWire
+
 /** 事件归属会话：token/tool/diff/session 事件携带发起回合的会话 id，前端与收集器据此归因。 */
 export type RpcEvent =
   | { event: "token"; text: string; sessionId?: string; roundKey?: number }
@@ -836,4 +959,10 @@ export type RpcEvent =
   /** 团队运行的权威投影;载荷只含摘要与运行文本结果,不含 Artifact 正文。 */
   | { event: 'expertTeam/run'; generation: string; run: ExpertTeamRun }
   /** 团队运行终态历史被淘汰;客户端只在 generation/revision 匹配时删除该运行卡。 */
-  | { event: 'expertTeam/run-remove'; generation: string; revision: number; teamRunId: string; parentSessionId: string };
+  | { event: 'expertTeam/run-remove'; generation: string; revision: number; teamRunId: string; parentSessionId: string }
+  /** 知识库状态提交后的合并帧（按库短窗口合并）；不带 sessionId。 */
+  | { event: 'knowledge/changed'; knowledgeBase: KnowledgeBaseSummaryWire }
+  /** 整理/同步事件已落盘的那条记录；不带 sessionId。 */
+  | { event: 'knowledge/event'; kbId: string; record: KnowledgeEventWire }
+  /** 父子会话的溯源芯片实时推送；客户端按 `sessionId` 并入进行中回合。 */
+  | { event: 'knowledge/citation'; sessionId: string; citation: KnowledgeCitationWire };

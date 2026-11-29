@@ -2,7 +2,7 @@ import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-host-webserver'
-import { narrowArtifactNativeCapability, type ConfirmedRestartRuntime, type SystemResumeRuntime } from '../host-runtime-bridge.ts'
+import { narrowArtifactNativeCapability, narrowKnowledgeNativeCapability, type ConfirmedRestartRuntime, type SystemResumeRuntime } from '../host-runtime-bridge.ts'
 import { sweepLegacyChatAutoSessions } from './automation-sweep.ts'
 import { createHuaanworkEventHub, HUAANWORK_EVENTS_PATH } from './events.ts'
 import { installHuaanworkHolders } from './holders.ts'
@@ -27,6 +27,9 @@ import {
   setAgentsDirectory,
   setReevaluateDueAutomations,
   setReevaluateKbOrganize,
+  setSessionKnowledgeCleaner,
+  setSessionCitationTombstoneRetirer,
+  setSessionKnowledgeWriter,
   releaseAndDrain,
   type SessionRuntimeContext,
 } from './sessions.ts'
@@ -52,8 +55,18 @@ import { listProjects, listTasks, runsDir } from './stores.ts'
 import { clearPendingWorkspaceRoot, neutralAutomationsBaseDir, neutralKnowledgeBaseDir, neutralSessionsBaseDir, neutralWorkspaceRoot } from './workspace-state.ts'
 import { createKnowledgeHost } from './knowledge/host.ts'
 import { setKnowledgeHost } from './knowledge/host-ref.ts'
+import { setKnowledgeOrganizer } from './knowledge/organizer-ref.ts'
+import { makeKnowledgeAttachmentClaimed } from './knowledge/claimed-hook.ts'
 import { createKnowledgeOrganizer } from './knowledge/organizer.ts'
 import { registerKnowledgeOrgTools } from './knowledge/org-tools.ts'
+import { registerKnowledgeQueryTools } from './knowledge/query-tools.ts'
+import {
+  createSessionKnowledgeCleanupQueue,
+  pruneDeletedKbFromSessions,
+  pruneOrphanSessionKnowledge,
+  retireSessionCitationTombstone,
+  setSessionKnowledge,
+} from './knowledge/session-store.ts'
 import { setRegisteredKnowledgeBaseIdsProvider } from './writable-root.ts'
 import { registerCallHostTool } from '../huaanwork-guardrails/agent-tool.ts'
 import {
@@ -199,11 +212,17 @@ export async function apply(ctx: Context, config: HuaanworkHostConfig): Promise<
   // 路由明确报 artifact-native-unavailable,而不是在调用点抛裸 TypeError。
   const artifactNative = narrowArtifactNativeCapability(ctx.desktopRuntime)
   if (artifactNative !== undefined) routeCtx.artifactNative = artifactNative
+  // 知识库原生定位同样是窄接口:缺失时 knowledge.reveal 明确报错,绝不回落打开文件。
+  const knowledgeNative = narrowKnowledgeNativeCapability(ctx.desktopRuntime)
+  if (knowledgeNative !== undefined) routeCtx.knowledgeNative = knowledgeNative
   // 共享回合锚点:holders 注入实例,这里挂 pre-step 写锚点与 session/disposed 清理。
   installTurnAnchorHooks(ctx)
   // result_present 的会话附件切换:claim 早于 prompt assembly,通知处理器必须同步完成
   // attach/detach + restrict,工具的首次可见性才成立(顶层 inject 不含 'tools',只注册通知)。
   ctx.on('agent/inbox/claimed', makeResultPresentClaimed(ctx), { global: true })
+  // M1-3:知识库附件的回合冻结。消费 `sendToAgent` 预写的 pending 快照并与存活库求交,
+  // 与 result_present 紧邻注册;整理槽与子会话在钩子内早退,不写冻结集。
+  ctx.on('agent/inbox/claimed', makeKnowledgeAttachmentClaimed(ctx), { global: true })
   // 专家团团长的 expert_team_dispatch 附件同样在 claim 同步切换(设计 §12.1):只在
   // 「运行中团队 + 匹配 clientMessageId + 有效租约」的回合挂载。与 result_present
   // 紧邻注册、同在顶层 apply(不在 tools effect 内),`tools` 重提供时不会重复挂监听。
@@ -290,6 +309,27 @@ export async function apply(ctx: Context, config: HuaanworkHostConfig): Promise<
   } catch (cause) {
     routeCtx.logger(`[sessions] project legacy sweep failed: ${cause instanceof Error ? cause.message : String(cause)}`)
   }
+  // M1-3:会话挂载的启动剪枝与水合。顺序是硬约束(R2-5):
+  //   1. 必须在既有 session-sweep await 之后(清扫删掉的会话才能被识别为孤儿);
+  //   2. 必须先 await pruneOrphanSessionKnowledge,再水合 `ctx.huaanworkSessionKnowledge`;
+  //   3. 同步 `ctx.effect` 里 fire-and-forget 会让首个 session.send / session.knowledge.set
+  //      抢跑,或被晚到的水合覆盖,因此这里在 async apply() 内直接 await。
+  // 失败只记日志,不阻断桌面其余部分启动。
+  try {
+    const sessionMounts = await pruneOrphanSessionKnowledge(
+      config.profileDir,
+      join(config.dshHome, 'sessions'),
+      routeCtx.logger,
+    )
+    for (const [sessionId, kbIds] of Object.entries(sessionMounts)) {
+      // 水合会话的版本从 1 起(与首个 session.knowledge.set 之后一致)。
+      ctx.huaanworkSessionKnowledge.set(sessionId, { kbIds: Object.freeze([...kbIds]), version: 1 })
+    }
+  } catch (cause) {
+    routeCtx.logger(
+      `[knowledge] session mount pruning/hydration failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+    )
+  }
   // ticker 不是 TCP/UDP listener,不进 post-boot listener 门禁。
   // effect 在 compose 之后首次执行,与 gates 的 listener 基线窗口错开。
   ctx.effect(() => {
@@ -318,9 +358,16 @@ export async function apply(ctx: Context, config: HuaanworkHostConfig): Promise<
         releaseAndDrain(routeCtx.runtimeCtx ?? (ctx as unknown as SessionRuntimeContext), routeCtx, sessionId),
       now: () => Date.now(),
       timeoutMs: () => readHuaanworkSettingsSync(config.profileDir).automation_timeout_ms,
+      // 整理事件落盘后实时推送已提交的那条记录；异常只告警，不回滚结算。
+      onEventCommitted: (kbId, record) => {
+        routeCtx.emit({ event: 'knowledge/event', kbId, record })
+      },
     })
     // provider 保存实时 getter：注册/删库后下一次可写根推导立即反映。
     const unregisterKnowledgeHost = setKnowledgeHost(knowledgeHost)
+    // 整理门面同样按身份注销：knowledge.organize / organizeCancel 路由
+    // 经 getKnowledgeOrganizer() 读取，不捕获本 effect 的局部实例。
+    const unregisterKnowledgeOrganizer = setKnowledgeOrganizer(organizer)
     const unregisterKnowledgeIds = setRegisteredKnowledgeBaseIdsProvider(
       () => knowledgeHost.getRegisteredKnowledgeBaseIds(),
     )
@@ -336,11 +383,46 @@ export async function apply(ctx: Context, config: HuaanworkHostConfig): Promise<
         )
       },
     })
+    // M1-3:列表变更与事件推送。`changed` 在宿主内按库短窗口合并后只发一帧；
+    // 两条都不带 sessionId（规格 §8.3）。
+    const unsubscribeKnowledgeChanged = knowledgeHost.onChanged(summary => {
+      routeCtx.emit({ event: 'knowledge/changed', knowledgeBase: summary })
+    })
+    const unsubscribeKnowledgeEvent = knowledgeHost.onEvent((kbId, record) => {
+      routeCtx.emit({ event: 'knowledge/event', kbId, record })
+    })
     // 用户队列排空后的整理槽重评估（sessions.ts 在到期自动化评估之后调用）。
     setReevaluateKbOrganize(() => {
       void organizer.scheduleEvaluate().catch(error =>
         routeCtx.logger(`[knowledge] organize evaluation failed: ${String(error)}`),
       )
+    })
+    // M1-3:会话挂载/引用的删盘队列与删库清理钩子。两者都返回按身份校验的 disposer,
+    // 退场时显式卸下:旧 effect 的晚到退场不得摘掉新 effect 刚注册的入口。
+    const unregisterSessionKnowledgeCleaner = setSessionKnowledgeCleaner(
+      createSessionKnowledgeCleanupQueue(config.profileDir, routeCtx.logger),
+    )
+    // M1-3:空标签首回合的默认挂载写回入口。sessions.ts 不反向 import session-store,
+    // 与 cleaner 同一注入方式;退场同样按函数身份卸下。
+    const unregisterSessionKnowledgeWriter = setSessionKnowledgeWriter(setSessionKnowledge)
+    const unregisterSessionCitationRetirer = setSessionCitationTombstoneRetirer(retireSessionCitationTombstone)
+    const unregisterRemovalHook = knowledgeHost.setRemovalHook(async (kbId) => {
+      // 先改内存:删库已提交,任何后续回合边界/工具执行都不得再看到该库。
+      for (const [sessionId, entry] of [...ctx.huaanworkSessionKnowledge]) {
+        if (!entry.kbIds.includes(kbId)) continue
+        const kbIds = entry.kbIds.filter(id => id !== kbId)
+        // 版本递增:排队中的旧默认挂载写回不得把刚删掉的库写回去。清空到 `[]` 时
+        // 保留空条目(不删键):版本号必须单调,否则删库后的新一轮 set 会从 1 重来,
+        // 让 Task 2 的写回闸门 `current.version === kbSetVersion` 误通过。
+        ctx.huaanworkSessionKnowledge.set(sessionId, { kbIds, version: entry.version + 1 })
+      }
+      try {
+        await pruneDeletedKbFromSessions(config.profileDir, kbId, routeCtx.logger)
+      } catch (cause) {
+        routeCtx.logger(
+          `[knowledge] session mount prune failed for ${kbId}: ${cause instanceof Error ? cause.message : String(cause)}`,
+        )
+      }
     })
     void knowledgeHost.start().catch((cause: unknown) => {
       routeCtx.logger(
@@ -373,11 +455,18 @@ export async function apply(ctx: Context, config: HuaanworkHostConfig): Promise<
         // 宿主侧退订失败不阻断随后的 host 退场。
       }
       try {
+        unsubscribeKnowledgeChanged()
+        unsubscribeKnowledgeEvent()
         unregisterKnowledgeIds()
+        unregisterKnowledgeOrganizer()
         unregisterKnowledgeHost()
         await knowledgeHost.dispose()
       } finally {
         setReevaluateKbOrganize(undefined)
+        unregisterRemovalHook()
+        unregisterSessionKnowledgeCleaner()
+        unregisterSessionKnowledgeWriter()
+        unregisterSessionCitationRetirer()
       }
     }
   }, 'huaanwork: knowledge host')
@@ -551,12 +640,17 @@ export async function apply(ctx: Context, config: HuaanworkHostConfig): Promise<
           tools: (pc as unknown as { tools?: unknown }).tools,
           huaanworkAgentCatalog: ctx.huaanworkAgentCatalog,
           huaanworkProfileDir: config.profileDir,
+          huaanworkLogger: routeCtx.logger,
           // 创建工具发事件、读附件与按会话刷新 restrict 所需的 holder 桥接。
           huaanworkEmit: ctx.huaanworkEmit,
           huaanworkAgentPackageHost: agentPackageHost,
           huaanworkAttachments: ctx.huaanworkAttachments,
           // result_present 用共享回合锚点把每次提交归到当前真实用户回合。
           huaanworkTurnAnchors: ctx.huaanworkTurnAnchors,
+          // M1-3 只读检索工具：回合冻结集、子会话专属冻结上下文、附件与引用推送。
+          // holder 必须显式透传——tools 子上下文不保证看见父级原型上的新属性。
+          huaanworkFrozenTurnKb: ctx.huaanworkFrozenTurnKb,
+          huaanworkChildTurnKnowledge: ctx.huaanworkChildTurnKnowledge,
           // 团队工具与 Task 12 的交付校验必须读同一协调器/运行注册表实例。
           huaanworkExpertTeamCoordinator: ctx.huaanworkExpertTeamCoordinator,
           huaanworkExpertTeamRuns: ctx.huaanworkExpertTeamRuns,
@@ -564,6 +658,7 @@ export async function apply(ctx: Context, config: HuaanworkHostConfig): Promise<
           huaanworkOnToolResult: (listener: (exec: { callId?: string }) => void) =>
             (pc as unknown as { on(name: string, callback: (exec: { callId?: string }) => void): () => void })
               .on('tools/result', listener),
+          // 创建工具 commit 后按会话刷新 present-as restrict 状态要经根 Context 取 state。
           root: ctx.root,
         }
         let unregister = registerCallHostTool(toolCtx, agentsHost.snapshotForRuntime())
@@ -579,12 +674,17 @@ export async function apply(ctx: Context, config: HuaanworkHostConfig): Promise<
         // 知识库整理工具全局注册;作用域由整理槽会话前缀与 policy 白名单锁定,
         // 执行时经 getKnowledgeHost() 取同一知识库宿主(Task 6 完成接线)。
         const unregisterKnowledgeOrgTools = registerKnowledgeOrgTools(toolCtx)
+        // M1-3 四条只读检索工具全局注册;可见性/执行权由本回合冻结集附件与 policy
+        // 门禁控制,执行时同样经 getKnowledgeHost() 取当前宿主(不捕获 effect 局部实例)。
+        const unregisterKnowledgeQueryTools = registerKnowledgeQueryTools(toolCtx)
         syncHostToolDescription = () => {
           unregister?.()
           unregister = registerCallHostTool(toolCtx, agentsHost.snapshotForRuntime())
         }
         return () => {
-          // 先注销知识库整理工具:knowledge effect 随后才 dispose host,工具不得晚于宿主退出。
+          // 先注销知识库检索工具:它们执行时读 knowledge host,不得晚于宿主退出。
+          unregisterKnowledgeQueryTools()
+          // 再注销知识库整理工具:knowledge effect 随后才 dispose host,工具不得晚于宿主退出。
           unregisterKnowledgeOrgTools()
           // 再注销团长派工工具:随后的团队取消期间不得再有新的工具调用进入。
           unregisterExpertTeamDispatch()

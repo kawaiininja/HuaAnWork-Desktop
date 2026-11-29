@@ -4,15 +4,25 @@ export type { RpcEvent }
 export type TreeNode = { name: string; path: string; isDir: boolean; children?: TreeNode[] }
 
 const REQUEST_TIMEOUT_MS = 180_000 // 平移旧 sidecar.rs:102 的 RPC 超时
-/** 这些调用要等模型回合结束，不能用 180 秒把还在生成的会话标成失败。 */
-const LONG_RUNNING_METHODS = new Set(['session.send', 'session.resume'])
+/**
+ * 这些调用要等长任务完成，不能用 180 秒把仍在合法运行的操作标成失败。
+ * `knowledge.sync/rebuild/update` 的契约是同步等待（索引重建/全量对账/重绑）；
+ * `knowledge.organize` 与 `knowledge.organizeCancel` 必须留在普通预算内。
+ */
+const LONG_RUNNING_METHODS = new Set([
+  'session.send',
+  'session.resume',
+  'knowledge.rebuild',
+  'knowledge.sync',
+  'knowledge.update',
+])
 const LONG_REQUEST_TIMEOUT_MS = 30 * 60_000
 /** 等待用户在系统另存为对话框中决定;不能由 180 秒超时抢先判失败。 */
 const INTERACTIVE_METHODS = new Set(['artifact.download'])
 
 const DIRECTORY_PICKER_PATH = '/_dsh/desktop/pick-directory'
 
-// —— 92 方法 → route 映射(与 huaanwork-host/routes.ts 的 ROUTE_TABLE 互为唯一事实源)——
+// —— 108 方法 → route 映射(与 huaanwork-host/routes.ts 的 ROUTE_TABLE 互为唯一事实源)——
 // Task 4 的 GET route 均不取 query 参数,故 path 为常量;写类 route body 透传 params。
 // Task 10 起 GET 类 route 定义 query contract:params 对象的键值编码为 query string
 // (undefined 值跳过;空对象 → 无 query,path 不变)。服务端 routes.ts 同名参数直读。
@@ -75,6 +85,24 @@ export const ROUTES: Record<string, RouteDef> = {
   'expertTeam.invocableList': get('/huaanwork/expert-team/invocable'),
   'expertTeam.runList': get('/huaanwork/expert-team/run/list', objectQuery),
   'expertTeam.cancel': post('/huaanwork/expert-team/cancel'),
+
+  // 知识库(规格 §9.3):GET 标识走 query,POST 标识/参数走 body。
+  'knowledge.list': get('/huaanwork/knowledge/list'),
+  'knowledge.create': post('/huaanwork/knowledge/create'),
+  'knowledge.update': post('/huaanwork/knowledge/update'),
+  'knowledge.remove': post('/huaanwork/knowledge/remove'),
+  'knowledge.sync': post('/huaanwork/knowledge/sync'),
+  'knowledge.rebuild': post('/huaanwork/knowledge/rebuild'),
+  'knowledge.organize': post('/huaanwork/knowledge/organize'),
+  'knowledge.organizeCancel': post('/huaanwork/knowledge/organizeCancel'),
+  'knowledge.docs': get('/huaanwork/knowledge/docs', objectQuery),
+  'knowledge.wikiTree': get('/huaanwork/knowledge/wikiTree', objectQuery),
+  'knowledge.wikiFile': get('/huaanwork/knowledge/wikiFile', objectQuery),
+  'knowledge.events': get('/huaanwork/knowledge/events', objectQuery),
+  'knowledge.chunk': get('/huaanwork/knowledge/chunk', objectQuery),
+  'knowledge.reveal': post('/huaanwork/knowledge/reveal'),
+  'session.knowledge.get': get('/huaanwork/session/knowledge/get', objectQuery),
+  'session.knowledge.set': post('/huaanwork/session/knowledge/set'),
 
   // settings
   'settings.get': get('/huaanwork/settings'),

@@ -183,6 +183,8 @@ async function validateCardFile(wikiRoot: string, docId: string): Promise<void> 
 interface TombstoneDeletePlan {
   readonly docId: string
   readonly targetPath: string
+  /** `lstat` 所得卡片字节数：用于净体积判定与早退上限。 */
+  readonly size: number
 }
 
 /**
@@ -211,7 +213,7 @@ async function planTombstoneClear(
   if (info.isSymbolicLink() || !info.isFile()) fail('knowledge-organize-wiki-card-invalid', expected)
   const resolved = resolveInside(wikiRoot, expected, { forWrite: true })
   if (resolved === null) fail('knowledge-organize-path-invalid', expected)
-  return { docId: tombstone.docId, targetPath: resolved }
+  return { docId: tombstone.docId, targetPath: resolved, size: info.size }
 }
 
 /** `kb_org_get_delta`:逐字返回 open 时的冻结快照,绝不重新查询 Storage。 */
@@ -240,9 +242,9 @@ async function executeReadDoc(
 }
 
 /**
- * `kb_org_mark_organized`:整个调用先校验(快照归属 → 全库体积 → 每张卡片 →
- * 每条墓碑),任一失败在副作用前拒绝;随后按「推进文档指纹 → 删墓碑文件 → 删行」
- * 执行。单个 unlink 失败只保留该 id 行。
+ * `kb_org_mark_organized`:整个调用先校验(快照归属 → 每条墓碑(plan 并汇总
+ * reclaimedBytes) → 全库净体积 → 每张卡片),任一失败在副作用前拒绝;随后按
+ * 「推进文档指纹 → 删墓碑文件 → 删行」执行。单个 unlink 失败只保留该 id 行。
  */
 async function executeMarkOrganized(
   ctx: ToolContext,
@@ -252,7 +254,9 @@ async function executeMarkOrganized(
   const { kbId, host, profileDir } = requireOrganizerContext(ctx, exec)
   requireSummary(args.summary)
   const processed = stringArrayArg(args.processed, 'processed')
-  const clearedTombstones = stringArrayArg(args.clearedTombstones, 'clearedTombstones')
+  // D-2：`stringArrayArg` 不去重；先按 `docId` 去重，保证每张墓碑卡片只 lstat、
+  // 抵扣与 unlink 一次，防止重复 docId 重复累计 reclaimedBytes 绕过 50 MiB 上限。
+  const clearedTombstones = [...new Set(stringArrayArg(args.clearedTombstones, 'clearedTombstones'))]
   const snapshot = host.getOpenOrganizeBatch(kbId)
   const docsById = new Map(snapshot.docs.map(item => [item.docId, item]))
   const tombstonesById = new Map(snapshot.tombstones.map(item => [item.docId, item]))
@@ -267,20 +271,29 @@ async function executeMarkOrganized(
   const wikiRoot = neutralKnowledgeWikiRootPath(profileDir, kbId)
   const hooks = ctx.huaanworkKnowledgeOrgTestHooks
   const totalLimit = hooks?.maxWikiTotalBytes ?? MAX_WIKI_TOTAL_BYTES
-  const wikiTotalBytes = await measureWikiTotalBytes(wikiRoot, totalLimit)
-  if (wikiTotalBytes > totalLimit) fail('knowledge-organize-wiki-too-large', String(wikiTotalBytes))
 
-  for (const docId of processed) await validateCardFile(wikiRoot, docId)
-
+  // 先构造墓碑删除计划并汇总本批可回收字节，再按「预期净体积」判定上限：
+  // 早退上限取 totalLimit + reclaimedBytes，避免 measureWikiTotalBytes 在
+  // total > totalLimit 处截断后相减误放行仍超限的库；净收缩因此可以脱困。
   const deletePlans: TombstoneDeletePlan[] = []
   const clearableWithoutFile: string[] = []
+  let reclaimedBytes = 0
   for (const docId of clearedTombstones) {
     const tombstone = tombstonesById.get(docId)
     if (tombstone === undefined) fail('knowledge-organize-tombstone-not-in-batch', docId)
     const plan = await planTombstoneClear(wikiRoot, tombstone)
     if (plan === undefined) clearableWithoutFile.push(docId)
-    else deletePlans.push(plan)
+    else {
+      deletePlans.push(plan)
+      reclaimedBytes += plan.size
+    }
   }
+  const wikiTotalBytes = await measureWikiTotalBytes(wikiRoot, totalLimit + reclaimedBytes)
+  if (wikiTotalBytes - reclaimedBytes > totalLimit) {
+    fail('knowledge-organize-wiki-too-large', String(wikiTotalBytes))
+  }
+
+  for (const docId of processed) await validateCardFile(wikiRoot, docId)
 
   // 副作用阶段:只有全部校验通过才会走到这里。
   const organized: string[] = []

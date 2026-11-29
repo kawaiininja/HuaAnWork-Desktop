@@ -53,8 +53,9 @@ const DEFAULT_MAX_TOKENS = 16_384;
  * `agent_propose` / `agent_commit` / `agent_skill_run` / `agent_http`（智能体包创建与
  * `@slug` 运行链路，运行时注册）、`skill_propose` / `skill_commit`（对话创建技能）、
  * `result_present`（普通父会话结果页提交）、`expert_team_dispatch`（专家团团长派工）、
- * `kb_org_get_delta` / `kb_org_read_doc` / `kb_org_mark_organized`（知识库整理槽宿主工具）
- * 与 `mcp__*`（会话级 MCP 挂载）也是发给模型的 tools schema 里的合法名字。静态过滤
+ * `kb_org_get_delta` / `kb_org_read_doc` / `kb_org_mark_organized`（知识库整理槽宿主工具）、
+ * `kb_list_docs` / `kb_search` / `kb_read_chunk` / `kb_read_wiki`（回合挂载知识库的只读
+ * 检索工具）与 `mcp__*`（会话级 MCP 挂载）也是发给模型的 tools schema 里的合法名字。静态过滤
  * 会把模型的这类原生调用静默丢弃，回合「正常结束但任务没做」或退化成 NO_ACTION /
  * EMPTY_RESPONSE。执行侧仍有 policy 的 attached 检查兜底（未挂载一律 deny），放行
  * 解析不扩大权限面。
@@ -81,6 +82,10 @@ export function isRegisteredToolName(name: string): boolean {
     || name === "kb_org_get_delta"
     || name === "kb_org_read_doc"
     || name === "kb_org_mark_organized"
+    || name === "kb_list_docs"
+    || name === "kb_search"
+    || name === "kb_read_chunk"
+    || name === "kb_read_wiki"
     || name.startsWith("mcp__");
 }
 

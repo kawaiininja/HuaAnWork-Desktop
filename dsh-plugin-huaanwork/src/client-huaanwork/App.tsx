@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useCallback,
   useEffect,
   useMemo,
@@ -19,7 +20,7 @@ import HistoryDetailPane, {
   type SessionDetailRecord,
   type SessionLogView,
 } from "./HistoryDetailPane.tsx";
-import KnowledgeBaseView from "./KnowledgeBaseView.tsx";
+import KnowledgeBaseView, { type KnowledgeEventPayload } from "./KnowledgeBaseView.tsx";
 import MarketView from "./MarketView.tsx";
 import ProjectsPanel, { ProjectCreateModal, createAndOpen } from "./ProjectsPanel.tsx";
 import Settings, {
@@ -41,6 +42,14 @@ import {
   type GuardMode,
 } from "./logic/guardMode.ts";
 import { clampLeftWidth, clampRightWidth, resolveColumnWidths } from "./logic/columnResize.ts";
+import {
+  detectDesktopPlatform,
+  humanizeKnowledgeError,
+  mergeTurnCitations,
+  revealFolderButtonLabel,
+  type DesktopPlatform,
+} from "./logic/knowledgeLogic.ts";
+import WikiMarkdownView from "./WikiMarkdownView.tsx";
 import AtAgentMenu from "./AtAgentMenu.tsx";
 import SkillConfirmCardView from "./SkillConfirmCard.tsx";
 import SkillSuccessCard from "./SkillSuccessCard.tsx";
@@ -69,6 +78,9 @@ import type {
   ExpertTeamCancelResult,
   ExpertTeamRun,
   ExpertTeamRunSnapshot,
+  KnowledgeBaseSummaryWire,
+  KnowledgeChunkCitationWire,
+  KnowledgeCitationWire,
   SkillConfirmCard,
   SubagentCancelResult,
   SubagentRunProjection,
@@ -410,6 +422,8 @@ type ChatTab = {
   previewFile?: ResultAttachmentFile;
   /** 右侧「预览」选中的 Artifact（Task 5）：按 id 读取，内容由预览面板渲染。 */
   previewArtifactId?: string;
+  /** 右侧「预览」选中的知识引用（M1-3 Task 8）；与 Artifact / 附件预览互斥。 */
+  previewKnowledge?: KnowledgeCitationWire;
   /** 每个用户消息回合是否已终结（按用户消息条目 id 归因）；面板据此区分「进行中」与「中断」。 */
   turnFinalByUserId?: Readonly<Record<number, boolean>>;
   /** 没有用户消息条目的标签（自动化运行记录等）用同一个合成回合结算。 */
@@ -495,6 +509,9 @@ const INITIAL_SUBAGENT_RUNS: SubagentRunsState = { revision: 0, runs: new Map(),
 
 /** 专家团运行的初始客户端状态;首个 run 事件建立 generation,snapshot 权威对账。 */
 const INITIAL_EXPERT_TEAM_RUNS: ExpertTeamRunsState = { revision: 0, runs: new Map(), connection: "open" };
+
+/** 没有会话或还没有引用时的稳定空数组：`useMemo` 依赖不能每次渲染都换引用。 */
+const NO_KNOWLEDGE_CITATIONS: readonly KnowledgeCitationWire[] = [];
 
 /** snapshot 对账失败后只重试一次(设计 D6),间隔与 WS 重连首档退避同量级。 */
 const SUBAGENT_RECONCILE_RETRY_MS = 1_000;
@@ -648,6 +665,33 @@ export default function App() {
   const [expertTeamChangeSignal, setExpertTeamChangeSignal] = useState(0);
   /** 技能创建/变更事件计数：技能页与 `/` 补全用它刷新，不再借用智能体信号。 */
   const [skillChangeSignal, setSkillChangeSignal] = useState(0);
+  /** 知识库摘要变更事件计数：知识库页据此重拉 knowledge.list。 */
+  const [knowledgeChangeSignal, setKnowledgeChangeSignal] = useState(0);
+  /** 最近一条知识库事件推送：只交给知识库页并入事件列表，不写聊天条目。 */
+  const [latestKnowledgeEvent, setLatestKnowledgeEvent] = useState<KnowledgeEventPayload | undefined>(undefined);
+  /** 库摘要目录：composer「知识库 (N)」选择器用；`knowledge/changed` 后重拉。 */
+  const [knowledgeBases, setKnowledgeBases] = useState<KnowledgeBaseSummaryWire[]>([]);
+  const [knowledgeBasesLoading, setKnowledgeBasesLoading] = useState(false);
+  const [knowledgeBasesError, setKnowledgeBasesError] = useState("");
+  /**
+   * 标签级知识库挂载选择（对齐 `modelPickByTab`）。标签还没有对话时只留在这里，
+   * 随首条 `session.send` 的 `kbIds` 送出；改选失败或排队项取消时按它回滚。
+   */
+  const [kbPickByTab, setKbPickByTab] = useState<Readonly<Record<string, readonly string[]>>>({});
+  /** 会话默认挂载表（`session.knowledge.get` 回填）；标签本地选择优先，未知时为空。 */
+  const [sessionKnowledgeBySession, setSessionKnowledgeBySession] = useState<
+    Readonly<Record<string, readonly string[]>>
+  >({});
+  /** 已持久化或实时推送的引用，按根会话归集；渲染时再按 `clientMessageId` 配对用户回合。 */
+  const [citationsBySession, setCitationsBySession] = useState<
+    Readonly<Record<string, readonly KnowledgeCitationWire[]>>
+  >({});
+  /** 改选后的临时提示：「下一条消息生效」或写入失败原因。只对所属标签可见。 */
+  const [kbMountNotice, setKbMountNotice] = useState<{ tabId: string; text: string } | null>(null);
+  /** `session.knowledge.get` 的每会话递增序号：过期应答不覆盖新状态（历史重开与重连共用）。 */
+  const knowledgeEpochBySessionRef = useRef<Map<string, number>>(new Map());
+  /** `session.knowledge.set` 的每标签递增序号：并发改选只允许最新一次提交或回滚。 */
+  const knowledgeMountSeqByTabRef = useRef<Map<string, number>>(new Map());
   /** 技能页挂载时打开的标签：“前往我的技能”置 mine，普通导航留在技能中心。 */
   const [skillsInitialTab, setSkillsInitialTab] = useState<SkillTab>("center");
   const [atCursor, setAtCursor] = useState(0);
@@ -909,9 +953,18 @@ export default function App() {
    */
   function pruneTabBookkeeping(tabId: string): void {
     pendingSendsRef.current.delete(tabId);
+    knowledgeMountSeqByTabRef.current.delete(tabId);
     for (const [queueItemId, owner] of queueOwnersRef.current) {
       if (owner.tabId === tabId) queueOwnersRef.current.delete(queueItemId);
     }
+    // 标签不存在了，它的挂载选择与改选提示也没有归属（规格 §9.1）。
+    setKbPickByTab((prev) => {
+      if (!(tabId in prev)) return prev;
+      const next = { ...prev };
+      delete next[tabId];
+      return next;
+    });
+    setKbMountNotice((prev) => (prev?.tabId === tabId ? null : prev));
   }
 
   function pendingSendOfTab(tabId: string): PendingSend | undefined {
@@ -991,8 +1044,9 @@ export default function App() {
   }
 
   /**
-   * 排队项没有真正开始（出队失败或被用户取消）：把这次发送记下的标签模型选择还原成发送前的值。
-   * 必须在 `clearQueueItem` 之前调用——它一删归属记录，就找不到本次送出的模型与原来的选择了。
+   * 排队项没有真正开始（出队失败或被用户取消）：把这次发送记下的标签模型选择还原成发送前的值，
+   * 知识库挂载选择回到发送前的落点（快照没有落盘）。两者都必须在 `clearQueueItem` 之前调用——
+   * 它一删归属记录，就找不到本次送出的选择与原来的选择了。
    */
   function rollbackQueuedModelPick(queueItemId: string): void {
     const owner = queueOwnersRef.current.get(queueItemId);
@@ -1000,6 +1054,7 @@ export default function App() {
     const owners = new Map(Array.from(queueOwnersRef.current, ([id, entry]) => [id, { ...entry }]));
     restoreQueuedModelPick({}, queueOwnersRef.current, queueItemId);
     setModelPickByTab((prev) => restoreQueuedModelPick(prev, owners, queueItemId));
+    setKbPickByTab((prev) => restoreQueuedKbPick(prev, owners, queueItemId));
   }
 
   /**
@@ -1013,6 +1068,8 @@ export default function App() {
     writeTabRun(tabId, (state) => queuedTurnRunState(state, queueItemId, userId !== undefined));
     if (userId === undefined) return;
     openTurnForTab(tabId, sessionId, userId);
+    // 排队项出队即真正开始：宿主此时才写回首条消息的挂载快照，补拉一次权威默认表。
+    void restoreSessionKnowledge(sessionId);
     // 宿主在 queue-start 之后才写回本次模型；出队后拉一次任务列表，让任务记录参与下一次解析。
     void refreshTasks();
   }
@@ -1272,6 +1329,19 @@ export default function App() {
   const previewAttachment = activeChat.previewFile ? items.find((item) => item.kind === "attachment") : undefined;
   const previewFile = previewAttachment ? activeChat.previewFile : undefined;
   const previewArtifactId = activeChat.previewArtifactId;
+  /** 右栏知识引用预览（与 Artifact / 附件互斥，见 `withTabPreview`）。 */
+  const previewKnowledge = activeChat.previewKnowledge;
+  /** 当前标签选中的知识库：本地选择优先，历史重开后回落到会话默认表。 */
+  const activeKbSelection = resolveTabKbIds(kbPickByTab, sessionKnowledgeBySession, activeChat);
+  const kbMountHint = kbMountNotice?.tabId === activeChat.id ? kbMountNotice.text : undefined;
+  /** 本会话的引用按用户回合锚点挂到该回合最后一条可见助手气泡下。 */
+  const citationAnchors = useMemo(
+    () => citationBarAnchors(
+      contentView,
+      activeChat.sessionId === undefined ? NO_KNOWLEDGE_CITATIONS : citationsBySession[activeChat.sessionId] ?? NO_KNOWLEDGE_CITATIONS,
+    ),
+    [contentView, activeChat.sessionId, citationsBySession],
+  );
   const previewArtifactLoaded = previewArtifactId && artifactPreview?.artifactId === previewArtifactId
     ? artifactPreview
     : undefined;
@@ -1549,6 +1619,8 @@ export default function App() {
         // 历史回放只有消息条目:补拉宿主快照,把上次运行留下的子代理与专家团运行卡补回来。
         void reconcileSubagentRuns(id, sessionId);
         void reconcileExpertTeamRuns(id, sessionId);
+        // 历史重开：回填该会话的挂载选择与已持久化引用（规格 §9.1）。
+        void restoreSessionKnowledge(sessionId);
       } catch (error) {
         // 自动化来源的 Task（运行子任务）：恢复失败只报错，不建普通降级标签、也不预铸会话
         // （规格 §7.2 / §8.5：不得创建替代 Task/Session，也不允许向损坏会话写消息）。
@@ -1740,6 +1812,135 @@ export default function App() {
     } catch {
       // 任务数据不可得时保留旧数据
     }
+  }
+
+  /** 知识库目录：composer 选择器与「知识库 (N)」计数共用；`knowledge/changed` 后重拉。 */
+  async function refreshKnowledgeBases() {
+    setKnowledgeBasesLoading(true);
+    try {
+      const listed = await rpcCall<{ knowledgeBases?: KnowledgeBaseSummaryWire[] }>("knowledge.list");
+      setKnowledgeBases(Array.isArray(listed.knowledgeBases) ? listed.knowledgeBases : []);
+      setKnowledgeBasesError("");
+    } catch (error) {
+      setKnowledgeBasesError(humanizeKnowledgeError(error));
+    } finally {
+      setKnowledgeBasesLoading(false);
+    }
+  }
+
+  /**
+   * 历史重开与 websocket 重连共用的会话知识状态回填（规格 §9.1）。
+   * 每次请求带递增序号：同一会话的旧应答晚到时不覆盖新状态。
+   */
+  function applySessionKnowledgeSnapshot(
+    sessionId: string,
+    snapshot: { kbIds?: readonly string[]; citations?: readonly KnowledgeCitationWire[] },
+  ): void {
+    const kbIds = Array.isArray(snapshot.kbIds)
+      ? snapshot.kbIds.filter((id): id is string => typeof id === "string" && id.length > 0)
+      : [];
+    setSessionKnowledgeBySession((prev) => (
+      sameKbIds(prev[sessionId], kbIds) ? prev : { ...prev, [sessionId]: kbIds }
+    ));
+    const citations = Array.isArray(snapshot.citations) ? snapshot.citations : [];
+    if (citations.length === 0) return;
+    setCitationsBySession((prev) => {
+      let merged = prev[sessionId] ?? [];
+      for (const citation of citations) merged = mergeTurnCitations(merged, citation);
+      return { ...prev, [sessionId]: merged };
+    });
+  }
+
+  async function restoreSessionKnowledge(sessionId: string): Promise<void> {
+    const epoch = (knowledgeEpochBySessionRef.current.get(sessionId) ?? 0) + 1;
+    knowledgeEpochBySessionRef.current.set(sessionId, epoch);
+    try {
+      const snapshot = await rpcCall<{
+        kbIds?: readonly string[];
+        citations?: readonly KnowledgeCitationWire[];
+        version?: number;
+      }>("session.knowledge.get", { sessionId });
+      if (knowledgeEpochBySessionRef.current.get(sessionId) !== epoch) return;
+      applySessionKnowledgeSnapshot(sessionId, snapshot);
+    } catch {
+      // 读取失败不阻塞历史打开或重连：保留现有选择与引用。
+    }
+  }
+
+  /** 重连后对所有已绑定会话补拉挂载表与引用（事件可能丢失）。 */
+  function restoreBoundSessionKnowledge(): void {
+    const seen = new Set<string>();
+    for (const tab of chatTabsRef.current) {
+      if (typeof tab.sessionId !== "string" || seen.has(tab.sessionId)) continue;
+      seen.add(tab.sessionId);
+      void restoreSessionKnowledge(tab.sessionId);
+    }
+  }
+
+  /**
+   * 改选知识库（规格 §9.1）：标签已经有对话才立即写会话默认表；空标签只留在本地，
+   * 随首条 `session.send` 的 `kbIds` 送出。回合进行中改选提示「下一条消息生效」。
+   * 写入失败回到改选前的落点并显示原因。
+   */
+  async function changeKnowledgeMount(tabId: string, requestedKbIds: readonly string[]): Promise<void> {
+    const seq = (knowledgeMountSeqByTabRef.current.get(tabId) ?? 0) + 1;
+    knowledgeMountSeqByTabRef.current.set(tabId, seq);
+    const tab = chatTabsRef.current.find((candidate) => candidate.id === tabId);
+    // 已删除的库不能写进选择或会话默认表：写前与实时目录求交；目录尚未加载或读取
+    // 失败时保留原值，由宿主按存活库兜底，不把「未知」当成删库。
+    const kbIds = knowledgeBasesError === "" && !knowledgeBasesLoading
+      ? pruneKbIdsToLive(requestedKbIds, knowledgeBases)
+      : requestedKbIds;
+    const previous = kbPickByTab[tabId];
+    setKbPickByTab((prev) => kbPickWithSelection(prev, tabId, kbIds));
+    const action = knowledgeMountAction(tab, tabRunOf(tabId).running);
+    if (action.kind === "local") {
+      setKbMountNotice(null);
+      return;
+    }
+    setKbMountNotice(action.nextTurnNotice ? { tabId, text: "下一条消息生效" } : null);
+    await executeKnowledgeMountSet({
+      tabId,
+      sessionId: action.sessionId,
+      kbIds,
+      previous,
+      isCurrentSeq: () => knowledgeMountSeqByTabRef.current.get(tabId) === seq,
+      bumpSessionEpoch: (sessionId) => {
+        knowledgeEpochBySessionRef.current.set(sessionId, (knowledgeEpochBySessionRef.current.get(sessionId) ?? 0) + 1);
+      },
+      setMount: (sessionId, nextKbIds) => {
+        setSessionKnowledgeBySession((prev) => (
+          sameKbIds(prev[sessionId], nextKbIds) ? prev : { ...prev, [sessionId]: [...nextKbIds] }
+        ));
+      },
+      rollbackPick: (targetTabId, prevSelection) => {
+        setKbPickByTab((prev) => {
+          if (prevSelection === undefined) {
+            const next = { ...prev };
+            delete next[targetTabId];
+            return next;
+          }
+          return kbPickWithSelection(prev, targetTabId, prevSelection);
+        });
+      },
+      setNotice: (notice) => setKbMountNotice(notice),
+      persistMount: (sessionId, nextKbIds) => rpcCall<{ kbIds: readonly string[]; version: number }>("session.knowledge.set", {
+        sessionId,
+        kbIds: nextKbIds,
+      }),
+    });
+  }
+
+  /** 打开知识引用预览：与 Artifact / 附件预览互斥，展开右栏并切到「预览」。 */
+  function openKnowledgeCitation(citation: KnowledgeCitationWire): void {
+    const tabId = activeChat.id;
+    setChatTabs((prev) => prev.map((tab) => (tab.id === tabId ? withTabPreview(tab, { kind: "knowledge", citation }) : tab)));
+    // 旧 Artifact 的读取结果不能留在缓存里冒充当前预览。
+    setArtifactPreview(null);
+    setArtifactPreviewError(null);
+    setArtifactPreviewBusy(null);
+    setRightCollapsed(false);
+    setRightTab("preview");
   }
 
   /**
@@ -2051,6 +2252,8 @@ export default function App() {
         reconcileBoundExpertTeamRuns();
         // 规格 §11：事件丢失后的结果文件同样在 ready 时对账，不只等历史打开/运行结束。
         reconcileBoundArtifacts();
+        // 重连后 `knowledge/citation` 也可能丢：对所有已绑定会话补拉挂载表与持久化引用。
+        restoreBoundSessionKnowledge();
       }
       /**
        * 本次发送的应答还没回来：把尚不能结算的早到事件按到达顺序暂存。
@@ -2090,6 +2293,19 @@ export default function App() {
         }
         if (incoming.event === "tool/end") {
           const pending = findPendingForToolEnd(pendingSendsRef.current.values(), incoming);
+          if (pending !== undefined) {
+            pending.buffered.push(incoming);
+            return true;
+          }
+          return false;
+        }
+        // 引用推送可能先于 `session.send` 应答到达：按本次发送的持久锚点暂存，
+        // 应答确认归属后再随缓冲重放（规格 §9.1）。
+        if (incoming.event === "knowledge/citation") {
+          const pending = findPendingSendByClientMessageId(
+            pendingSendsRef.current.values(),
+            incoming.citation.clientMessageId,
+          );
           if (pending !== undefined) {
             pending.buffered.push(incoming);
             return true;
@@ -2305,6 +2521,16 @@ export default function App() {
           });
         return;
       }
+      if (event.event === "knowledge/changed") {
+        // 库摘要变更没有会话归属：自动化运行期间也要刷新维护页（与 agent/changed 同款顺序契约）。
+        setKnowledgeChangeSignal((prev) => prev + 1);
+        return;
+      }
+      if (event.event === "knowledge/event") {
+        // 已落盘的整理/同步事件：只交给知识库页按所属库并入列表，不写对话条目。
+        setLatestKnowledgeEvent({ kbId: event.kbId, record: event.record });
+        return;
+      }
           // 事件路由（review A4）：自动化运行会话（huaanwork-auto- / huaanwork-chat-auto- 前缀）
           // 自身的 token/tool/approval/diff/session-end 只在绑定了运行对话标签时渲染（路由进该标签），
           // 否则永不写入用户对话流——即便并发多运行、run-end 角标时序滞后也不泄漏
@@ -2320,6 +2546,16 @@ export default function App() {
           if (automationActiveRef.current && !isUserSessionId(eventSessionId) && !boundTab) return;
       // 智能体包事件：会话内提示与结构化创建确认卡。列表刷新信号（agent/changed）
       // 无会话归属,已在自动化泄漏门之前处理。放在门后的事件不会写进可见对话标签。
+      if (event.event === "knowledge/citation") {
+        // 父子会话的溯源芯片：按根会话归集，渲染时再按 `clientMessageId` 挂到用户回合的
+        // 最后一条助手气泡下；不写聊天条目、也不改挂载选择（规格 §9.1）。
+        const citation = event.citation;
+        setCitationsBySession((prev) => ({
+          ...prev,
+          [event.sessionId]: mergeTurnCitations(prev[event.sessionId], citation),
+        }));
+        return;
+      }
       if (event.event === "agent/notice") {
         const target = targetTabFor(eventSessionId);
         if (target) {
@@ -2847,6 +3083,8 @@ export default function App() {
         // 历史回放只有消息条目:补拉宿主快照,把重启前的子代理与专家团运行卡补回来。
         void reconcileSubagentRuns(tabId, sessionId);
         void reconcileExpertTeamRuns(tabId, sessionId);
+        // 自动化运行回填：同样回填该会话的挂载选择与持久化引用（规格 §9.1）。
+        void restoreSessionKnowledge(sessionId);
       } catch (error) {
         // 回填失败：关闭该骨架标签，并把错误落到接手当前视图的标签上（规格 §7.2）。
         // 不保留绑着打不开会话的可输入标签，也不在旧会话上继续写消息。
@@ -2872,6 +3110,25 @@ export default function App() {
     if (view !== "automations") return;
     void refreshAutomations();
   }, [view]);
+
+  // 知识库目录：登录后拉一次，之后随 `knowledge/changed` 信号刷新（选择器与计数共用）。
+  useEffect(() => {
+    if (authPhase !== "logged-in") return;
+    void refreshKnowledgeBases();
+  }, [authPhase, knowledgeChangeSignal]);
+
+  // 关掉的标签不再保留挂载记录：标签 id 不会被下一轮会话复用（运行标签同 id 重建也不继承旧选择）。
+  useEffect(() => {
+    setKbPickByTab((prev) => {
+      const alive = new Set(chatTabs.map((tab) => tab.id));
+      const stale = Object.keys(prev).filter((id) => !alive.has(id));
+      if (stale.length === 0) return prev;
+      const next = { ...prev };
+      for (const id of stale) delete next[id];
+      return next;
+    });
+    setKbMountNotice((prev) => (prev !== null && !chatTabs.some((tab) => tab.id === prev.tabId) ? null : prev));
+  }, [chatTabs]);
   
   // 右侧面板「项目」页签：懒加载当前工作区文件树；首次可见时拉取，切换工作区后重新拉取。
   useEffect(() => {
@@ -3720,11 +3977,21 @@ export default function App() {
       const modelId = resolveSendModelId(modelPickByTab, chatId, sendingTask?.modelId, activeModelId);
       // 这次写入的选择要能撤回：先记下发送前本标签的选择，没有真正开始的应答按它还原。
       const previousModelPick = modelPickByTab[chatId];
+      // 本次发送冻结的知识库挂载快照（规格 §9.1）：本地选择优先；会话默认表未知时交给宿主。
+      const sendingKbIds = kbIdsForSend(kbPickByTab, sessionKnowledgeBySession, {
+        id: chatId,
+        ...(sessionId ? { sessionId } : {}),
+      });
+      const previousKbPick = kbPickByTab[chatId];
       // 本次实际送出的 id 记为本标签的选择（评审 P-1）：宿主在 followup 之后才把它写回任务。
       // 记录一旦存在，resolveSendModelId 就先取它，之后的全局模型变化和任务刷新都不会改变下一次
       // 发送的模型；只有 chip 的显式选择（selectTabModel）能覆盖这条记录。
       if (modelId) {
         setModelPickByTab((prev) => (prev[chatId] === modelId ? prev : { ...prev, [chatId]: modelId }));
+      }
+      // 从会话默认表解析出的快照钉成本地记录：排队项没有真正开始时能按它回到发送前的落点。
+      if (sendingKbIds !== undefined) {
+        setKbPickByTab((prev) => kbPickWithSelection(prev, chatId, sendingKbIds));
       }
       // 注意：pendingPick 标签在此不再绑定 activeProjectId——项目归属只来自用户在 chip 里的显式选择
       // （applyOpenedProject），未选择的会话留在中立根，按 cwd 分组落入侧栏「任务」区。
@@ -3758,6 +4025,7 @@ export default function App() {
           ...(invokedAt ? { invokedAt } : {}),
           ...(invokedSkill ? { invokedSkill } : {}),
           ...(invokedTeam ? { invokedTeam } : {}),
+          ...(sendingKbIds === undefined ? {} : { kbIds: sendingKbIds }),
         }));
         // 先写回身份：排队只追加等待项，started:true 才真正开始执行。
         writeTabRun(chatId, (state) => noteSendResult(state, sent));
@@ -3776,6 +4044,9 @@ export default function App() {
             userId: userMsg.id,
             ...(modelId ? { modelId } : {}),
             ...(previousModelPick ? { previousModelPick } : {}),
+            // 排队项没有真正开始（取消 / queue-fail）时，知识库选择按这份记录回到发送前。
+            ...(sendingKbIds === undefined ? {} : { kbIds: sendingKbIds }),
+            ...(previousKbPick === undefined ? {} : { previousKbPick }),
           });
           setChatTabs((prev) => prev.map((tab) => (
             tab.id === chatId
@@ -3790,6 +4061,7 @@ export default function App() {
         } else if (!sent.started) {
           // 宿主既没开始也没排队：这条消息不开启回合，也不参与最新用户消息的选择。
           // 它也没让宿主记住本次模型：这次记下的选择撤回，别当成下一次发送的默认值。
+          // 知识库选择原样保留：首条发送没有送出任何挂载，`kbPickByTab` 留给用户重试（规格 §9.1）。
           setModelPickByTab((prev) => restoreModelPick(prev, chatId, modelId, previousModelPick));
           setChatTabs((prev) => prev.map((tab) => (
             tab.id === chatId
@@ -3820,6 +4092,12 @@ export default function App() {
             typeof sent.sessionId === "string" && sent.sessionId ? sent.sessionId : sessionId ?? null,
             userMsg.id,
           );
+          // 首条消息的挂载快照由宿主在 followupAccepted 之后写回默认表：开始后对账一次，
+          // 芯片与后续历史重开都读同一份权威状态。
+          const startedSession = typeof sent.sessionId === "string" && sent.sessionId
+            ? sent.sessionId
+            : sessionId;
+          if (startedSession) void restoreSessionKnowledge(startedSession);
         }
         // 对账以应答的 sessionId 为准:本地 mint 的 id 可能不是 sidecar 实际使用的会话。
         if (typeof sent.sessionId === "string" && sent.sessionId) {
@@ -4015,8 +4293,8 @@ export default function App() {
 
   /** 点附件：留在当前对话，右侧切到预览并展开（规格 §5）。 */
   function handleOpenAttachment(file: ResultAttachmentFile) {
-    // 清掉上一次选中的 Artifact：预览栏以 Artifact 优先，残留会让附件打不开。
-    setChatTabs((prev) => prev.map((tab) => (tab.id === activeTab ? { ...tab, previewFile: file, previewArtifactId: undefined } : tab)));
+    // 结果附件、Artifact 与知识引用三者互斥：清掉另外两个，预览栏只显示这一项。
+    setChatTabs((prev) => prev.map((tab) => (tab.id === activeTab ? withTabPreview(tab, { kind: "attachment", file }) : tab)));
     setRightTab("preview");
     setRightCollapsed(false);
   }
@@ -4082,7 +4360,7 @@ export default function App() {
     setRightTab("preview");
     setRightCollapsed(false);
     setChatTabs((prev) =>
-      prev.map((item) => (item.id === tabId ? { ...item, previewArtifactId: artifactId } : item)),
+      prev.map((item) => (item.id === tabId ? withTabPreview(item, { kind: "artifact", artifactId }) : item)),
     );
     setArtifactPreviewBusy(artifactId);
     setArtifactPreviewError(null);
@@ -4392,6 +4670,8 @@ export default function App() {
       void reconcileSubagentRuns(id, sessionId);
       void reconcileExpertTeamRuns(id, sessionId);
     }
+    // 从历史面板恢复：同样回填挂载选择与持久化引用（含已有标签重启的情形）。
+    void restoreSessionKnowledge(sessionId);
     setHistoryView(null);
     setView("main");
   }
@@ -4435,9 +4715,23 @@ export default function App() {
       }
       setSessions((prev) => prev.filter((session, index) => String(session.id ?? `session-${index}`) !== sessionId));
       setHistoryView((view) => (view?.sessionId === sessionId ? null : view));
+      // 会话删了：挂载表、引用（含右栏预览）与知识库回合 epoch 都不再有归属。
+      knowledgeEpochBySessionRef.current.delete(sessionId);
+      setSessionKnowledgeBySession((prev) => {
+        if (!(sessionId in prev)) return prev;
+        const next = { ...prev };
+        delete next[sessionId];
+        return next;
+      });
+      setCitationsBySession((prev) => {
+        if (!(sessionId in prev)) return prev;
+        const next = { ...prev };
+        delete next[sessionId];
+        return next;
+      });
       setChatTabs((prev) => prev.map((tab) => (
         tab.sessionId === sessionId
-          ? { ...tab, items: [], sessionId: undefined, sessionFailed: false }
+          ? { ...tab, items: [], sessionId: undefined, sessionFailed: false, previewKnowledge: undefined }
           : tab
       )));
       setConfirmDelete(null);
@@ -4816,7 +5110,17 @@ export default function App() {
           ) : view === "teams" ? (
             <ExpertTeamsView refreshSignal={expertTeamChangeSignal} onDirtyChange={setExpertTeamDraftDirty} />
           ) : view === "knowledge" ? (
-            <KnowledgeBaseView />
+            <KnowledgeBaseView
+              platform={detectDesktopPlatform(navigator.userAgent)}
+              knowledgeChangeSignal={knowledgeChangeSignal}
+              latestKnowledgeEvent={latestKnowledgeEvent}
+              onGoToChat={() => {
+                // 对话区优先级高于历史详情：清掉导航残留，提问入口才真正可见。
+                setSelectedTaskId(null);
+                setHistoryView(null);
+                setView("main");
+              }}
+            />
           ) : view === "market" ? (
             <MarketView />
           ) : historyView ? (
@@ -4856,31 +5160,39 @@ export default function App() {
                 {toolRows.map((row) => row.kind === "panel" ? (
                   <ToolPanel key={row.id} panel={row.panel} onToggle={toggleToolPanel} />
                 ) : (
-                  <ChatRow
-                    key={row.item.id}
-                    item={row.item}
-                    blocked={blocked}
-                    hostUnavailable={hostUnavailable}
-                    subagent={subagentChat}
-                    expertTeam={expertTeamChat}
-                    onAnswer={answer}
-                    onInput={answerInput}
-                    onThinkingToggle={toggleThinking}
-                    onOpenAttachment={handleOpenAttachment}
-                    onOpenArtifact={(artifactId) => void handleOpenArtifact(artifactId)}
-                    onRetryArtifact={(artifactId) => void retryArtifact(activeChat.id, artifactId)}
-                    onCancelWaiting={(queueItemId) => void cancelWaiting(queueItemId)}
-                    onSkillConsent={() => void send("确认")}
-                    onSkillRevise={focusComposer}
-                    onSkillCancel={() => void send("取消")}
-                    onSkillGoToMine={openMySkills}
-                    reasoning={row.item.kind === "assistant" ? (thinkingBefore(items, row.index)?.thought ?? "") : ""}
-                    hasAssistantText={
-                      row.item.kind === "thinking"
-                        ? hasAssistantTextAfter(contentView, contentIndexById.get(row.item.id) ?? -1)
-                        : false
-                    }
-                  />
+                  <Fragment key={row.item.id}>
+                    <ChatRow
+                      item={row.item}
+                      blocked={blocked}
+                      hostUnavailable={hostUnavailable}
+                      subagent={subagentChat}
+                      expertTeam={expertTeamChat}
+                      onAnswer={answer}
+                      onInput={answerInput}
+                      onThinkingToggle={toggleThinking}
+                      onOpenAttachment={handleOpenAttachment}
+                      onOpenArtifact={(artifactId) => void handleOpenArtifact(artifactId)}
+                      onRetryArtifact={(artifactId) => void retryArtifact(activeChat.id, artifactId)}
+                      onCancelWaiting={(queueItemId) => void cancelWaiting(queueItemId)}
+                      onSkillConsent={() => void send("确认")}
+                      onSkillRevise={focusComposer}
+                      onSkillCancel={() => void send("取消")}
+                      onSkillGoToMine={openMySkills}
+                      reasoning={row.item.kind === "assistant" ? (thinkingBefore(items, row.index)?.thought ?? "") : ""}
+                      hasAssistantText={
+                        row.item.kind === "thinking"
+                          ? hasAssistantTextAfter(contentView, contentIndexById.get(row.item.id) ?? -1)
+                          : false
+                      }
+                    />
+                    {/* 引用条只挂在该用户回合最后一条可见助手气泡下（助手条目没有持久锚点）。 */}
+                    {citationAnchors.has(row.item.id) ? (
+                      <KnowledgeCitationBar
+                        citations={citationAnchors.get(row.item.id) ?? NO_KNOWLEDGE_CITATIONS}
+                        onOpen={openKnowledgeCitation}
+                      />
+                    ) : null}
+                  </Fragment>
                 ))}
                 {showTurnLine ? (
                   <div className={turnLine.alert ? "banner warn" : "note"}>{turnLine.text}</div>
@@ -5057,6 +5369,21 @@ export default function App() {
                     onManage={() => openSettings("model")}
                   />
                 ) : null}
+                <KnowledgeMountChip
+                  bases={knowledgeBases}
+                  selected={activeKbSelection}
+                  loading={knowledgeBasesLoading}
+                  error={knowledgeBasesError}
+                  disabled={blocked || runTabLive || hostPhase !== "ok"}
+                  {...(kbMountHint === undefined ? {} : { notice: kbMountHint })}
+                  onChange={(kbIds) => void changeKnowledgeMount(activeChat.id, kbIds)}
+                  onRefresh={() => void refreshKnowledgeBases()}
+                  onCreate={() => {
+                    setSelectedTaskId(null);
+                    setHistoryView(null);
+                    setView("knowledge");
+                  }}
+                />
                 {planModeActive(items) ? (
                   <button type="button" className="chip" disabled={blocked} onClick={() => void exitPlanMode()}>
                     退出计划模式
@@ -5114,7 +5441,14 @@ export default function App() {
             </div>
             <div className="right-body">
               {rightTab === "preview" ? (
-                previewArtifactId ? (
+                previewKnowledge ? (
+                  <div className="panel-card preview-card">
+                    <KnowledgeCitationPreview
+                      citation={previewKnowledge}
+                      platform={detectDesktopPlatform(navigator.userAgent)}
+                    />
+                  </div>
+                ) : previewArtifactId ? (
                   <div className="panel-card preview-card">
                     {artifactPreviewBusy === previewArtifactId ? (
                       <p className="panel-empty">正在读取结果…</p>
@@ -5683,6 +6017,10 @@ export interface QueuedModelOwner {
   userId: number;
   modelId?: string;
   previousModelPick?: string;
+  /** 本次排队消息冻结的知识库挂载快照；排队项没有真正开始时按它恢复标签选择。 */
+  kbIds?: readonly string[];
+  /** 发送前标签上的本地选择；回滚时还原它（无本地记录时删除该键）。 */
+  previousKbPick?: readonly string[];
 }
 
 /**
@@ -5729,6 +6067,222 @@ export function restoreQueuedModelPick(
 export function insertTurnItem(items: ChatItem[], item: ChatItem): ChatItem[] {
   const at = turnAppendIndex(items);
   return [...items.slice(0, at), item, ...items.slice(at)];
+}
+
+/** 两个挂载列表逐项同值；顺序不同的同一组库也算相等（host 保留调用顺序，这里按集合比较）。 */
+export function sameKbIds(left: readonly string[] | undefined, right: readonly string[] | undefined): boolean {
+  if (left === undefined || right === undefined) return left === right;
+  if (left.length !== right.length) return false;
+  const seen = new Set(left);
+  return right.every((id) => seen.has(id));
+}
+
+/** 写会话默认表前与实时目录求交：已删除的库留在选择里会让 `session.knowledge.set` 整体失败。 */
+export function pruneKbIdsToLive(
+  kbIds: readonly string[],
+  bases: readonly { id: string }[],
+): readonly string[] {
+  const live = new Set(bases.map((base) => base.id));
+  return kbIds.filter((id) => live.has(id));
+}
+
+/** 写一个标签的本地挂载选择；空列表是显式「取消全部挂载」，与「没有本地记录」不同。 */
+export function kbPickWithSelection(
+  picks: Readonly<Record<string, readonly string[]>>,
+  tabId: string,
+  kbIds: readonly string[],
+): Readonly<Record<string, readonly string[]>> {
+  const current = picks[tabId];
+  if (current !== undefined && sameKbIds(current, kbIds)) return picks;
+  return { ...picks, [tabId]: [...kbIds] };
+}
+
+/** 改选后的落点：`local` 只留在标签选择里，`session` 立刻写会话默认表。 */
+export type KnowledgeMountAction =
+  | { kind: "local" }
+  | { kind: "session"; sessionId: string; nextTurnNotice: boolean };
+
+/**
+ * 改选知识库后的落点（规格 §9.1）。
+ *
+ * 空欢迎标签、空子任务与发送前懒铸造的会话都已经有 `sessionId`（`bindDefaultTabSessions` /
+ * `selectSubtask` / `send` 的懒铸造），所以「有 sessionId」不能当成已经开始的会话：
+ * 只有 `chatTabHasConversation` 为真的标签才立刻写会话默认表，否则选择留在 `kbPickByTab`
+ * 随首条 `session.send` 的 `kbIds` 送出。
+ *
+ * @param tab 目标标签；不存在时只保留本地选择
+ * @param turnRunning 该标签的回合是否进行中：进行中改选只对下一条消息生效
+ * @returns `local`（不调 RPC）或带会话 id 的写入动作
+ */
+export function knowledgeMountAction(
+  tab: { items: readonly { kind: string }[]; sessionId?: string } | undefined,
+  turnRunning: boolean,
+): KnowledgeMountAction {
+  if (tab === undefined || typeof tab.sessionId !== "string" || !chatTabHasConversation(tab)) {
+    return { kind: "local" };
+  }
+  return { kind: "session", sessionId: tab.sessionId, nextTurnNotice: turnRunning };
+}
+
+/**
+ * 标签当前显示/挂载的知识库：本地选择优先；否则回落到会话默认表（历史重开回填）。
+ * @param picks 标签级选择
+ * @param mounts 会话默认挂载表
+ * @param tab 目标标签
+ * @returns 用于芯片计数与开关状态的库 id 列表
+ */
+export function resolveTabKbIds(
+  picks: Readonly<Record<string, readonly string[]>>,
+  mounts: Readonly<Record<string, readonly string[]>>,
+  tab: { id: string; sessionId?: string },
+): readonly string[] {
+  const local = picks[tab.id];
+  if (local !== undefined) return local;
+  if (typeof tab.sessionId === "string") return mounts[tab.sessionId] ?? [];
+  return [];
+}
+
+/**
+ * 本次 `session.send` 要冻结的挂载快照。
+ *
+ * 只有本地选择已知或会话默认表已读到时才显式携带；两者都未知（刚打开历史、`session.knowledge.get`
+ * 尚未返回）时返回 `undefined`，让宿主读取自己的默认表——绝不能把「未知」当成显式清空。
+ */
+export function kbIdsForSend(
+  picks: Readonly<Record<string, readonly string[]>>,
+  mounts: Readonly<Record<string, readonly string[]>>,
+  tab: { id: string; sessionId?: string },
+): readonly string[] | undefined {
+  const local = picks[tab.id];
+  if (local !== undefined) return local;
+  if (typeof tab.sessionId === "string") return mounts[tab.sessionId];
+  return undefined;
+}
+
+/**
+ * 排队项没有真正开始（用户取消或 `queue-fail`）：这条消息冻结的挂载快照不会落进会话默认表，
+ * 标签上的选择回到「发送前既成记录」（没有本地记录就删除键，芯片回落会话默认表）。
+ *
+ * 与 `restoreQueuedModelPick` 同款守卫：同标签后续仍有携带快照的排队项时保持当前选择
+ * （后一条会覆盖默认表）；用户在等待期间改过选择（不再等于本条发送的快照）也保留新选择。
+ */
+export function restoreQueuedKbPick(
+  picks: Readonly<Record<string, readonly string[]>>,
+  owners: ReadonlyMap<string, QueuedModelOwner>,
+  queueItemId: string,
+): Readonly<Record<string, readonly string[]>> {
+  const owner = owners.get(queueItemId);
+  if (!owner || owner.kbIds === undefined) return picks;
+  let afterOwner = false;
+  for (const [id, candidate] of owners) {
+    if (id === queueItemId) {
+      afterOwner = true;
+      continue;
+    }
+    if (!afterOwner || candidate.tabId !== owner.tabId) continue;
+    if (candidate.kbIds !== undefined) return picks;
+  }
+  const current = picks[owner.tabId];
+  if (current !== undefined && !sameKbIds(current, owner.kbIds)) return picks;
+  if (owner.previousKbPick === undefined) {
+    if (!(owner.tabId in picks)) return picks;
+    const next = { ...picks };
+    delete next[owner.tabId];
+    return next;
+  }
+  return kbPickWithSelection(picks, owner.tabId, owner.previousKbPick);
+}
+
+/** 助手气泡只有在存在可见正文时才占渲染位置；纯思考被剥掉后不挂引用条。 */
+export function hasVisibleAssistantText(text: string): boolean {
+  return resolveThinking({ reasoning: "", assistantText: text }).visible.trim().length > 0;
+}
+
+type CitationTurnItem = {
+  id: number;
+  kind: string;
+  text?: string;
+  clientMessageId?: string;
+  queueItemId?: string;
+  sendRejected?: boolean;
+  notStarted?: boolean;
+};
+
+/**
+ * 引用条挂点：把引用按 `clientMessageId` 归属到用户回合，锚在该回合**最后一条可见助手条目**上。
+ *
+ * 助手气泡没有 `clientMessageId`，归属键只有用户条目的锚点；未开始的用户消息（排队中、
+ * 未启动、发送被拒）不切分回合，没有锚点的历史消息也不挂引用条。
+ *
+ * @param items 对话内容条目（`contentItems` 的投影，附件已映射成助手条目）
+ * @param citations 该会话的引用列表（调用方已按回合去重）
+ * @returns 助手条目 id → 该回合引用；没有引用的回合不出现
+ */
+export function citationBarAnchors(
+  items: readonly CitationTurnItem[],
+  citations: readonly KnowledgeCitationWire[],
+): ReadonlyMap<number, readonly KnowledgeCitationWire[]> {
+  if (citations.length === 0) return new Map();
+  const byTurn = new Map<string, KnowledgeCitationWire[]>();
+  for (const citation of citations) {
+    const list = byTurn.get(citation.clientMessageId);
+    if (list === undefined) byTurn.set(citation.clientMessageId, [citation]);
+    else list.push(citation);
+  }
+  const anchorByTurn = new Map<string, number>();
+  let turnKey: string | undefined;
+  for (const item of items) {
+    if (item.kind === "user") {
+      if (isUnstartedUserItem(item)) continue;
+      turnKey = item.clientMessageId;
+      continue;
+    }
+    if (turnKey === undefined || item.kind !== "assistant") continue;
+    if (!hasVisibleAssistantText(item.text ?? "")) continue;
+    anchorByTurn.set(turnKey, item.id);
+  }
+  const anchors = new Map<number, readonly KnowledgeCitationWire[]>();
+  for (const [key, anchor] of anchorByTurn) {
+    const list = byTurn.get(key);
+    if (list !== undefined && list.length > 0) anchors.set(anchor, list);
+  }
+  return anchors;
+}
+
+/**
+ * 引用芯片文案：库名 + 库内相对路径（Wiki 用 wiki 路径）区分同名文件；切片再带序号。
+ * @param citation 一条结构化引用
+ * @returns 单行芯片文案
+ */
+export function citationChipLabel(citation: KnowledgeCitationWire): string {
+  return citation.kind === "wiki"
+    ? `${citation.kbName} · ${citation.wikiPath}`
+    : `${citation.kbName} · ${citation.relPath} · 第 ${citation.ordinal + 1} 片`;
+}
+
+/** 右侧「预览」的互斥目标：三者只保留一个，打开任何一个都清掉另外两个。 */
+export type TabPreviewTarget =
+  | { kind: "artifact"; artifactId: string }
+  | { kind: "attachment"; file: ResultAttachmentFile }
+  | { kind: "knowledge"; citation: KnowledgeCitationWire };
+
+/**
+ * 打开右侧预览：Artifact、结果附件与知识引用三者互斥（规格 §9.4）。
+ * @param tab 目标标签
+ * @param target 要显示的目标
+ * @returns 只保留该目标的标签副本
+ */
+export function withTabPreview<
+  T extends {
+    previewFile?: ResultAttachmentFile;
+    previewArtifactId?: string;
+    previewKnowledge?: KnowledgeCitationWire;
+  },
+>(tab: T, target: TabPreviewTarget): T {
+  const cleared = { ...tab, previewFile: undefined, previewArtifactId: undefined, previewKnowledge: undefined };
+  if (target.kind === "artifact") return { ...cleared, previewArtifactId: target.artifactId };
+  if (target.kind === "attachment") return { ...cleared, previewFile: target.file };
+  return { ...cleared, previewKnowledge: target.citation };
 }
 
 /**
@@ -6304,4 +6858,436 @@ function activityKind(event: RpcEvent): "reasoning" | "text" | "tool" | null {
 /** `RpcEvent` 联合里有些成员不带 sessionId；按会话取回暂扣的结束事件时显式收窄。 */
 function sessionIdOfEvent(event: RpcEvent): string | undefined {
   return "sessionId" in event ? event.sessionId : undefined;
+}
+
+/** 引用芯片的去重键：与宿主 `citationDedupeKey` 同口径（同键只保留最新一条）。 */
+function knowledgeCitationKey(citation: KnowledgeCitationWire): string {
+  return citation.kind === "wiki"
+    ? `${citation.clientMessageId}\u0000wiki\u0000${citation.kbId}\u0000${citation.wikiPath}`
+    : `${citation.clientMessageId}\u0000chunk\u0000${citation.kbId}\u0000${citation.docId}\u0000${citation.ordinal}`;
+}
+
+export type KnowledgeMountChipProps = {
+  /** `knowledge.list` 的库摘要；0 个库时弹层引导去创建。 */
+  bases: readonly KnowledgeBaseSummaryWire[];
+  selected: readonly string[];
+  loading: boolean;
+  error: string;
+  disabled?: boolean;
+  /** 改选后的临时提示：「下一条消息生效」或写入失败原因。 */
+  notice?: string;
+  onChange: (kbIds: readonly string[]) => void;
+  onRefresh: () => void;
+  onCreate: () => void;
+};
+
+/**
+ * composer「知识库 (N)」多选（M1-3 Task 8）。
+ *
+ * 弹层写明这些库只以只读工具透传给 `@智能体` 和专家团；0 个库时引导去创建。
+ * `.composer-bar` 在窄宽（含 320px）折行，胶囊与发送按钮都不被裁切。
+ */
+export function KnowledgeMountChip({
+  bases,
+  selected,
+  loading,
+  error,
+  disabled = false,
+  notice,
+  onChange,
+  onRefresh,
+  onCreate,
+}: KnowledgeMountChipProps) {
+  const [open, setOpen] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const popRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (target && (popRef.current?.contains(target) || buttonRef.current?.contains(target))) return;
+      setOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setOpen(false);
+      buttonRef.current?.focus();
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  // 只把仍存在的库写回：已删除的库留在选择里会让 `session.knowledge.set` 整体失败。
+  const checkedIds = bases.filter((base) => selected.includes(base.id)).map((base) => base.id);
+  const toggle = (kbId: string) => {
+    const next = checkedIds.includes(kbId)
+      ? bases.filter((base) => checkedIds.includes(base.id) && base.id !== kbId).map((base) => base.id)
+      : [...checkedIds, kbId];
+    onChange(next);
+  };
+
+  return (
+    <>
+      <button
+        ref={buttonRef}
+        type="button"
+        className={checkedIds.length > 0 ? "chip pick kb-mount-chip" : "chip kb-mount-chip"}
+        title="把知识库挂载到这次对话"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        disabled={disabled}
+        onClick={() => {
+          if (!open) onRefresh();
+          setOpen((prev) => !prev);
+        }}
+      >
+        知识库 ({checkedIds.length})
+      </button>
+      {open ? (
+        <div ref={popRef} className="kb-picker-pop" role="dialog" aria-label="挂载知识库">
+          <p className="kb-picker-note">
+            这些知识库只以只读工具传给 @智能体 和专家团；回答下方会标出引用来源。
+          </p>
+          {loading ? <p className="panel-empty">正在读取知识库…</p> : null}
+          {!loading && error ? (
+            <div className="kb-picker-empty">
+              <p>{error}</p>
+              <button type="button" className="btn" onClick={onRefresh}>
+                重试
+              </button>
+            </div>
+          ) : null}
+          {!loading && !error && bases.length === 0 ? (
+            <div className="kb-picker-empty">
+              <p>还没有知识库。先创建一个，再回到对话里勾选。</p>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  setOpen(false);
+                  onCreate();
+                }}
+              >
+                去创建知识库
+              </button>
+            </div>
+          ) : null}
+          {!loading && !error
+            ? bases.map((base) => {
+                const checked = selected.includes(base.id);
+                return (
+                  <label key={base.id} className={checked ? "kb-picker-item on" : "kb-picker-item"}>
+                    <input type="checkbox" checked={checked} onChange={() => toggle(base.id)} />
+                    <span className="kb-picker-name">{base.name}</span>
+                    <span className="kb-picker-count">{base.stats.totalDocs} 份文档</span>
+                  </label>
+                );
+              })
+            : null}
+          {notice ? <p className="kb-picker-notice">{notice}</p> : null}
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+/**
+ * 助手气泡下方的「引用来源 (N)」芯片条。
+ *
+ * 芯片只来自结构化引用记录（`kbName + relPath` / `wikiPath` 区分同名文件），
+ * 绝不从气泡纯文本里正则提取。
+ */
+export function KnowledgeCitationBar({
+  citations,
+  onOpen,
+}: {
+  citations: readonly KnowledgeCitationWire[];
+  onOpen: (citation: KnowledgeCitationWire) => void;
+}) {
+  if (citations.length === 0) return null;
+  return (
+    <div className="kb-citations" role="group" aria-label={`引用来源 (${citations.length})`}>
+      <span className="kb-citations-label">引用来源 ({citations.length})</span>
+      {citations.map((citation) => (
+        <button
+          key={knowledgeCitationKey(citation)}
+          type="button"
+          className="chip kb-citation"
+          title={citation.excerpt}
+          onClick={() => onOpen(citation)}
+        >
+          {citationChipLabel(citation)}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** `knowledge.chunk` 的线缆结果（规格 §9.3 四分支结构化 `status`）。 */
+export type KnowledgeChunkResultWire = {
+  status: "ok" | "kb-removed" | "chunk-missing" | "version-mismatch";
+  kbId?: string;
+  docId?: string;
+  kbName?: string;
+  chunks?: Array<{ chunkId: string; ordinal: number; headingPath: string; content: string }>;
+  relPath?: string;
+  sha256?: string;
+  extractConfigHash?: string;
+  stale?: boolean;
+  sourceUnavailable?: boolean;
+  targetOrdinal?: number;
+  currentSha256?: string;
+  currentExtractConfigHash?: string;
+};
+
+/** `knowledge.wikiFile` 的线缆结果：版本失配回 200 + `versionMismatch`，不带正文。 */
+export type KnowledgeWikiFileResultWire = {
+  wikiSha256?: string;
+  body?: string;
+  title?: string;
+  sourceUnavailable?: boolean;
+  versionMismatch?: boolean;
+};
+
+/** 检索模式标签（来自引用记录，不是本次读取结果）。 */
+const KNOWLEDGE_SEARCH_MODE_LABELS: Readonly<Record<KnowledgeChunkCitationWire["searchMode"], string>> = {
+  fts: "全文检索",
+  "fts-backfilling": "全文检索 · 向量回填中",
+  "fts-fallback": "全文检索 · 向量不可用",
+  hybrid: "混合检索",
+  chunk: "切片直读",
+};
+
+type KnowledgePreviewView =
+  | { kind: "loading" }
+  | { kind: "chunk"; result: KnowledgeChunkResultWire }
+  | { kind: "wiki"; body: string; title?: string; latest: boolean }
+  | { kind: "fallback"; reason: string; revealable: boolean; latestWiki: boolean };
+
+/**
+ * 右栏「预览」里的知识引用（M1-3 Task 8）。
+ *
+ * - 切片：`knowledge.chunk` 带 `expectedSha256` + `expectedExtractConfigHash`，成功路径渲染
+ *   目标片与相邻上下文；版本失配、库删除、切片缺失都回落保存时的 `excerpt`；
+ * - Wiki：`knowledge.wikiFile` 带 `expectedSha256`；`versionMismatch` 回落摘录并给出
+ *   「查看最新知识视图」（不带 `expectedSha256` 重读并渲染最新正文）；
+ * - 定位按钮按平台文案调用 `knowledge.reveal({ kbId, docId })`（不是 `id`）；
+ * - 预览请求带序号：切换引用后旧应答直接丢弃。
+ */
+export async function executeKnowledgeMountSet(deps: {
+  tabId: string;
+  sessionId: string;
+  kbIds: readonly string[];
+  previous: readonly string[] | undefined;
+  isCurrentSeq: () => boolean;
+  bumpSessionEpoch: (sessionId: string) => void;
+  setMount: (sessionId: string, kbIds: readonly string[]) => void;
+  rollbackPick: (tabId: string, previous: readonly string[] | undefined) => void;
+  setNotice: (notice: { tabId: string; text: string }) => void;
+  persistMount: (sessionId: string, kbIds: readonly string[]) => Promise<unknown>;
+}): Promise<void> {
+  // 写入发起前先递增会话 epoch，防止在途 restoreSessionKnowledge 回填覆盖新挂载（I-10b）。
+  deps.bumpSessionEpoch(deps.sessionId);
+  try {
+    await deps.persistMount(deps.sessionId, deps.kbIds);
+    if (!deps.isCurrentSeq()) return;
+    deps.setMount(deps.sessionId, deps.kbIds);
+  } catch (error) {
+    if (!deps.isCurrentSeq()) return;
+    deps.rollbackPick(deps.tabId, deps.previous);
+    deps.setNotice({ tabId: deps.tabId, text: humanizeKnowledgeError(error) });
+  }
+}
+
+export function KnowledgeCitationPreview({
+  citation,
+  platform,
+}: {
+  citation: KnowledgeCitationWire;
+  platform: DesktopPlatform;
+}) {
+  const [view, setView] = useState<KnowledgePreviewView>({ kind: "loading" });
+  const [actionError, setActionError] = useState("");
+  const [revealBusy, setRevealBusy] = useState(false);
+  const [latestBusy, setLatestBusy] = useState(false);
+  const seqRef = useRef(0);
+
+  const loadWiki = useCallback(
+    async (latest: boolean): Promise<void> => {
+      if (citation.kind !== "wiki") return;
+      const seq = seqRef.current + 1;
+      seqRef.current = seq;
+      setView({ kind: "loading" });
+      setActionError("");
+      setLatestBusy(true);
+      try {
+        const result = await rpcCall<KnowledgeWikiFileResultWire>("knowledge.wikiFile", {
+          id: citation.kbId,
+          path: citation.wikiPath,
+          // 「查看最新知识视图」显式不带 expectedSha256，读取当前正文。
+          ...(latest ? {} : { expectedSha256: citation.wikiSha256 }),
+        });
+        if (seqRef.current !== seq) return;
+        if (!latest && result.versionMismatch === true) {
+          setView({
+            kind: "fallback",
+            reason: humanizeKnowledgeError("versionMismatch"),
+            revealable: false,
+            latestWiki: true,
+          });
+          return;
+        }
+        if (typeof result.body === "string") {
+          setView({
+            kind: "wiki",
+            body: result.body,
+            ...(result.title === undefined ? {} : { title: result.title }),
+            latest,
+          });
+          return;
+        }
+        setView({ kind: "fallback", reason: "未返回正文", revealable: false, latestWiki: true });
+      } catch (error) {
+        if (seqRef.current !== seq) return;
+        setView({ kind: "fallback", reason: humanizeKnowledgeError(error), revealable: false, latestWiki: false });
+      } finally {
+        if (seqRef.current === seq) setLatestBusy(false);
+      }
+    },
+    [citation],
+  );
+
+  const loadChunk = useCallback(async (): Promise<void> => {
+    if (citation.kind !== "chunk") return;
+    const seq = seqRef.current + 1;
+    seqRef.current = seq;
+    setView({ kind: "loading" });
+    setActionError("");
+    try {
+      const result = await rpcCall<KnowledgeChunkResultWire>("knowledge.chunk", {
+        id: citation.kbId,
+        docId: citation.docId,
+        ordinal: citation.ordinal,
+        expectedSha256: citation.sha256,
+        expectedExtractConfigHash: citation.extractConfigHash,
+      });
+      if (seqRef.current !== seq) return;
+      if (result.status === "ok") {
+        setView({ kind: "chunk", result });
+        return;
+      }
+      // 版本失配仍能定位当前源文件；其余失败只回落摘录。
+      setView({
+        kind: "fallback",
+        reason: humanizeKnowledgeError(result.status),
+        revealable: result.status === "version-mismatch",
+        latestWiki: false,
+      });
+    } catch (error) {
+      if (seqRef.current !== seq) return;
+      setView({ kind: "fallback", reason: humanizeKnowledgeError(error), revealable: false, latestWiki: false });
+    }
+  }, [citation]);
+
+  useEffect(() => {
+    setRevealBusy(false);
+    setLatestBusy(false);
+    setActionError("");
+    if (citation.kind === "wiki") void loadWiki(false);
+    else void loadChunk();
+    // 引用切换即推进序号：旧请求的应答不会再写入这个视图。
+    return () => {
+      seqRef.current += 1;
+    };
+  }, [citation, loadChunk, loadWiki]);
+
+  async function reveal(): Promise<void> {
+    if (citation.kind !== "chunk") return;
+    setRevealBusy(true);
+    setActionError("");
+    try {
+      await rpcCall<{ ok: boolean }>("knowledge.reveal", { kbId: citation.kbId, docId: citation.docId });
+    } catch (error) {
+      setActionError(humanizeKnowledgeError(error));
+    } finally {
+      setRevealBusy(false);
+    }
+  }
+
+  const revealButton = citation.kind === "chunk" ? (
+    <button type="button" className="btn" disabled={revealBusy} onClick={() => void reveal()}>
+      {revealBusy ? "正在定位…" : revealFolderButtonLabel(platform)}
+    </button>
+  ) : null;
+
+  const targetOrdinal = view.kind === "chunk"
+    ? (view.result.targetOrdinal ?? (citation.kind === "chunk" ? citation.ordinal : 0))
+    : 0;
+
+  return (
+    <div className="kb-citation-preview">
+      <p className="h kb-citation-head">
+        <span>{citation.kind === "wiki" ? `${citation.kbName} · ${citation.wikiPath}` : `${citation.kbName} · ${citation.relPath}`}</span>
+        {citation.kind === "wiki" && citation.title !== undefined ? <span className="kb-citation-title">{citation.title}</span> : null}
+      </p>
+      {view.kind === "loading" ? <p className="panel-empty">正在读取引用…</p> : null}
+      {view.kind === "chunk" ? (
+        <>
+          <div className="kb-citation-notices">
+            {(view.result.stale === true || (citation.kind === "chunk" && citation.stale))
+              ? <span className="badge">源文件已变更，索引可能过期</span>
+              : null}
+            {(view.result.sourceUnavailable === true || citation.sourceUnavailable)
+              ? <span className="badge">知识库源文件夹不可用</span>
+              : null}
+            {citation.kind === "chunk"
+              ? <span className="badge">{KNOWLEDGE_SEARCH_MODE_LABELS[citation.searchMode]}</span>
+              : null}
+          </div>
+          <div className="kb-chunks">
+            {(view.result.chunks ?? []).map((chunk) => (
+              <div
+                key={chunk.chunkId}
+                className={chunk.ordinal === targetOrdinal ? "kb-chunk kb-chunk-target" : "kb-chunk"}
+              >
+                <p className="kb-chunk-heading">
+                  {chunk.headingPath || `第 ${chunk.ordinal + 1} 片`}
+                  {chunk.ordinal === targetOrdinal ? " · 命中切片" : ""}
+                </p>
+                <pre className="kb-chunk-content">{chunk.content}</pre>
+              </div>
+            ))}
+          </div>
+          <div className="kb-citation-actions">{revealButton}</div>
+        </>
+      ) : null}
+      {view.kind === "wiki" ? (
+        <>
+          {view.latest ? <p className="kb-citation-notice">已切换到最新知识视图</p> : null}
+          <WikiMarkdownView content={view.body} wikiPath={citation.kind === "wiki" ? citation.wikiPath : ""} />
+        </>
+      ) : null}
+      {view.kind === "fallback" ? (
+        <div className="kb-citation-fallback">
+          <p className="kb-citation-reason">{view.reason}</p>
+          <p className="kb-citation-saved">保存时的摘录</p>
+          <pre className="kb-citation-excerpt">{citation.excerpt}</pre>
+          <div className="kb-citation-actions">
+            {view.revealable ? revealButton : null}
+            {view.latestWiki ? (
+              <button type="button" className="btn" disabled={latestBusy} onClick={() => void loadWiki(true)}>
+                {latestBusy ? "正在读取最新…" : "查看最新知识视图"}
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+      {actionError ? <p className="kb-citation-reason">{actionError}</p> : null}
+    </div>
+  );
 }

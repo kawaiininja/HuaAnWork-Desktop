@@ -18,6 +18,7 @@
     "tests/theme-presenter.spec.ts",
     "tests/client-huaanwork-shell.spec.ts",
     "tests/client-huaanwork/**/*.spec.ts",
+    "tests/client-huaanwork/**/*.spec.tsx",
     "src/client-huaanwork"
   ]
 }

@@ -31,8 +31,11 @@ import { registerKnowledgeOrganizerActivity } from './organizer-activity.ts'
 import { kbOrganizeSessionId } from './session-ids.ts'
 import type {
   KnowledgeBaseRecord,
+  KnowledgeEventRecord,
   KnowledgeOrganizerPhase,
+  OrganizeTombstoneRecord,
   PendingOrganizeBatch,
+  PendingOrganizeSignatureItem,
 } from './types.ts'
 import { resolveSessionModel } from '../session-models.ts'
 import { removeSessionFilesById } from '../session-sweep.ts'
@@ -73,11 +76,29 @@ export interface KnowledgeOrganizerDeps {
   readonly releaseSlot: (sessionId: string) => void
   readonly now: () => number
   readonly timeoutMs: () => number
+  /**
+   * 整理事件落盘后的实时监听（`knowledge/event` 推送）。异常只告警：事件已写入，
+   * 监听失败不得回滚批次结算或名额释放。
+   */
+  readonly onEventCommitted?: (kbId: string, event: KnowledgeEventRecord) => void
 }
 
 export interface KnowledgeOrganizer {
   scheduleEvaluate(input?: { manualKbIds?: readonly string[] }): Promise<void>
   triggerManual(
+    kbId: string,
+    opts?: { docId?: string; retryFailed?: boolean },
+  ): Promise<void>
+  /**
+   * 非阻塞手动整理入口（Task 5）：同步 `assertOrganizeAllowed`、同步清 `user-stop`
+   * 闩并取本次代际号，然后把等待旧槽结算、代际/闩/允许态复核、失败计次重置
+   * 与评估排进**按库串行**的后台队列，立即返回该后台任务。
+   *
+   * HTTP 调用方只挂 `.catch(logger)` 后立刻回 `{ accepted: true, id }`：模型整理
+   * 仍合法运行时不能被 180 秒客户端预算判超时。后台绝不再清闩；代际失配或新的
+   * `user-stop` 闩出现时静默中止（不重置计数、不调 `scheduleEvaluate`）。
+   */
+  requestManual(
     kbId: string,
     opts?: { docId?: string; retryFailed?: boolean },
   ): Promise<void>
@@ -174,15 +195,39 @@ function isEmptyBatch(batch: PendingOrganizeBatch): boolean {
   return batch.docs.length === 0 && batch.tombstones.length === 0
 }
 
+interface PendingSignature {
+  readonly serialized: string
+  readonly docs: ReadonlyMap<string, string>
+  readonly tombstones: ReadonlyMap<string, number>
+}
+
 /** 权威待整理签名：文档与墓碑都排序，数据库返回顺序不构成“新工作”。 */
-function pendingSignature(batch: PendingOrganizeBatch): string {
-  const docs = [...batch.docs]
+function pendingSignature(
+  docsInput: readonly PendingOrganizeSignatureItem[],
+  tombstonesInput: readonly OrganizeTombstoneRecord[],
+): PendingSignature {
+  const docs = [...docsInput]
     .map(doc => [doc.docId, doc.sha256] as const)
     .sort((left, right) => left[0].localeCompare(right[0]) || left[1].localeCompare(right[1]))
-  const tombstones = [...batch.tombstones]
+  const tombstones = [...tombstonesInput]
     .map(item => [item.docId, item.deletedAt] as const)
     .sort((left, right) => left[0].localeCompare(right[0]) || left[1] - right[1])
-  return JSON.stringify({ docs, tombstones })
+  return {
+    serialized: JSON.stringify({ docs, tombstones }),
+    docs: new Map(docs),
+    tombstones: new Map(tombstones),
+  }
+}
+
+/** 停止只被真实新工作解除；已整理/已清理造成的集合收缩不算新工作。 */
+function hasNewPendingWork(previous: PendingSignature, current: PendingSignature): boolean {
+  for (const [docId, sha256] of current.docs) {
+    if (previous.docs.get(docId) !== sha256) return true
+  }
+  for (const [docId, deletedAt] of current.tombstones) {
+    if (previous.tombstones.get(docId) !== deletedAt) return true
+  }
+  return false
 }
 
 function cancelCause(reason: CancelReason): AgentCancelCause {
@@ -219,13 +264,43 @@ export function createKnowledgeOrganizer(deps: KnowledgeOrganizerDeps): Knowledg
   const cancelReasonByKb = new Map<string, CancelReason>()
   /** 已创建 Agent 的库，用于外部取消；dispose 后删除。 */
   const activeAgentByKb = new Map<string, Agent>()
-  /** 每库最近一次权威待整理签名；只有签名变化才复位纯墓碑零进展。 */
-  const lastPendingSignatureByKb = new Map<string, string>()
+  /** 每库最近一次权威待整理签名；只有真实新工作才解除 `user-stop`。 */
+  const lastPendingSignatureByKb = new Map<string, PendingSignature>()
   /** 纯墓碑零进展与计次写失败共用的 1/5/3，仅进程内状态，不写 Storage。 */
   const zeroProgressByKb = new Map<string, ZeroProgressState>()
+  /**
+   * 每库单调手动请求代际号（M-1 / D-1）：所有取消与退场都递增它，中止尚未启动的
+   * 旧手动后台任务；新一轮手动请求也取新代际号。
+   */
+  const manualRequestGenByKb = new Map<string, number>()
+  /** 手动请求进行中（等待旧槽结算或重置失败计次）：自动评估不得替该库抢先开批。 */
+  const manualPendingByKb = new Map<string, number>()
+  /**
+   * `user-stop` 抑制闩（M-1 裁定 §6.4）：保持到权威集合出现真实新工作或新一轮手动请求；
+   * 抢占、维护、退场不挂这道闩，retry 到期与集合收缩也不解闩。
+   */
+  const userStopLatchByKb = new Set<string>()
+  /** 正在采样停止时刻权威基线的代际号：采样完成前 `observePendingSignature` 不得解闩。 */
+  const userStopCapturingGenByKb = new Map<string, number>()
+  /** 手动请求待续队列：让 `autoOrganize: false` 库在让位/多批期间维持手动候选资格。 */
+  const manualQueuedByKb = new Set<string>()
+  /** 手动请求后台任务按库串行：后一轮请求只在前一轮彻底结束后才开始自己的等待段。 */
+  const manualBackgroundByKb = new Map<string, Promise<void>>()
   /** 当前批次的看门狗；`noteSystemResume()` 只刷新它。 */
   let activeIdleDeadline: IdleDeadline | undefined
   let disposed = false
+
+  /** 同步递增该库手动请求代际号：等待中的旧手动任务据此中止。 */
+  function bumpManualRequestGen(kbId: string): number {
+    const next = (manualRequestGenByKb.get(kbId) ?? 0) + 1
+    manualRequestGenByKb.set(kbId, next)
+    return next
+  }
+
+  /** 手动请求仍是当前代际且未被新的 `user-stop` 闩取代才允许继续。 */
+  function isManualRequestCurrent(kbId: string, gen: number): boolean {
+    return manualRequestGenByKb.get(kbId) === gen && !userStopLatchByKb.has(kbId)
+  }
 
   function clearZeroProgress(kbId: string): void {
     const state = zeroProgressByKb.get(kbId)
@@ -256,22 +331,62 @@ export function createKnowledgeOrganizer(deps: KnowledgeOrganizerDeps): Knowledg
       if (state.timer !== undefined) clearTimeout(state.timer)
       zeroProgressByKb.delete(kbId)
     }
+    for (const kbId of [...manualRequestGenByKb.keys()]) {
+      if (!registered.has(kbId)) manualRequestGenByKb.delete(kbId)
+    }
+    for (const kbId of [...manualPendingByKb.keys()]) {
+      if (!registered.has(kbId)) manualPendingByKb.delete(kbId)
+    }
+    for (const kbId of [...userStopLatchByKb]) {
+      if (!registered.has(kbId)) userStopLatchByKb.delete(kbId)
+    }
+    for (const kbId of [...userStopCapturingGenByKb.keys()]) {
+      if (!registered.has(kbId)) userStopCapturingGenByKb.delete(kbId)
+    }
+    for (const kbId of [...manualQueuedByKb]) {
+      if (!registered.has(kbId)) manualQueuedByKb.delete(kbId)
+    }
+    for (const kbId of [...manualBackgroundByKb.keys()]) {
+      if (!registered.has(kbId)) manualBackgroundByKb.delete(kbId)
+    }
   }
 
   /**
-   * 记录权威快照签名；签名实际变化（真实新文档或墓碑集合变化）才清零退避。
-   * 重复 peek、无变更对账与普通 drain 保持原次数。
+   * 记录不受 retry / LIMIT / 字节预算影响的权威快照。任何实际变化仍按原口径清理
+   * 零进展退避；`user-stop` 则只被新增文档、文档 sha 变化或新增/变化墓碑解除。
+   * 部分 mark、墓碑清理、退避到期造成的集合变化以及 `user-stop` 基线采样期间均不得解除停止。
    */
-  function observePendingSignature(kbId: string, batch: PendingOrganizeBatch): void {
-    const signature = pendingSignature(batch)
+  function observePendingSignature(
+    kbId: string,
+    docs: readonly PendingOrganizeSignatureItem[],
+    tombstones: readonly OrganizeTombstoneRecord[],
+  ): void {
+    const signature = pendingSignature(docs, tombstones)
     const previous = lastPendingSignatureByKb.get(kbId)
     if (previous === undefined) {
       lastPendingSignatureByKb.set(kbId, signature)
       return
     }
-    if (previous === signature) return
+    if (previous.serialized === signature.serialized) return
     lastPendingSignatureByKb.set(kbId, signature)
     clearZeroProgress(kbId)
+    if (hasNewPendingWork(previous, signature) && !userStopCapturingGenByKb.has(kbId)) {
+      userStopLatchByKb.delete(kbId)
+    }
+  }
+
+  /** 在 `user-stop` 结算前刷新停止时刻权威基线：已挂闩期间的新到文档不算「停止后新工作」。 */
+  async function captureUserStopBaseline(kbId: string, expectedGen: number): Promise<void> {
+    try {
+      const peek = await deps.host.peekPendingOrganizeBatch(kbId, deps.now())
+      if (!disposed && userStopLatchByKb.has(kbId) && (manualRequestGenByKb.get(kbId) ?? 0) === expectedGen) {
+        lastPendingSignatureByKb.set(kbId, pendingSignature(peek.signatureDocs, peek.tombstones))
+      }
+    } catch {
+      // 删库、维护或退场窗口允许 peek 失败：保留已有基线与抑制闩即可。
+    } finally {
+      if (userStopCapturingGenByKb.get(kbId) === expectedGen) userStopCapturingGenByKb.delete(kbId)
+    }
   }
 
   function createIdleDeadline(): IdleDeadline {
@@ -360,13 +475,15 @@ export function createKnowledgeOrganizer(deps: KnowledgeOrganizerDeps): Knowledg
     summary: string,
   ): Promise<void> {
     try {
-      await appendKnowledgeEvent(neutralKnowledgeRootPath(deps.profileDir, kbId), {
+      const record = await appendKnowledgeEvent(neutralKnowledgeRootPath(deps.profileDir, kbId), {
         kind,
         level,
         summary,
       })
-    } catch {
+      deps.onEventCommitted?.(kbId, record)
+    } catch (error) {
       // 事件日志写失败绝不阻断批次结算或名额释放。
+      console.warn(`[knowledge] organize event append failed for ${kbId}: ${String(error)}`)
     }
   }
 
@@ -575,19 +692,38 @@ export function createKnowledgeOrganizer(deps: KnowledgeOrganizerDeps): Knowledg
         return
       }
       const peek = await deps.host.peekPendingOrganizeBatch(kbId, deps.now())
-      observePendingSignature(kbId, peek)
+      // I-1：peek 异步窗口内若已触发停止/取消，绝不再调 observePendingSignature 抹掉新挂的闩，也不再建 Agent。
+      const cancelAfterPeek = cancelReasonByKb.get(kbId)
+      if (disposed || cancelAfterPeek !== undefined) {
+        if (cancelAfterPeek !== undefined) locals.terminal = { kind: 'cancel', reason: cancelAfterPeek }
+        finishAdmission(false)
+        return
+      }
+      observePendingSignature(kbId, peek.signatureDocs, peek.tombstones)
       if (isEmptyBatch(peek)) {
+        manualQueuedByKb.delete(kbId)
+        deps.host.clearOrganizerPhase(kbId)
+        finishAdmission(false)
+        return
+      }
+      // M-1：`user-stop` 后抑制自动重启，保持到签名变化或新一轮手动请求；
+      // 这里的 peek 已先经 observePendingSignature 判定闩是否该解除。
+      if (userStopLatchByKb.has(kbId)) {
+        manualQueuedByKb.delete(kbId)
         deps.host.clearOrganizerPhase(kbId)
         finishAdmission(false)
         return
       }
       if (isBackoffBlocked(kbId)) {
+        manualQueuedByKb.delete(kbId)
+        deps.host.clearOrganizerPhase(kbId)
         finishAdmission(false)
         return
       }
 
       const model = precheckModel(sessionId)
       if (!model.ok) {
+        manualQueuedByKb.delete(kbId)
         deps.host.setOrganizerPhase(kbId, model.phase)
         finishAdmission(false)
         return
@@ -599,7 +735,7 @@ export function createKnowledgeOrganizer(deps: KnowledgeOrganizerDeps): Knowledg
         sessionId,
         root: wikiRoot,
         onPreempt: () => {
-          void cancelForKb(kbId, 'preempt').catch(() => undefined)
+          void cancelForKbInternal(kbId, 'preempt', true).catch(() => undefined)
         },
       })
       if (admission.kind !== 'start') {
@@ -612,8 +748,13 @@ export function createKnowledgeOrganizer(deps: KnowledgeOrganizerDeps): Knowledg
 
       const batch = await deps.host.openOrganizeBatch(kbId, deps.now())
       locals.opened = true
-      observePendingSignature(kbId, batch)
+      const cancelAfterOpen = cancelReasonByKb.get(kbId)
+      if (disposed || cancelAfterOpen !== undefined) {
+        if (cancelAfterOpen !== undefined) locals.terminal = { kind: 'cancel', reason: cancelAfterOpen }
+        return
+      }
       if (isEmptyBatch(batch)) {
+        manualQueuedByKb.delete(kbId)
         return
       }
       locals.batchStarted = true
@@ -746,6 +887,7 @@ export function createKnowledgeOrganizer(deps: KnowledgeOrganizerDeps): Knowledg
       } catch {
         // 注销 activity 只影响心跳观察，不让清理序列中断。
       }
+      const finalCancelReason = cancelReasonByKb.get(kbId)
       activeAgentByKb.delete(kbId)
       cancelReasonByKb.delete(kbId)
 
@@ -763,6 +905,15 @@ export function createKnowledgeOrganizer(deps: KnowledgeOrganizerDeps): Knowledg
         } catch {
           // 会话日志删除失败不阻断名额释放；下一批开始前还会再清一次。
         }
+      }
+
+      if (finalCancelReason === undefined && locals.admitted && !nextAction.scheduleNext) {
+        manualQueuedByKb.delete(kbId)
+      }
+
+      if (finalCancelReason === 'user-stop' && userStopLatchByKb.has(kbId) && !disposed) {
+        const genAtStop = userStopCapturingGenByKb.get(kbId) ?? (manualRequestGenByKb.get(kbId) ?? 0)
+        await captureUserStopBaseline(kbId, genAtStop)
       }
 
       if (locals.admitted) {
@@ -810,7 +961,7 @@ export function createKnowledgeOrganizer(deps: KnowledgeOrganizerDeps): Knowledg
 
   async function scheduleEvaluate(input?: { manualKbIds?: readonly string[] }): Promise<void> {
     if (disposed) return
-    const manualKbIds = new Set(input?.manualKbIds ?? [])
+    const manualKbIds = new Set([...(input?.manualKbIds ?? []), ...manualQueuedByKb])
     pruneDeletedKbs()
 
     const running = [...inFlightOrganizeByKb.values()]
@@ -823,6 +974,9 @@ export function createKnowledgeOrganizer(deps: KnowledgeOrganizerDeps): Knowledg
     const claims: Claim[] = []
     for (const record of candidates) {
       if (inFlightOrganizeByKb.has(record.id)) continue
+      // D-1：手动请求等待旧槽结算或重置失败计次期间，自动评估不得替该库抢先开批；
+      // 手动请求自己的收尾评估在清除标记后才调用本函数。
+      if (manualPendingByKb.has(record.id)) continue
       claims.push(createClaim(record))
     }
     try {
@@ -849,27 +1003,141 @@ export function createKnowledgeOrganizer(deps: KnowledgeOrganizerDeps): Knowledg
   ): Promise<void> {
     // 第一件事：在任何 reset、计时器或候选集副作用之前完成同步校验。
     deps.host.assertOrganizeAllowed(kbId)
-    // 在途批次（例如纯墓碑零进展批）的结算会在清零之后重新 +1 并挂 60s/300s 退避，
-    // 从而把随后的评估挡回；必须先等它彻底结算，再清计数与计时器。
-    await waitForKbSlotIdle(kbId)
-    if (opts?.docId !== undefined) {
-      await deps.host.resetOrganizeFailures(kbId, opts.docId)
-    } else if (opts?.retryFailed === true) {
-      await deps.host.resetOrganizeFailures(kbId)
+    // D-1：同步清 `user-stop` 闩并取本次手动请求代际号；此后任何取消/新一轮手动
+    // 请求都会使代际失配，等待中的旧任务必须静默中止。标记进行中可阻止释放链
+    // （releaseSlot → scheduleEvaluate）在结算与重置窗口里抢先开新批。
+    const gen = bumpManualRequestGen(kbId)
+    userStopLatchByKb.delete(kbId)
+    userStopCapturingGenByKb.delete(kbId)
+    manualPendingByKb.set(kbId, gen)
+    try {
+      // 在途批次（例如纯墓碑零进展批）的结算会在清零之后重新 +1 并挂 60s/300s 退避，
+      // 从而把随后的评估挡回；必须先等它彻底结算，再清计数与计时器。
+      await waitForKbSlotIdle(kbId)
+      // 等待期间库可能已被取消/新手动请求取代：直接中止，不碰失败计次与当前闩。
+      if (!isManualRequestCurrent(kbId, gen)) return
+      deps.host.assertOrganizeAllowed(kbId)
+      if (opts?.docId !== undefined) {
+        await deps.host.resetOrganizeFailures(kbId, opts.docId)
+      } else if (opts?.retryFailed === true) {
+        await deps.host.resetOrganizeFailures(kbId)
+      }
+      // 重置本身也是异步窗口（无在途批次时尤甚）：之后必须再次复核代际、闩与相位。
+      if (!isManualRequestCurrent(kbId, gen)) return
+      deps.host.assertOrganizeAllowed(kbId)
+      clearZeroProgress(kbId)
+    } finally {
+      if (manualPendingByKb.get(kbId) === gen) manualPendingByKb.delete(kbId)
     }
-    clearZeroProgress(kbId)
+    if (!isManualRequestCurrent(kbId, gen)) return
+    manualQueuedByKb.add(kbId)
     await scheduleEvaluate({ manualKbIds: [kbId] })
   }
 
-  async function cancelForKb(kbId: string, reason: CancelReason): Promise<void> {
+  /**
+   * 非阻塞手动整理（Task 5 路由契约）。
+   *
+   * 同步段与 `triggerManual` 完全一致（`assertOrganizeAllowed`、清 `user-stop` 闩、
+   * 取代际号、登记手动进行中）；等待/重置/复核/评估整段排进按库串行的后台队列，
+   * 返回该后台任务的完成 Promise，HTTP 调用方 `.catch(logger)` 后立刻回包。
+   *
+   * 后台段绝不再清闩：代际失配或新的 `user-stop` 闩出现时静默中止（不重置计数、
+   * 不 `scheduleEvaluate`）；同步段的 `assertOrganizeAllowed` 失败按原样抛出，由
+   * 调用方映射为路由错误。
+   */
+  function requestManual(
+    kbId: string,
+    opts?: { docId?: string; retryFailed?: boolean },
+  ): Promise<void> {
+    deps.host.assertOrganizeAllowed(kbId)
+    const gen = bumpManualRequestGen(kbId)
+    userStopLatchByKb.delete(kbId)
+    userStopCapturingGenByKb.delete(kbId)
+    manualPendingByKb.set(kbId, gen)
+    const previous = manualBackgroundByKb.get(kbId) ?? Promise.resolve()
+    const run = previous.then(
+      () => runManualBackground(kbId, gen, opts),
+      () => runManualBackground(kbId, gen, opts),
+    )
+    const tracked = run.then(() => undefined, () => undefined)
+    manualBackgroundByKb.set(kbId, tracked)
+    void tracked.then(() => {
+      if (manualBackgroundByKb.get(kbId) === tracked) manualBackgroundByKb.delete(kbId)
+    })
+    return run
+  }
+
+  async function runManualBackground(
+    kbId: string,
+    gen: number,
+    opts: { docId?: string; retryFailed?: boolean } | undefined,
+  ): Promise<void> {
+    try {
+      await waitForKbSlotIdle(kbId)
+      // 等待期间库可能被取消/新请求取代：直接中止，不碰失败计次与当前闩。
+      if (!isManualRequestCurrent(kbId, gen)) return
+      deps.host.assertOrganizeAllowed(kbId)
+      if (opts?.docId !== undefined) {
+        await deps.host.resetOrganizeFailures(kbId, opts.docId)
+      } else if (opts?.retryFailed === true) {
+        await deps.host.resetOrganizeFailures(kbId)
+      }
+      // 重置也是异步窗口：之后必须再次复核代际、闩与相位。
+      if (!isManualRequestCurrent(kbId, gen)) return
+      deps.host.assertOrganizeAllowed(kbId)
+      clearZeroProgress(kbId)
+    } finally {
+      if (manualPendingByKb.get(kbId) === gen) manualPendingByKb.delete(kbId)
+    }
+    // 评估前最后一次复核：新的取消/手动请求已接管时绝不再开批。
+    if (!isManualRequestCurrent(kbId, gen)) return
+    manualQueuedByKb.add(kbId)
+    await scheduleEvaluate({ manualKbIds: [kbId] })
+  }
+
+  async function cancelForKbInternal(
+    kbId: string,
+    reason: CancelReason,
+    preserveManualQueue: boolean,
+  ): Promise<void> {
+    // M-1 / D-1：代际号必须在 `inFlight === undefined` 早退之前同步递增，用于中止
+    // 尚未启动的旧手动后台任务；`user-stop` 还必须在任何 `releaseSlot` 触发的重评估
+    // 之前同步挂上抑制闩。抢占、维护、退场不挂这道闩。
+    const stopGen = bumpManualRequestGen(kbId)
+    manualPendingByKb.delete(kbId)
+    if (!preserveManualQueue) manualQueuedByKb.delete(kbId)
+    if (reason === 'user-stop') {
+      userStopLatchByKb.add(kbId)
+      userStopCapturingGenByKb.set(kbId, stopGen)
+    }
     // 先清退避计时器：四类取消只清计时器、不增加零进展次数。
     clearBackoffTimerOnly(kbId)
-    const inFlight = inFlightOrganizeByKb.get(kbId)
-    if (inFlight === undefined) return
-    cancelReasonByKb.set(kbId, reason)
-    activeAgentByKb.get(kbId)?.cancel(cancelCause(reason))
-    // 等刚捕获的同一个生命周期彻底结算（dispose + removeSessionFiles 完成）。
-    await inFlight.catch(() => undefined)
+    try {
+      const inFlight = inFlightOrganizeByKb.get(kbId)
+      if (inFlight === undefined) {
+        try {
+          deps.host.clearOrganizerPhase(kbId)
+        } catch {
+          // 缺库或停机途中忽略相位清理错误。
+        }
+        if (reason === 'user-stop' && !disposed) {
+          await captureUserStopBaseline(kbId, stopGen)
+        }
+        return
+      }
+      cancelReasonByKb.set(kbId, reason)
+      activeAgentByKb.get(kbId)?.cancel(cancelCause(reason))
+      // 等刚捕获的同一个生命周期彻底结算（dispose + removeSessionFiles 完成）。
+      await inFlight.catch(() => undefined)
+    } finally {
+      if (reason === 'user-stop' && userStopCapturingGenByKb.get(kbId) === stopGen) {
+        userStopCapturingGenByKb.delete(kbId)
+      }
+    }
+  }
+
+  async function cancelForKb(kbId: string, reason: CancelReason): Promise<void> {
+    await cancelForKbInternal(kbId, reason, false)
   }
 
   async function cancelAll(): Promise<void> {
@@ -879,8 +1147,19 @@ export function createKnowledgeOrganizer(deps: KnowledgeOrganizerDeps): Knowledg
     }
     zeroProgressByKb.clear()
     lastPendingSignatureByKb.clear()
+    userStopLatchByKb.clear()
+    userStopCapturingGenByKb.clear()
+    manualPendingByKb.clear()
+    manualQueuedByKb.clear()
+    manualBackgroundByKb.clear()
 
-    const kbIds = new Set([...activeAgentByKb.keys(), ...inFlightOrganizeByKb.keys()])
+    const kbIds = new Set([
+      ...activeAgentByKb.keys(),
+      ...inFlightOrganizeByKb.keys(),
+      ...manualRequestGenByKb.keys(),
+    ])
+    // 退场同样递增代际号（不挂 user-stop 闩）：中止尚未启动的旧手动后台任务。
+    for (const kbId of kbIds) bumpManualRequestGen(kbId)
     const waits: Array<Promise<void>> = []
     for (const kbId of kbIds) {
       cancelReasonByKb.set(kbId, 'dispose')
@@ -900,6 +1179,7 @@ export function createKnowledgeOrganizer(deps: KnowledgeOrganizerDeps): Knowledg
   return {
     scheduleEvaluate,
     triggerManual,
+    requestManual,
     cancelForKb,
     cancelAll,
     waitForKbSlotIdle,

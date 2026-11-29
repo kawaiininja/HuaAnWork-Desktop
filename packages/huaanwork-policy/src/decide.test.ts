@@ -370,6 +370,26 @@ test("kb_org_* organizer tools allow only when attached and never ask", () => {
   }
 });
 
+test("kb_* query tools allow only when attached and never ask (M1-3)", () => {
+  // 回合挂载知识库的四条只读检索工具:与 result_present / kb_org_* 同一显式分支,
+  // ask / smart / full 与无人值守下都是 `attached ? allow : deny`,绝不送进审批。
+  for (const name of ["kb_list_docs", "kb_search", "kb_read_chunk", "kb_read_wiki"]) {
+    const detached = { name, args: {}, workspaceRoot: ws };
+    const attached = { ...detached, attached: true };
+    for (const mode of ["ask", "smart", "full"] as const) {
+      assert.deepEqual(preExecuteExplained(detached, mode), { decision: "deny", reason: reasonToolUnattached(name) }, `${name} ${mode} detached`);
+      assert.deepEqual(guardExplained(detached, mode), { decision: "deny", reason: reasonToolUnattached(name) }, `${name} ${mode} guard detached`);
+      assert.deepEqual(preExecuteExplained(attached, mode), { decision: "allow" }, `${name} ${mode} attached`);
+      assert.deepEqual(guardExplained(attached, mode), { decision: "allow" }, `${name} ${mode} guard attached`);
+    }
+  }
+  // 省略 attached 等同未挂载:同一 deny 原因,不回落到 default 的 ask。
+  assert.deepEqual(preExecuteExplained({ name: "kb_search", args: {}, workspaceRoot: ws }, "smart"), {
+    decision: "deny",
+    reason: reasonToolUnattached("kb_search"),
+  });
+});
+
 test("agent_propose/agent_commit keep asking so the consent UI is not bypassed", () => {
   for (const name of ["agent_propose", "agent_commit"]) {
     const attached = { name, args: {}, workspaceRoot: ws, attached: true };

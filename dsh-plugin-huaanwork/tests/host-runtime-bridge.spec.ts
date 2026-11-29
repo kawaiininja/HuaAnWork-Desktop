@@ -1,8 +1,8 @@
 import { MessageChannel } from 'node:worker_threads'
 import { expect, it, vi } from 'vitest'
 import { HostRpc } from '../src/host-rpc.ts'
-import { bindNativeRuntime, createHostRuntime, KeepAwakeUnavailableError, runtimeSnapshot, type ConfirmedRestartRuntime, type KeepAwakeRuntime, type SystemResumeRuntime } from '../src/host-runtime-bridge.ts'
-import type { ArtifactNativeCapability, DesktopLocale, DesktopRuntime, DesktopShellSpec, DesktopTrayItem } from '../src/runtime.ts'
+import { bindNativeRuntime, createHostRuntime, KeepAwakeUnavailableError, narrowKnowledgeNativeCapability, runtimeSnapshot, type ConfirmedRestartRuntime, type KeepAwakeRuntime, type SystemResumeRuntime } from '../src/host-runtime-bridge.ts'
+import type { ArtifactNativeCapability, DesktopLocale, DesktopRuntime, DesktopShellSpec, DesktopTrayItem, KnowledgeNativeCapability } from '../src/runtime.ts'
 
 it('preserves the Web URL and authentication while projecting shell and tray callbacks', async () => {
   const { port1, port2 } = new MessageChannel()
@@ -496,4 +496,52 @@ it('pins the artifact native seam: interactive save without timeout plus strict 
     expect(() => bareHandlers.get('native:saveArtifact')!([save], new AbortController().signal))
       .toThrow('artifact-native-unavailable')
   } finally { await bindingBare.release() }
+})
+
+it('pins the knowledge reveal seam: the default Host runtime proxies over native:revealKnowledgePath', async () => {
+  const calls: { method: string; args: unknown[]; timeout: number | undefined }[] = []
+  const child = {
+    call: <T = unknown>(method: string, args: unknown[] = [], _signal?: AbortSignal, timeout?: number) => {
+      calls.push({ method, args, timeout })
+      return Promise.resolve(undefined as T)
+    },
+    handle: () => () => {},
+  } as unknown as HostRpc
+  const runtime = createHostRuntime(child, {
+    platform: 'win32', locale: 'en',
+    updates: { isPackaged: true, canDownload: true, currentVersion: '2.0.0', statePath: '/tmp/update' },
+  })
+  // 默认隔离 Host 的 desktopRuntime 必须暴露窄能力,否则 knowledge.reveal 恒 503。
+  expect(narrowKnowledgeNativeCapability(runtime)).toBe(runtime)
+  await runtime.revealInFolder('/kb/alpha.md')
+  expect(calls).toEqual([
+    { method: 'native:revealKnowledgePath', args: ['/kb/alpha.md'], timeout: undefined },
+  ])
+
+  // main 侧 handler 把路径原样交给 Electron 的 shell.showItemInFolder 适配器。
+  const handlers = new Map<string, (args: any[], signal: AbortSignal) => unknown>()
+  const parent = {
+    call: () => Promise.resolve(undefined),
+    handle: (name: string, handler: (args: any[], signal: AbortSignal) => unknown) => {
+      handlers.set(name, handler)
+      return () => { handlers.delete(name) }
+    },
+  } as unknown as HostRpc
+  const revealed: string[] = []
+  const native = {
+    platform: 'darwin', locale: 'zh',
+    updates: { isPackaged: true, canDownload: false, currentVersion: '2.0.0', statePath: '/tmp/update' },
+    schedule: () => async () => {},
+    registerTrayItem: () => ({ refresh() {}, dispose() {} }),
+    revealInFolder: async (path: string) => { revealed.push(path) },
+  } as unknown as DesktopRuntime & KnowledgeNativeCapability
+  const binding = bindNativeRuntime(parent, native)
+  try {
+    const handler = handlers.get('native:revealKnowledgePath')
+    expect(handler, 'native:revealKnowledgePath must be registered on the main side').toBeTypeOf('function')
+    const signal = new AbortController().signal
+    await handler!(['/kb/alpha.md'], signal)
+    expect(revealed).toEqual(['/kb/alpha.md'])
+    expect(() => handler!([], signal)).toThrow('native:revealKnowledgePath requires a path')
+  } finally { await binding.release() }
 })

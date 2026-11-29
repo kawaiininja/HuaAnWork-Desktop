@@ -166,6 +166,8 @@ export type SessionSendParams = {
   modelId?: string;
   skill?: string;
   at?: SessionSendAtTarget;
+  /** 本次发送冻结的知识库挂载快照；缺省时宿主读取会话默认表（规格 §9.1）。 */
+  kbIds?: readonly string[];
 };
 
 /**
@@ -188,6 +190,7 @@ export function buildSessionSendParams(input: {
   invokedTeam?: { name: string; remainder: string };
   invokedAt?: { name: string; remainder: string };
   invokedSkill?: { name: string; remainder: string };
+  kbIds?: readonly string[];
 }): SessionSendParams {
   const text = input.invokedTeam
     ? input.invokedTeam.remainder
@@ -209,6 +212,7 @@ export function buildSessionSendParams(input: {
         : input.invokedSkill
           ? { skill: input.invokedSkill.name }
           : {}),
+    ...(input.kbIds === undefined ? {} : { kbIds: [...input.kbIds] }),
   };
 }
 
@@ -339,6 +343,11 @@ export function takeEarlyPendingEvents(
       if (tracker.consumeEnd(event, startedSessionId)) {
         (index < startIndex ? preStartTools : postStartEvents).push(event);
       }
+      continue;
+    }
+    if (event.event === "knowledge/citation" && event.citation.clientMessageId === pendingClientMessageId) {
+      if (index < startIndex) preStartTools.push(event);
+      else if (!windowClosed) postStartEvents.push(event);
       continue;
     }
     if (index <= startIndex || windowClosed) continue;

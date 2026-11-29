@@ -17,11 +17,12 @@
 import type { SingleKbCandidate } from './ranker.ts'
 import type {
   ChunkWindowItem,
+  DocumentRecordSummary,
   KnowledgeBaseStats,
   KnowledgeErrorCode,
   ListDocsFilter,
   ListDocsResult,
-  PendingOrganizeBatch,
+  PendingOrganizePeek,
   UpsertDocumentInput,
 } from './types.ts'
 
@@ -78,6 +79,7 @@ export type StorageWorkerRequest =
   | { readonly id: number; readonly op: 'renameDocument'; readonly kbId: string; readonly fromRelPath: string; readonly toRelPath: string; readonly toNormPath: string }
   | { readonly id: number; readonly op: 'deleteDocument'; readonly kbId: string; readonly relPath: string }
   | { readonly id: number; readonly op: 'listDocs'; readonly kbId: string; readonly filter?: ListDocsFilter }
+  | { readonly id: number; readonly op: 'getDoc'; readonly kbId: string; readonly docId: string }
   | { readonly id: number; readonly op: 'searchFts'; readonly kbId: string; readonly kbName: string; readonly query: string; readonly limit?: number }
   | { readonly id: number; readonly op: 'getChunk'; readonly kbId: string; readonly docId: string; readonly ordinal: number; readonly window: number; readonly expectedSha256?: string; readonly expectedExtractConfigHash?: string }
   | { readonly id: number; readonly op: 'beginRebuild'; readonly kbId: string; readonly kbDir: string }
@@ -105,6 +107,8 @@ export interface StorageResultMap {
   readonly renameDocument: { readonly renamed: boolean; readonly docId?: string }
   readonly deleteDocument: { readonly deleted: boolean; readonly tombstoneWritten: boolean }
   readonly listDocs: ListDocsResult
+  /** 按 `(kbId, docId)` 的单文档查询；不存在为 `null`（`knowledge.reveal` 使用）。 */
+  readonly getDoc: DocumentRecordSummary | null
   readonly searchFts: readonly SingleKbCandidate[]
   readonly getChunk: StorageGetChunkResult
   readonly beginRebuild: { readonly corruptRecovery: boolean }
@@ -116,7 +120,7 @@ export interface StorageResultMap {
   readonly resetOrganizeFailures: void
   readonly markOrganizedAtomic: { readonly updated: boolean }
   readonly clearOrganizeTombstones: readonly string[]
-  readonly getPendingOrganizeBatch: PendingOrganizeBatch
+  readonly getPendingOrganizeBatch: PendingOrganizePeek
   readonly getDocChunks: readonly ChunkWindowItem[]
   readonly getStats: KnowledgeBaseStats
   readonly checkpoint: void
