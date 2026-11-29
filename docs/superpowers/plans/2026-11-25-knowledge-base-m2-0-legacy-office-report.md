@@ -1,4 +1,4 @@
-# M2-0 旧版 Office 选型与样本验证报告（Task 1–5 实证与规格回填准备）
+# M2-0 旧版 Office 选型与样本验证报告（Task 1–6 全门禁通过与规格闭环）
 
 - **执行日期**：2026-11-29
 - **预研计划**：[`2026-11-25-knowledge-base-m2-0-legacy-office-spike.md`](./2026-11-25-knowledge-base-m2-0-legacy-office-spike.md)（计划复审结论 `GO`：[`2026-11-29-knowledge-base-m2-0-plan-review.md`](./2026-11-29-knowledge-base-m2-0-plan-review.md)）
@@ -8,7 +8,7 @@
 
 ## A. 结论与逐格式出口
 
-本门禁已在 `darwin/arm64` 完成 Task 1–5 全部技术验证与 Task 6 Step 1 依赖/源码字节级回滚（[final-selection.json](../../evidence/knowledge-m2-0/final-selection.json)）。三种旧版 Office 格式均获得可发布的 **`LOCKED`** 出口（`.doc` FastSave 与 `.ppt` 增量保存按证据边界收窄为 fail-closed）；**无任一格式落入 `NO-GO`**。真 Office 样本（`E2E-REAL`）为 **`BLOCKED`**，非 `darwin/arm64` 打包为 **`PACKAGED-PENDING`**，Task 6 Step 3 全仓 `corepack yarn check` 待在主工作树合并后执行。
+本门禁已在 `darwin/arm64` 完成 Task 1–5 全部技术验证、Task 6 Step 1 依赖/源码字节级回滚（[final-selection.json](../../evidence/knowledge-m2-0/final-selection.json)）、Task 6 Step 2 规格回填以及 Task 6 Step 3 主工作树无头全仓门禁。三种旧版 Office 格式均获得可发布的 **`LOCKED`** 出口（`.doc` FastSave 与 `.ppt` 增量保存按证据边界收窄为 fail-closed）；**无任一格式落入 `NO-GO`**。真 Office 样本（`E2E-REAL`）为 **`BLOCKED`**，非 `darwin/arm64` 打包为 **`PACKAGED-PENDING`**。
 
 | 格式 | 出口 | 锁定 `candidateId` | 精确库与版本 / 获取渠道 | Tarball SHA-256 | 新增依赖（含传递） | SPDX | 溯源坐标 | 证据等级 / 打包平台 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -19,7 +19,7 @@
 - **合并运行期新增闭包总计**：仅 **4 个包**（`cfb@1.2.2`、`adler-32@1.3.1`、`crc-32@1.2.2`、`xlsx@0.20.3`），全部声明 `Apache-2.0`，全部随包附带 `LICENSE` 文件，零新增 native 载荷。
 - **合并发货体积增量（`darwin/arm64` `package:dir`）**：`addedFiles: 43`（预算上限 1,500）、`addedBytes: 8,436,837` 字节（约 8.05 MiB；预算上限 128 MiB = `134,217,728` 字节）、`removedFiles: 0`、`nativeViolations: []`（预存 `fs-ext` 同字节重编已按审核开关显式记录，见 §C）。
 - **合并打包 Extraction Worker 冒烟**：真实 `HuaAnWork.app`（Electron `RunAsNode` + `disableAsarArchiveView(import.meta.url)`）跑通全部 **30 个样本**，`verify-packaged` 退出码 `0`（`{"ok":true,"sampleCount":30}`）。
-- **Task 6 全仓门禁状态**：`PENDING-TASK-6-CHECK`（待主工作树合并后按 Step 7 运行 `self-test.spec.mjs`、`corepack yarn check` 与 `git diff --check` 并回填）。
+- **Task 6 全仓门禁状态**：`PASS`（主工作树 `darwin/arm64` 实测通过：`self-test.spec.mjs` 41/41 PASS / 退出码 `0`、`env -u ELECTRON_RUN_AS_NODE corepack yarn check` 退出码 `0`、`git diff --check` 退出码 `0`，完整日志见 [task6-check.log](../../evidence/knowledge-m2-0/task6-check.log)）。
 
 ---
 
@@ -98,11 +98,13 @@
 - **透明记录 2（`fs-ext` 预存原生模块重编与 `measure.mjs` 审核开关）**：`dsh-plugin-huaanwork` 的 `package:dir` 每次都会执行 `yarn run prepare:electron-native`（`scripts/prepare-fs-ext.ts`）从源码重编既有依赖 `fs-ext@2.1.1`。macOS Mach-O 编译会生成不同的 `LC_UUID` 与 ad-hoc 签名哈希，导致同一 `62,312` 字节的 `node_modules/fs-ext/prebuilds/darwin-arm64/electron.abi149.node` 在基线与候选两次打包间 SHA-256 不同（`838b29a365b207b776502a2b753a89d70ff9e53b2ab4396d34a540b9f8ce1024` → `fac57ef14291a33ea6ac25f934cac0c6c50625d9a18fc80725f745d51e0658d0`，`bytesDelta: 0`）。严格默认 `measure.mjs compare` 返回退出码 `1` 仅命中该单一文件（[fs-ext-rebuild-proof.log](../../evidence/knowledge-m2-0/final-combination/fs-ext-rebuild-proof.log)）。按计划裁决，`measure.mjs` 保持默认严格 fail-closed，新增显式、拒绝通配符且要求 `bytesDelta === 0` + 双方均为常规文件的 `--allow-rebuilt-preexisting-native` 参数（并在 `self-test.spec.mjs` 新增 1 条正向与 6 条负向断言，工作树实测 `41/41 PASS`，见 [self-test-step3.log](../../evidence/knowledge-m2-0/final-combination/self-test-step3.log)），且 `fs-ext` 的 `package.json`/`yarn.lock` 与其余 7 个文件 SHA-256 均逐字节一致、候选代码与依赖闭包均未引用 `fs-ext`。
 - **变动文件完整清单（`package-delta.json`）**：6 个 `changed` 文件严格归因于 `lib/huaanwork-host/knowledge/extraction-worker.js`（+29,241 B）、`lib/huaanwork-host/knowledge/extraction-worker.js.map`（+56,290 B）、`lib/packaged-runtime-smoke.js`（+2,687 B）、`lib/packaged-runtime-smoke.js.map`（+4,973 B）、`package.json`（+128 B）以及上述 `node_modules/fs-ext/prebuilds/darwin-arm64/electron.abi149.node`（+0 B）。`added` 43 个文件全部位于 `node_modules/{adler-32,cfb,crc-32,xlsx}/`。
 
-### C.3 完整仓内门禁（Task 6 Step 3 — 待主工作树执行回填）
+### C.3 完整仓内门禁（Task 6 Step 3 — 主工作树实测通过）
 
-- `node --test dsh-plugin-huaanwork/scripts/legacy-office-spike/self-test.spec.mjs`（工作树阶段已存档 `41/41 PASS`：[self-test-step3.log](../../evidence/knowledge-m2-0/final-combination/self-test-step3.log)；主工作树合并后将复跑汇总进 `task6-check.log`）：`PENDING-TASK-6-CHECK`
-- `env -u ELECTRON_RUN_AS_NODE corepack yarn check`（将在主工作树合并后无并发 AA 门禁运行，避免 `.worktrees` 子模块本地 `origin` 导致 `verify-layout.mjs` 报错）：`PENDING-TASK-6-CHECK`（日志目标：`docs/evidence/knowledge-m2-0/task6-check.log`）
-- `git diff --check`：`PENDING-TASK-6-CHECK`
+在主工作树 `/Users/amonmiao/Downloads/cursor/智能办公平台/HuaAnWork-Desktop`（`feat/knowledge-base-m2-0-legacy-office`、基于工作树合并提交 `33f139a0d5`、`darwin/arm64`）无并发 AA 门禁顺序执行全部三项门禁（完整脱敏输出见 [task6-check.log](../../evidence/knowledge-m2-0/task6-check.log)）：
+
+- `node --test dsh-plugin-huaanwork/scripts/legacy-office-spike/self-test.spec.mjs`：`PASS`（`41/41 pass`，`SELF_TEST_EXIT=0`；工作树阶段存档见 [self-test-step3.log](../../evidence/knowledge-m2-0/final-combination/self-test-step3.log)）
+- `env -u ELECTRON_RUN_AS_NODE corepack yarn check`（覆盖 `check:whitespace`、`check:layout`、`test:aa-connector` 及全部 workspace 检查；含 `verify-licenses: 701 packages checked (10 bundled); 2 use notice-required licenses (LGPL-3.0-or-later)`）：`PASS`（`YARN_CHECK_EXIT=0`，`darwin/arm64`）
+- `git diff --check`：`PASS`（`GIT_DIFF_CHECK_EXIT=0`）
 
 ---
 
@@ -218,7 +220,7 @@ M2 实施必须原样实现并在 [`knowledge-extractors.spec.ts`](../../../dsh-
    - `.xls` 正式适配器必须保留有界 OLE2 + BIFF 记录长度 + `FILEPASS` 预检，避免将未经边界校验的畸形流直接传入 `XLSX.read`。
 4. **SheetJS Advisory 合入前重查（裁决 B）**：M2 正式往 `dsh-plugin-huaanwork/package.json` 写入 `xlsx@https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz` 前，必须重新查询精确版本 Advisory 与官网通告；若届时出现影响 `0.20.3` 实际读路径且无修复/缓解的新高危漏洞，本选型结论自动失效并须重新评审。
 5. **仓库既有基线 Advisory（非 M2-0 引入）**：基线 721 包存在 43 条既有 npm bulk advisory 记录（24 High），属于仓库存量风险，未在本门禁中豁免，需另案跟踪升级治理。
-6. **Task 6 Step 3 全仓门禁待回填**：主工作树合并后将运行并在此更新真实退出码与 `docs/evidence/knowledge-m2-0/task6-check.log` 链接。
+6. **Task 6 Step 3 全仓门禁已通过并回填**：在主工作树（`darwin/arm64`）无并发 AA 门禁顺序运行 `node --test dsh-plugin-huaanwork/scripts/legacy-office-spike/self-test.spec.mjs`（`41/41 pass`、`SELF_TEST_EXIT=0`）、`env -u ELECTRON_RUN_AS_NODE corepack yarn check`（`YARN_CHECK_EXIT=0`）与 `git diff --check`（`GIT_DIFF_CHECK_EXIT=0`），完整日志见 [task6-check.log](../../evidence/knowledge-m2-0/task6-check.log)。
 
 ---
 

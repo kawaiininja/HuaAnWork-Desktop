@@ -486,7 +486,7 @@ Worker 消息协议、源码文件如何拆开、1280px 断点，仍由实施计
 
 1. **`E2E-REAL: BLOCKED`**：当前无隔离 Office VM 与正版 Office 产品，`office-produced/` 真样本未产出且未入库（[`provenance.json`](../../../dsh-plugin-huaanwork/tests/fixtures/knowledge/legacy-office/office-produced/provenance.json)）。全部 30 个样本均为 `E2E-SYNTHETIC`。对应 `.doc` FastSave 与 `.ppt` 增量保存均主动收窄为 fail-closed，真 Office 多版本、真加密与多态页眉页脚/文本框统一归入设计规格 §11.2 真机验收必测项。
 2. **`PACKAGED-PENDING`**：打包 Worker 冒烟与真实 App 文件树增量仅实测 **`darwin/arm64`**；`win32/x64`、`darwin/x64`、`darwin/universal`、`linux/x64`、`linux/arm64` 须在 M2 对应打包机与真机验收补齐。
-3. **生产零污染**：临时 `legacy-office-spike.ts` 与试装依赖已清理完毕，`dsh-plugin-huaanwork/package.json`、`yarn.lock`、`THIRD_PARTY_NOTICES.md`、`extractors/index.ts` 与 `packaged-runtime-smoke.ts` 已回滚至与生产基线零 diff（[task6-restore.log](../../evidence/knowledge-m2-0/final-combination/task6-restore.log)）；主工作树 `corepack yarn check` 与 `git diff --check` 结果将在 Task 6 Step 3 完成后补充实测退出码与日志链接。
+3. **生产零污染与主工作树全仓门禁通过**：临时 `legacy-office-spike.ts` 与试装依赖已清理完毕，`dsh-plugin-huaanwork/package.json`、`yarn.lock`、`THIRD_PARTY_NOTICES.md`、`extractors/index.ts` 与 `packaged-runtime-smoke.ts` 已回滚至与生产基线零 diff（[task6-restore.log](../../evidence/knowledge-m2-0/final-combination/task6-restore.log)）；主工作树（`darwin/arm64`）顺序执行 `node --test dsh-plugin-huaanwork/scripts/legacy-office-spike/self-test.spec.mjs`（`41/41 pass`、`SELF_TEST_EXIT=0`）、`env -u ELECTRON_RUN_AS_NODE corepack yarn check`（`YARN_CHECK_EXIT=0`）与 `git diff --check`（`GIT_DIFF_CHECK_EXIT=0`）均已通过，实测记录见 [task6-check.log](../../evidence/knowledge-m2-0/task6-check.log)。
 
 ### 18.3 M2 实施计划与代码合入强制前置义务
 
