@@ -1,0 +1,3389 @@
+{
+  "schema": "legacy-office-npm-bulk-advisory-query-v2",
+  "candidateId": "xls-sheetjs-0-20-3",
+  "reconstruction": {
+    "source": "dependency-baseline.json packages + <candidate>/closure-inventory.log introduced JSONL lines; no candidate was reinstalled",
+    "baselinePackageVersionPairs": 721,
+    "introducedPackageVersionPairs": 1,
+    "reconstructedClosurePackageVersionPairs": 722,
+    "recordedCurrentPackageCount": 722,
+    "reconstructedClosureUniqueNames": 696,
+    "addedPairs": [
+      "xlsx@0.20.3"
+    ],
+    "removedPairs": [],
+    "sameNameExistingInBaseline": []
+  },
+  "endpoint": "https://registry.npmjs.org/-/npm/v1/security/advisories/bulk",
+  "queriedAt": "2026-11-29T11:07:36.514Z",
+  "request": {
+    "endpoint": "https://registry.npmjs.org/-/npm/v1/security/advisories/bulk",
+    "httpMethod": "POST",
+    "payloadFormat": "{ \"package-name\": [\"version\", ...] } (npm bulk advisories contract)",
+    "canonicalization": "Exact request body bytes = JSON.stringify(payload) with package names sorted lexicographically and each version array sorted lexicographically, no insignificant whitespace, UTF-8.",
+    "packageVersionPairCount": 722,
+    "uniquePackageNameCount": 696,
+    "payloadSha256": "11fd5da4cd3c698dd00feb7f62197779e2c88512b1c1c2e5044501a215c03a47",
+    "payload": {
+      "@agentclientprotocol/sdk": [
+        "1.4.0"
+      ],
+      "@agents-anywhere/dsh-bridge-next": [
+        "2.1.0-desktop.c46f5479651eb.r7f334f77"
+      ],
+      "@anthropic-ai/sdk": [
+        "0.129.0"
+      ],
+      "@aws-sdk/client-bedrock-runtime": [
+        "3.1127.0"
+      ],
+      "@aws-sdk/core": [
+        "3.978.1"
+      ],
+      "@aws-sdk/credential-provider-env": [
+        "3.972.72"
+      ],
+      "@aws-sdk/credential-provider-http": [
+        "3.972.74"
+      ],
+      "@aws-sdk/credential-provider-ini": [
+        "3.973.17"
+      ],
+      "@aws-sdk/credential-provider-login": [
+        "3.972.79"
+      ],
+      "@aws-sdk/credential-provider-node": [
+        "3.972.84"
+      ],
+      "@aws-sdk/credential-provider-process": [
+        "3.972.72"
+      ],
+      "@aws-sdk/credential-provider-sso": [
+        "3.973.16"
+      ],
+      "@aws-sdk/credential-provider-web-identity": [
+        "3.972.78"
+      ],
+      "@aws-sdk/eventstream-handler-node": [
+        "3.972.35"
+      ],
+      "@aws-sdk/middleware-eventstream": [
+        "3.972.30"
+      ],
+      "@aws-sdk/middleware-websocket": [
+        "3.972.54"
+      ],
+      "@aws-sdk/nested-clients": [
+        "3.997.46"
+      ],
+      "@aws-sdk/signature-v4-multi-region": [
+        "3.996.47"
+      ],
+      "@aws-sdk/token-providers": [
+        "3.1127.0",
+        "3.1138.0"
+      ],
+      "@aws-sdk/types": [
+        "3.974.6"
+      ],
+      "@aws-sdk/xml-builder": [
+        "3.972.41"
+      ],
+      "@aws/lambda-invoke-store": [
+        "0.3.0"
+      ],
+      "@babel/code-frame": [
+        "7.29.7"
+      ],
+      "@babel/helper-validator-identifier": [
+        "7.29.7"
+      ],
+      "@babel/runtime": [
+        "7.29.7"
+      ],
+      "@dataiku/uv": [
+        "0.12.0"
+      ],
+      "@dataiku/uv-darwin-arm64": [
+        "0.12.0"
+      ],
+      "@dataiku/uv-darwin-x64": [
+        "0.12.0"
+      ],
+      "@deepseek-ai/cordis": [
+        "4.0.5"
+      ],
+      "@deepseek-ai/cordis-plugin-group": [
+        "1.0.5"
+      ],
+      "@deepseek-ai/cordis-plugin-include": [
+        "1.0.10"
+      ],
+      "@deepseek-ai/cordis-plugin-loader": [
+        "1.0.6"
+      ],
+      "@deepseek-ai/cordis-plugin-timer": [
+        "1.1.7"
+      ],
+      "@deepseek-ai/cosmokit": [
+        "1.8.6"
+      ],
+      "@deepseek-ai/dsh": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-acp": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-acp-app": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-agent": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-agent-default-model": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-agent-instructions": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-agent-loop": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-agent-preset": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-agent-preset-registry": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-agent-tool-presentation": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-anonymous-user-id": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-api-account-controller": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-api-gateway": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-api-job-controller": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-api-remote-access": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-api-remotes": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-api-session-controller": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-api-settings-controller": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-api-terminal-controller": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-api-workspace-controller": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-api-workspace-files": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-app-boot": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-atomic-write": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-attachment": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-attachment-local": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-authorization": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-base": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-bash-local": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-bash-sandbox": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-brand": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-chunked-list": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-connection": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-file-upload": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-hmr": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-locale": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-modules": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-product-analytics": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-resources": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-shortcuts": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-store": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-agent-preset": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-approval": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-attachment": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-brand-official": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-chat": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-commands": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-conversation": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-cordis": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-deliverables": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-directory-picker-browse": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-directory-picker-native": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-goal": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-input-trigger": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-jobs": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-layout": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-message-feedback": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-model-selection": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-open-in-app": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-permission-presets": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-plan": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-plugin-manager": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-plugin-market": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-primitives": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-reference": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-renderer": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-schedule": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-secret-mask": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-session": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-settings": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-settings-account": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-settings-agent-loop": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-settings-general": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-settings-models": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-settings-plugin-inventory": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-settings-plugins": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-settings-session-log": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-settings-shell": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-settings-subagent": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-settings-web-search": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-shortcuts": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-sidebar": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-sidebar-browser": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-sidebar-documentpreview": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-sidebar-files": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-sidebar-right": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-sidebar-terminal": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-skill": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-slots": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-subagent": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-theme": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-tool": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-trajectory": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-user-questions": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-workflow-run": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-client-ui-workspace": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-cmdline": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-command-compact": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-command-feedback": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-command-goal": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-commands": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-compaction": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-compaction-basic": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-compaction-image-offload": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-compaction-tool-result-pruner": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-config-editor": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-cordis-client-runner": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-cordis-host-runner": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-credentials": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-credentials-local": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-deepseek-account": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-deepseek-account-platform": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-deepseek-llm-api-extensions": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-deque": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-experimental-agent-team": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-experimental-agent-team-profile": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-experimental-api-speech-to-text": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-experimental-auto-review": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-experimental-badge-skill-bundle": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-experimental-client-ui-agent-team": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-experimental-client-ui-cot-translation": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-experimental-client-ui-voice-input": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-experimental-cot-translation-bundle": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-experimental-inspector": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-experimental-inspector-profile": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-experimental-plugin-market-bundle": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-experimental-ralph-bundle": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-experimental-session-inspector": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-experimental-session-search": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-experimental-session-titles-bundle": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-experimental-speech-to-text": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-experimental-speech-to-text-sensevoice": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-experimental-terminal-bundle": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-experimental-tool-agent-team": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-experimental-tool-worktree": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-experimental-translator": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-experimental-voice-input-bundle": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-experimental-worktree": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-file-reference": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-file-reference-local": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-fs": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-fs-local": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-fs-observation-policy": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-fs-sandbox": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-goal": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-goal-round-driver": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-harness-dev-context": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-headless": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-hmr": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-home-paths": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-hook-protocol": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-host-directory-picker": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-host-directory-picker-auto": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-host-directory-picker-browse": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-host-directory-picker-native": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-host-frontend-static": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-host-open-in-app": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-host-plugin-inventory": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-host-product-telemetry-otel": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-host-webserver": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-http-proxy": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-jobs": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-jobs-local": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-launch-environment": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-lazy-require": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-llm": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-llm-deepseek": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-llm-deepseek-account": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-llm-deepseek-api-key": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-llm-pi-ai": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-llm-retry": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-mcp-client": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-mcp-resources": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-message-feedback": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-native-command": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-office-to-pdf": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-otel": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-output-retention": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-package-manifest": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-permission-presets": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-persona": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-plan-mode": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-plugin-manager": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-plugin-market": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-plugin-market-index": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-plugin-package-inventory-deepseek": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-ptc-runtime": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-ptc-runtime-node": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-pwsh-local": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-pwsh-sandbox": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-repeat-tool-reminder": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-sandbox": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-sandbox-local": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-sandbox-policy": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-sandbox-windows-acl": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-schedule": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-scope": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-sdk-app": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-sdk-jsonrpc-server": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-sdk-minimal": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-sdk-protocol": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-session": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-session-checkpoint-policy": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-session-format": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-session-format-catalog": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-session-format-v0-to-v1": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-session-format-v1-to-v2": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-session-format-v2-to-v3": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-session-format-v3-to-v4": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-session-log-deepseek": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-session-log-export": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-session-persistence": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-session-persistence-jsonl": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-session-projection": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-session-projection-cache": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-session-query": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-session-query-sqlite": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-session-reference": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-session-stats": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-session-telemetry": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-session-telemetry-otel": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-session-title": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-session-title-all-prompts-llm": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-session-title-first-prompt-llm": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-session-title-llm": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-session-turn-outline": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-settings": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-shell": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-shell-env": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-skill": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-skill-badge": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-skill-filesystem": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-skill-office": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-spill": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-spill-local": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-spill-policy": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-storage": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-storage-domain": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-storage-json": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-subagent": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-subagent-fork-in-process": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-subagent-spawn-in-process": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-subprocess": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-subprocess-local": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-system-prompt": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-terminal": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-terminal-bash": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-time-context": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-timeout": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-tmux-context": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-token-meter": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-tool-ask-user": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-tool-bash": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-tool-bash-persistent": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-tool-call-timeout-policy": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-tool-cordis": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-tool-fs": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-tool-fs-search": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-tool-goal": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-tool-jobs": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-tool-present": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-tool-pwsh": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-tool-pwsh-persistent": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-tool-ralph": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-tool-schedule": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-tool-session-query": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-tool-skill": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-tool-str-replace-editor": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-tool-subagent": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-tool-subagent-control": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-tool-terminal": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-tool-todo": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-tool-web": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-tool-workflow": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-tool-working-directory": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-tool-workspace-dependencies": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-tools": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-typert-loader": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-typert-protocol": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-typert-registry": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-user-approval": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-user-questions": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-util-code-language": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-util-crypto": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-util-time": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-util-values": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-util-workspace-path": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-web": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-web-app": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-web-fetch-http": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-web-frontend": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-web-search-deepseek": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-webhook": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-win32-process": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-workflow": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-workflow-ptc": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-working-directory": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-workspace": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/dsh-workspace-changes": [
+        "0.2.1-rc.1"
+      ],
+      "@deepseek-ai/libreoffice-kit": [
+        "0.1.5"
+      ],
+      "@deepseek-ai/libreoffice-kit-darwin-arm64": [
+        "0.1.5"
+      ],
+      "@deepseek-ai/libreoffice-kit-darwin-x64": [
+        "0.1.5"
+      ],
+      "@deepseek-ai/node-addon-system": [
+        "0.1.2"
+      ],
+      "@deepseek-ai/node-addon-system-darwin-arm64": [
+        "0.1.2"
+      ],
+      "@deepseek-ai/node-addon-system-darwin-x64": [
+        "0.1.2"
+      ],
+      "@deepseek-ai/schemastery": [
+        "3.18.5"
+      ],
+      "@earendil-works/pi-ai": [
+        "1.2.0"
+      ],
+      "@earendil-works/pi-telemetry": [
+        "1.2.0"
+      ],
+      "@eslint-community/regexpp": [
+        "4.12.2"
+      ],
+      "@google/genai": [
+        "2.21.0"
+      ],
+      "@img/colour": [
+        "1.1.0"
+      ],
+      "@img/sharp-darwin-arm64": [
+        "0.35.5"
+      ],
+      "@img/sharp-darwin-x64": [
+        "0.35.5"
+      ],
+      "@img/sharp-libvips-darwin-arm64": [
+        "1.3.4"
+      ],
+      "@img/sharp-libvips-darwin-x64": [
+        "1.3.4"
+      ],
+      "@joplin/turndown-plugin-gfm": [
+        "1.0.67"
+      ],
+      "@js-temporal/polyfill": [
+        "0.5.1"
+      ],
+      "@keyv/serialize": [
+        "1.1.1"
+      ],
+      "@koromix/koffi-darwin-arm64": [
+        "3.1.1",
+        "3.1.5"
+      ],
+      "@koromix/koffi-darwin-x64": [
+        "3.1.1",
+        "3.1.5"
+      ],
+      "@mixmark-io/domino": [
+        "2.2.0"
+      ],
+      "@modelcontextprotocol/client": [
+        "2.2.0"
+      ],
+      "@modelcontextprotocol/core": [
+        "2.2.0"
+      ],
+      "@napi-rs/canvas": [
+        "1.2.1"
+      ],
+      "@napi-rs/canvas-darwin-arm64": [
+        "1.2.1"
+      ],
+      "@napi-rs/canvas-darwin-x64": [
+        "1.2.1"
+      ],
+      "@noble/hashes": [
+        "1.4.0"
+      ],
+      "@opentelemetry/api": [
+        "1.9.1"
+      ],
+      "@opentelemetry/api-logs": [
+        "0.222.0"
+      ],
+      "@opentelemetry/core": [
+        "2.11.0"
+      ],
+      "@opentelemetry/otlp-exporter-base": [
+        "0.222.0"
+      ],
+      "@opentelemetry/otlp-transformer": [
+        "0.222.0"
+      ],
+      "@opentelemetry/resources": [
+        "2.11.0"
+      ],
+      "@opentelemetry/sdk-logs": [
+        "0.222.0"
+      ],
+      "@opentelemetry/sdk-metrics": [
+        "2.11.0"
+      ],
+      "@opentelemetry/sdk-trace": [
+        "2.11.0"
+      ],
+      "@opentelemetry/semantic-conventions": [
+        "1.43.0"
+      ],
+      "@peculiar/asn1-cms": [
+        "2.9.4"
+      ],
+      "@peculiar/asn1-csr": [
+        "2.9.4"
+      ],
+      "@peculiar/asn1-ecc": [
+        "2.9.4"
+      ],
+      "@peculiar/asn1-pfx": [
+        "2.9.4"
+      ],
+      "@peculiar/asn1-pkcs8": [
+        "2.9.4"
+      ],
+      "@peculiar/asn1-pkcs9": [
+        "2.9.4"
+      ],
+      "@peculiar/asn1-rsa": [
+        "2.9.4"
+      ],
+      "@peculiar/asn1-schema": [
+        "2.9.4"
+      ],
+      "@peculiar/asn1-x509": [
+        "2.9.4"
+      ],
+      "@peculiar/asn1-x509-attr": [
+        "2.9.4"
+      ],
+      "@peculiar/utils": [
+        "2.0.3"
+      ],
+      "@peculiar/x509": [
+        "1.14.3"
+      ],
+      "@protobufjs/aspromise": [
+        "1.1.2"
+      ],
+      "@protobufjs/base64": [
+        "1.1.2"
+      ],
+      "@protobufjs/codegen": [
+        "2.0.5"
+      ],
+      "@protobufjs/eventemitter": [
+        "1.1.1"
+      ],
+      "@protobufjs/fetch": [
+        "1.1.1"
+      ],
+      "@protobufjs/float": [
+        "1.0.2"
+      ],
+      "@protobufjs/path": [
+        "1.1.2"
+      ],
+      "@protobufjs/pool": [
+        "1.1.0"
+      ],
+      "@protobufjs/utf8": [
+        "1.1.2"
+      ],
+      "@sec-ant/readable-stream": [
+        "0.4.1"
+      ],
+      "@sindresorhus/is": [
+        "7.2.0"
+      ],
+      "@sindresorhus/merge-streams": [
+        "4.0.0"
+      ],
+      "@smithy/core": [
+        "3.35.0"
+      ],
+      "@smithy/credential-provider-imds": [
+        "4.5.2"
+      ],
+      "@smithy/fetch-http-handler": [
+        "5.8.0"
+      ],
+      "@smithy/node-http-handler": [
+        "4.12.1"
+      ],
+      "@smithy/signature-v4": [
+        "5.7.4"
+      ],
+      "@smithy/types": [
+        "4.19.0"
+      ],
+      "@stablelib/base64": [
+        "1.0.1"
+      ],
+      "@standard-schema/spec": [
+        "1.1.0"
+      ],
+      "@swc/helpers": [
+        "0.5.23"
+      ],
+      "@types/debug": [
+        "4.1.13"
+      ],
+      "@types/hast": [
+        "3.0.5"
+      ],
+      "@types/http-cache-semantics": [
+        "4.2.0"
+      ],
+      "@types/katex": [
+        "0.16.8"
+      ],
+      "@types/mdast": [
+        "4.0.4"
+      ],
+      "@types/ms": [
+        "2.1.0"
+      ],
+      "@types/node": [
+        "26.2.0"
+      ],
+      "@types/retry": [
+        "0.12.0"
+      ],
+      "@types/unist": [
+        "3.0.3"
+      ],
+      "@vscode/ripgrep": [
+        "1.18.0"
+      ],
+      "@vscode/ripgrep-darwin-arm64": [
+        "1.18.0"
+      ],
+      "@vscode/ripgrep-darwin-x64": [
+        "1.18.0"
+      ],
+      "@xterm/addon-serialize": [
+        "0.14.0"
+      ],
+      "@xterm/headless": [
+        "6.0.0"
+      ],
+      "adm-zip": [
+        "0.6.0"
+      ],
+      "agent-base": [
+        "7.1.4",
+        "9.0.0"
+      ],
+      "ajv": [
+        "8.20.0"
+      ],
+      "ajv-formats": [
+        "3.0.1"
+      ],
+      "ansi-regex": [
+        "5.0.1"
+      ],
+      "ansi-styles": [
+        "4.3.0"
+      ],
+      "argparse": [
+        "2.0.1"
+      ],
+      "asn1js": [
+        "3.0.10"
+      ],
+      "base64-js": [
+        "1.5.1"
+      ],
+      "bignumber.js": [
+        "9.3.1"
+      ],
+      "bowser": [
+        "2.14.1"
+      ],
+      "brotli": [
+        "1.3.3"
+      ],
+      "buffer-equal-constant-time": [
+        "1.0.1"
+      ],
+      "bundle-name": [
+        "4.1.0"
+      ],
+      "byte-counter": [
+        "0.1.0"
+      ],
+      "bytes": [
+        "3.1.2"
+      ],
+      "bytestreamjs": [
+        "2.0.1"
+      ],
+      "cacheable-lookup": [
+        "7.0.0"
+      ],
+      "cacheable-request": [
+        "13.0.19"
+      ],
+      "camelcase": [
+        "5.3.1"
+      ],
+      "ccount": [
+        "2.0.1"
+      ],
+      "character-entities": [
+        "2.0.2"
+      ],
+      "chokidar": [
+        "5.0.0"
+      ],
+      "cliui": [
+        "6.0.0"
+      ],
+      "clone": [
+        "2.1.2"
+      ],
+      "clsx": [
+        "2.1.1"
+      ],
+      "color-convert": [
+        "2.0.1"
+      ],
+      "color-name": [
+        "1.1.4"
+      ],
+      "commander": [
+        "15.0.0",
+        "8.3.0"
+      ],
+      "compressible": [
+        "2.0.18"
+      ],
+      "compression": [
+        "1.8.1"
+      ],
+      "content-type": [
+        "2.1.0"
+      ],
+      "cross-spawn": [
+        "7.0.6"
+      ],
+      "data-uri-to-buffer": [
+        "4.0.1"
+      ],
+      "debug": [
+        "2.6.9",
+        "4.4.3"
+      ],
+      "decamelize": [
+        "1.2.0"
+      ],
+      "decode-named-character-reference": [
+        "1.3.0"
+      ],
+      "decompress-response": [
+        "10.0.0"
+      ],
+      "default-browser": [
+        "5.5.1"
+      ],
+      "default-browser-id": [
+        "5.0.1"
+      ],
+      "define-lazy-prop": [
+        "3.0.0"
+      ],
+      "depd": [
+        "2.0.0"
+      ],
+      "dequal": [
+        "2.0.3"
+      ],
+      "detect-libc": [
+        "2.1.2"
+      ],
+      "devlop": [
+        "1.1.0"
+      ],
+      "dfa": [
+        "1.2.0"
+      ],
+      "diff": [
+        "9.0.0"
+      ],
+      "dijkstrajs": [
+        "1.0.3"
+      ],
+      "dsh-community-market": [
+        "0.1.0-dev.0"
+      ],
+      "dshmarket": [
+        "1.73.7"
+      ],
+      "ecdsa-sig-formatter": [
+        "1.0.11"
+      ],
+      "ee-first": [
+        "1.1.1"
+      ],
+      "emoji-regex": [
+        "8.0.0"
+      ],
+      "encodeurl": [
+        "2.0.0"
+      ],
+      "escape-html": [
+        "1.0.3"
+      ],
+      "escape-string-regexp": [
+        "5.0.0"
+      ],
+      "etag": [
+        "1.8.1"
+      ],
+      "eventsource": [
+        "3.0.7"
+      ],
+      "eventsource-parser": [
+        "3.1.1"
+      ],
+      "execa": [
+        "10.1.0"
+      ],
+      "extend": [
+        "3.0.2"
+      ],
+      "fast-deep-equal": [
+        "3.1.3"
+      ],
+      "fast-sha256": [
+        "1.3.0"
+      ],
+      "fast-uri": [
+        "3.1.5"
+      ],
+      "fetch-blob": [
+        "3.2.0"
+      ],
+      "fflate": [
+        "0.8.2",
+        "0.8.3"
+      ],
+      "figures": [
+        "6.1.0"
+      ],
+      "find-up": [
+        "4.1.0"
+      ],
+      "fontkit": [
+        "2.0.4"
+      ],
+      "form-data-encoder": [
+        "4.1.0"
+      ],
+      "formdata-polyfill": [
+        "4.0.10"
+      ],
+      "fresh": [
+        "2.0.0"
+      ],
+      "fs-ext": [
+        "2.1.1"
+      ],
+      "gaxios": [
+        "7.3.1"
+      ],
+      "gcp-metadata": [
+        "8.1.2"
+      ],
+      "get-caller-file": [
+        "2.0.5"
+      ],
+      "get-stream": [
+        "9.0.1"
+      ],
+      "google-auth-library": [
+        "10.9.1"
+      ],
+      "google-logging-utils": [
+        "1.1.3",
+        "1.2.0"
+      ],
+      "got": [
+        "14.6.6"
+      ],
+      "http-cache-semantics": [
+        "4.2.0"
+      ],
+      "http-errors": [
+        "2.0.1"
+      ],
+      "http-proxy-agent": [
+        "9.1.0"
+      ],
+      "http2-wrapper": [
+        "2.2.1"
+      ],
+      "https-proxy-agent": [
+        "7.0.6",
+        "9.1.0"
+      ],
+      "human-signals": [
+        "8.0.1"
+      ],
+      "inherits": [
+        "2.0.4"
+      ],
+      "ipaddr.js": [
+        "2.5.0"
+      ],
+      "is-docker": [
+        "3.0.0"
+      ],
+      "is-fullwidth-code-point": [
+        "3.0.0"
+      ],
+      "is-in-ssh": [
+        "1.0.0"
+      ],
+      "is-inside-container": [
+        "1.0.0"
+      ],
+      "is-plain-obj": [
+        "4.1.0"
+      ],
+      "is-stream": [
+        "4.0.1"
+      ],
+      "is-unicode-supported": [
+        "2.1.0"
+      ],
+      "is-wsl": [
+        "3.1.1"
+      ],
+      "isexe": [
+        "2.0.0"
+      ],
+      "jose": [
+        "6.2.8"
+      ],
+      "js-tokens": [
+        "4.0.0"
+      ],
+      "js-yaml": [
+        "4.3.1",
+        "4.3.2"
+      ],
+      "jsbi": [
+        "4.3.2"
+      ],
+      "json-bigint": [
+        "1.0.0"
+      ],
+      "json-schema-to-ts": [
+        "3.1.1"
+      ],
+      "json-schema-traverse": [
+        "1.0.0"
+      ],
+      "jwa": [
+        "2.0.1"
+      ],
+      "jws": [
+        "4.0.1"
+      ],
+      "katex": [
+        "0.16.47"
+      ],
+      "keyv": [
+        "5.6.0"
+      ],
+      "koffi": [
+        "3.1.1",
+        "3.1.5"
+      ],
+      "locate-path": [
+        "5.0.0"
+      ],
+      "long": [
+        "5.3.2"
+      ],
+      "longest-streak": [
+        "3.1.0"
+      ],
+      "loose-envify": [
+        "1.4.0"
+      ],
+      "lowercase-keys": [
+        "3.0.0"
+      ],
+      "lucide-react": [
+        "1.41.0"
+      ],
+      "markdown-table": [
+        "3.1.0"
+      ],
+      "mdast-util-find-and-replace": [
+        "3.0.4"
+      ],
+      "mdast-util-from-markdown": [
+        "2.1.0"
+      ],
+      "mdast-util-gfm": [
+        "3.1.0"
+      ],
+      "mdast-util-gfm-autolink-literal": [
+        "2.1.0"
+      ],
+      "mdast-util-gfm-footnote": [
+        "2.1.0"
+      ],
+      "mdast-util-gfm-strikethrough": [
+        "2.0.1"
+      ],
+      "mdast-util-gfm-table": [
+        "2.0.1"
+      ],
+      "mdast-util-gfm-task-list-item": [
+        "2.0.1"
+      ],
+      "mdast-util-math": [
+        "3.0.0"
+      ],
+      "mdast-util-phrasing": [
+        "4.1.0"
+      ],
+      "mdast-util-to-markdown": [
+        "2.2.3"
+      ],
+      "mdast-util-to-string": [
+        "4.0.0"
+      ],
+      "meshcall": [
+        "0.3.0"
+      ],
+      "meshcall-router-darwin-arm64": [
+        "0.3.0"
+      ],
+      "meshcall-router-darwin-x64": [
+        "0.3.0"
+      ],
+      "micromark": [
+        "4.0.3"
+      ],
+      "micromark-core-commonmark": [
+        "2.0.4"
+      ],
+      "micromark-extension-gfm": [
+        "3.0.0"
+      ],
+      "micromark-extension-gfm-autolink-literal": [
+        "2.1.0"
+      ],
+      "micromark-extension-gfm-footnote": [
+        "2.1.0"
+      ],
+      "micromark-extension-gfm-strikethrough": [
+        "2.1.0"
+      ],
+      "micromark-extension-gfm-table": [
+        "2.1.2"
+      ],
+      "micromark-extension-gfm-tagfilter": [
+        "2.0.0"
+      ],
+      "micromark-extension-gfm-task-list-item": [
+        "2.1.0"
+      ],
+      "micromark-extension-math": [
+        "3.1.0"
+      ],
+      "micromark-factory-destination": [
+        "2.0.1"
+      ],
+      "micromark-factory-label": [
+        "2.0.1"
+      ],
+      "micromark-factory-space": [
+        "2.1.0"
+      ],
+      "micromark-factory-title": [
+        "2.0.1"
+      ],
+      "micromark-factory-whitespace": [
+        "2.0.1"
+      ],
+      "micromark-util-character": [
+        "2.1.1"
+      ],
+      "micromark-util-chunked": [
+        "2.0.1"
+      ],
+      "micromark-util-classify-character": [
+        "2.0.1"
+      ],
+      "micromark-util-combine-extensions": [
+        "2.0.1"
+      ],
+      "micromark-util-decode-numeric-character-reference": [
+        "2.0.2"
+      ],
+      "micromark-util-decode-string": [
+        "2.0.1"
+      ],
+      "micromark-util-edit-map": [
+        "1.0.0"
+      ],
+      "micromark-util-encode": [
+        "2.0.1"
+      ],
+      "micromark-util-html-tag-name": [
+        "2.0.1"
+      ],
+      "micromark-util-normalize-identifier": [
+        "2.0.1"
+      ],
+      "micromark-util-resolve-all": [
+        "2.0.1"
+      ],
+      "micromark-util-sanitize-uri": [
+        "2.0.1"
+      ],
+      "micromark-util-subtokenize": [
+        "2.1.0"
+      ],
+      "micromark-util-symbol": [
+        "2.0.1"
+      ],
+      "micromark-util-types": [
+        "2.0.3"
+      ],
+      "mime-db": [
+        "1.54.0"
+      ],
+      "mime-types": [
+        "3.0.2"
+      ],
+      "mimic-response": [
+        "4.0.0"
+      ],
+      "minisearch": [
+        "7.2.0"
+      ],
+      "ms": [
+        "2.0.0",
+        "2.1.3"
+      ],
+      "nan": [
+        "2.28.0"
+      ],
+      "negotiator": [
+        "0.6.4",
+        "1.1.0"
+      ],
+      "node-addon-api": [
+        "7.1.1"
+      ],
+      "node-addon-native-custom-loader": [
+        "0.1.6",
+        "0.1.9"
+      ],
+      "node-addon-require-builtin": [
+        "0.1.6",
+        "0.1.9"
+      ],
+      "node-addon-require-builtin-darwin-arm64": [
+        "0.1.6",
+        "0.1.9"
+      ],
+      "node-addon-require-builtin-darwin-x64": [
+        "0.1.6",
+        "0.1.9"
+      ],
+      "node-domexception": [
+        "1.0.0"
+      ],
+      "node-fetch": [
+        "3.3.2"
+      ],
+      "node-pty": [
+        "1.2.0-beta.15"
+      ],
+      "normalize-url": [
+        "8.1.1"
+      ],
+      "npm-run-path": [
+        "6.0.0"
+      ],
+      "on-finished": [
+        "2.4.1"
+      ],
+      "on-headers": [
+        "1.1.0"
+      ],
+      "open": [
+        "11.0.4"
+      ],
+      "openai": [
+        "7.19.0"
+      ],
+      "p-cancelable": [
+        "4.0.1"
+      ],
+      "p-limit": [
+        "2.3.0",
+        "7.3.3"
+      ],
+      "p-locate": [
+        "4.1.0"
+      ],
+      "p-retry": [
+        "4.6.2"
+      ],
+      "p-try": [
+        "2.2.0"
+      ],
+      "pako": [
+        "0.2.9"
+      ],
+      "parse-ms": [
+        "4.0.0"
+      ],
+      "parseurl": [
+        "1.3.3"
+      ],
+      "partial-json": [
+        "0.1.7"
+      ],
+      "path-exists": [
+        "4.0.0"
+      ],
+      "path-key": [
+        "3.1.1",
+        "4.0.0"
+      ],
+      "pdfjs-dist": [
+        "6.5.438"
+      ],
+      "picocolors": [
+        "1.1.1"
+      ],
+      "picomatch": [
+        "4.0.7"
+      ],
+      "pkce-challenge": [
+        "5.0.1"
+      ],
+      "pkijs": [
+        "3.4.0"
+      ],
+      "playwright-core": [
+        "1.63.0"
+      ],
+      "pngjs": [
+        "5.0.0"
+      ],
+      "pnpm": [
+        "11.8.0"
+      ],
+      "powershell-utils": [
+        "0.1.0",
+        "0.2.1"
+      ],
+      "pretty-ms": [
+        "9.3.1"
+      ],
+      "protobufjs": [
+        "7.6.5"
+      ],
+      "proxy-agent-negotiate": [
+        "1.1.0"
+      ],
+      "pvtsutils": [
+        "1.3.6"
+      ],
+      "pvutils": [
+        "1.2.0"
+      ],
+      "qrcode": [
+        "1.5.4"
+      ],
+      "quick-lru": [
+        "5.1.1"
+      ],
+      "range-parser": [
+        "1.3.0"
+      ],
+      "react": [
+        "18.3.1"
+      ],
+      "readdirp": [
+        "5.1.1"
+      ],
+      "reflect-metadata": [
+        "0.2.2"
+      ],
+      "require-directory": [
+        "2.1.1"
+      ],
+      "require-from-string": [
+        "2.0.2"
+      ],
+      "require-main-filename": [
+        "2.0.0"
+      ],
+      "resolve-alpn": [
+        "1.2.1"
+      ],
+      "resolve.exports": [
+        "2.0.3"
+      ],
+      "responselike": [
+        "4.0.2"
+      ],
+      "restructure": [
+        "3.0.2"
+      ],
+      "retry": [
+        "0.13.1"
+      ],
+      "run-applescript": [
+        "7.1.0"
+      ],
+      "safe-buffer": [
+        "5.2.1"
+      ],
+      "saxes": [
+        "6.0.0"
+      ],
+      "selfsigned": [
+        "5.5.0"
+      ],
+      "semver": [
+        "7.8.5"
+      ],
+      "send": [
+        "1.2.1"
+      ],
+      "serve-static": [
+        "2.2.1"
+      ],
+      "set-blocking": [
+        "2.0.0"
+      ],
+      "setprototypeof": [
+        "1.2.0"
+      ],
+      "sharp": [
+        "0.35.5"
+      ],
+      "shebang-command": [
+        "2.0.0"
+      ],
+      "shebang-regex": [
+        "3.0.0"
+      ],
+      "sherpa-onnx-darwin-arm64": [
+        "1.13.8"
+      ],
+      "sherpa-onnx-darwin-x64": [
+        "1.13.8"
+      ],
+      "sherpa-onnx-node": [
+        "1.13.8"
+      ],
+      "signal-exit": [
+        "4.1.0"
+      ],
+      "sonner": [
+        "2.0.8"
+      ],
+      "standardwebhooks": [
+        "1.1.1"
+      ],
+      "statuses": [
+        "2.0.2"
+      ],
+      "string-width": [
+        "4.2.3"
+      ],
+      "strip-ansi": [
+        "6.0.1"
+      ],
+      "strip-final-newline": [
+        "4.0.0"
+      ],
+      "tiny-inflate": [
+        "1.0.3"
+      ],
+      "toidentifier": [
+        "1.0.1"
+      ],
+      "ts-algebra": [
+        "2.0.0"
+      ],
+      "tslib": [
+        "1.14.1",
+        "2.8.1"
+      ],
+      "tsyringe": [
+        "4.10.0"
+      ],
+      "turndown": [
+        "7.2.4"
+      ],
+      "type-fest": [
+        "4.41.0"
+      ],
+      "typebox": [
+        "1.3.27"
+      ],
+      "undici": [
+        "7.30.0",
+        "8.11.2"
+      ],
+      "undici-types": [
+        "8.3.0"
+      ],
+      "unicode-properties": [
+        "1.4.1"
+      ],
+      "unicode-trie": [
+        "2.0.0"
+      ],
+      "unicorn-magic": [
+        "0.3.0"
+      ],
+      "unist-util-is": [
+        "6.0.1"
+      ],
+      "unist-util-remove-position": [
+        "5.0.0"
+      ],
+      "unist-util-stringify-position": [
+        "4.0.0"
+      ],
+      "unist-util-visit": [
+        "5.2.0"
+      ],
+      "unist-util-visit-parents": [
+        "6.1.0"
+      ],
+      "vary": [
+        "1.1.2"
+      ],
+      "web-streams-polyfill": [
+        "3.3.3"
+      ],
+      "which": [
+        "2.0.2"
+      ],
+      "which-command": [
+        "0.1.0"
+      ],
+      "which-module": [
+        "2.0.1"
+      ],
+      "wrap-ansi": [
+        "6.2.0"
+      ],
+      "ws": [
+        "8.21.3",
+        "8.22.0"
+      ],
+      "wsl-utils": [
+        "1.0.0"
+      ],
+      "xlsx": [
+        "0.20.3"
+      ],
+      "xmlchars": [
+        "2.2.0"
+      ],
+      "y18n": [
+        "4.0.3"
+      ],
+      "yaml": [
+        "2.9.0",
+        "2.9.1"
+      ],
+      "yargs": [
+        "15.4.1"
+      ],
+      "yargs-parser": [
+        "18.1.3"
+      ],
+      "yocto-queue": [
+        "1.2.2"
+      ],
+      "yoctocolors": [
+        "2.2.0"
+      ],
+      "zod": [
+        "4.4.3",
+        "4.6.5",
+        "4.6.7"
+      ],
+      "zwitch": [
+        "2.0.4"
+      ]
+    }
+  },
+  "httpStatus": 200,
+  "response": {
+    "@modelcontextprotocol/client": [
+      {
+        "id": 1244497,
+        "url": "https://github.com/advisories/GHSA-6prh-2h8m-c8cw",
+        "title": "MCP TypeScript client SDK: HTTP client transports and OAuth requests followed cross-origin redirects and re-sent custom headers and request bodies",
+        "severity": "moderate",
+        "vulnerable_versions": ">=2.0.0 <2.3.0",
+        "cwe": [
+          "CWE-200"
+        ],
+        "cvss": {
+          "score": 6.5,
+          "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:L/A:N"
+        }
+      }
+    ],
+    "adm-zip": [
+      {
+        "id": 1193734,
+        "url": "https://github.com/advisories/GHSA-vwc7-r8mq-g2x9",
+        "title": "adm-zip extraction follows destination symlinks, allowing arbitrary file overwrite",
+        "severity": "moderate",
+        "vulnerable_versions": ">=0.5.9 <=0.6.0",
+        "cwe": [
+          "CWE-59"
+        ],
+        "cvss": {
+          "score": 6.5,
+          "vectorString": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:C/C:N/I:H/A:N"
+        }
+      },
+      {
+        "id": 1239030,
+        "url": "https://github.com/advisories/GHSA-7q85-xj36-vmfc",
+        "title": "adm-zip: Uncontrolled memory allocation via the declared uncompressed size (DoS)",
+        "severity": "high",
+        "vulnerable_versions": "<0.6.1",
+        "cwe": [
+          "CWE-789"
+        ],
+        "cvss": {
+          "score": 7.5,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+        }
+      },
+      {
+        "id": 1240032,
+        "url": "https://github.com/advisories/GHSA-rcw4-f5rp-g42v",
+        "title": "adm-zip: Decompression-bomb protection (fix for CVE-2026-39244) can be bypassed by declaring uncompressed size as 0",
+        "severity": "high",
+        "vulnerable_versions": "<=0.6.0",
+        "cwe": [
+          "CWE-409"
+        ],
+        "cvss": {
+          "score": 7.5,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+        }
+      },
+      {
+        "id": 1240034,
+        "url": "https://github.com/advisories/GHSA-j5f4-cc29-5x44",
+        "title": "adm-zip extraction preserves SUID/SGID bits from untrusted ZIPs -> local privilege escalation",
+        "severity": "high",
+        "vulnerable_versions": "<=0.6.0",
+        "cwe": [
+          "CWE-732"
+        ],
+        "cvss": {
+          "score": 7.1,
+          "vectorString": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N"
+        }
+      },
+      {
+        "id": 1240064,
+        "url": "https://github.com/advisories/GHSA-p634-w6r4-rjp2",
+        "title": "adm-zip: Duplicate ZIP entry names: getEntry() and extractAllTo() resolve to different content",
+        "severity": "moderate",
+        "vulnerable_versions": "<=0.6.0",
+        "cwe": [
+          "CWE-436",
+          "CWE-696"
+        ],
+        "cvss": {
+          "score": 5.9,
+          "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:N"
+        }
+      },
+      {
+        "id": 1240065,
+        "url": "https://github.com/advisories/GHSA-c6fg-446q-cg94",
+        "title": "adm-zip: getDataAsync() bypasses the maxOutputLength size guard enforced by the synchronous getData() path",
+        "severity": "moderate",
+        "vulnerable_versions": "<=0.6.0",
+        "cwe": [
+          "CWE-400",
+          "CWE-770"
+        ],
+        "cvss": {
+          "score": 5.3,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L"
+        }
+      },
+      {
+        "id": 1240066,
+        "url": "https://github.com/advisories/GHSA-8238-w5pm-2374",
+        "title": "adm-zip: Unhandled error event in async DEFLATE decompression crashes Node.js process (DoS)",
+        "severity": "high",
+        "vulnerable_versions": "<=0.6.0",
+        "cwe": [
+          "CWE-248",
+          "CWE-400"
+        ],
+        "cvss": {
+          "score": 7.5,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+        }
+      }
+    ],
+    "compression": [
+      {
+        "id": 1241221,
+        "url": "https://github.com/advisories/GHSA-vc2v-76pw-4v95",
+        "title": "compression vulnerable to Denial of Service via memory leak on premature response close",
+        "severity": "high",
+        "vulnerable_versions": "<1.8.2",
+        "cwe": [
+          "CWE-401",
+          "CWE-459"
+        ],
+        "cvss": {
+          "score": 7.5,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+        }
+      }
+    ],
+    "fast-uri": [
+      {
+        "id": 1158521,
+        "url": "https://github.com/advisories/GHSA-5jgf-p345-68v8",
+        "title": "fast-uri vulnerable to host confusion via skipped IDN canonicalization on scheme-relative references",
+        "severity": "high",
+        "vulnerable_versions": ">=3.1.3 <3.1.6",
+        "cwe": [
+          "CWE-436"
+        ],
+        "cvss": {
+          "score": 7.5,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+        }
+      },
+      {
+        "id": 1158524,
+        "url": "https://github.com/advisories/GHSA-f65p-4m7j-42xc",
+        "title": "fast-uri vulnerable to server-side request forgery via malformed IPv6 normalization",
+        "severity": "high",
+        "vulnerable_versions": ">=3.0.0 <3.1.6",
+        "cwe": [
+          "CWE-20",
+          "CWE-918"
+        ],
+        "cvss": {
+          "score": 7.5,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+        }
+      },
+      {
+        "id": 1158527,
+        "url": "https://github.com/advisories/GHSA-fph4-wmhf-6fwf",
+        "title": "fast-uri vulnerable to server-side request forgery via repeated hostname percent-decoding",
+        "severity": "high",
+        "vulnerable_versions": ">=3.1.2 <3.1.6",
+        "cwe": [
+          "CWE-174",
+          "CWE-918"
+        ],
+        "cvss": {
+          "score": 7.5,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+        }
+      },
+      {
+        "id": 1158530,
+        "url": "https://github.com/advisories/GHSA-jqff-g426-hqxp",
+        "title": "fast-uri vulnerable to host confusion via percent-encoded scheme normalization",
+        "severity": "high",
+        "vulnerable_versions": ">=3.0.0 <3.1.6",
+        "cwe": [
+          "CWE-177"
+        ],
+        "cvss": {
+          "score": 7.5,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+        }
+      },
+      {
+        "id": 1239943,
+        "url": "https://github.com/advisories/GHSA-qw65-cvwx-89v3",
+        "title": "fast-uri vulnerable to authority injection via an unvalidated port in serialize",
+        "severity": "high",
+        "vulnerable_versions": ">=3.0.0 <3.1.7",
+        "cwe": [
+          "CWE-116"
+        ],
+        "cvss": {
+          "score": 7.5,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+        }
+      },
+      {
+        "id": 1240091,
+        "url": "https://github.com/advisories/GHSA-hrr3-gc8f-f4qj",
+        "title": "fast-uri vulnerable to inconsistent host case normalization via percent-encoded octets",
+        "severity": "moderate",
+        "vulnerable_versions": ">=3.0.0 <3.1.8",
+        "cwe": [
+          "CWE-178"
+        ],
+        "cvss": {
+          "score": 4.8,
+          "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:N"
+        }
+      },
+      {
+        "id": 1243098,
+        "url": "https://github.com/advisories/GHSA-w74x-v6f9-j3xg",
+        "title": "fast-uri vulnerable to URI scheme spoofing via percent-encoded scheme decoding",
+        "severity": "moderate",
+        "vulnerable_versions": ">=3.0.0 <3.1.9",
+        "cwe": [
+          "CWE-172",
+          "CWE-180"
+        ],
+        "cvss": {
+          "score": 6.1,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"
+        }
+      },
+      {
+        "id": 1243101,
+        "url": "https://github.com/advisories/GHSA-xhq7-xmqj-769h",
+        "title": "fast-uri vulnerable to improper path equivalence in relative reference normalization",
+        "severity": "low",
+        "vulnerable_versions": ">=3.0.0 <3.1.9",
+        "cwe": [
+          "CWE-41"
+        ],
+        "cvss": {
+          "score": 3.7,
+          "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:N"
+        }
+      },
+      {
+        "id": 1243104,
+        "url": "https://github.com/advisories/GHSA-wjr9-j795-jxcr",
+        "title": "fast-uri vulnerable to host confusion via unchecked WHATWG host canonicalization",
+        "severity": "moderate",
+        "vulnerable_versions": ">=3.1.3 <3.1.9",
+        "cwe": [
+          "CWE-20",
+          "CWE-436"
+        ],
+        "cvss": {
+          "score": 4.8,
+          "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:N"
+        }
+      },
+      {
+        "id": 1243107,
+        "url": "https://github.com/advisories/GHSA-333x-w4r6-6crp",
+        "title": "fast-uri vulnerable to scheme injection via an unescaped first-segment colon in suffix references",
+        "severity": "low",
+        "vulnerable_versions": ">=3.0.0 <3.1.9",
+        "cwe": [
+          "CWE-41",
+          "CWE-116"
+        ],
+        "cvss": {
+          "score": 3.7,
+          "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:N"
+        }
+      }
+    ],
+    "fflate": [
+      {
+        "id": 1164782,
+        "url": "https://github.com/advisories/GHSA-px8p-9vwx-vf98",
+        "title": "fflate unzipSync can enter an infinite loop when parsing malformed ZIP64 archives",
+        "severity": "moderate",
+        "vulnerable_versions": ">=0.8.0 <0.8.3",
+        "cwe": [
+          "CWE-400"
+        ],
+        "cvss": {
+          "score": 7.5,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+        }
+      }
+    ],
+    "js-yaml": [
+      {
+        "id": 1193727,
+        "url": "https://github.com/advisories/GHSA-2883-xcg3-v3hh",
+        "title": "js-yaml: maxTotalMergeKeys does not limit CPU use for empty merge sources",
+        "severity": "high",
+        "vulnerable_versions": ">=4.0.0 <4.3.2",
+        "cwe": [
+          "CWE-400",
+          "CWE-407"
+        ],
+        "cvss": {
+          "score": 7.5,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+        }
+      }
+    ],
+    "katex": [
+      {
+        "id": 1241206,
+        "url": "https://github.com/advisories/GHSA-238p-pmpm-9mq7",
+        "title": "KaTeX: Existing prototype pollution can bypass trust restrictions",
+        "severity": "low",
+        "vulnerable_versions": ">=0.11.0 <0.18.2",
+        "cwe": [
+          "CWE-807"
+        ],
+        "cvss": {
+          "score": 0,
+          "vectorString": null
+        }
+      }
+    ],
+    "pnpm": [
+      {
+        "id": 1158509,
+        "url": "https://github.com/advisories/GHSA-c59q-g84q-2gj5",
+        "title": "pnpm: Virtual store linker path traversal via unvalidated depPath name in lockfileToDepGraph",
+        "severity": "high",
+        "vulnerable_versions": ">=11.0.0 <11.11.0",
+        "cwe": [
+          "CWE-22"
+        ],
+        "cvss": {
+          "score": 7.1,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:N/I:H/A:L"
+        }
+      },
+      {
+        "id": 1158511,
+        "url": "https://github.com/advisories/GHSA-vq4v-j7r6-jq4m",
+        "title": "pnpm: A tarball dependency's manifest `name` escapes node_modules → arbitrary file write/overwrite on install",
+        "severity": "high",
+        "vulnerable_versions": ">=11.0.0 <11.11.0",
+        "cwe": [
+          "CWE-22",
+          "CWE-73",
+          "CWE-94"
+        ],
+        "cvss": {
+          "score": 7.5,
+          "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H"
+        }
+      },
+      {
+        "id": 1153191,
+        "url": "https://github.com/advisories/GHSA-vx52-2968-3vc6",
+        "title": "pnpm: Environment secrets exfiltrated via env-placeholder expansion in proxy settings read from an untrusted pnpm-workspace.yaml",
+        "severity": "high",
+        "vulnerable_versions": ">=11.0.0 <11.11.0",
+        "cwe": [
+          "CWE-201",
+          "CWE-319",
+          "CWE-522"
+        ],
+        "cvss": {
+          "score": 7.4,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:H/I:N/A:N"
+        }
+      }
+    ],
+    "undici": [
+      {
+        "id": 1243077,
+        "url": "https://github.com/advisories/GHSA-4qv8-2p9j-2685",
+        "title": "undici vulnerable to Denial of Service via unbounded memory in the EventSource parser",
+        "severity": "moderate",
+        "vulnerable_versions": ">=8.0.0 <8.12.2",
+        "cwe": [
+          "CWE-770"
+        ],
+        "cvss": {
+          "score": 5.9,
+          "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+        }
+      },
+      {
+        "id": 1243078,
+        "url": "https://github.com/advisories/GHSA-4qv8-2p9j-2685",
+        "title": "undici vulnerable to Denial of Service via unbounded memory in the EventSource parser",
+        "severity": "moderate",
+        "vulnerable_versions": ">=7.0.0 <7.30.1",
+        "cwe": [
+          "CWE-770"
+        ],
+        "cvss": {
+          "score": 5.9,
+          "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+        }
+      },
+      {
+        "id": 1243080,
+        "url": "https://github.com/advisories/GHSA-f72v-6w45-q472",
+        "title": "undici vulnerable to Subresource Integrity bypass via non-lowercase algorithm tokens",
+        "severity": "moderate",
+        "vulnerable_versions": ">=8.0.0 <8.12.2",
+        "cwe": [
+          "CWE-178"
+        ],
+        "cvss": {
+          "score": 5.9,
+          "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:N"
+        }
+      },
+      {
+        "id": 1243081,
+        "url": "https://github.com/advisories/GHSA-f72v-6w45-q472",
+        "title": "undici vulnerable to Subresource Integrity bypass via non-lowercase algorithm tokens",
+        "severity": "moderate",
+        "vulnerable_versions": ">=7.15.0 <7.30.1",
+        "cwe": [
+          "CWE-178"
+        ],
+        "cvss": {
+          "score": 5.9,
+          "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:N"
+        }
+      },
+      {
+        "id": 1243112,
+        "url": "https://github.com/advisories/GHSA-xjj6-f33q-929c",
+        "title": "undici vulnerable to Denial of Service via unhandled error on excessive content-encodings",
+        "severity": "high",
+        "vulnerable_versions": ">=8.0.0 <8.12.2",
+        "cwe": [
+          "CWE-248",
+          "CWE-459"
+        ],
+        "cvss": {
+          "score": 7.5,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+        }
+      },
+      {
+        "id": 1243113,
+        "url": "https://github.com/advisories/GHSA-xjj6-f33q-929c",
+        "title": "undici vulnerable to Denial of Service via unhandled error on excessive content-encodings",
+        "severity": "high",
+        "vulnerable_versions": ">=7.18.0 <7.30.1",
+        "cwe": [
+          "CWE-248",
+          "CWE-459"
+        ],
+        "cvss": {
+          "score": 7.5,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+        }
+      },
+      {
+        "id": 1243472,
+        "url": "https://github.com/advisories/GHSA-4w7w-5xrc-9h26",
+        "title": "undici vulnerable to cache poisoning and cross-user disclosure via cross-origin redirects",
+        "severity": "high",
+        "vulnerable_versions": ">=8.0.0 <8.12.2",
+        "cwe": [
+          "CWE-346",
+          "CWE-524"
+        ],
+        "cvss": {
+          "score": 7.4,
+          "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+        }
+      },
+      {
+        "id": 1243473,
+        "url": "https://github.com/advisories/GHSA-4w7w-5xrc-9h26",
+        "title": "undici vulnerable to cache poisoning and cross-user disclosure via cross-origin redirects",
+        "severity": "high",
+        "vulnerable_versions": ">=7.0.0 <7.30.1",
+        "cwe": [
+          "CWE-346",
+          "CWE-524"
+        ],
+        "cvss": {
+          "score": 7.4,
+          "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+        }
+      },
+      {
+        "id": 1243474,
+        "url": "https://github.com/advisories/GHSA-2m5v-pch6-74hx",
+        "title": "undici vulnerable to TLS certificate validation bypass via dropped tls options in Agent",
+        "severity": "high",
+        "vulnerable_versions": ">=8.0.0 <8.12.2",
+        "cwe": [
+          "CWE-295"
+        ],
+        "cvss": {
+          "score": 7.4,
+          "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+        }
+      },
+      {
+        "id": 1243475,
+        "url": "https://github.com/advisories/GHSA-2m5v-pch6-74hx",
+        "title": "undici vulnerable to TLS certificate validation bypass via dropped tls options in Agent",
+        "severity": "high",
+        "vulnerable_versions": ">=7.0.0 <7.30.1",
+        "cwe": [
+          "CWE-295"
+        ],
+        "cvss": {
+          "score": 7.4,
+          "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+        }
+      },
+      {
+        "id": 1243477,
+        "url": "https://github.com/advisories/GHSA-qrxm-fqhp-jwvm",
+        "title": "undici vulnerable to Denial of Service via TLS 1.2 certificate-changing renegotiation",
+        "severity": "high",
+        "vulnerable_versions": ">=8.0.0 <8.12.2",
+        "cwe": [
+          "CWE-248",
+          "CWE-617"
+        ],
+        "cvss": {
+          "score": 7.5,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+        }
+      },
+      {
+        "id": 1243478,
+        "url": "https://github.com/advisories/GHSA-qrxm-fqhp-jwvm",
+        "title": "undici vulnerable to Denial of Service via TLS 1.2 certificate-changing renegotiation",
+        "severity": "high",
+        "vulnerable_versions": ">=7.0.0 <7.30.1",
+        "cwe": [
+          "CWE-248",
+          "CWE-617"
+        ],
+        "cvss": {
+          "score": 7.5,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+        }
+      },
+      {
+        "id": 1243480,
+        "url": "https://github.com/advisories/GHSA-9fm3-97px-rjf6",
+        "title": "undici WebSocket client vulnerable to Denial of Service via unbounded automatic PONG buffering",
+        "severity": "moderate",
+        "vulnerable_versions": ">=8.0.0 <8.12.2",
+        "cwe": [
+          "CWE-400",
+          "CWE-405",
+          "CWE-770"
+        ],
+        "cvss": {
+          "score": 5.9,
+          "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+        }
+      },
+      {
+        "id": 1243481,
+        "url": "https://github.com/advisories/GHSA-9fm3-97px-rjf6",
+        "title": "undici WebSocket client vulnerable to Denial of Service via unbounded automatic PONG buffering",
+        "severity": "moderate",
+        "vulnerable_versions": ">=7.0.0 <7.30.1",
+        "cwe": [
+          "CWE-400",
+          "CWE-405",
+          "CWE-770"
+        ],
+        "cvss": {
+          "score": 5.9,
+          "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+        }
+      },
+      {
+        "id": 1243483,
+        "url": "https://github.com/advisories/GHSA-55wc-3pg8-jfw6",
+        "title": "undici vulnerable to Denial of Service via unhandled exception in the decompress interceptor",
+        "severity": "moderate",
+        "vulnerable_versions": ">=8.0.0 <8.12.2",
+        "cwe": [
+          "CWE-248"
+        ],
+        "cvss": {
+          "score": 5.9,
+          "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+        }
+      },
+      {
+        "id": 1243484,
+        "url": "https://github.com/advisories/GHSA-55wc-3pg8-jfw6",
+        "title": "undici vulnerable to Denial of Service via unhandled exception in the decompress interceptor",
+        "severity": "moderate",
+        "vulnerable_versions": ">=7.15.0 <7.30.1",
+        "cwe": [
+          "CWE-248"
+        ],
+        "cvss": {
+          "score": 5.9,
+          "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+        }
+      }
+    ],
+    "zod": [
+      {
+        "id": 1243066,
+        "url": "https://github.com/advisories/GHSA-mrhx-c7xc-m3w5",
+        "title": "Zod can exhaust memory while validating oversized constrained collections",
+        "severity": "high",
+        "vulnerable_versions": "<4.6.6",
+        "cwe": [
+          "CWE-770"
+        ],
+        "cvss": {
+          "score": 7.5,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+        }
+      }
+    ]
+  },
+  "attributedAdvisories": [
+    {
+      "key": "@modelcontextprotocol/client@2.2.0#1244497",
+      "name": "@modelcontextprotocol/client",
+      "version": "2.2.0",
+      "advisoryId": 1244497,
+      "advisoryUrl": "https://github.com/advisories/GHSA-6prh-2h8m-c8cw",
+      "title": "MCP TypeScript client SDK: HTTP client transports and OAuth requests followed cross-origin redirects and re-sent custom headers and request bodies",
+      "severity": "moderate",
+      "vulnerableVersions": ">=2.0.0 <2.3.0",
+      "cvss": {
+        "score": 6.5,
+        "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:L/A:N"
+      }
+    },
+    {
+      "key": "adm-zip@0.6.0#1193734",
+      "name": "adm-zip",
+      "version": "0.6.0",
+      "advisoryId": 1193734,
+      "advisoryUrl": "https://github.com/advisories/GHSA-vwc7-r8mq-g2x9",
+      "title": "adm-zip extraction follows destination symlinks, allowing arbitrary file overwrite",
+      "severity": "moderate",
+      "vulnerableVersions": ">=0.5.9 <=0.6.0",
+      "cvss": {
+        "score": 6.5,
+        "vectorString": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:C/C:N/I:H/A:N"
+      }
+    },
+    {
+      "key": "adm-zip@0.6.0#1239030",
+      "name": "adm-zip",
+      "version": "0.6.0",
+      "advisoryId": 1239030,
+      "advisoryUrl": "https://github.com/advisories/GHSA-7q85-xj36-vmfc",
+      "title": "adm-zip: Uncontrolled memory allocation via the declared uncompressed size (DoS)",
+      "severity": "high",
+      "vulnerableVersions": "<0.6.1",
+      "cvss": {
+        "score": 7.5,
+        "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+      }
+    },
+    {
+      "key": "adm-zip@0.6.0#1240032",
+      "name": "adm-zip",
+      "version": "0.6.0",
+      "advisoryId": 1240032,
+      "advisoryUrl": "https://github.com/advisories/GHSA-rcw4-f5rp-g42v",
+      "title": "adm-zip: Decompression-bomb protection (fix for CVE-2026-39244) can be bypassed by declaring uncompressed size as 0",
+      "severity": "high",
+      "vulnerableVersions": "<=0.6.0",
+      "cvss": {
+        "score": 7.5,
+        "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+      }
+    },
+    {
+      "key": "adm-zip@0.6.0#1240034",
+      "name": "adm-zip",
+      "version": "0.6.0",
+      "advisoryId": 1240034,
+      "advisoryUrl": "https://github.com/advisories/GHSA-j5f4-cc29-5x44",
+      "title": "adm-zip extraction preserves SUID/SGID bits from untrusted ZIPs -> local privilege escalation",
+      "severity": "high",
+      "vulnerableVersions": "<=0.6.0",
+      "cvss": {
+        "score": 7.1,
+        "vectorString": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N"
+      }
+    },
+    {
+      "key": "adm-zip@0.6.0#1240064",
+      "name": "adm-zip",
+      "version": "0.6.0",
+      "advisoryId": 1240064,
+      "advisoryUrl": "https://github.com/advisories/GHSA-p634-w6r4-rjp2",
+      "title": "adm-zip: Duplicate ZIP entry names: getEntry() and extractAllTo() resolve to different content",
+      "severity": "moderate",
+      "vulnerableVersions": "<=0.6.0",
+      "cvss": {
+        "score": 5.9,
+        "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:N"
+      }
+    },
+    {
+      "key": "adm-zip@0.6.0#1240065",
+      "name": "adm-zip",
+      "version": "0.6.0",
+      "advisoryId": 1240065,
+      "advisoryUrl": "https://github.com/advisories/GHSA-c6fg-446q-cg94",
+      "title": "adm-zip: getDataAsync() bypasses the maxOutputLength size guard enforced by the synchronous getData() path",
+      "severity": "moderate",
+      "vulnerableVersions": "<=0.6.0",
+      "cvss": {
+        "score": 5.3,
+        "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L"
+      }
+    },
+    {
+      "key": "adm-zip@0.6.0#1240066",
+      "name": "adm-zip",
+      "version": "0.6.0",
+      "advisoryId": 1240066,
+      "advisoryUrl": "https://github.com/advisories/GHSA-8238-w5pm-2374",
+      "title": "adm-zip: Unhandled error event in async DEFLATE decompression crashes Node.js process (DoS)",
+      "severity": "high",
+      "vulnerableVersions": "<=0.6.0",
+      "cvss": {
+        "score": 7.5,
+        "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+      }
+    },
+    {
+      "key": "compression@1.8.1#1241221",
+      "name": "compression",
+      "version": "1.8.1",
+      "advisoryId": 1241221,
+      "advisoryUrl": "https://github.com/advisories/GHSA-vc2v-76pw-4v95",
+      "title": "compression vulnerable to Denial of Service via memory leak on premature response close",
+      "severity": "high",
+      "vulnerableVersions": "<1.8.2",
+      "cvss": {
+        "score": 7.5,
+        "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+      }
+    },
+    {
+      "key": "fast-uri@3.1.5#1158521",
+      "name": "fast-uri",
+      "version": "3.1.5",
+      "advisoryId": 1158521,
+      "advisoryUrl": "https://github.com/advisories/GHSA-5jgf-p345-68v8",
+      "title": "fast-uri vulnerable to host confusion via skipped IDN canonicalization on scheme-relative references",
+      "severity": "high",
+      "vulnerableVersions": ">=3.1.3 <3.1.6",
+      "cvss": {
+        "score": 7.5,
+        "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+      }
+    },
+    {
+      "key": "fast-uri@3.1.5#1158524",
+      "name": "fast-uri",
+      "version": "3.1.5",
+      "advisoryId": 1158524,
+      "advisoryUrl": "https://github.com/advisories/GHSA-f65p-4m7j-42xc",
+      "title": "fast-uri vulnerable to server-side request forgery via malformed IPv6 normalization",
+      "severity": "high",
+      "vulnerableVersions": ">=3.0.0 <3.1.6",
+      "cvss": {
+        "score": 7.5,
+        "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+      }
+    },
+    {
+      "key": "fast-uri@3.1.5#1158527",
+      "name": "fast-uri",
+      "version": "3.1.5",
+      "advisoryId": 1158527,
+      "advisoryUrl": "https://github.com/advisories/GHSA-fph4-wmhf-6fwf",
+      "title": "fast-uri vulnerable to server-side request forgery via repeated hostname percent-decoding",
+      "severity": "high",
+      "vulnerableVersions": ">=3.1.2 <3.1.6",
+      "cvss": {
+        "score": 7.5,
+        "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+      }
+    },
+    {
+      "key": "fast-uri@3.1.5#1158530",
+      "name": "fast-uri",
+      "version": "3.1.5",
+      "advisoryId": 1158530,
+      "advisoryUrl": "https://github.com/advisories/GHSA-jqff-g426-hqxp",
+      "title": "fast-uri vulnerable to host confusion via percent-encoded scheme normalization",
+      "severity": "high",
+      "vulnerableVersions": ">=3.0.0 <3.1.6",
+      "cvss": {
+        "score": 7.5,
+        "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+      }
+    },
+    {
+      "key": "fast-uri@3.1.5#1239943",
+      "name": "fast-uri",
+      "version": "3.1.5",
+      "advisoryId": 1239943,
+      "advisoryUrl": "https://github.com/advisories/GHSA-qw65-cvwx-89v3",
+      "title": "fast-uri vulnerable to authority injection via an unvalidated port in serialize",
+      "severity": "high",
+      "vulnerableVersions": ">=3.0.0 <3.1.7",
+      "cvss": {
+        "score": 7.5,
+        "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+      }
+    },
+    {
+      "key": "fast-uri@3.1.5#1240091",
+      "name": "fast-uri",
+      "version": "3.1.5",
+      "advisoryId": 1240091,
+      "advisoryUrl": "https://github.com/advisories/GHSA-hrr3-gc8f-f4qj",
+      "title": "fast-uri vulnerable to inconsistent host case normalization via percent-encoded octets",
+      "severity": "moderate",
+      "vulnerableVersions": ">=3.0.0 <3.1.8",
+      "cvss": {
+        "score": 4.8,
+        "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:N"
+      }
+    },
+    {
+      "key": "fast-uri@3.1.5#1243098",
+      "name": "fast-uri",
+      "version": "3.1.5",
+      "advisoryId": 1243098,
+      "advisoryUrl": "https://github.com/advisories/GHSA-w74x-v6f9-j3xg",
+      "title": "fast-uri vulnerable to URI scheme spoofing via percent-encoded scheme decoding",
+      "severity": "moderate",
+      "vulnerableVersions": ">=3.0.0 <3.1.9",
+      "cvss": {
+        "score": 6.1,
+        "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"
+      }
+    },
+    {
+      "key": "fast-uri@3.1.5#1243101",
+      "name": "fast-uri",
+      "version": "3.1.5",
+      "advisoryId": 1243101,
+      "advisoryUrl": "https://github.com/advisories/GHSA-xhq7-xmqj-769h",
+      "title": "fast-uri vulnerable to improper path equivalence in relative reference normalization",
+      "severity": "low",
+      "vulnerableVersions": ">=3.0.0 <3.1.9",
+      "cvss": {
+        "score": 3.7,
+        "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:N"
+      }
+    },
+    {
+      "key": "fast-uri@3.1.5#1243104",
+      "name": "fast-uri",
+      "version": "3.1.5",
+      "advisoryId": 1243104,
+      "advisoryUrl": "https://github.com/advisories/GHSA-wjr9-j795-jxcr",
+      "title": "fast-uri vulnerable to host confusion via unchecked WHATWG host canonicalization",
+      "severity": "moderate",
+      "vulnerableVersions": ">=3.1.3 <3.1.9",
+      "cvss": {
+        "score": 4.8,
+        "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:N"
+      }
+    },
+    {
+      "key": "fast-uri@3.1.5#1243107",
+      "name": "fast-uri",
+      "version": "3.1.5",
+      "advisoryId": 1243107,
+      "advisoryUrl": "https://github.com/advisories/GHSA-333x-w4r6-6crp",
+      "title": "fast-uri vulnerable to scheme injection via an unescaped first-segment colon in suffix references",
+      "severity": "low",
+      "vulnerableVersions": ">=3.0.0 <3.1.9",
+      "cvss": {
+        "score": 3.7,
+        "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:N"
+      }
+    },
+    {
+      "key": "fflate@0.8.2#1164782",
+      "name": "fflate",
+      "version": "0.8.2",
+      "advisoryId": 1164782,
+      "advisoryUrl": "https://github.com/advisories/GHSA-px8p-9vwx-vf98",
+      "title": "fflate unzipSync can enter an infinite loop when parsing malformed ZIP64 archives",
+      "severity": "moderate",
+      "vulnerableVersions": ">=0.8.0 <0.8.3",
+      "cvss": {
+        "score": 7.5,
+        "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+      }
+    },
+    {
+      "key": "js-yaml@4.3.1#1193727",
+      "name": "js-yaml",
+      "version": "4.3.1",
+      "advisoryId": 1193727,
+      "advisoryUrl": "https://github.com/advisories/GHSA-2883-xcg3-v3hh",
+      "title": "js-yaml: maxTotalMergeKeys does not limit CPU use for empty merge sources",
+      "severity": "high",
+      "vulnerableVersions": ">=4.0.0 <4.3.2",
+      "cvss": {
+        "score": 7.5,
+        "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+      }
+    },
+    {
+      "key": "katex@0.16.47#1241206",
+      "name": "katex",
+      "version": "0.16.47",
+      "advisoryId": 1241206,
+      "advisoryUrl": "https://github.com/advisories/GHSA-238p-pmpm-9mq7",
+      "title": "KaTeX: Existing prototype pollution can bypass trust restrictions",
+      "severity": "low",
+      "vulnerableVersions": ">=0.11.0 <0.18.2",
+      "cvss": {
+        "score": 0,
+        "vectorString": null
+      }
+    },
+    {
+      "key": "pnpm@11.8.0#1158509",
+      "name": "pnpm",
+      "version": "11.8.0",
+      "advisoryId": 1158509,
+      "advisoryUrl": "https://github.com/advisories/GHSA-c59q-g84q-2gj5",
+      "title": "pnpm: Virtual store linker path traversal via unvalidated depPath name in lockfileToDepGraph",
+      "severity": "high",
+      "vulnerableVersions": ">=11.0.0 <11.11.0",
+      "cvss": {
+        "score": 7.1,
+        "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:N/I:H/A:L"
+      }
+    },
+    {
+      "key": "pnpm@11.8.0#1158511",
+      "name": "pnpm",
+      "version": "11.8.0",
+      "advisoryId": 1158511,
+      "advisoryUrl": "https://github.com/advisories/GHSA-vq4v-j7r6-jq4m",
+      "title": "pnpm: A tarball dependency's manifest `name` escapes node_modules → arbitrary file write/overwrite on install",
+      "severity": "high",
+      "vulnerableVersions": ">=11.0.0 <11.11.0",
+      "cvss": {
+        "score": 7.5,
+        "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H"
+      }
+    },
+    {
+      "key": "pnpm@11.8.0#1153191",
+      "name": "pnpm",
+      "version": "11.8.0",
+      "advisoryId": 1153191,
+      "advisoryUrl": "https://github.com/advisories/GHSA-vx52-2968-3vc6",
+      "title": "pnpm: Environment secrets exfiltrated via env-placeholder expansion in proxy settings read from an untrusted pnpm-workspace.yaml",
+      "severity": "high",
+      "vulnerableVersions": ">=11.0.0 <11.11.0",
+      "cvss": {
+        "score": 7.4,
+        "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:H/I:N/A:N"
+      }
+    },
+    {
+      "key": "undici@8.11.2#1243077",
+      "name": "undici",
+      "version": "8.11.2",
+      "advisoryId": 1243077,
+      "advisoryUrl": "https://github.com/advisories/GHSA-4qv8-2p9j-2685",
+      "title": "undici vulnerable to Denial of Service via unbounded memory in the EventSource parser",
+      "severity": "moderate",
+      "vulnerableVersions": ">=8.0.0 <8.12.2",
+      "cvss": {
+        "score": 5.9,
+        "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+      }
+    },
+    {
+      "key": "undici@7.30.0#1243078",
+      "name": "undici",
+      "version": "7.30.0",
+      "advisoryId": 1243078,
+      "advisoryUrl": "https://github.com/advisories/GHSA-4qv8-2p9j-2685",
+      "title": "undici vulnerable to Denial of Service via unbounded memory in the EventSource parser",
+      "severity": "moderate",
+      "vulnerableVersions": ">=7.0.0 <7.30.1",
+      "cvss": {
+        "score": 5.9,
+        "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+      }
+    },
+    {
+      "key": "undici@8.11.2#1243080",
+      "name": "undici",
+      "version": "8.11.2",
+      "advisoryId": 1243080,
+      "advisoryUrl": "https://github.com/advisories/GHSA-f72v-6w45-q472",
+      "title": "undici vulnerable to Subresource Integrity bypass via non-lowercase algorithm tokens",
+      "severity": "moderate",
+      "vulnerableVersions": ">=8.0.0 <8.12.2",
+      "cvss": {
+        "score": 5.9,
+        "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:N"
+      }
+    },
+    {
+      "key": "undici@7.30.0#1243081",
+      "name": "undici",
+      "version": "7.30.0",
+      "advisoryId": 1243081,
+      "advisoryUrl": "https://github.com/advisories/GHSA-f72v-6w45-q472",
+      "title": "undici vulnerable to Subresource Integrity bypass via non-lowercase algorithm tokens",
+      "severity": "moderate",
+      "vulnerableVersions": ">=7.15.0 <7.30.1",
+      "cvss": {
+        "score": 5.9,
+        "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:N"
+      }
+    },
+    {
+      "key": "undici@8.11.2#1243112",
+      "name": "undici",
+      "version": "8.11.2",
+      "advisoryId": 1243112,
+      "advisoryUrl": "https://github.com/advisories/GHSA-xjj6-f33q-929c",
+      "title": "undici vulnerable to Denial of Service via unhandled error on excessive content-encodings",
+      "severity": "high",
+      "vulnerableVersions": ">=8.0.0 <8.12.2",
+      "cvss": {
+        "score": 7.5,
+        "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+      }
+    },
+    {
+      "key": "undici@7.30.0#1243113",
+      "name": "undici",
+      "version": "7.30.0",
+      "advisoryId": 1243113,
+      "advisoryUrl": "https://github.com/advisories/GHSA-xjj6-f33q-929c",
+      "title": "undici vulnerable to Denial of Service via unhandled error on excessive content-encodings",
+      "severity": "high",
+      "vulnerableVersions": ">=7.18.0 <7.30.1",
+      "cvss": {
+        "score": 7.5,
+        "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+      }
+    },
+    {
+      "key": "undici@8.11.2#1243472",
+      "name": "undici",
+      "version": "8.11.2",
+      "advisoryId": 1243472,
+      "advisoryUrl": "https://github.com/advisories/GHSA-4w7w-5xrc-9h26",
+      "title": "undici vulnerable to cache poisoning and cross-user disclosure via cross-origin redirects",
+      "severity": "high",
+      "vulnerableVersions": ">=8.0.0 <8.12.2",
+      "cvss": {
+        "score": 7.4,
+        "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+      }
+    },
+    {
+      "key": "undici@7.30.0#1243473",
+      "name": "undici",
+      "version": "7.30.0",
+      "advisoryId": 1243473,
+      "advisoryUrl": "https://github.com/advisories/GHSA-4w7w-5xrc-9h26",
+      "title": "undici vulnerable to cache poisoning and cross-user disclosure via cross-origin redirects",
+      "severity": "high",
+      "vulnerableVersions": ">=7.0.0 <7.30.1",
+      "cvss": {
+        "score": 7.4,
+        "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+      }
+    },
+    {
+      "key": "undici@8.11.2#1243474",
+      "name": "undici",
+      "version": "8.11.2",
+      "advisoryId": 1243474,
+      "advisoryUrl": "https://github.com/advisories/GHSA-2m5v-pch6-74hx",
+      "title": "undici vulnerable to TLS certificate validation bypass via dropped tls options in Agent",
+      "severity": "high",
+      "vulnerableVersions": ">=8.0.0 <8.12.2",
+      "cvss": {
+        "score": 7.4,
+        "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+      }
+    },
+    {
+      "key": "undici@7.30.0#1243475",
+      "name": "undici",
+      "version": "7.30.0",
+      "advisoryId": 1243475,
+      "advisoryUrl": "https://github.com/advisories/GHSA-2m5v-pch6-74hx",
+      "title": "undici vulnerable to TLS certificate validation bypass via dropped tls options in Agent",
+      "severity": "high",
+      "vulnerableVersions": ">=7.0.0 <7.30.1",
+      "cvss": {
+        "score": 7.4,
+        "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+      }
+    },
+    {
+      "key": "undici@8.11.2#1243477",
+      "name": "undici",
+      "version": "8.11.2",
+      "advisoryId": 1243477,
+      "advisoryUrl": "https://github.com/advisories/GHSA-qrxm-fqhp-jwvm",
+      "title": "undici vulnerable to Denial of Service via TLS 1.2 certificate-changing renegotiation",
+      "severity": "high",
+      "vulnerableVersions": ">=8.0.0 <8.12.2",
+      "cvss": {
+        "score": 7.5,
+        "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+      }
+    },
+    {
+      "key": "undici@7.30.0#1243478",
+      "name": "undici",
+      "version": "7.30.0",
+      "advisoryId": 1243478,
+      "advisoryUrl": "https://github.com/advisories/GHSA-qrxm-fqhp-jwvm",
+      "title": "undici vulnerable to Denial of Service via TLS 1.2 certificate-changing renegotiation",
+      "severity": "high",
+      "vulnerableVersions": ">=7.0.0 <7.30.1",
+      "cvss": {
+        "score": 7.5,
+        "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+      }
+    },
+    {
+      "key": "undici@8.11.2#1243480",
+      "name": "undici",
+      "version": "8.11.2",
+      "advisoryId": 1243480,
+      "advisoryUrl": "https://github.com/advisories/GHSA-9fm3-97px-rjf6",
+      "title": "undici WebSocket client vulnerable to Denial of Service via unbounded automatic PONG buffering",
+      "severity": "moderate",
+      "vulnerableVersions": ">=8.0.0 <8.12.2",
+      "cvss": {
+        "score": 5.9,
+        "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+      }
+    },
+    {
+      "key": "undici@7.30.0#1243481",
+      "name": "undici",
+      "version": "7.30.0",
+      "advisoryId": 1243481,
+      "advisoryUrl": "https://github.com/advisories/GHSA-9fm3-97px-rjf6",
+      "title": "undici WebSocket client vulnerable to Denial of Service via unbounded automatic PONG buffering",
+      "severity": "moderate",
+      "vulnerableVersions": ">=7.0.0 <7.30.1",
+      "cvss": {
+        "score": 5.9,
+        "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+      }
+    },
+    {
+      "key": "undici@8.11.2#1243483",
+      "name": "undici",
+      "version": "8.11.2",
+      "advisoryId": 1243483,
+      "advisoryUrl": "https://github.com/advisories/GHSA-55wc-3pg8-jfw6",
+      "title": "undici vulnerable to Denial of Service via unhandled exception in the decompress interceptor",
+      "severity": "moderate",
+      "vulnerableVersions": ">=8.0.0 <8.12.2",
+      "cvss": {
+        "score": 5.9,
+        "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+      }
+    },
+    {
+      "key": "undici@7.30.0#1243484",
+      "name": "undici",
+      "version": "7.30.0",
+      "advisoryId": 1243484,
+      "advisoryUrl": "https://github.com/advisories/GHSA-55wc-3pg8-jfw6",
+      "title": "undici vulnerable to Denial of Service via unhandled exception in the decompress interceptor",
+      "severity": "moderate",
+      "vulnerableVersions": ">=7.15.0 <7.30.1",
+      "cvss": {
+        "score": 5.9,
+        "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+      }
+    },
+    {
+      "key": "zod@4.4.3#1243066",
+      "name": "zod",
+      "version": "4.4.3",
+      "advisoryId": 1243066,
+      "advisoryUrl": "https://github.com/advisories/GHSA-mrhx-c7xc-m3w5",
+      "title": "Zod can exhaust memory while validating oversized constrained collections",
+      "severity": "high",
+      "vulnerableVersions": "<4.6.6",
+      "cvss": {
+        "score": 7.5,
+        "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+      }
+    },
+    {
+      "key": "zod@4.6.5#1243066",
+      "name": "zod",
+      "version": "4.6.5",
+      "advisoryId": 1243066,
+      "advisoryUrl": "https://github.com/advisories/GHSA-mrhx-c7xc-m3w5",
+      "title": "Zod can exhaust memory while validating oversized constrained collections",
+      "severity": "high",
+      "vulnerableVersions": "<4.6.6",
+      "cvss": {
+        "score": 7.5,
+        "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+      }
+    }
+  ],
+  "attributionWarnings": [],
+  "baselineComparison": {
+    "baselineAdvisoryKeys": 43,
+    "candidateAdvisoryKeys": 43,
+    "introducedOrUpgradedAdvisories": []
+  }
+}

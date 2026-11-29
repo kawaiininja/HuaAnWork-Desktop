@@ -1,0 +1,15 @@
+# Corrected npm bulk advisory summary - xls-sheetjs-0-20-3 (fix round 1)
+# queriedAt: 2026-11-29T11:07:36.514Z
+# endpoint: POST https://registry.npmjs.org/-/npm/v1/security/advisories/bulk
+# payload contract: { "<name>": ["<version>", ...] }; names/versions sorted; exact body = JSON.stringify(request.payload)
+# payload packageVersionPairs=722 uniqueNames=696 sha256=11fd5da4cd3c698dd00feb7f62197779e2c88512b1c1c2e5044501a215c03a47
+# closure reconstructed from dependency-baseline.json + xls-sheetjs-0-20-3/closure-inventory.log (no reinstall)
+# recorded currentPackageCount=722 reconstructed=722
+httpStatus: 200
+baseline advisory risk (pre-existing repository risk, NOT candidate-attributed): 10 affected names / 12 name@version pairs / 43 records (critical 0 / high 24 / moderate 16 / low 3 (total 43))
+candidate closure advisory records: 43 (critical 0 / high 24 / moderate 16 / low 3 (total 43))
+introduced or upgraded advisories: 0
+introduced high/critical: 0
+reachability decision: no introduced/upgraded advisory; every returned record already affects the baseline closure at the same name@version, so the candidate adds no advisory risk on the read path or elsewhere.
+final static advisory result: PASS
+SheetJS note: xlsx@0.20.3 returned zero npm bulk advisories with the correct payload; OSV exact-version still returns 2 High (GHSA-4r6h-8v6p-xvw6, GHSA-5pgg-2g8v-p4x9), retained unchanged and not suppressed. Final controller decision PASS per controller-adjudications.md B (official fixes 0.19.3 / 0.20.2; 0.20.3 outside both).

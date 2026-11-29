@@ -1,0 +1,14 @@
+# Corrected npm bulk advisory summary - ppt-cfb-current-persist (fix round 1)
+# queriedAt: 2026-11-29T11:07:37.285Z
+# endpoint: POST https://registry.npmjs.org/-/npm/v1/security/advisories/bulk
+# payload contract: { "<name>": ["<version>", ...] }; names/versions sorted; exact body = JSON.stringify(request.payload)
+# payload packageVersionPairs=724 uniqueNames=698 sha256=9dfc721acb179d9e62657be0a98126069fcbaf0826c159cff5efa770b300b9ce
+# closure reconstructed from dependency-baseline.json + ppt-cfb-current-persist/closure-inventory.log (no reinstall)
+# recorded currentPackageCount=724 reconstructed=724
+httpStatus: 200
+baseline advisory risk (pre-existing repository risk, NOT candidate-attributed): 10 affected names / 12 name@version pairs / 43 records (critical 0 / high 24 / moderate 16 / low 3 (total 43))
+candidate closure advisory records: 43 (critical 0 / high 24 / moderate 16 / low 3 (total 43))
+introduced or upgraded advisories: 0
+introduced high/critical: 0
+reachability decision: no introduced/upgraded advisory; every returned record already affects the baseline closure at the same name@version, so the candidate adds no advisory risk on the read path or elsewhere.
+final static advisory result: PASS

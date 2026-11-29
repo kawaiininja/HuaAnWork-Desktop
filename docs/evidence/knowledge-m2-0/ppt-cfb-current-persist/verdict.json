@@ -46,7 +46,9 @@
         "audit-summary.txt",
         "../baseline-npm-bulk-advisories.json"
       ],
-      "detail": "npm bulk advisories endpoint (the endpoint yarn npm audit posts to) returned no advisory for the full 724-package production closure; OSV exact-version queries returned zero for adler-32@1.3.1, cfb@1.2.2 and crc-32@1.2.2."
+      "detail": "npm bulk advisories endpoint (the endpoint yarn npm audit posts to) returned no advisory for the full 724-package production closure; OSV exact-version queries returned zero for adler-32@1.3.1, cfb@1.2.2 and crc-32@1.2.2.",
+      "supersededBy": "advisoryCorrection",
+      "originalEvidenceValidity": "INVALID - the original npm bulk request used \"<name>@<version>\" keys, which the endpoint treats as unknown package names and answers with HTTP 200 {}; those responses were empty queries, not clean closures. Original files retained unmodified. See ../advisory-correction-note.md."
     },
     "nativeClosure": {
       "result": "PASS",
@@ -71,6 +73,48 @@
         "restore.log"
       ],
       "detail": "git restore + corepack yarn install --immutable; git diff --exit-code returned 0 and the production graph returned to the 721-package baseline."
+    },
+    "advisoryCorrection": {
+      "result": "PASS",
+      "baselineAdvisories": {
+        "affectedPackageNames": 10,
+        "affectedNameVersionPairs": 12,
+        "advisoryRecords": 43,
+        "severityCounts": {
+          "critical": 0,
+          "high": 24,
+          "moderate": 16,
+          "low": 3,
+          "unknown": 0,
+          "total": 43
+        },
+        "attribution": "pre-existing baseline closure risk; not introduced or upgraded by this candidate"
+      },
+      "candidateClosureAdvisories": {
+        "advisoryRecords": 43,
+        "severityCounts": {
+          "critical": 0,
+          "high": 24,
+          "moderate": 16,
+          "low": 3,
+          "unknown": 0,
+          "total": 43
+        }
+      },
+      "introducedOrUpgradedAdvisories": [],
+      "introducedHighOrCritical": 0,
+      "reachabilityDecision": "No advisory is introduced or upgraded: all returned records already affect the baseline closure at the same name@version. The candidate adds no advisory risk on its read path or elsewhere; baseline advisories remain pre-existing repository risk.",
+      "osvRelation": "audit-osv.json exact-version OSV results remain valid and unchanged. OSV and npm bulk are independent sources and are not conflated.",
+      "evidence": [
+        "audit-npm-bulk-corrected.json",
+        "audit-advisories-corrected-summary.txt",
+        "../advisory-corrected-comparison.log",
+        "../advisory-corrected-comparison.json",
+        "../baseline-npm-bulk-advisories-corrected.json",
+        "../positive-control-npm-bulk-corrected.json",
+        "../invalid-payload-shape-reproduction-corrected.json",
+        "../advisory-correction-note.md"
+      ]
     }
   },
   "result": "PASS",
@@ -78,5 +122,21 @@
     "All three introduced packages declare Apache-2.0, which is on the ALLOWED_LICENSES set; each ships a LICENSE file and declares no install script, os or cpu restriction.",
     "cfb@1.2.2 has no dependencies at runtime beyond adler-32 and crc-32; the native closure inspected their registry tarballs with no native payloads.",
     "cfb is shared by doc-cfb-clx-pcd, xls-cfb-biff and ppt-cfb-current-persist; each candidate was installed and rolled back independently."
-  ]
+  ],
+  "correction": {
+    "round": 1,
+    "correctedAt": "2026-11-29",
+    "reason": "Fix round 1: original npm bulk advisory payloads were invalid (name@version keys instead of {name:[versions]}), so audit-npm-bulk.json, audit-summary.txt and ../baseline-npm-bulk-advisories.json recorded empty queries, not clean closures. Those files are preserved unmodified as invalid evidence. The corrected full-closure re-query above is authoritative.",
+    "correctedEvidence": [
+      "audit-npm-bulk-corrected.json",
+      "audit-advisories-corrected-summary.txt",
+      "../advisory-corrected-comparison.log",
+      "../advisory-corrected-comparison.json",
+      "../baseline-npm-bulk-advisories-corrected.json",
+      "../positive-control-npm-bulk-corrected.json",
+      "../invalid-payload-shape-reproduction-corrected.json",
+      "../advisory-correction-note.md"
+    ],
+    "finalStaticResult": "PASS"
+  }
 }

@@ -1,0 +1,305 @@
+# Corrected npm bulk advisories: full production-closure re-query (fix round 1)
+# queriedAt baseline: 2026-11-29T11:07:34.326Z
+# endpoint: https://registry.npmjs.org/-/npm/v1/security/advisories/bulk (same endpoint Yarn npm audit uses); payload format {name:[versions]}
+# Method: closure reconstructed from dependency-baseline.json + closure-inventory.log; no candidate reinstall, no tree mutation.
+
+baseline: packageVersionPairs=721 uniqueNames=695 http=200 payloadSha256=279f9dc893f74ba32c31b51647f6b58d098414182cc5dc93efe0ed3015b661cc
+baseline advisories: {"critical":0,"high":24,"moderate":16,"low":3,"unknown":0,"total":43}
+  baseline: @modelcontextprotocol/client@2.2.0 moderate 1244497 https://github.com/advisories/GHSA-6prh-2h8m-c8cw vulnerable=">=2.0.0 <2.3.0" MCP TypeScript client SDK: HTTP client transports and OAuth requests followed cross-origin redirects and re-sent custom headers and request bodies
+  baseline: adm-zip@0.6.0 moderate 1193734 https://github.com/advisories/GHSA-vwc7-r8mq-g2x9 vulnerable=">=0.5.9 <=0.6.0" adm-zip extraction follows destination symlinks, allowing arbitrary file overwrite
+  baseline: adm-zip@0.6.0 high 1239030 https://github.com/advisories/GHSA-7q85-xj36-vmfc vulnerable="<0.6.1" adm-zip: Uncontrolled memory allocation via the declared uncompressed size (DoS)
+  baseline: adm-zip@0.6.0 high 1240032 https://github.com/advisories/GHSA-rcw4-f5rp-g42v vulnerable="<=0.6.0" adm-zip: Decompression-bomb protection (fix for CVE-2026-39244) can be bypassed by declaring uncompressed size as 0
+  baseline: adm-zip@0.6.0 high 1240034 https://github.com/advisories/GHSA-j5f4-cc29-5x44 vulnerable="<=0.6.0" adm-zip extraction preserves SUID/SGID bits from untrusted ZIPs -> local privilege escalation
+  baseline: adm-zip@0.6.0 moderate 1240064 https://github.com/advisories/GHSA-p634-w6r4-rjp2 vulnerable="<=0.6.0" adm-zip: Duplicate ZIP entry names: getEntry() and extractAllTo() resolve to different content
+  baseline: adm-zip@0.6.0 moderate 1240065 https://github.com/advisories/GHSA-c6fg-446q-cg94 vulnerable="<=0.6.0" adm-zip: getDataAsync() bypasses the maxOutputLength size guard enforced by the synchronous getData() path
+  baseline: adm-zip@0.6.0 high 1240066 https://github.com/advisories/GHSA-8238-w5pm-2374 vulnerable="<=0.6.0" adm-zip: Unhandled error event in async DEFLATE decompression crashes Node.js process (DoS)
+  baseline: compression@1.8.1 high 1241221 https://github.com/advisories/GHSA-vc2v-76pw-4v95 vulnerable="<1.8.2" compression vulnerable to Denial of Service via memory leak on premature response close
+  baseline: fast-uri@3.1.5 high 1158521 https://github.com/advisories/GHSA-5jgf-p345-68v8 vulnerable=">=3.1.3 <3.1.6" fast-uri vulnerable to host confusion via skipped IDN canonicalization on scheme-relative references
+  baseline: fast-uri@3.1.5 high 1158524 https://github.com/advisories/GHSA-f65p-4m7j-42xc vulnerable=">=3.0.0 <3.1.6" fast-uri vulnerable to server-side request forgery via malformed IPv6 normalization
+  baseline: fast-uri@3.1.5 high 1158527 https://github.com/advisories/GHSA-fph4-wmhf-6fwf vulnerable=">=3.1.2 <3.1.6" fast-uri vulnerable to server-side request forgery via repeated hostname percent-decoding
+  baseline: fast-uri@3.1.5 high 1158530 https://github.com/advisories/GHSA-jqff-g426-hqxp vulnerable=">=3.0.0 <3.1.6" fast-uri vulnerable to host confusion via percent-encoded scheme normalization
+  baseline: fast-uri@3.1.5 high 1239943 https://github.com/advisories/GHSA-qw65-cvwx-89v3 vulnerable=">=3.0.0 <3.1.7" fast-uri vulnerable to authority injection via an unvalidated port in serialize
+  baseline: fast-uri@3.1.5 moderate 1240091 https://github.com/advisories/GHSA-hrr3-gc8f-f4qj vulnerable=">=3.0.0 <3.1.8" fast-uri vulnerable to inconsistent host case normalization via percent-encoded octets
+  baseline: fast-uri@3.1.5 moderate 1243098 https://github.com/advisories/GHSA-w74x-v6f9-j3xg vulnerable=">=3.0.0 <3.1.9" fast-uri vulnerable to URI scheme spoofing via percent-encoded scheme decoding
+  baseline: fast-uri@3.1.5 low 1243101 https://github.com/advisories/GHSA-xhq7-xmqj-769h vulnerable=">=3.0.0 <3.1.9" fast-uri vulnerable to improper path equivalence in relative reference normalization
+  baseline: fast-uri@3.1.5 moderate 1243104 https://github.com/advisories/GHSA-wjr9-j795-jxcr vulnerable=">=3.1.3 <3.1.9" fast-uri vulnerable to host confusion via unchecked WHATWG host canonicalization
+  baseline: fast-uri@3.1.5 low 1243107 https://github.com/advisories/GHSA-333x-w4r6-6crp vulnerable=">=3.0.0 <3.1.9" fast-uri vulnerable to scheme injection via an unescaped first-segment colon in suffix references
+  baseline: fflate@0.8.2 moderate 1164782 https://github.com/advisories/GHSA-px8p-9vwx-vf98 vulnerable=">=0.8.0 <0.8.3" fflate unzipSync can enter an infinite loop when parsing malformed ZIP64 archives
+  baseline: js-yaml@4.3.1 high 1193727 https://github.com/advisories/GHSA-2883-xcg3-v3hh vulnerable=">=4.0.0 <4.3.2" js-yaml: maxTotalMergeKeys does not limit CPU use for empty merge sources
+  baseline: katex@0.16.47 low 1241206 https://github.com/advisories/GHSA-238p-pmpm-9mq7 vulnerable=">=0.11.0 <0.18.2" KaTeX: Existing prototype pollution can bypass trust restrictions
+  baseline: pnpm@11.8.0 high 1158509 https://github.com/advisories/GHSA-c59q-g84q-2gj5 vulnerable=">=11.0.0 <11.11.0" pnpm: Virtual store linker path traversal via unvalidated depPath name in lockfileToDepGraph
+  baseline: pnpm@11.8.0 high 1158511 https://github.com/advisories/GHSA-vq4v-j7r6-jq4m vulnerable=">=11.0.0 <11.11.0" pnpm: A tarball dependency's manifest `name` escapes node_modules → arbitrary file write/overwrite on install
+  baseline: pnpm@11.8.0 high 1153191 https://github.com/advisories/GHSA-vx52-2968-3vc6 vulnerable=">=11.0.0 <11.11.0" pnpm: Environment secrets exfiltrated via env-placeholder expansion in proxy settings read from an untrusted pnpm-workspace.yaml
+  baseline: undici@8.11.2 moderate 1243077 https://github.com/advisories/GHSA-4qv8-2p9j-2685 vulnerable=">=8.0.0 <8.12.2" undici vulnerable to Denial of Service via unbounded memory in the EventSource parser
+  baseline: undici@7.30.0 moderate 1243078 https://github.com/advisories/GHSA-4qv8-2p9j-2685 vulnerable=">=7.0.0 <7.30.1" undici vulnerable to Denial of Service via unbounded memory in the EventSource parser
+  baseline: undici@8.11.2 moderate 1243080 https://github.com/advisories/GHSA-f72v-6w45-q472 vulnerable=">=8.0.0 <8.12.2" undici vulnerable to Subresource Integrity bypass via non-lowercase algorithm tokens
+  baseline: undici@7.30.0 moderate 1243081 https://github.com/advisories/GHSA-f72v-6w45-q472 vulnerable=">=7.15.0 <7.30.1" undici vulnerable to Subresource Integrity bypass via non-lowercase algorithm tokens
+  baseline: undici@8.11.2 high 1243112 https://github.com/advisories/GHSA-xjj6-f33q-929c vulnerable=">=8.0.0 <8.12.2" undici vulnerable to Denial of Service via unhandled error on excessive content-encodings
+  baseline: undici@7.30.0 high 1243113 https://github.com/advisories/GHSA-xjj6-f33q-929c vulnerable=">=7.18.0 <7.30.1" undici vulnerable to Denial of Service via unhandled error on excessive content-encodings
+  baseline: undici@8.11.2 high 1243472 https://github.com/advisories/GHSA-4w7w-5xrc-9h26 vulnerable=">=8.0.0 <8.12.2" undici vulnerable to cache poisoning and cross-user disclosure via cross-origin redirects
+  baseline: undici@7.30.0 high 1243473 https://github.com/advisories/GHSA-4w7w-5xrc-9h26 vulnerable=">=7.0.0 <7.30.1" undici vulnerable to cache poisoning and cross-user disclosure via cross-origin redirects
+  baseline: undici@8.11.2 high 1243474 https://github.com/advisories/GHSA-2m5v-pch6-74hx vulnerable=">=8.0.0 <8.12.2" undici vulnerable to TLS certificate validation bypass via dropped tls options in Agent
+  baseline: undici@7.30.0 high 1243475 https://github.com/advisories/GHSA-2m5v-pch6-74hx vulnerable=">=7.0.0 <7.30.1" undici vulnerable to TLS certificate validation bypass via dropped tls options in Agent
+  baseline: undici@8.11.2 high 1243477 https://github.com/advisories/GHSA-qrxm-fqhp-jwvm vulnerable=">=8.0.0 <8.12.2" undici vulnerable to Denial of Service via TLS 1.2 certificate-changing renegotiation
+  baseline: undici@7.30.0 high 1243478 https://github.com/advisories/GHSA-qrxm-fqhp-jwvm vulnerable=">=7.0.0 <7.30.1" undici vulnerable to Denial of Service via TLS 1.2 certificate-changing renegotiation
+  baseline: undici@8.11.2 moderate 1243480 https://github.com/advisories/GHSA-9fm3-97px-rjf6 vulnerable=">=8.0.0 <8.12.2" undici WebSocket client vulnerable to Denial of Service via unbounded automatic PONG buffering
+  baseline: undici@7.30.0 moderate 1243481 https://github.com/advisories/GHSA-9fm3-97px-rjf6 vulnerable=">=7.0.0 <7.30.1" undici WebSocket client vulnerable to Denial of Service via unbounded automatic PONG buffering
+  baseline: undici@8.11.2 moderate 1243483 https://github.com/advisories/GHSA-55wc-3pg8-jfw6 vulnerable=">=8.0.0 <8.12.2" undici vulnerable to Denial of Service via unhandled exception in the decompress interceptor
+  baseline: undici@7.30.0 moderate 1243484 https://github.com/advisories/GHSA-55wc-3pg8-jfw6 vulnerable=">=7.15.0 <7.30.1" undici vulnerable to Denial of Service via unhandled exception in the decompress interceptor
+  baseline: zod@4.4.3 high 1243066 https://github.com/advisories/GHSA-mrhx-c7xc-m3w5 vulnerable="<4.6.6" Zod can exhaust memory while validating oversized constrained collections
+  baseline: zod@4.6.5 high 1243066 https://github.com/advisories/GHSA-mrhx-c7xc-m3w5 vulnerable="<4.6.6" Zod can exhaust memory while validating oversized constrained collections
+
+positive control: payload={"lodash":["4.17.20"]} http=200 advisories=4 {"critical":0,"high":2,"moderate":2,"low":0,"unknown":0,"total":4}
+  control: lodash@4.17.20 high 1106913 https://github.com/advisories/GHSA-35jh-r3h4-6jhm Command Injection in lodash
+  control: lodash@4.17.20 moderate 1108258 https://github.com/advisories/GHSA-29mw-wpgm-hmr9 Regular Expression Denial of Service (ReDoS) in lodash
+  control: lodash@4.17.20 high 1115806 https://github.com/advisories/GHSA-r5fr-rjxr-66jc lodash vulnerable to Code Injection via `_.template` imports key names
+  control: lodash@4.17.20 moderate 1244531 https://github.com/advisories/GHSA-xxjr-mmjv-4gpg Lodash has Prototype Pollution Vulnerability in `_.unset`, `_.omit`, and `_.pullAt` functions
+
+== doc-word-extractor
+closure: packageVersionPairs=727 uniqueNames=700 (recorded currentPackageCount=727) http=200 payloadSha256=c811ef2df1bd4bc4d6f4afa9d018ee17280900b6560bb4ea29c41f175e156dd8
+advisories: {"critical":0,"high":24,"moderate":16,"low":3,"unknown":0,"total":43}
+  closure: @modelcontextprotocol/client@2.2.0 moderate 1244497 vulnerable=">=2.0.0 <2.3.0" MCP TypeScript client SDK: HTTP client transports and OAuth requests followed cross-origin redirects and re-sent custom headers and request bodies
+  closure: adm-zip@0.6.0 moderate 1193734 vulnerable=">=0.5.9 <=0.6.0" adm-zip extraction follows destination symlinks, allowing arbitrary file overwrite
+  closure: adm-zip@0.6.0 high 1239030 vulnerable="<0.6.1" adm-zip: Uncontrolled memory allocation via the declared uncompressed size (DoS)
+  closure: adm-zip@0.6.0 high 1240032 vulnerable="<=0.6.0" adm-zip: Decompression-bomb protection (fix for CVE-2026-39244) can be bypassed by declaring uncompressed size as 0
+  closure: adm-zip@0.6.0 high 1240034 vulnerable="<=0.6.0" adm-zip extraction preserves SUID/SGID bits from untrusted ZIPs -> local privilege escalation
+  closure: adm-zip@0.6.0 moderate 1240064 vulnerable="<=0.6.0" adm-zip: Duplicate ZIP entry names: getEntry() and extractAllTo() resolve to different content
+  closure: adm-zip@0.6.0 moderate 1240065 vulnerable="<=0.6.0" adm-zip: getDataAsync() bypasses the maxOutputLength size guard enforced by the synchronous getData() path
+  closure: adm-zip@0.6.0 high 1240066 vulnerable="<=0.6.0" adm-zip: Unhandled error event in async DEFLATE decompression crashes Node.js process (DoS)
+  closure: compression@1.8.1 high 1241221 vulnerable="<1.8.2" compression vulnerable to Denial of Service via memory leak on premature response close
+  closure: fast-uri@3.1.5 high 1158521 vulnerable=">=3.1.3 <3.1.6" fast-uri vulnerable to host confusion via skipped IDN canonicalization on scheme-relative references
+  closure: fast-uri@3.1.5 high 1158524 vulnerable=">=3.0.0 <3.1.6" fast-uri vulnerable to server-side request forgery via malformed IPv6 normalization
+  closure: fast-uri@3.1.5 high 1158527 vulnerable=">=3.1.2 <3.1.6" fast-uri vulnerable to server-side request forgery via repeated hostname percent-decoding
+  closure: fast-uri@3.1.5 high 1158530 vulnerable=">=3.0.0 <3.1.6" fast-uri vulnerable to host confusion via percent-encoded scheme normalization
+  closure: fast-uri@3.1.5 high 1239943 vulnerable=">=3.0.0 <3.1.7" fast-uri vulnerable to authority injection via an unvalidated port in serialize
+  closure: fast-uri@3.1.5 moderate 1240091 vulnerable=">=3.0.0 <3.1.8" fast-uri vulnerable to inconsistent host case normalization via percent-encoded octets
+  closure: fast-uri@3.1.5 moderate 1243098 vulnerable=">=3.0.0 <3.1.9" fast-uri vulnerable to URI scheme spoofing via percent-encoded scheme decoding
+  closure: fast-uri@3.1.5 low 1243101 vulnerable=">=3.0.0 <3.1.9" fast-uri vulnerable to improper path equivalence in relative reference normalization
+  closure: fast-uri@3.1.5 moderate 1243104 vulnerable=">=3.1.3 <3.1.9" fast-uri vulnerable to host confusion via unchecked WHATWG host canonicalization
+  closure: fast-uri@3.1.5 low 1243107 vulnerable=">=3.0.0 <3.1.9" fast-uri vulnerable to scheme injection via an unescaped first-segment colon in suffix references
+  closure: fflate@0.8.2 moderate 1164782 vulnerable=">=0.8.0 <0.8.3" fflate unzipSync can enter an infinite loop when parsing malformed ZIP64 archives
+  closure: js-yaml@4.3.1 high 1193727 vulnerable=">=4.0.0 <4.3.2" js-yaml: maxTotalMergeKeys does not limit CPU use for empty merge sources
+  closure: katex@0.16.47 low 1241206 vulnerable=">=0.11.0 <0.18.2" KaTeX: Existing prototype pollution can bypass trust restrictions
+  closure: pnpm@11.8.0 high 1158509 vulnerable=">=11.0.0 <11.11.0" pnpm: Virtual store linker path traversal via unvalidated depPath name in lockfileToDepGraph
+  closure: pnpm@11.8.0 high 1158511 vulnerable=">=11.0.0 <11.11.0" pnpm: A tarball dependency's manifest `name` escapes node_modules → arbitrary file write/overwrite on install
+  closure: pnpm@11.8.0 high 1153191 vulnerable=">=11.0.0 <11.11.0" pnpm: Environment secrets exfiltrated via env-placeholder expansion in proxy settings read from an untrusted pnpm-workspace.yaml
+  closure: undici@8.11.2 moderate 1243077 vulnerable=">=8.0.0 <8.12.2" undici vulnerable to Denial of Service via unbounded memory in the EventSource parser
+  closure: undici@7.30.0 moderate 1243078 vulnerable=">=7.0.0 <7.30.1" undici vulnerable to Denial of Service via unbounded memory in the EventSource parser
+  closure: undici@8.11.2 moderate 1243080 vulnerable=">=8.0.0 <8.12.2" undici vulnerable to Subresource Integrity bypass via non-lowercase algorithm tokens
+  closure: undici@7.30.0 moderate 1243081 vulnerable=">=7.15.0 <7.30.1" undici vulnerable to Subresource Integrity bypass via non-lowercase algorithm tokens
+  closure: undici@8.11.2 high 1243112 vulnerable=">=8.0.0 <8.12.2" undici vulnerable to Denial of Service via unhandled error on excessive content-encodings
+  closure: undici@7.30.0 high 1243113 vulnerable=">=7.18.0 <7.30.1" undici vulnerable to Denial of Service via unhandled error on excessive content-encodings
+  closure: undici@8.11.2 high 1243472 vulnerable=">=8.0.0 <8.12.2" undici vulnerable to cache poisoning and cross-user disclosure via cross-origin redirects
+  closure: undici@7.30.0 high 1243473 vulnerable=">=7.0.0 <7.30.1" undici vulnerable to cache poisoning and cross-user disclosure via cross-origin redirects
+  closure: undici@8.11.2 high 1243474 vulnerable=">=8.0.0 <8.12.2" undici vulnerable to TLS certificate validation bypass via dropped tls options in Agent
+  closure: undici@7.30.0 high 1243475 vulnerable=">=7.0.0 <7.30.1" undici vulnerable to TLS certificate validation bypass via dropped tls options in Agent
+  closure: undici@8.11.2 high 1243477 vulnerable=">=8.0.0 <8.12.2" undici vulnerable to Denial of Service via TLS 1.2 certificate-changing renegotiation
+  closure: undici@7.30.0 high 1243478 vulnerable=">=7.0.0 <7.30.1" undici vulnerable to Denial of Service via TLS 1.2 certificate-changing renegotiation
+  closure: undici@8.11.2 moderate 1243480 vulnerable=">=8.0.0 <8.12.2" undici WebSocket client vulnerable to Denial of Service via unbounded automatic PONG buffering
+  closure: undici@7.30.0 moderate 1243481 vulnerable=">=7.0.0 <7.30.1" undici WebSocket client vulnerable to Denial of Service via unbounded automatic PONG buffering
+  closure: undici@8.11.2 moderate 1243483 vulnerable=">=8.0.0 <8.12.2" undici vulnerable to Denial of Service via unhandled exception in the decompress interceptor
+  closure: undici@7.30.0 moderate 1243484 vulnerable=">=7.15.0 <7.30.1" undici vulnerable to Denial of Service via unhandled exception in the decompress interceptor
+  closure: zod@4.4.3 high 1243066 vulnerable="<4.6.6" Zod can exhaust memory while validating oversized constrained collections
+  closure: zod@4.6.5 high 1243066 vulnerable="<4.6.6" Zod can exhaust memory while validating oversized constrained collections
+introducedOrUpgradedAdvisories: 0
+introducedHighOrCritical: 0
+
+== doc-cfb-clx-pcd
+closure: packageVersionPairs=724 uniqueNames=698 (recorded currentPackageCount=724) http=200 payloadSha256=9dfc721acb179d9e62657be0a98126069fcbaf0826c159cff5efa770b300b9ce
+advisories: {"critical":0,"high":24,"moderate":16,"low":3,"unknown":0,"total":43}
+  closure: @modelcontextprotocol/client@2.2.0 moderate 1244497 vulnerable=">=2.0.0 <2.3.0" MCP TypeScript client SDK: HTTP client transports and OAuth requests followed cross-origin redirects and re-sent custom headers and request bodies
+  closure: adm-zip@0.6.0 moderate 1193734 vulnerable=">=0.5.9 <=0.6.0" adm-zip extraction follows destination symlinks, allowing arbitrary file overwrite
+  closure: adm-zip@0.6.0 high 1239030 vulnerable="<0.6.1" adm-zip: Uncontrolled memory allocation via the declared uncompressed size (DoS)
+  closure: adm-zip@0.6.0 high 1240032 vulnerable="<=0.6.0" adm-zip: Decompression-bomb protection (fix for CVE-2026-39244) can be bypassed by declaring uncompressed size as 0
+  closure: adm-zip@0.6.0 high 1240034 vulnerable="<=0.6.0" adm-zip extraction preserves SUID/SGID bits from untrusted ZIPs -> local privilege escalation
+  closure: adm-zip@0.6.0 moderate 1240064 vulnerable="<=0.6.0" adm-zip: Duplicate ZIP entry names: getEntry() and extractAllTo() resolve to different content
+  closure: adm-zip@0.6.0 moderate 1240065 vulnerable="<=0.6.0" adm-zip: getDataAsync() bypasses the maxOutputLength size guard enforced by the synchronous getData() path
+  closure: adm-zip@0.6.0 high 1240066 vulnerable="<=0.6.0" adm-zip: Unhandled error event in async DEFLATE decompression crashes Node.js process (DoS)
+  closure: compression@1.8.1 high 1241221 vulnerable="<1.8.2" compression vulnerable to Denial of Service via memory leak on premature response close
+  closure: fast-uri@3.1.5 high 1158521 vulnerable=">=3.1.3 <3.1.6" fast-uri vulnerable to host confusion via skipped IDN canonicalization on scheme-relative references
+  closure: fast-uri@3.1.5 high 1158524 vulnerable=">=3.0.0 <3.1.6" fast-uri vulnerable to server-side request forgery via malformed IPv6 normalization
+  closure: fast-uri@3.1.5 high 1158527 vulnerable=">=3.1.2 <3.1.6" fast-uri vulnerable to server-side request forgery via repeated hostname percent-decoding
+  closure: fast-uri@3.1.5 high 1158530 vulnerable=">=3.0.0 <3.1.6" fast-uri vulnerable to host confusion via percent-encoded scheme normalization
+  closure: fast-uri@3.1.5 high 1239943 vulnerable=">=3.0.0 <3.1.7" fast-uri vulnerable to authority injection via an unvalidated port in serialize
+  closure: fast-uri@3.1.5 moderate 1240091 vulnerable=">=3.0.0 <3.1.8" fast-uri vulnerable to inconsistent host case normalization via percent-encoded octets
+  closure: fast-uri@3.1.5 moderate 1243098 vulnerable=">=3.0.0 <3.1.9" fast-uri vulnerable to URI scheme spoofing via percent-encoded scheme decoding
+  closure: fast-uri@3.1.5 low 1243101 vulnerable=">=3.0.0 <3.1.9" fast-uri vulnerable to improper path equivalence in relative reference normalization
+  closure: fast-uri@3.1.5 moderate 1243104 vulnerable=">=3.1.3 <3.1.9" fast-uri vulnerable to host confusion via unchecked WHATWG host canonicalization
+  closure: fast-uri@3.1.5 low 1243107 vulnerable=">=3.0.0 <3.1.9" fast-uri vulnerable to scheme injection via an unescaped first-segment colon in suffix references
+  closure: fflate@0.8.2 moderate 1164782 vulnerable=">=0.8.0 <0.8.3" fflate unzipSync can enter an infinite loop when parsing malformed ZIP64 archives
+  closure: js-yaml@4.3.1 high 1193727 vulnerable=">=4.0.0 <4.3.2" js-yaml: maxTotalMergeKeys does not limit CPU use for empty merge sources
+  closure: katex@0.16.47 low 1241206 vulnerable=">=0.11.0 <0.18.2" KaTeX: Existing prototype pollution can bypass trust restrictions
+  closure: pnpm@11.8.0 high 1158509 vulnerable=">=11.0.0 <11.11.0" pnpm: Virtual store linker path traversal via unvalidated depPath name in lockfileToDepGraph
+  closure: pnpm@11.8.0 high 1158511 vulnerable=">=11.0.0 <11.11.0" pnpm: A tarball dependency's manifest `name` escapes node_modules → arbitrary file write/overwrite on install
+  closure: pnpm@11.8.0 high 1153191 vulnerable=">=11.0.0 <11.11.0" pnpm: Environment secrets exfiltrated via env-placeholder expansion in proxy settings read from an untrusted pnpm-workspace.yaml
+  closure: undici@8.11.2 moderate 1243077 vulnerable=">=8.0.0 <8.12.2" undici vulnerable to Denial of Service via unbounded memory in the EventSource parser
+  closure: undici@7.30.0 moderate 1243078 vulnerable=">=7.0.0 <7.30.1" undici vulnerable to Denial of Service via unbounded memory in the EventSource parser
+  closure: undici@8.11.2 moderate 1243080 vulnerable=">=8.0.0 <8.12.2" undici vulnerable to Subresource Integrity bypass via non-lowercase algorithm tokens
+  closure: undici@7.30.0 moderate 1243081 vulnerable=">=7.15.0 <7.30.1" undici vulnerable to Subresource Integrity bypass via non-lowercase algorithm tokens
+  closure: undici@8.11.2 high 1243112 vulnerable=">=8.0.0 <8.12.2" undici vulnerable to Denial of Service via unhandled error on excessive content-encodings
+  closure: undici@7.30.0 high 1243113 vulnerable=">=7.18.0 <7.30.1" undici vulnerable to Denial of Service via unhandled error on excessive content-encodings
+  closure: undici@8.11.2 high 1243472 vulnerable=">=8.0.0 <8.12.2" undici vulnerable to cache poisoning and cross-user disclosure via cross-origin redirects
+  closure: undici@7.30.0 high 1243473 vulnerable=">=7.0.0 <7.30.1" undici vulnerable to cache poisoning and cross-user disclosure via cross-origin redirects
+  closure: undici@8.11.2 high 1243474 vulnerable=">=8.0.0 <8.12.2" undici vulnerable to TLS certificate validation bypass via dropped tls options in Agent
+  closure: undici@7.30.0 high 1243475 vulnerable=">=7.0.0 <7.30.1" undici vulnerable to TLS certificate validation bypass via dropped tls options in Agent
+  closure: undici@8.11.2 high 1243477 vulnerable=">=8.0.0 <8.12.2" undici vulnerable to Denial of Service via TLS 1.2 certificate-changing renegotiation
+  closure: undici@7.30.0 high 1243478 vulnerable=">=7.0.0 <7.30.1" undici vulnerable to Denial of Service via TLS 1.2 certificate-changing renegotiation
+  closure: undici@8.11.2 moderate 1243480 vulnerable=">=8.0.0 <8.12.2" undici WebSocket client vulnerable to Denial of Service via unbounded automatic PONG buffering
+  closure: undici@7.30.0 moderate 1243481 vulnerable=">=7.0.0 <7.30.1" undici WebSocket client vulnerable to Denial of Service via unbounded automatic PONG buffering
+  closure: undici@8.11.2 moderate 1243483 vulnerable=">=8.0.0 <8.12.2" undici vulnerable to Denial of Service via unhandled exception in the decompress interceptor
+  closure: undici@7.30.0 moderate 1243484 vulnerable=">=7.15.0 <7.30.1" undici vulnerable to Denial of Service via unhandled exception in the decompress interceptor
+  closure: zod@4.4.3 high 1243066 vulnerable="<4.6.6" Zod can exhaust memory while validating oversized constrained collections
+  closure: zod@4.6.5 high 1243066 vulnerable="<4.6.6" Zod can exhaust memory while validating oversized constrained collections
+introducedOrUpgradedAdvisories: 0
+introducedHighOrCritical: 0
+
+== xls-sheetjs-0-20-3
+closure: packageVersionPairs=722 uniqueNames=696 (recorded currentPackageCount=722) http=200 payloadSha256=11fd5da4cd3c698dd00feb7f62197779e2c88512b1c1c2e5044501a215c03a47
+advisories: {"critical":0,"high":24,"moderate":16,"low":3,"unknown":0,"total":43}
+  closure: @modelcontextprotocol/client@2.2.0 moderate 1244497 vulnerable=">=2.0.0 <2.3.0" MCP TypeScript client SDK: HTTP client transports and OAuth requests followed cross-origin redirects and re-sent custom headers and request bodies
+  closure: adm-zip@0.6.0 moderate 1193734 vulnerable=">=0.5.9 <=0.6.0" adm-zip extraction follows destination symlinks, allowing arbitrary file overwrite
+  closure: adm-zip@0.6.0 high 1239030 vulnerable="<0.6.1" adm-zip: Uncontrolled memory allocation via the declared uncompressed size (DoS)
+  closure: adm-zip@0.6.0 high 1240032 vulnerable="<=0.6.0" adm-zip: Decompression-bomb protection (fix for CVE-2026-39244) can be bypassed by declaring uncompressed size as 0
+  closure: adm-zip@0.6.0 high 1240034 vulnerable="<=0.6.0" adm-zip extraction preserves SUID/SGID bits from untrusted ZIPs -> local privilege escalation
+  closure: adm-zip@0.6.0 moderate 1240064 vulnerable="<=0.6.0" adm-zip: Duplicate ZIP entry names: getEntry() and extractAllTo() resolve to different content
+  closure: adm-zip@0.6.0 moderate 1240065 vulnerable="<=0.6.0" adm-zip: getDataAsync() bypasses the maxOutputLength size guard enforced by the synchronous getData() path
+  closure: adm-zip@0.6.0 high 1240066 vulnerable="<=0.6.0" adm-zip: Unhandled error event in async DEFLATE decompression crashes Node.js process (DoS)
+  closure: compression@1.8.1 high 1241221 vulnerable="<1.8.2" compression vulnerable to Denial of Service via memory leak on premature response close
+  closure: fast-uri@3.1.5 high 1158521 vulnerable=">=3.1.3 <3.1.6" fast-uri vulnerable to host confusion via skipped IDN canonicalization on scheme-relative references
+  closure: fast-uri@3.1.5 high 1158524 vulnerable=">=3.0.0 <3.1.6" fast-uri vulnerable to server-side request forgery via malformed IPv6 normalization
+  closure: fast-uri@3.1.5 high 1158527 vulnerable=">=3.1.2 <3.1.6" fast-uri vulnerable to server-side request forgery via repeated hostname percent-decoding
+  closure: fast-uri@3.1.5 high 1158530 vulnerable=">=3.0.0 <3.1.6" fast-uri vulnerable to host confusion via percent-encoded scheme normalization
+  closure: fast-uri@3.1.5 high 1239943 vulnerable=">=3.0.0 <3.1.7" fast-uri vulnerable to authority injection via an unvalidated port in serialize
+  closure: fast-uri@3.1.5 moderate 1240091 vulnerable=">=3.0.0 <3.1.8" fast-uri vulnerable to inconsistent host case normalization via percent-encoded octets
+  closure: fast-uri@3.1.5 moderate 1243098 vulnerable=">=3.0.0 <3.1.9" fast-uri vulnerable to URI scheme spoofing via percent-encoded scheme decoding
+  closure: fast-uri@3.1.5 low 1243101 vulnerable=">=3.0.0 <3.1.9" fast-uri vulnerable to improper path equivalence in relative reference normalization
+  closure: fast-uri@3.1.5 moderate 1243104 vulnerable=">=3.1.3 <3.1.9" fast-uri vulnerable to host confusion via unchecked WHATWG host canonicalization
+  closure: fast-uri@3.1.5 low 1243107 vulnerable=">=3.0.0 <3.1.9" fast-uri vulnerable to scheme injection via an unescaped first-segment colon in suffix references
+  closure: fflate@0.8.2 moderate 1164782 vulnerable=">=0.8.0 <0.8.3" fflate unzipSync can enter an infinite loop when parsing malformed ZIP64 archives
+  closure: js-yaml@4.3.1 high 1193727 vulnerable=">=4.0.0 <4.3.2" js-yaml: maxTotalMergeKeys does not limit CPU use for empty merge sources
+  closure: katex@0.16.47 low 1241206 vulnerable=">=0.11.0 <0.18.2" KaTeX: Existing prototype pollution can bypass trust restrictions
+  closure: pnpm@11.8.0 high 1158509 vulnerable=">=11.0.0 <11.11.0" pnpm: Virtual store linker path traversal via unvalidated depPath name in lockfileToDepGraph
+  closure: pnpm@11.8.0 high 1158511 vulnerable=">=11.0.0 <11.11.0" pnpm: A tarball dependency's manifest `name` escapes node_modules → arbitrary file write/overwrite on install
+  closure: pnpm@11.8.0 high 1153191 vulnerable=">=11.0.0 <11.11.0" pnpm: Environment secrets exfiltrated via env-placeholder expansion in proxy settings read from an untrusted pnpm-workspace.yaml
+  closure: undici@8.11.2 moderate 1243077 vulnerable=">=8.0.0 <8.12.2" undici vulnerable to Denial of Service via unbounded memory in the EventSource parser
+  closure: undici@7.30.0 moderate 1243078 vulnerable=">=7.0.0 <7.30.1" undici vulnerable to Denial of Service via unbounded memory in the EventSource parser
+  closure: undici@8.11.2 moderate 1243080 vulnerable=">=8.0.0 <8.12.2" undici vulnerable to Subresource Integrity bypass via non-lowercase algorithm tokens
+  closure: undici@7.30.0 moderate 1243081 vulnerable=">=7.15.0 <7.30.1" undici vulnerable to Subresource Integrity bypass via non-lowercase algorithm tokens
+  closure: undici@8.11.2 high 1243112 vulnerable=">=8.0.0 <8.12.2" undici vulnerable to Denial of Service via unhandled error on excessive content-encodings
+  closure: undici@7.30.0 high 1243113 vulnerable=">=7.18.0 <7.30.1" undici vulnerable to Denial of Service via unhandled error on excessive content-encodings
+  closure: undici@8.11.2 high 1243472 vulnerable=">=8.0.0 <8.12.2" undici vulnerable to cache poisoning and cross-user disclosure via cross-origin redirects
+  closure: undici@7.30.0 high 1243473 vulnerable=">=7.0.0 <7.30.1" undici vulnerable to cache poisoning and cross-user disclosure via cross-origin redirects
+  closure: undici@8.11.2 high 1243474 vulnerable=">=8.0.0 <8.12.2" undici vulnerable to TLS certificate validation bypass via dropped tls options in Agent
+  closure: undici@7.30.0 high 1243475 vulnerable=">=7.0.0 <7.30.1" undici vulnerable to TLS certificate validation bypass via dropped tls options in Agent
+  closure: undici@8.11.2 high 1243477 vulnerable=">=8.0.0 <8.12.2" undici vulnerable to Denial of Service via TLS 1.2 certificate-changing renegotiation
+  closure: undici@7.30.0 high 1243478 vulnerable=">=7.0.0 <7.30.1" undici vulnerable to Denial of Service via TLS 1.2 certificate-changing renegotiation
+  closure: undici@8.11.2 moderate 1243480 vulnerable=">=8.0.0 <8.12.2" undici WebSocket client vulnerable to Denial of Service via unbounded automatic PONG buffering
+  closure: undici@7.30.0 moderate 1243481 vulnerable=">=7.0.0 <7.30.1" undici WebSocket client vulnerable to Denial of Service via unbounded automatic PONG buffering
+  closure: undici@8.11.2 moderate 1243483 vulnerable=">=8.0.0 <8.12.2" undici vulnerable to Denial of Service via unhandled exception in the decompress interceptor
+  closure: undici@7.30.0 moderate 1243484 vulnerable=">=7.15.0 <7.30.1" undici vulnerable to Denial of Service via unhandled exception in the decompress interceptor
+  closure: zod@4.4.3 high 1243066 vulnerable="<4.6.6" Zod can exhaust memory while validating oversized constrained collections
+  closure: zod@4.6.5 high 1243066 vulnerable="<4.6.6" Zod can exhaust memory while validating oversized constrained collections
+introducedOrUpgradedAdvisories: 0
+introducedHighOrCritical: 0
+
+== xls-cfb-biff
+closure: packageVersionPairs=724 uniqueNames=698 (recorded currentPackageCount=724) http=200 payloadSha256=9dfc721acb179d9e62657be0a98126069fcbaf0826c159cff5efa770b300b9ce
+advisories: {"critical":0,"high":24,"moderate":16,"low":3,"unknown":0,"total":43}
+  closure: @modelcontextprotocol/client@2.2.0 moderate 1244497 vulnerable=">=2.0.0 <2.3.0" MCP TypeScript client SDK: HTTP client transports and OAuth requests followed cross-origin redirects and re-sent custom headers and request bodies
+  closure: adm-zip@0.6.0 moderate 1193734 vulnerable=">=0.5.9 <=0.6.0" adm-zip extraction follows destination symlinks, allowing arbitrary file overwrite
+  closure: adm-zip@0.6.0 high 1239030 vulnerable="<0.6.1" adm-zip: Uncontrolled memory allocation via the declared uncompressed size (DoS)
+  closure: adm-zip@0.6.0 high 1240032 vulnerable="<=0.6.0" adm-zip: Decompression-bomb protection (fix for CVE-2026-39244) can be bypassed by declaring uncompressed size as 0
+  closure: adm-zip@0.6.0 high 1240034 vulnerable="<=0.6.0" adm-zip extraction preserves SUID/SGID bits from untrusted ZIPs -> local privilege escalation
+  closure: adm-zip@0.6.0 moderate 1240064 vulnerable="<=0.6.0" adm-zip: Duplicate ZIP entry names: getEntry() and extractAllTo() resolve to different content
+  closure: adm-zip@0.6.0 moderate 1240065 vulnerable="<=0.6.0" adm-zip: getDataAsync() bypasses the maxOutputLength size guard enforced by the synchronous getData() path
+  closure: adm-zip@0.6.0 high 1240066 vulnerable="<=0.6.0" adm-zip: Unhandled error event in async DEFLATE decompression crashes Node.js process (DoS)
+  closure: compression@1.8.1 high 1241221 vulnerable="<1.8.2" compression vulnerable to Denial of Service via memory leak on premature response close
+  closure: fast-uri@3.1.5 high 1158521 vulnerable=">=3.1.3 <3.1.6" fast-uri vulnerable to host confusion via skipped IDN canonicalization on scheme-relative references
+  closure: fast-uri@3.1.5 high 1158524 vulnerable=">=3.0.0 <3.1.6" fast-uri vulnerable to server-side request forgery via malformed IPv6 normalization
+  closure: fast-uri@3.1.5 high 1158527 vulnerable=">=3.1.2 <3.1.6" fast-uri vulnerable to server-side request forgery via repeated hostname percent-decoding
+  closure: fast-uri@3.1.5 high 1158530 vulnerable=">=3.0.0 <3.1.6" fast-uri vulnerable to host confusion via percent-encoded scheme normalization
+  closure: fast-uri@3.1.5 high 1239943 vulnerable=">=3.0.0 <3.1.7" fast-uri vulnerable to authority injection via an unvalidated port in serialize
+  closure: fast-uri@3.1.5 moderate 1240091 vulnerable=">=3.0.0 <3.1.8" fast-uri vulnerable to inconsistent host case normalization via percent-encoded octets
+  closure: fast-uri@3.1.5 moderate 1243098 vulnerable=">=3.0.0 <3.1.9" fast-uri vulnerable to URI scheme spoofing via percent-encoded scheme decoding
+  closure: fast-uri@3.1.5 low 1243101 vulnerable=">=3.0.0 <3.1.9" fast-uri vulnerable to improper path equivalence in relative reference normalization
+  closure: fast-uri@3.1.5 moderate 1243104 vulnerable=">=3.1.3 <3.1.9" fast-uri vulnerable to host confusion via unchecked WHATWG host canonicalization
+  closure: fast-uri@3.1.5 low 1243107 vulnerable=">=3.0.0 <3.1.9" fast-uri vulnerable to scheme injection via an unescaped first-segment colon in suffix references
+  closure: fflate@0.8.2 moderate 1164782 vulnerable=">=0.8.0 <0.8.3" fflate unzipSync can enter an infinite loop when parsing malformed ZIP64 archives
+  closure: js-yaml@4.3.1 high 1193727 vulnerable=">=4.0.0 <4.3.2" js-yaml: maxTotalMergeKeys does not limit CPU use for empty merge sources
+  closure: katex@0.16.47 low 1241206 vulnerable=">=0.11.0 <0.18.2" KaTeX: Existing prototype pollution can bypass trust restrictions
+  closure: pnpm@11.8.0 high 1158509 vulnerable=">=11.0.0 <11.11.0" pnpm: Virtual store linker path traversal via unvalidated depPath name in lockfileToDepGraph
+  closure: pnpm@11.8.0 high 1158511 vulnerable=">=11.0.0 <11.11.0" pnpm: A tarball dependency's manifest `name` escapes node_modules → arbitrary file write/overwrite on install
+  closure: pnpm@11.8.0 high 1153191 vulnerable=">=11.0.0 <11.11.0" pnpm: Environment secrets exfiltrated via env-placeholder expansion in proxy settings read from an untrusted pnpm-workspace.yaml
+  closure: undici@8.11.2 moderate 1243077 vulnerable=">=8.0.0 <8.12.2" undici vulnerable to Denial of Service via unbounded memory in the EventSource parser
+  closure: undici@7.30.0 moderate 1243078 vulnerable=">=7.0.0 <7.30.1" undici vulnerable to Denial of Service via unbounded memory in the EventSource parser
+  closure: undici@8.11.2 moderate 1243080 vulnerable=">=8.0.0 <8.12.2" undici vulnerable to Subresource Integrity bypass via non-lowercase algorithm tokens
+  closure: undici@7.30.0 moderate 1243081 vulnerable=">=7.15.0 <7.30.1" undici vulnerable to Subresource Integrity bypass via non-lowercase algorithm tokens
+  closure: undici@8.11.2 high 1243112 vulnerable=">=8.0.0 <8.12.2" undici vulnerable to Denial of Service via unhandled error on excessive content-encodings
+  closure: undici@7.30.0 high 1243113 vulnerable=">=7.18.0 <7.30.1" undici vulnerable to Denial of Service via unhandled error on excessive content-encodings
+  closure: undici@8.11.2 high 1243472 vulnerable=">=8.0.0 <8.12.2" undici vulnerable to cache poisoning and cross-user disclosure via cross-origin redirects
+  closure: undici@7.30.0 high 1243473 vulnerable=">=7.0.0 <7.30.1" undici vulnerable to cache poisoning and cross-user disclosure via cross-origin redirects
+  closure: undici@8.11.2 high 1243474 vulnerable=">=8.0.0 <8.12.2" undici vulnerable to TLS certificate validation bypass via dropped tls options in Agent
+  closure: undici@7.30.0 high 1243475 vulnerable=">=7.0.0 <7.30.1" undici vulnerable to TLS certificate validation bypass via dropped tls options in Agent
+  closure: undici@8.11.2 high 1243477 vulnerable=">=8.0.0 <8.12.2" undici vulnerable to Denial of Service via TLS 1.2 certificate-changing renegotiation
+  closure: undici@7.30.0 high 1243478 vulnerable=">=7.0.0 <7.30.1" undici vulnerable to Denial of Service via TLS 1.2 certificate-changing renegotiation
+  closure: undici@8.11.2 moderate 1243480 vulnerable=">=8.0.0 <8.12.2" undici WebSocket client vulnerable to Denial of Service via unbounded automatic PONG buffering
+  closure: undici@7.30.0 moderate 1243481 vulnerable=">=7.0.0 <7.30.1" undici WebSocket client vulnerable to Denial of Service via unbounded automatic PONG buffering
+  closure: undici@8.11.2 moderate 1243483 vulnerable=">=8.0.0 <8.12.2" undici vulnerable to Denial of Service via unhandled exception in the decompress interceptor
+  closure: undici@7.30.0 moderate 1243484 vulnerable=">=7.15.0 <7.30.1" undici vulnerable to Denial of Service via unhandled exception in the decompress interceptor
+  closure: zod@4.4.3 high 1243066 vulnerable="<4.6.6" Zod can exhaust memory while validating oversized constrained collections
+  closure: zod@4.6.5 high 1243066 vulnerable="<4.6.6" Zod can exhaust memory while validating oversized constrained collections
+introducedOrUpgradedAdvisories: 0
+introducedHighOrCritical: 0
+
+== ppt-cfb-current-persist
+closure: packageVersionPairs=724 uniqueNames=698 (recorded currentPackageCount=724) http=200 payloadSha256=9dfc721acb179d9e62657be0a98126069fcbaf0826c159cff5efa770b300b9ce
+advisories: {"critical":0,"high":24,"moderate":16,"low":3,"unknown":0,"total":43}
+  closure: @modelcontextprotocol/client@2.2.0 moderate 1244497 vulnerable=">=2.0.0 <2.3.0" MCP TypeScript client SDK: HTTP client transports and OAuth requests followed cross-origin redirects and re-sent custom headers and request bodies
+  closure: adm-zip@0.6.0 moderate 1193734 vulnerable=">=0.5.9 <=0.6.0" adm-zip extraction follows destination symlinks, allowing arbitrary file overwrite
+  closure: adm-zip@0.6.0 high 1239030 vulnerable="<0.6.1" adm-zip: Uncontrolled memory allocation via the declared uncompressed size (DoS)
+  closure: adm-zip@0.6.0 high 1240032 vulnerable="<=0.6.0" adm-zip: Decompression-bomb protection (fix for CVE-2026-39244) can be bypassed by declaring uncompressed size as 0
+  closure: adm-zip@0.6.0 high 1240034 vulnerable="<=0.6.0" adm-zip extraction preserves SUID/SGID bits from untrusted ZIPs -> local privilege escalation
+  closure: adm-zip@0.6.0 moderate 1240064 vulnerable="<=0.6.0" adm-zip: Duplicate ZIP entry names: getEntry() and extractAllTo() resolve to different content
+  closure: adm-zip@0.6.0 moderate 1240065 vulnerable="<=0.6.0" adm-zip: getDataAsync() bypasses the maxOutputLength size guard enforced by the synchronous getData() path
+  closure: adm-zip@0.6.0 high 1240066 vulnerable="<=0.6.0" adm-zip: Unhandled error event in async DEFLATE decompression crashes Node.js process (DoS)
+  closure: compression@1.8.1 high 1241221 vulnerable="<1.8.2" compression vulnerable to Denial of Service via memory leak on premature response close
+  closure: fast-uri@3.1.5 high 1158521 vulnerable=">=3.1.3 <3.1.6" fast-uri vulnerable to host confusion via skipped IDN canonicalization on scheme-relative references
+  closure: fast-uri@3.1.5 high 1158524 vulnerable=">=3.0.0 <3.1.6" fast-uri vulnerable to server-side request forgery via malformed IPv6 normalization
+  closure: fast-uri@3.1.5 high 1158527 vulnerable=">=3.1.2 <3.1.6" fast-uri vulnerable to server-side request forgery via repeated hostname percent-decoding
+  closure: fast-uri@3.1.5 high 1158530 vulnerable=">=3.0.0 <3.1.6" fast-uri vulnerable to host confusion via percent-encoded scheme normalization
+  closure: fast-uri@3.1.5 high 1239943 vulnerable=">=3.0.0 <3.1.7" fast-uri vulnerable to authority injection via an unvalidated port in serialize
+  closure: fast-uri@3.1.5 moderate 1240091 vulnerable=">=3.0.0 <3.1.8" fast-uri vulnerable to inconsistent host case normalization via percent-encoded octets
+  closure: fast-uri@3.1.5 moderate 1243098 vulnerable=">=3.0.0 <3.1.9" fast-uri vulnerable to URI scheme spoofing via percent-encoded scheme decoding
+  closure: fast-uri@3.1.5 low 1243101 vulnerable=">=3.0.0 <3.1.9" fast-uri vulnerable to improper path equivalence in relative reference normalization
+  closure: fast-uri@3.1.5 moderate 1243104 vulnerable=">=3.1.3 <3.1.9" fast-uri vulnerable to host confusion via unchecked WHATWG host canonicalization
+  closure: fast-uri@3.1.5 low 1243107 vulnerable=">=3.0.0 <3.1.9" fast-uri vulnerable to scheme injection via an unescaped first-segment colon in suffix references
+  closure: fflate@0.8.2 moderate 1164782 vulnerable=">=0.8.0 <0.8.3" fflate unzipSync can enter an infinite loop when parsing malformed ZIP64 archives
+  closure: js-yaml@4.3.1 high 1193727 vulnerable=">=4.0.0 <4.3.2" js-yaml: maxTotalMergeKeys does not limit CPU use for empty merge sources
+  closure: katex@0.16.47 low 1241206 vulnerable=">=0.11.0 <0.18.2" KaTeX: Existing prototype pollution can bypass trust restrictions
+  closure: pnpm@11.8.0 high 1158509 vulnerable=">=11.0.0 <11.11.0" pnpm: Virtual store linker path traversal via unvalidated depPath name in lockfileToDepGraph
+  closure: pnpm@11.8.0 high 1158511 vulnerable=">=11.0.0 <11.11.0" pnpm: A tarball dependency's manifest `name` escapes node_modules → arbitrary file write/overwrite on install
+  closure: pnpm@11.8.0 high 1153191 vulnerable=">=11.0.0 <11.11.0" pnpm: Environment secrets exfiltrated via env-placeholder expansion in proxy settings read from an untrusted pnpm-workspace.yaml
+  closure: undici@8.11.2 moderate 1243077 vulnerable=">=8.0.0 <8.12.2" undici vulnerable to Denial of Service via unbounded memory in the EventSource parser
+  closure: undici@7.30.0 moderate 1243078 vulnerable=">=7.0.0 <7.30.1" undici vulnerable to Denial of Service via unbounded memory in the EventSource parser
+  closure: undici@8.11.2 moderate 1243080 vulnerable=">=8.0.0 <8.12.2" undici vulnerable to Subresource Integrity bypass via non-lowercase algorithm tokens
+  closure: undici@7.30.0 moderate 1243081 vulnerable=">=7.15.0 <7.30.1" undici vulnerable to Subresource Integrity bypass via non-lowercase algorithm tokens
+  closure: undici@8.11.2 high 1243112 vulnerable=">=8.0.0 <8.12.2" undici vulnerable to Denial of Service via unhandled error on excessive content-encodings
+  closure: undici@7.30.0 high 1243113 vulnerable=">=7.18.0 <7.30.1" undici vulnerable to Denial of Service via unhandled error on excessive content-encodings
+  closure: undici@8.11.2 high 1243472 vulnerable=">=8.0.0 <8.12.2" undici vulnerable to cache poisoning and cross-user disclosure via cross-origin redirects
+  closure: undici@7.30.0 high 1243473 vulnerable=">=7.0.0 <7.30.1" undici vulnerable to cache poisoning and cross-user disclosure via cross-origin redirects
+  closure: undici@8.11.2 high 1243474 vulnerable=">=8.0.0 <8.12.2" undici vulnerable to TLS certificate validation bypass via dropped tls options in Agent
+  closure: undici@7.30.0 high 1243475 vulnerable=">=7.0.0 <7.30.1" undici vulnerable to TLS certificate validation bypass via dropped tls options in Agent
+  closure: undici@8.11.2 high 1243477 vulnerable=">=8.0.0 <8.12.2" undici vulnerable to Denial of Service via TLS 1.2 certificate-changing renegotiation
+  closure: undici@7.30.0 high 1243478 vulnerable=">=7.0.0 <7.30.1" undici vulnerable to Denial of Service via TLS 1.2 certificate-changing renegotiation
+  closure: undici@8.11.2 moderate 1243480 vulnerable=">=8.0.0 <8.12.2" undici WebSocket client vulnerable to Denial of Service via unbounded automatic PONG buffering
+  closure: undici@7.30.0 moderate 1243481 vulnerable=">=7.0.0 <7.30.1" undici WebSocket client vulnerable to Denial of Service via unbounded automatic PONG buffering
+  closure: undici@8.11.2 moderate 1243483 vulnerable=">=8.0.0 <8.12.2" undici vulnerable to Denial of Service via unhandled exception in the decompress interceptor
+  closure: undici@7.30.0 moderate 1243484 vulnerable=">=7.15.0 <7.30.1" undici vulnerable to Denial of Service via unhandled exception in the decompress interceptor
+  closure: zod@4.4.3 high 1243066 vulnerable="<4.6.6" Zod can exhaust memory while validating oversized constrained collections
+  closure: zod@4.6.5 high 1243066 vulnerable="<4.6.6" Zod can exhaust memory while validating oversized constrained collections
+introducedOrUpgradedAdvisories: 0
+introducedHighOrCritical: 0
+
+baselineHighOrCritical: 24
+# Baseline advisories are pre-existing repository risk, not attributed to any candidate.
+# A candidate would be rejected only for a newly introduced or upgraded high/critical advisory on its actual read path without fixed/mitigated version.
