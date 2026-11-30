@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { generateLegacyOfficeFixture } from '../fixtures/knowledge/legacy-office/generators.ts'
 import {
   LEGACY_OFFICE_STATUS_REASONS,
@@ -8,6 +8,7 @@ import {
   preflightOle2Container,
 } from '../../src/huaanwork-host/knowledge/extractors/ole2-preflight.ts'
 import { extractLegacyDocDocument } from '../../src/huaanwork-host/knowledge/extractors/legacy-doc.ts'
+import { extractLegacyXlsDocument } from '../../src/huaanwork-host/knowledge/extractors/legacy-xls.ts'
 
 const CFB_MAGIC = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])
 const FREE_SECTOR = 0xffff_ffff
@@ -723,5 +724,280 @@ describe('legacy .doc extractor', () => {
     expect(Buffer.byteLength(text, 'utf8')).toBeLessThanOrEqual(24)
     expect(Buffer.from(text, 'utf8').toString('utf8')).toBe(text)
     expect(text).not.toContain('\uFFFD')
+  })
+})
+
+/* -------------------------------------------------------------------------- */
+/* Legacy .xls (BIFF/FILEPASS preflight + xlsx 0.20.3, plan M2-1 Task 4)      */
+/* -------------------------------------------------------------------------- */
+
+const XLS_MAX_TEXT_BYTES = 1_000_000
+
+function extractXls(buffer: Buffer, maxDocTextBytes = XLS_MAX_TEXT_BYTES) {
+  return extractLegacyXlsDocument({ buffer, extractConfigHash: 'legacy-xls-spec', maxDocTextBytes })
+}
+
+/** Minimal BIFF record wrapper mirroring the generator helpers. */
+function biffRecord(type: number, payload: Buffer = Buffer.alloc(0)): Buffer {
+  const header = Buffer.alloc(4)
+  header.writeUInt16LE(type, 0)
+  header.writeUInt16LE(payload.length, 2)
+  return Buffer.concat([header, payload])
+}
+
+/**
+ * Preflight-only BIFF5 workbook stream: `BOF(0x0500)` + optional `CODEPAGE(0x0042)`
+ * + `EOF`. Enough to discriminate the codepage whitelist before SheetJS ever runs.
+ */
+function biff5WorkbookStream(codepage: number | undefined): Buffer {
+  const bofPayload = Buffer.alloc(8)
+  bofPayload.writeUInt16LE(0x0500, 0)
+  bofPayload.writeUInt16LE(0x0005, 2)
+  const records = [biffRecord(0x0809, bofPayload)]
+  if (codepage !== undefined) {
+    const codepagePayload = Buffer.alloc(2)
+    codepagePayload.writeUInt16LE(codepage, 0)
+    records.push(biffRecord(0x0042, codepagePayload))
+  }
+  records.push(biffRecord(0x000a))
+  return Buffer.concat(records)
+}
+
+/**
+ * In-bounds BIFF8 stream with `recordCount` zero-length records after `BOF`:
+ * `recordCount + 1` scanned records, used to prove the explicit
+ * `MAX_BIFF_RECORDS = 500_000` fail-closed branch (never a silent scan stop).
+ */
+function biff8RecordCountStream(recordCount: number): Buffer {
+  const stream = Buffer.alloc(4 + 16 + recordCount * 4)
+  stream.writeUInt16LE(0x0809, 0)
+  stream.writeUInt16LE(16, 2)
+  stream.writeUInt16LE(0x0600, 4)
+  stream.writeUInt16LE(0x0005, 6)
+  return stream
+}
+
+/**
+ * Minimal OLE2 v4 container with one regular (4 KiB-sector) stream:
+ * `fat` FAT sectors, one directory sector and the stream sectors.
+ */
+function buildV4ContainerWithStream(name: string, data: Buffer): Buffer {
+  const sectorSize = 4096
+  if (data.byteLength === 0) throw new Error('v4 fixture stream must not be empty')
+  const streamSectors = Math.ceil(data.byteLength / sectorSize)
+  let fatSectors = 1
+  for (;;) {
+    const needed = Math.ceil((fatSectors + 1 + streamSectors) / (sectorSize / 4))
+    if (needed === fatSectors) break
+    fatSectors = needed
+  }
+  const directorySector = fatSectors
+  const streamStart = fatSectors + 1
+  const totalSectors = streamStart + streamSectors
+  const buffer = Buffer.alloc(sectorSize * (totalSectors + 1))
+  CFB_MAGIC.copy(buffer, 0)
+  buffer.writeUInt16LE(0x003e, 24)
+  buffer.writeUInt16LE(4, 26)
+  buffer.writeUInt16LE(0xfffe, 28)
+  buffer.writeUInt16LE(12, 30)
+  buffer.writeUInt16LE(6, 32)
+  buffer.writeUInt32LE(fatSectors, 44)
+  buffer.writeUInt32LE(directorySector, 48)
+  buffer.writeUInt32LE(4096, 56)
+  buffer.writeUInt32LE(END_OF_CHAIN, 60)
+  buffer.writeUInt32LE(0, 64)
+  buffer.writeUInt32LE(END_OF_CHAIN, 68)
+  buffer.writeUInt32LE(0, 72)
+  buffer.fill(0xff, 76, 512)
+  for (let index = 0; index < fatSectors; index += 1) buffer.writeUInt32LE(index, 76 + index * 4)
+
+  const fatOffset = sectorSize
+  buffer.fill(0xff, fatOffset, fatOffset + fatSectors * sectorSize)
+  for (let index = 0; index < fatSectors; index += 1) buffer.writeUInt32LE(FAT_SECTOR, fatOffset + index * 4)
+  buffer.writeUInt32LE(END_OF_CHAIN, fatOffset + directorySector * 4)
+  for (let index = 0; index < streamSectors; index += 1) {
+    const sector = streamStart + index
+    buffer.writeUInt32LE(index + 1 === streamSectors ? END_OF_CHAIN : sector + 1, fatOffset + sector * 4)
+  }
+
+  const directoryOffset = (directorySector + 1) * sectorSize
+  writeDirectoryEntry(buffer, directoryOffset, { name: 'Root Entry', type: 5, start: END_OF_CHAIN, size: 0, child: 1 })
+  writeDirectoryEntry(buffer, directoryOffset + 128, { name, type: 2, start: streamStart, size: data.byteLength })
+  data.copy(buffer, (streamStart + 1) * sectorSize)
+  return buffer
+}
+
+describe('legacy .xls extractor', () => {
+  it('X1: extracts BIFF8 sheets with sheet locators, header rows, cached formula values and SST CONTINUE text', () => {
+    const doc = extractXls(fixture('x1-biff8'))
+    expect(doc.format).toBe('xls')
+    expect(doc.extractMode).toBe('text')
+    expect(doc.extractConfigHash).toBe('legacy-xls-spec')
+    expect(doc.status).toBe('indexed')
+    expect(Object.hasOwn(doc, 'statusReason')).toBe(false)
+    expect(doc.sections.map(section => section.locator)).toEqual([
+      { kind: 'sheet', sheet: '中文表', rowStart: 1, rowEnd: 3 },
+      { kind: 'sheet', sheet: '跨段表', rowStart: 1, rowEnd: 2 },
+    ])
+    expect(doc.sections.map(section => section.headingPath)).toEqual(['中文表', '跨段表'])
+    expect(doc.sections.map(section => section.headerRow)).toEqual([
+      '姓名\t数值\t公式缓存',
+      '跨段文本',
+    ])
+    // cellFormula: false must still expose the cached results (4 and 6).
+    expect(doc.sections[0]?.text).toBe('姓名\t数值\t公式缓存\n甲\t2\t4\n乙\t3\t6')
+    expect(doc.sections[1]?.text).toBe('跨段文本\nX1_SST_CONTINUE_中文_完整')
+    for (const section of doc.sections) {
+      expect(section.text).not.toContain('\uFFFD')
+      expect(Object.keys(section.locator).sort()).toEqual(['kind', 'rowEnd', 'rowStart', 'sheet'])
+    }
+  })
+
+  it('X2: extracts the locked BIFF5 codepage 936 workbook without mojibake', () => {
+    const doc = extractXls(fixture('x2-biff5'))
+    expect(doc.status).toBe('indexed')
+    expect(Object.hasOwn(doc, 'statusReason')).toBe(false)
+    expect(doc.sections).toHaveLength(1)
+    const section = doc.sections[0]!
+    expect(section.locator).toEqual({ kind: 'sheet', sheet: '旧版中文', rowStart: 1, rowEnd: 2 })
+    expect(section.headingPath).toBe('旧版中文')
+    expect(section.headerRow).toBe('项目\t值')
+    expect(section.text).toBe('项目\t值\n中文\t7')
+    expect(section.text).not.toContain('\uFFFD')
+  })
+
+  for (const codepage of [437, 950, 1200, 1252, 65001, 9999] as const) {
+    it(`rejects BIFF5 codepage ${codepage} fail-closed instead of guessing a transcoding`, () => {
+      const buffer = buildMiniStreamContainerWith([{ name: 'Book', data: biff5WorkbookStream(codepage) }])
+      expect(preflightOle2Container(buffer)).toEqual({ ok: true })
+      const doc = extractXls(buffer)
+      expect(doc.status).toBe('skipped')
+      expect(doc.statusReason).toBe('legacy-xls-biff5-unsupported')
+      expect(doc.extractMode).toBe('none')
+      expect(doc.sections).toEqual([])
+    })
+  }
+
+  it('rejects a BIFF5 workbook with no CODEPAGE record before the first EOF', () => {
+    const buffer = buildMiniStreamContainerWith([{ name: 'Book', data: biff5WorkbookStream(undefined) }])
+    expect(preflightOle2Container(buffer)).toEqual({ ok: true })
+    const doc = extractXls(buffer)
+    expect(doc.status).toBe('skipped')
+    expect(doc.statusReason).toBe('legacy-xls-biff5-unsupported')
+    expect(doc.sections).toEqual([])
+  })
+
+  it('X3-encrypted-xls: classifies a FILEPASS workbook as encrypted', () => {
+    const doc = extractXls(fixture('x3-encrypted-xls'))
+    expect(doc.status).toBe('skipped')
+    expect(doc.statusReason).toBe('encrypted')
+    expect(doc.extractMode).toBe('none')
+    expect(doc.sections).toEqual([])
+  })
+
+  it('classifies an EncryptionInfo/EncryptedPackage-only OLE2 as encrypted, not container-mismatch', () => {
+    const buffer = buildMiniStreamContainerWith([
+      { name: 'EncryptionInfo', data: Buffer.from([0x04, 0x00, 0x02, 0x00]) },
+      { name: 'EncryptedPackage', data: Buffer.from([0x01, 0x00, 0x00, 0x00]) },
+    ])
+    expect(preflightOle2Container(buffer)).toEqual({ ok: true })
+    const doc = extractXls(buffer)
+    expect(doc.status).toBe('skipped')
+    expect(doc.statusReason).toBe('encrypted')
+    expect(doc.sections).toEqual([])
+  })
+
+  for (const id of ['x3-oversized-or-malformed-record', 'r1-xls-oversized-record'] as const) {
+    it(`classifies oversized BIFF record fixture ${id} as legacy-xls-unsupported`, () => {
+      const doc = extractXls(fixture(id))
+      expect(doc.status).toBe('skipped')
+      expect(doc.statusReason).toBe('legacy-xls-unsupported')
+      expect(doc.extractMode).toBe('none')
+      expect(doc.sections).toEqual([])
+    })
+  }
+
+  it('fails closed once the BIFF record count exceeds MAX_BIFF_RECORDS (500_001 records)', () => {
+    const buffer = buildV4ContainerWithStream('Workbook', biff8RecordCountStream(500_000))
+    expect(preflightOle2Container(buffer)).toEqual({ ok: true })
+    const doc = extractXls(buffer)
+    expect(doc.status).toBe('skipped')
+    expect(doc.statusReason).toBe('legacy-xls-unsupported')
+    expect(doc.sections).toEqual([])
+  })
+
+  it('never feeds encrypted, malformed or unsupported-codepage streams to XLSX.read', () => {
+    const XLSX = createRequire(import.meta.url)('xlsx') as typeof import('xlsx')
+    const readSpy = vi.spyOn(XLSX, 'read')
+    try {
+      expect(extractXls(fixture('x3-encrypted-xls')).statusReason).toBe('encrypted')
+      expect(extractXls(fixture('x3-oversized-or-malformed-record')).statusReason).toBe('legacy-xls-unsupported')
+      expect(extractXls(fixture('r1-xls-oversized-record')).statusReason).toBe('legacy-xls-unsupported')
+      expect(extractXls(buildV4ContainerWithStream('Workbook', biff8RecordCountStream(500_000))).statusReason)
+        .toBe('legacy-xls-unsupported')
+      expect(extractXls(buildMiniStreamContainerWith([{ name: 'Book', data: biff5WorkbookStream(437) }])).statusReason)
+        .toBe('legacy-xls-biff5-unsupported')
+      expect(readSpy).not.toHaveBeenCalled()
+      // Positive control: a preflight-clean BIFF8 workbook does reach SheetJS.
+      expect(extractXls(fixture('x1-biff8')).status).toBe('indexed')
+      expect(readSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      readSpy.mockRestore()
+    }
+  })
+
+  it('X3-text-limit: truncates streaming sections at the byte budget and keeps sheet coordinates', () => {
+    const maxDocTextBytes = 25_000
+    const doc = extractXls(fixture('x3-text-limit'), maxDocTextBytes)
+    expect(doc.status).toBe('partial')
+    expect(doc.statusReason).toBe('text-truncated')
+    expect(doc.extractMode).toBe('text')
+    expect(doc.sections.length).toBeGreaterThan(0)
+    let totalBytes = 0
+    for (const section of doc.sections) {
+      const locator = section.locator
+      if (locator.kind !== 'sheet') throw new Error('xls sections must use sheet locators')
+      expect(Object.keys(locator).sort()).toEqual(['kind', 'rowEnd', 'rowStart', 'sheet'])
+      expect(locator.sheet).toBe('文本上限')
+      expect(locator.rowStart).toBeGreaterThanOrEqual(1)
+      expect(locator.rowEnd).toBeGreaterThanOrEqual(locator.rowStart)
+      expect(locator.rowEnd - locator.rowStart + 1).toBeLessThanOrEqual(200)
+      expect(Buffer.from(section.text, 'utf8').toString('utf8')).toBe(section.text)
+      expect(section.text).not.toContain('\uFFFD')
+      totalBytes += Buffer.byteLength(section.text, 'utf8')
+    }
+    expect(totalBytes).toBeLessThanOrEqual(maxDocTextBytes)
+    // The budget is consumed up to the last whole UTF-8 character boundary.
+    expect(totalBytes).toBeGreaterThanOrEqual(maxDocTextBytes - 2)
+    expect(doc.sections.length).toBe(1)
+    expect(doc.sections[0]?.headerRow?.startsWith('X3_TEXT_LIMIT_')).toBe(true)
+    expect(doc.sections[0]?.locator).toMatchObject({ kind: 'sheet', rowStart: 1 })
+  })
+
+  for (const id of ['m1-rtf', 'm1-html', 'm1-ooxml'] as const) {
+    it(`classifies disguised ${id} payload as legacy-office-container-mismatch`, () => {
+      const doc = extractXls(fixture(id))
+      expect(doc.status).toBe('skipped')
+      expect(doc.statusReason).toBe('legacy-office-container-mismatch')
+      expect(doc.sections).toEqual([])
+    })
+  }
+
+  for (const id of ['r1-xls-sector-loop', 'r1-xls-sector-overlap'] as const) {
+    it(`classifies corrupt OLE2 fixture ${id} as corrupt-ole2`, () => {
+      const doc = extractXls(fixture(id))
+      expect(doc.status).toBe('skipped')
+      expect(doc.statusReason).toBe('corrupt-ole2')
+      expect(doc.sections).toEqual([])
+    })
+  }
+
+  it('returns container-mismatch when neither Workbook nor Book stream exists', () => {
+    const buffer = fixture('x1-biff8')
+    renameCfbStream(buffer, 'Workbook', 'Renamed')
+    const doc = extractXls(buffer)
+    expect(doc.status).toBe('skipped')
+    expect(doc.statusReason).toBe('legacy-office-container-mismatch')
+    expect(doc.sections).toEqual([])
   })
 })
