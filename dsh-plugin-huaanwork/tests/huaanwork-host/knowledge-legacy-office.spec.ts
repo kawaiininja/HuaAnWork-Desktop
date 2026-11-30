@@ -7,6 +7,7 @@ import {
   inBounds,
   preflightOle2Container,
 } from '../../src/huaanwork-host/knowledge/extractors/ole2-preflight.ts'
+import { extractLegacyDocDocument } from '../../src/huaanwork-host/knowledge/extractors/legacy-doc.ts'
 
 const CFB_MAGIC = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])
 const FREE_SECTOR = 0xffff_ffff
@@ -23,6 +24,8 @@ interface TestDirectoryEntry {
   readonly start: number
   readonly size: number
   readonly child?: number
+  readonly left?: number
+  readonly right?: number
 }
 
 /** Copies a generator fixture so inline mutations never touch the locked generator module. */
@@ -36,8 +39,8 @@ function writeDirectoryEntry(target: Buffer, offset: number, entry: TestDirector
   target.writeUInt16LE(name.length, offset + 64)
   target.writeUInt8(entry.type, offset + 66)
   target.writeUInt8(1, offset + 67)
-  target.writeUInt32LE(FREE_SECTOR, offset + 68)
-  target.writeUInt32LE(FREE_SECTOR, offset + 72)
+  target.writeUInt32LE(entry.left ?? FREE_SECTOR, offset + 68)
+  target.writeUInt32LE(entry.right ?? FREE_SECTOR, offset + 72)
   target.writeUInt32LE(entry.child ?? FREE_SECTOR, offset + 76)
   target.writeUInt32LE(entry.start, offset + 116)
   target.writeUInt32LE(entry.size, offset + 120)
@@ -326,5 +329,399 @@ describe('OLE2 bounds helper', () => {
     expect(inBounds(10, 0.5, 0)).toBe(false)
     expect(inBounds(10, 0, Number.MAX_SAFE_INTEGER + 1)).toBe(false)
     expect(inBounds(Number.MAX_SAFE_INTEGER, 1, Number.MAX_SAFE_INTEGER)).toBe(false)
+  })
+})
+
+/* -------------------------------------------------------------------------- */
+/* Legacy .doc (MS-DOC Clx/Pcd, plan M2-1 Task 3)                             */
+/* -------------------------------------------------------------------------- */
+
+const DOC_MAX_TEXT_BYTES = 1_000_000
+
+/** MS-DOC 8-bit compressed-piece mapping for `0x80..0x9F` (MS-DOC §2.4.1). */
+const DOC_8BIT_EXPECTED = [
+  0x20ac, 0x0081, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021,
+  0x02c6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008d, 0x017d, 0x008f,
+  0x0090, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014,
+  0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, 0x009d, 0x017e, 0x0178,
+] as const
+
+function extractDoc(buffer: Buffer, maxDocTextBytes = DOC_MAX_TEXT_BYTES) {
+  return extractLegacyDocDocument({ buffer, extractConfigHash: 'legacy-doc-spec', maxDocTextBytes })
+}
+
+function mergedSectionText(doc: ReturnType<typeof extractLegacyDocDocument>): string {
+  return doc.sections.map(section => section.text).join('\n')
+}
+
+/** Sector-aligned data offset of a regular (>= 4096-byte) generator stream. */
+function cfbStreamDataOffset(buffer: Buffer, name: string): number {
+  const entry = findDirectoryEntryOffset(buffer, name)
+  const sectorSize = 1 << buffer.readUInt16LE(30)
+  return (buffer.readUInt32LE(entry + 116) + 1) * sectorSize
+}
+
+/** Renames one CFB directory entry to synthesize missing/encrypted stream sets. */
+function renameCfbStream(buffer: Buffer, from: string, to: string): void {
+  const offset = findDirectoryEntryOffset(buffer, from)
+  const name = Buffer.from(`${to}\0`, 'utf16le')
+  if (name.length > 64) throw new Error(`CFB stream name too long: ${to}`)
+  buffer.fill(0, offset, offset + 64)
+  name.copy(buffer, offset)
+  buffer.writeUInt16LE(name.length, offset + 64)
+}
+
+/**
+ * D1 copy whose single piece table points at `data` placed at WordDocument + 2048.
+ * `compressed` writes raw 8-bit MS-DOC bytes; otherwise `data` must be UTF-16LE.
+ */
+function buildSinglePieceDoc(data: Buffer, compressed: boolean): Buffer {
+  if (!compressed && data.length % 2 !== 0) throw new Error('UTF-16LE piece byte length must be even')
+  if (data.length > 2048) throw new Error('probe piece exceeds the fixture WordDocument stream')
+  const buffer = fixture('d1-standard')
+  const wordOffset = cfbStreamDataOffset(buffer, 'WordDocument')
+  const tableOffset = cfbStreamDataOffset(buffer, '1Table')
+  data.copy(buffer, wordOffset + 2048)
+  const cpLength = compressed ? data.length : data.length / 2
+  buffer.writeUInt32LE(cpLength, wordOffset + 0x004c) // ccpText
+  buffer.writeUInt32LE(0, wordOffset + 0x0050) // ccpFtn
+  buffer.writeUInt32LE(0, wordOffset + 0x0054) // ccpHdd
+  buffer.writeUInt32LE(0, wordOffset + 0x0064) // ccpTxbx
+  buffer.writeUInt32LE(0, wordOffset + 0x0068) // ccpHdrTxbx
+  buffer.writeUInt32LE(0, wordOffset + 0x00f2) // fcPlcfHdd
+  buffer.writeUInt32LE(0, wordOffset + 0x00f6) // lcbPlcfHdd
+  const fc = compressed ? ((2048 * 2) | 0x4000_0000) >>> 0 : 2048
+  buffer.writeUInt8(0x02, tableOffset) // Pcdt
+  buffer.writeUInt32LE(16, tableOffset + 1) // lcbPcdt = 4 + 12 * 1 piece
+  buffer.writeUInt32LE(0, tableOffset + 5) // cpStart
+  buffer.writeUInt32LE(cpLength, tableOffset + 9) // cpEnd
+  buffer.writeUInt32LE(0, tableOffset + 13) // PCD bitfield
+  buffer.writeUInt32LE(fc, tableOffset + 15) // PCD fc
+  buffer.writeUInt16LE(0, tableOffset + 19) // PCD prm
+  buffer.writeUInt32LE(21, wordOffset + 0x01a6) // lcbClx = 5 + 16
+  return buffer
+}
+
+interface MiniStreamSpec {
+  readonly name: string
+  readonly data: Buffer
+}
+
+/**
+ * OLE2 v3 container keeping one or two streams in a MiniStream:
+ * sector 0 = MiniStream, 1 = miniFAT, 2 = directory, 3 = FAT.
+ * Directory entries 1..n are right-siblings hanging off the root child.
+ */
+function buildMiniStreamContainerWith(streams: readonly MiniStreamSpec[]): Buffer {
+  if (streams.length === 0 || streams.length > 2) throw new Error('mini container supports one or two streams')
+  const sectorSize = 512
+  const buffer = Buffer.alloc(sectorSize * 5)
+  CFB_MAGIC.copy(buffer, 0)
+  buffer.writeUInt16LE(0x003e, 24)
+  buffer.writeUInt16LE(3, 26)
+  buffer.writeUInt16LE(0xfffe, 28)
+  buffer.writeUInt16LE(9, 30)
+  buffer.writeUInt16LE(6, 32)
+  buffer.writeUInt32LE(1, 44)
+  buffer.writeUInt32LE(2, 48)
+  buffer.writeUInt32LE(4096, 56)
+  buffer.writeUInt32LE(1, 60)
+  buffer.writeUInt32LE(1, 64)
+  buffer.writeUInt32LE(END_OF_CHAIN, 68)
+  buffer.writeUInt32LE(0, 72)
+  buffer.fill(0xff, 76, 512)
+  buffer.writeUInt32LE(3, 76)
+
+  const starts: number[] = []
+  const miniFat: number[] = []
+  let miniSectors = 0
+  for (const stream of streams) {
+    starts.push(miniSectors)
+    const sectors = Math.ceil(stream.data.length / MINI_SECTOR_SIZE)
+    for (let index = 0; index < sectors; index += 1) {
+      miniFat[miniSectors + index] = index === sectors - 1 ? END_OF_CHAIN : miniSectors + index + 1
+    }
+    miniSectors += sectors
+  }
+  const miniStream = Buffer.alloc(miniSectors * MINI_SECTOR_SIZE)
+  streams.forEach((stream, index) => stream.data.copy(miniStream, starts[index]! * MINI_SECTOR_SIZE))
+  miniStream.copy(buffer, sectorSize)
+
+  buffer.fill(0xff, MINI_FAT_OFFSET, MINI_FAT_OFFSET + sectorSize)
+  miniFat.forEach((value, index) => buffer.writeUInt32LE(value, MINI_FAT_OFFSET + index * 4))
+
+  const directoryOffset = 3 * sectorSize
+  writeDirectoryEntry(buffer, directoryOffset, {
+    name: 'Root Entry',
+    type: 5,
+    start: 0,
+    size: miniSectors * MINI_SECTOR_SIZE,
+    child: 1,
+  })
+  streams.forEach((stream, index) => {
+    writeDirectoryEntry(buffer, directoryOffset + (index + 1) * 128, {
+      name: stream.name,
+      type: 2,
+      start: starts[index]!,
+      size: stream.data.length,
+      ...(index + 1 < streams.length ? { right: index + 2 } : {}),
+    })
+  })
+
+  const fatOffset = 4 * sectorSize
+  buffer.fill(0xff, fatOffset, fatOffset + sectorSize)
+  buffer.writeUInt32LE(END_OF_CHAIN, fatOffset)
+  buffer.writeUInt32LE(END_OF_CHAIN, fatOffset + 4)
+  buffer.writeUInt32LE(END_OF_CHAIN, fatOffset + 8)
+  buffer.writeUInt32LE(FAT_SECTOR, fatOffset + 12)
+  return buffer
+}
+
+describe('legacy .doc extractor', () => {
+  it('D1: extracts UTF-16LE and 8-bit body pieces with file coordinates', () => {
+    const doc = extractDoc(fixture('d1-standard'))
+    expect(doc.format).toBe('doc')
+    expect(doc.extractMode).toBe('text')
+    expect(doc.extractConfigHash).toBe('legacy-doc-spec')
+    expect(doc.status).toBe('indexed')
+    expect(doc.statusReason).toBe('legacy-doc-file-coordinates')
+    expect(doc.sections.length).toBeGreaterThan(0)
+    for (const section of doc.sections) {
+      expect(section.locator).toEqual({ kind: 'file' })
+      expect(Object.hasOwn(section, 'headerRow')).toBe(false)
+    }
+    const text = mergedSectionText(doc)
+    expect(text).toContain('D1_当前正文_UTF16LE')
+    expect(text).toContain('D1_当前正文_8BIT')
+    expect(text).not.toContain('\uFFFD')
+  })
+
+  const compressedProbeCases: ReadonlyArray<readonly [readonly number[], string]> = [
+    [[0x80], '\u20ac'],
+    [[0x81], '\u0081'],
+    [[0x92, 0x31, 0x5f], '\u20191_'],
+    [[0x9f], '\u0178'],
+  ]
+  for (const [bytes, expected] of compressedProbeCases) {
+    it(`decodes compressed bytes ${bytes.map(byte => `0x${byte.toString(16)}`).join(' ')} via the MS-DOC mapping, never GBK`, () => {
+      const doc = extractDoc(buildSinglePieceDoc(Buffer.from(bytes), true))
+      expect(doc.status).toBe('indexed')
+      expect(mergedSectionText(doc)).toBe(expected)
+    })
+  }
+
+  it('maps the complete 0x80..0x9F table end-to-end', () => {
+    expect(DOC_8BIT_EXPECTED).toHaveLength(32)
+    expect(DOC_8BIT_EXPECTED[0]).toBe(0x20ac)
+    expect(DOC_8BIT_EXPECTED[1]).toBe(0x0081)
+    expect(DOC_8BIT_EXPECTED[0x92 - 0x80]).toBe(0x2019)
+    expect(DOC_8BIT_EXPECTED[0x9f - 0x80]).toBe(0x0178)
+    const bytes = Buffer.from(Array.from({ length: 32 }, (_, index) => 0x80 + index))
+    const doc = extractDoc(buildSinglePieceDoc(bytes, true))
+    expect(doc.status).toBe('indexed')
+    expect(mergedSectionText(doc)).toBe(String.fromCharCode(...DOC_8BIT_EXPECTED))
+  })
+
+  it('D2: extracts body, Word table cells, header and footer stories', () => {
+    const doc = extractDoc(fixture('d2-body-table-headers'))
+    expect(doc.status).toBe('indexed')
+    expect(doc.statusReason).toBe('legacy-doc-file-coordinates')
+    const text = mergedSectionText(doc)
+    for (const required of ['D2_正文', 'D2_表格表头', 'D2_表格单元格甲', 'D2_表格单元格乙', 'D2_页眉', 'D2_页脚']) {
+      expect(text).toContain(required)
+    }
+    for (const section of doc.sections) expect(section.locator).toEqual({ kind: 'file' })
+  })
+
+  it('degrades to headers-footers-unsupported when ccpHdd > 0 but PlcfHdd is missing', () => {
+    const buffer = fixture('d2-body-table-headers')
+    const wordOffset = cfbStreamDataOffset(buffer, 'WordDocument')
+    buffer.writeUInt32LE(0, wordOffset + 0x00f6) // lcbPlcfHdd
+    const doc = extractDoc(buffer)
+    expect(doc.status).toBe('partial')
+    expect(doc.statusReason).toBe('legacy-doc-headers-footers-unsupported')
+    const text = mergedSectionText(doc)
+    expect(text).toContain('D2_正文')
+    expect(text).toContain('D2_表格单元格甲')
+    expect(text).not.toContain('D2_页眉')
+  })
+
+  it('degrades to headers-footers-unsupported when textbox stories exist', () => {
+    const buffer = fixture('d2-body-table-headers')
+    const wordOffset = cfbStreamDataOffset(buffer, 'WordDocument')
+    buffer.writeUInt32LE(1, wordOffset + 0x0064) // ccpTxbx
+    const doc = extractDoc(buffer)
+    expect(doc.status).toBe('partial')
+    expect(doc.statusReason).toBe('legacy-doc-headers-footers-unsupported')
+    const text = mergedSectionText(doc)
+    expect(text).toContain('D2_正文')
+    expect(text).toContain('D2_页眉')
+  })
+
+  it('keeps the body and other stories when one PlcfHdd story ends past the decoded text', () => {
+    const buffer = fixture('d2-body-table-headers')
+    const wordOffset = cfbStreamDataOffset(buffer, 'WordDocument')
+    const tableOffset = cfbStreamDataOffset(buffer, '1Table')
+    const fcPlcfHdd = buffer.readUInt32LE(wordOffset + 0x00f2)
+    const lcbPlcfHdd = buffer.readUInt32LE(wordOffset + 0x00f6)
+    expect(lcbPlcfHdd).toBe(56)
+    buffer.writeUInt32LE(0x1000, tableOffset + fcPlcfHdd + (lcbPlcfHdd / 4 - 1) * 4)
+    const doc = extractDoc(buffer)
+    expect(doc.status).toBe('partial')
+    expect(doc.statusReason).toBe('legacy-doc-headers-footers-unsupported')
+    const text = mergedSectionText(doc)
+    expect(text).toContain('D2_正文')
+    expect(text).toContain('D2_页眉')
+    expect(text).toContain('D2_页脚')
+  })
+
+  it('skips when ccpText exceeds the decoded piece text instead of short-reading', () => {
+    const buffer = fixture('d1-standard')
+    const wordOffset = cfbStreamDataOffset(buffer, 'WordDocument')
+    buffer.writeUInt32LE(1_000, wordOffset + 0x004c) // ccpText
+    const doc = extractDoc(buffer)
+    expect(doc.status).toBe('skipped')
+    expect(doc.statusReason).toBe('legacy-doc-unsupported')
+    expect(doc.extractMode).toBe('none')
+    expect(doc.sections).toEqual([])
+  })
+
+  it('rejects FastSave D3 fail-closed', () => {
+    const doc = extractDoc(fixture('d3-fastsave'))
+    expect(doc.status).toBe('skipped')
+    expect(doc.statusReason).toBe('legacy-doc-fastsave-unsupported')
+    expect(doc.sections).toEqual([])
+  })
+
+  it('checks FastSave before damaged fcClx/lcbClx bounds', () => {
+    const buffer = fixture('d3-fastsave')
+    const wordOffset = cfbStreamDataOffset(buffer, 'WordDocument')
+    buffer.writeUInt32LE(0xffff_0000, wordOffset + 0x01a2) // fcClx
+    buffer.writeUInt32LE(0x7fff_ffff, wordOffset + 0x01a6) // lcbClx
+    const doc = extractDoc(buffer)
+    expect(doc.status).toBe('skipped')
+    expect(doc.statusReason).toBe('legacy-doc-fastsave-unsupported')
+    expect(doc.sections).toEqual([])
+  })
+
+  it('checks FastSave before the 0x01AA variable FIB header', () => {
+    const word = Buffer.alloc(128)
+    word.writeUInt16LE(0xa5ec, 0)
+    word.writeUInt16LE(0x00c1, 2)
+    word.writeUInt16LE(0x0204, 10) // 1Table | FastSave
+    const doc = extractDoc(buildMiniStreamContainerWith([{ name: 'WordDocument', data: word }]))
+    expect(doc.status).toBe('skipped')
+    expect(doc.statusReason).toBe('legacy-doc-fastsave-unsupported')
+    expect(doc.sections).toEqual([])
+  })
+
+  it('returns corrupt-ole2 for a WordDocument shorter than the 32-byte FIB base header', () => {
+    const word = Buffer.alloc(24)
+    word.writeUInt16LE(0xa5ec, 0)
+    word.writeUInt16LE(0x00c1, 2)
+    word.writeUInt16LE(0x0200, 10)
+    const doc = extractDoc(buildMiniStreamContainerWith([{ name: 'WordDocument', data: word }]))
+    expect(doc.status).toBe('skipped')
+    expect(doc.statusReason).toBe('corrupt-ole2')
+    expect(doc.sections).toEqual([])
+  })
+
+  it('returns corrupt-ole2 for a zero-size WordDocument stream without throwing', () => {
+    const doc = extractDoc(buildMiniStreamContainerWith([{ name: 'WordDocument', data: Buffer.alloc(0) }]))
+    expect(doc.status).toBe('skipped')
+    expect(doc.statusReason).toBe('corrupt-ole2')
+    expect(doc.sections).toEqual([])
+  })
+
+  it.each([
+    ['d4-encrypted-doc', 'encrypted'],
+    ['r1-word-6-or-95', 'legacy-doc-version-unsupported'],
+    ['r1-doc-oversized-record', 'legacy-doc-unsupported'],
+  ] as const)('classifies fixture %s as skipped:%s', (id, reason) => {
+    const doc = extractDoc(fixture(id))
+    expect(doc.status).toBe('skipped')
+    expect(doc.statusReason).toBe(reason)
+    expect(doc.extractMode).toBe('none')
+    expect(doc.sections).toEqual([])
+  })
+
+  for (const wIdent of [0xa5db, 0xa5dc] as const) {
+    it(`rejects pre-97 wIdent 0x${wIdent.toString(16)} as version-unsupported below 0x01AA`, () => {
+      const word = Buffer.alloc(128)
+      word.writeUInt16LE(wIdent, 0)
+      word.writeUInt16LE(0x0065, 2)
+      word.writeUInt16LE(0, 10)
+      const doc = extractDoc(buildMiniStreamContainerWith([{ name: 'WordDocument', data: word }]))
+      expect(doc.status).toBe('skipped')
+      expect(doc.statusReason).toBe('legacy-doc-version-unsupported')
+      expect(doc.sections).toEqual([])
+    })
+  }
+
+  it('rejects an encrypted pre-97 WordDocument as encrypted', () => {
+    const word = Buffer.alloc(128)
+    word.writeUInt16LE(0xa5db, 0)
+    word.writeUInt16LE(0x0065, 2)
+    word.writeUInt16LE(0x0100, 10)
+    const doc = extractDoc(buildMiniStreamContainerWith([{ name: 'WordDocument', data: word }]))
+    expect(doc.status).toBe('skipped')
+    expect(doc.statusReason).toBe('encrypted')
+    expect(doc.sections).toEqual([])
+  })
+
+  it('rejects an unknown wIdent as corrupt-ole2', () => {
+    const word = Buffer.alloc(128)
+    word.writeUInt16LE(0x1234, 0)
+    word.writeUInt16LE(0x00c1, 2)
+    word.writeUInt16LE(0, 10)
+    const doc = extractDoc(buildMiniStreamContainerWith([{ name: 'WordDocument', data: word }]))
+    expect(doc.status).toBe('skipped')
+    expect(doc.statusReason).toBe('corrupt-ole2')
+    expect(doc.sections).toEqual([])
+  })
+
+  it('returns encrypted for an OLE2 encrypted package before looking for WordDocument', () => {
+    const buffer = fixture('d1-standard')
+    renameCfbStream(buffer, 'WordDocument', 'EncryptionInfo')
+    renameCfbStream(buffer, '1Table', 'EncryptedPackage')
+    const doc = extractDoc(buffer)
+    expect(doc.status).toBe('skipped')
+    expect(doc.statusReason).toBe('encrypted')
+    expect(doc.sections).toEqual([])
+  })
+
+  it('returns container-mismatch when the WordDocument stream is absent', () => {
+    const buffer = fixture('d1-standard')
+    renameCfbStream(buffer, 'WordDocument', 'Renamed')
+    const doc = extractDoc(buffer)
+    expect(doc.status).toBe('skipped')
+    expect(doc.statusReason).toBe('legacy-office-container-mismatch')
+  })
+
+  it('maps preflight failures before any CFB parse', () => {
+    expect(extractDoc(fixture('m1-rtf')).statusReason).toBe('legacy-office-container-mismatch')
+    expect(extractDoc(fixture('d4-truncated-ole2-doc')).statusReason).toBe('corrupt-ole2')
+  })
+
+  it('filters nested Word field codes after CP slicing', () => {
+    const raw = '\x13 HYPERLINK "https://x" \x14显示文本\x15\r\x13 IF \x13 PAGE \x15 \x14结果\x15\r'
+    const doc = extractDoc(buildSinglePieceDoc(Buffer.from(raw, 'utf16le'), false))
+    expect(doc.status).toBe('indexed')
+    const text = mergedSectionText(doc)
+    expect(text.trim()).toBe('显示文本\n结果')
+    expect(text).not.toContain('HYPERLINK')
+    expect(text).not.toContain('https://x')
+    expect(text).not.toContain('PAGE')
+  })
+
+  it('truncates to maxDocTextBytes without splitting UTF-8 characters', () => {
+    const doc = extractDoc(fixture('d1-standard'), 24)
+    expect(doc.status).toBe('partial')
+    expect(doc.statusReason).toBe('text-truncated')
+    const text = mergedSectionText(doc)
+    expect(text).toBe('D1_当前正文_UTF16LE\n')
+    expect(Buffer.byteLength(text, 'utf8')).toBeLessThanOrEqual(24)
+    expect(Buffer.from(text, 'utf8').toString('utf8')).toBe(text)
+    expect(text).not.toContain('\uFFFD')
   })
 })
