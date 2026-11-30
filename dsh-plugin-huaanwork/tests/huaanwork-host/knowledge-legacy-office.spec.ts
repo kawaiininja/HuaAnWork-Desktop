@@ -9,6 +9,7 @@ import {
 } from '../../src/huaanwork-host/knowledge/extractors/ole2-preflight.ts'
 import { extractLegacyDocDocument } from '../../src/huaanwork-host/knowledge/extractors/legacy-doc.ts'
 import { extractLegacyXlsDocument } from '../../src/huaanwork-host/knowledge/extractors/legacy-xls.ts'
+import { extractLegacyPptDocument } from '../../src/huaanwork-host/knowledge/extractors/legacy-ppt.ts'
 
 const CFB_MAGIC = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])
 const FREE_SECTOR = 0xffff_ffff
@@ -1036,5 +1037,561 @@ describe('legacy .xls extractor', () => {
     expect(doc.status).toBe('skipped')
     expect(doc.statusReason).toBe('legacy-office-container-mismatch')
     expect(doc.sections).toEqual([])
+  })
+})
+
+/* -------------------------------------------------------------------------- */
+/* Legacy .ppt (current-persist traversal, plan M2-1 Task 5)                  */
+/* -------------------------------------------------------------------------- */
+
+const PPT_MAX_TEXT_BYTES = 1_000_000
+const PPT_DOCUMENT = 0x03e8
+const PPT_SLIDE = 0x03ee
+const PPT_SLIDE_PERSIST_ATOM = 0x03f3
+const PPT_TEXT_HEADER_ATOM = 0x0f9f
+const PPT_TEXT_CHARS_ATOM = 0x0fa0
+const PPT_TEXT_BYTES_ATOM = 0x0fa8
+const PPT_SLIDE_LIST_WITH_TEXT = 0x0ff0
+const PPT_USER_EDIT_ATOM = 0x0ff5
+const PPT_CURRENT_USER_ATOM = 0x0ff6
+const PPT_PERSIST_DIRECTORY_ATOM = 0x1772
+const PPT_NORMAL_CURRENT_USER_TOKEN = 0xe391c05f
+const PPT_ENCRYPTED_CURRENT_USER_TOKEN = 0xf3d1c4df
+
+function extractPpt(buffer: Buffer, maxDocTextBytes = PPT_MAX_TEXT_BYTES) {
+  return extractLegacyPptDocument({ buffer, extractConfigHash: 'legacy-ppt-spec', maxDocTextBytes })
+}
+
+/** Minimal MS-PPT record: 8-byte header (recVerInstance/recType/recLen) + payload. */
+function pptRecord(type: number, payload: Buffer = Buffer.alloc(0), recVerInstance = 0): Buffer {
+  const header = Buffer.alloc(8)
+  header.writeUInt16LE(recVerInstance, 0)
+  header.writeUInt16LE(type, 2)
+  header.writeUInt32LE(payload.length, 4)
+  return Buffer.concat([header, payload])
+}
+
+/** Container record: recVer = 0xF in the low nibble, `recInstance` in the high 12 bits. */
+function pptContainer(type: number, children: readonly Buffer[], recInstance = 0): Buffer {
+  return pptRecord(type, Buffer.concat(children), 0x000f | (recInstance << 4))
+}
+
+/** TextHeaderAtom + TextCharsAtom, mirroring how real PowerPoint stores UTF-16 text runs. */
+function pptTextChars(text: string): Buffer {
+  return Buffer.concat([
+    pptRecord(PPT_TEXT_HEADER_ATOM, Buffer.alloc(4)),
+    pptRecord(PPT_TEXT_CHARS_ATOM, Buffer.from(text, 'utf16le')),
+  ])
+}
+
+/** TextHeaderAtom + TextBytesAtom (each byte is the low byte of a UTF-16 character). */
+function pptTextBytes(bytes: readonly number[]): Buffer {
+  return Buffer.concat([
+    pptRecord(PPT_TEXT_HEADER_ATOM, Buffer.alloc(4)),
+    pptRecord(PPT_TEXT_BYTES_ATOM, Buffer.from(bytes)),
+  ])
+}
+
+/** MS-PPT SlidePersistAtom: persistIdRef (u32) at payload offset 0, 20-byte payload. */
+function pptSlidePersistAtom(persistId: number): Buffer {
+  const payload = Buffer.alloc(20)
+  payload.writeUInt32LE(persistId, 0)
+  payload.writeUInt32LE(0, 4)
+  payload.writeUInt32LE(1, 8)
+  payload.writeUInt32LE(0x100 + persistId, 12)
+  return pptRecord(PPT_SLIDE_PERSIST_ATOM, payload)
+}
+
+/** CurrentUserAtom stream: `offsetToCurrentEdit` (payload +8) and the 0xE391C05F/0xF3D1C4DF token (+4). */
+function pptCurrentUserStream(offsetToCurrentEdit: number, headerToken = PPT_NORMAL_CURRENT_USER_TOKEN): Buffer {
+  const payload = Buffer.alloc(24)
+  payload.writeUInt32LE(0x14, 0)
+  payload.writeUInt32LE(headerToken >>> 0, 4)
+  payload.writeUInt32LE(offsetToCurrentEdit, 8)
+  payload.writeUInt16LE(0, 12) // lenUserName
+  payload.writeUInt16LE(0x03f4, 14) // docFileVersion
+  payload.writeUInt8(3, 16)
+  payload.writeUInt8(0, 17)
+  payload.writeUInt32LE(8, 20) // relVersion
+  return pptRecord(PPT_CURRENT_USER_ATOM, payload)
+}
+
+/**
+ * Minimal OLE2 v4 container whose streams are padded to whole 4096-byte sectors
+ * (declared stream size >= miniStreamCutoffSize, so they live in the regular FAT).
+ */
+function buildPptContainer(streams: readonly { readonly name: string; readonly data: Buffer }[]): Buffer {
+  if (streams.length === 0 || streams.length > 20) throw new Error('inline PPT container stream count out of range')
+  const sectorSize = 4096
+  const padded = streams.map(stream => {
+    const data = Buffer.alloc(Math.max(sectorSize, Math.ceil(stream.data.length / sectorSize) * sectorSize))
+    stream.data.copy(data, 0)
+    return { name: stream.name, data }
+  })
+  const directoryEntries = padded.length + 1
+  const directorySectors = Math.ceil((directoryEntries * 128) / sectorSize)
+  const directorySector = 1
+  const firstStreamSector = directorySector + directorySectors
+  let totalStreamSectors = 0
+  for (const stream of padded) totalStreamSectors += stream.data.length / sectorSize
+  const totalSectors = firstStreamSector + totalStreamSectors
+  if (totalSectors > sectorSize / 4) throw new Error('inline PPT container needs more than one FAT sector')
+
+  const buffer = Buffer.alloc(sectorSize * (totalSectors + 1))
+  CFB_MAGIC.copy(buffer, 0)
+  buffer.writeUInt16LE(0x003e, 24)
+  buffer.writeUInt16LE(4, 26)
+  buffer.writeUInt16LE(0xfffe, 28)
+  buffer.writeUInt16LE(12, 30)
+  buffer.writeUInt16LE(6, 32)
+  buffer.writeUInt32LE(1, 44)
+  buffer.writeUInt32LE(directorySector, 48)
+  buffer.writeUInt32LE(4096, 56)
+  buffer.writeUInt32LE(END_OF_CHAIN, 60)
+  buffer.writeUInt32LE(0, 64)
+  buffer.writeUInt32LE(END_OF_CHAIN, 68)
+  buffer.writeUInt32LE(0, 72)
+  buffer.fill(0xff, 76, 512)
+  buffer.writeUInt32LE(0, 76) // DIFAT[0] = FAT sector 0
+
+  const fatOffset = sectorSize
+  buffer.fill(0xff, fatOffset, fatOffset + sectorSize)
+  buffer.writeUInt32LE(FAT_SECTOR, fatOffset)
+  for (let index = 0; index < directorySectors; index += 1) {
+    const sector = directorySector + index
+    buffer.writeUInt32LE(index + 1 === directorySectors ? END_OF_CHAIN : sector + 1, fatOffset + sector * 4)
+  }
+  let sector = firstStreamSector
+  for (const stream of padded) {
+    const sectors = stream.data.length / sectorSize
+    for (let index = 0; index < sectors; index += 1) {
+      buffer.writeUInt32LE(index + 1 === sectors ? END_OF_CHAIN : sector + 1, fatOffset + sector * 4)
+      sector += 1
+    }
+  }
+
+  const directoryOffset = (directorySector + 1) * sectorSize
+  writeDirectoryEntry(buffer, directoryOffset, { name: 'Root Entry', type: 5, start: END_OF_CHAIN, size: 0, child: 1 })
+  let streamStart = firstStreamSector
+  padded.forEach((stream, index) => {
+    writeDirectoryEntry(buffer, directoryOffset + (index + 1) * 128, {
+      name: stream.name,
+      type: 2,
+      start: streamStart,
+      size: stream.data.length,
+      ...(index + 1 < padded.length ? { right: index + 2 } : {}),
+    })
+    stream.data.copy(buffer, (streamStart + 1) * sectorSize)
+    streamStart += stream.data.length / sectorSize
+  })
+  return buffer
+}
+
+interface PptInlineObject {
+  readonly persistId: number
+  readonly record: Buffer
+}
+
+/** PersistDirectoryAtom payload: one `cPersist === 1` entry per object, or one grouped entry. */
+function pptPersistDirectory(placed: readonly { readonly persistId: number; readonly offset: number }[], grouped: boolean): Buffer {
+  if (!grouped) {
+    const payload = Buffer.alloc(placed.length * 8)
+    placed.forEach((entry, index) => {
+      payload.writeUInt32LE((entry.persistId & 0x000f_ffff) | (1 << 20), index * 8)
+      payload.writeUInt32LE(entry.offset, index * 8 + 4)
+    })
+    return pptRecord(PPT_PERSIST_DIRECTORY_ATOM, payload)
+  }
+  const sorted = [...placed].sort((left, right) => left.persistId - right.persistId)
+  const first = sorted[0]
+  if (first === undefined) throw new Error('grouped persist directory requires at least one object')
+  sorted.forEach((entry, index) => {
+    if (entry.persistId !== first.persistId + index) throw new Error('grouped persist ids must be consecutive')
+  })
+  const payload = Buffer.alloc(4 + sorted.length * 4)
+  payload.writeUInt32LE((first.persistId & 0x000f_ffff) | (sorted.length << 20), 0)
+  sorted.forEach((entry, index) => payload.writeUInt32LE(entry.offset, 4 + index * 4))
+  return pptRecord(PPT_PERSIST_DIRECTORY_ATOM, payload)
+}
+
+/**
+ * Current-persist stream: objects at their persist offsets, then the current
+ * PersistDirectoryAtom and UserEditAtom. No historical atoms are chained.
+ */
+function buildPptInlineLayout(options: {
+  readonly prefix?: Buffer
+  readonly objects: readonly PptInlineObject[]
+  readonly groupedPersistEntries?: boolean
+  readonly docPersistId?: number
+  readonly offsetLastEdit?: number
+  readonly encryptSessionPersistIdRef?: number
+}): { readonly bytes: Buffer; readonly userEditOffset: number } {
+  const prefix = options.prefix ?? Buffer.alloc(0)
+  let cursor = prefix.length
+  const placed: { persistId: number; offset: number }[] = []
+  for (const object of options.objects) {
+    placed.push({ persistId: object.persistId, offset: cursor })
+    cursor += object.record.length
+  }
+  const persistObjects = Buffer.concat([prefix, ...options.objects.map(object => object.record)])
+  const persistOffset = persistObjects.length
+  const persistRecord = pptPersistDirectory(placed, options.groupedPersistEntries === true)
+  const userEditOffset = persistOffset + persistRecord.length
+  const encryptRef = options.encryptSessionPersistIdRef
+  const payload = Buffer.alloc(encryptRef === undefined ? 28 : 32)
+  payload.writeUInt32LE(0x100, 0) // lastSlideIdRef
+  payload.writeUInt16LE(0, 4)
+  payload.writeUInt8(0, 6)
+  payload.writeUInt8(3, 7)
+  payload.writeUInt32LE(options.offsetLastEdit ?? 0, 8)
+  payload.writeUInt32LE(persistOffset, 12)
+  payload.writeUInt32LE(options.docPersistId ?? 1, 16)
+  payload.writeUInt32LE(Math.max(4, ...placed.map(entry => entry.persistId)) + 1, 20)
+  payload.writeUInt16LE(1, 24) // lastView
+  if (encryptRef !== undefined) payload.writeUInt32LE(encryptRef, 28)
+  return {
+    bytes: Buffer.concat([persistObjects, persistRecord, pptRecord(PPT_USER_EDIT_ATOM, payload)]),
+    userEditOffset,
+  }
+}
+
+/** One document + one SlideListWithText (default `recInstance === 0`) + one referenced Slide. */
+function buildSingleSlidePpt(options: {
+  readonly placeholderTexts?: readonly string[]
+  readonly slideAtoms?: readonly Buffer[]
+  readonly slideContainers?: readonly Buffer[]
+  readonly listInstance?: number
+  readonly documentPersistId?: number
+  readonly slidePersistId?: number
+  readonly groupedPersistEntries?: boolean
+  readonly currentUserToken?: number
+  readonly encryptSessionPersistIdRef?: number
+}): Buffer {
+  const documentPersistId = options.documentPersistId ?? 1
+  const slidePersistId = options.slidePersistId ?? 2
+  const slideList = pptContainer(PPT_SLIDE_LIST_WITH_TEXT, [
+    pptSlidePersistAtom(slidePersistId),
+    ...(options.placeholderTexts ?? []).map(pptTextChars),
+  ], options.listInstance ?? 0)
+  const document = pptContainer(PPT_DOCUMENT, [slideList])
+  const slide = pptContainer(PPT_SLIDE, [...(options.slideContainers ?? []), ...(options.slideAtoms ?? [])])
+  const layout = buildPptInlineLayout({
+    objects: [
+      { persistId: documentPersistId, record: document },
+      { persistId: slidePersistId, record: slide },
+    ],
+    docPersistId: documentPersistId,
+    ...(options.groupedPersistEntries === undefined ? {} : { groupedPersistEntries: options.groupedPersistEntries }),
+    ...(options.encryptSessionPersistIdRef === undefined
+      ? {}
+      : { encryptSessionPersistIdRef: options.encryptSessionPersistIdRef }),
+  })
+  return buildPptContainer([
+    {
+      name: 'Current User',
+      data: pptCurrentUserStream(layout.userEditOffset, options.currentUserToken),
+    },
+    { name: 'PowerPoint Document', data: layout.bytes },
+  ])
+}
+
+describe('legacy .ppt extractor', () => {
+  it('P1: indexes both current slides with per-slide SlideListWithText/Slide dedupe', () => {
+    const doc = extractPpt(fixture('p1-current-slides'))
+    expect(doc.format).toBe('ppt')
+    expect(doc.extractMode).toBe('text')
+    expect(doc.extractConfigHash).toBe('legacy-ppt-spec')
+    expect(doc.status).toBe('indexed')
+    expect(Object.hasOwn(doc, 'statusReason')).toBe(false)
+    expect(doc.sections.map(section => section.locator)).toEqual([
+      { kind: 'slide', slide: 1 },
+      { kind: 'slide', slide: 2 },
+    ])
+    // The fixture stores identical text in the SlideListWithText placeholder and
+    // the Slide (0x03EE) subtree, so both pages must appear exactly once.
+    expect(doc.sections.map(section => section.text)).toEqual(['P1_第一页_中文', 'P1_第二页_当前文本'])
+    const merged = doc.sections.map(section => section.text).join('\n')
+    expect(merged.match(/P1_第一页_中文/gu)).toHaveLength(1)
+    expect(merged.match(/P1_第二页_当前文本/gu)).toHaveLength(1)
+  })
+
+  it('extracts SlideListWithText placeholder atoms when the Slide subtree carries no text', () => {
+    const buffer = buildSingleSlidePpt({ placeholderTexts: ['占位标题', '占位正文'] })
+    expect(preflightOle2Container(buffer)).toEqual({ ok: true })
+    const doc = extractPpt(buffer)
+    expect(doc.status).toBe('indexed')
+    expect(doc.sections).toHaveLength(1)
+    expect(doc.sections[0]?.locator).toEqual({ kind: 'slide', slide: 1 })
+    expect(doc.sections[0]?.text).toBe('占位标题\n占位正文')
+  })
+
+  it('keeps a distinct placeholder title and Slide textbox text in order', () => {
+    const buffer = buildSingleSlidePpt({
+      placeholderTexts: ['主标题'],
+      slideAtoms: [pptTextChars('补充框')],
+    })
+    expect(preflightOle2Container(buffer)).toEqual({ ok: true })
+    const doc = extractPpt(buffer)
+    expect(doc.status).toBe('indexed')
+    expect(doc.sections).toHaveLength(1)
+    expect(doc.sections[0]?.text).toBe('主标题\n补充框')
+  })
+
+  it('ignores SlideListWithText lists whose recInstance is not 0 (notes/master lists)', () => {
+    const normalList = pptContainer(PPT_SLIDE_LIST_WITH_TEXT, [
+      pptSlidePersistAtom(2),
+      pptTextChars('正文占位'),
+    ], 0)
+    const notesList = pptContainer(PPT_SLIDE_LIST_WITH_TEXT, [
+      pptSlidePersistAtom(3),
+      pptTextChars('备注占位_不应并入'),
+    ], 1)
+    const document = pptContainer(PPT_DOCUMENT, [normalList, notesList])
+    const normalSlide = pptContainer(PPT_SLIDE, [pptTextChars('正文文本框')])
+    const notesSlide = pptContainer(PPT_SLIDE, [pptTextChars('备注文本框_不应并入')])
+    const layout = buildPptInlineLayout({
+      objects: [
+        { persistId: 1, record: document },
+        { persistId: 2, record: normalSlide },
+        { persistId: 3, record: notesSlide },
+      ],
+    })
+    const buffer = buildPptContainer([
+      { name: 'Current User', data: pptCurrentUserStream(layout.userEditOffset) },
+      { name: 'PowerPoint Document', data: layout.bytes },
+    ])
+    expect(preflightOle2Container(buffer)).toEqual({ ok: true })
+    const doc = extractPpt(buffer)
+    expect(doc.status).toBe('indexed')
+    expect(doc.sections).toHaveLength(1)
+    expect(doc.sections[0]?.locator).toEqual({ kind: 'slide', slide: 1 })
+    expect(doc.sections[0]?.text).toBe('正文占位\n正文文本框')
+    expect(doc.sections[0]?.text).not.toContain('备注')
+  })
+
+  it('P2: refuses an incremental-save chain instead of resurrecting deleted slides', () => {
+    const doc = extractPpt(fixture('p2-incremental-deleted-slide'))
+    expect(doc.status).toBe('skipped')
+    expect(doc.statusReason).toBe('legacy-ppt-incremental-unsupported')
+    expect(doc.extractMode).toBe('none')
+    expect(doc.sections).toEqual([])
+    expect(JSON.stringify(doc)).not.toContain('P2_已删除幻灯片_SENTINEL')
+  })
+
+  it('collects no text from historical top-level atoms outside the current persist directory', () => {
+    // A historical DocumentContainer/Slide pair whose slide lists reference a
+    // persist id absent from the current directory sits before the current
+    // objects. The offset-0 boundary scan walks these records, but neither the
+    // scan nor the traversal may collect their text or follow their references.
+    const historicalDocument = pptContainer(PPT_DOCUMENT, [
+      pptContainer(PPT_SLIDE_LIST_WITH_TEXT, [
+        pptSlidePersistAtom(99),
+        pptTextChars('历史文档_SENTINEL'),
+      ]),
+    ])
+    const historicalSlide = pptContainer(PPT_SLIDE, [pptTextChars('历史幻灯片_SENTINEL')])
+    const prefix = Buffer.concat([historicalDocument, historicalSlide])
+    const currentDocument = pptContainer(PPT_DOCUMENT, [
+      pptContainer(PPT_SLIDE_LIST_WITH_TEXT, [
+        pptSlidePersistAtom(2),
+        pptTextChars('当前占位'),
+      ]),
+    ])
+    const currentSlide = pptContainer(PPT_SLIDE, [pptTextChars('当前文本框')])
+    const layout = buildPptInlineLayout({
+      prefix,
+      objects: [
+        { persistId: 1, record: currentDocument },
+        { persistId: 2, record: currentSlide },
+      ],
+    })
+    const buffer = buildPptContainer([
+      { name: 'Current User', data: pptCurrentUserStream(layout.userEditOffset) },
+      { name: 'PowerPoint Document', data: layout.bytes },
+    ])
+    expect(preflightOle2Container(buffer)).toEqual({ ok: true })
+    const doc = extractPpt(buffer)
+    expect(doc.status).toBe('indexed')
+    expect(doc.sections).toHaveLength(1)
+    expect(doc.sections[0]?.text).toBe('当前占位\n当前文本框')
+    expect(JSON.stringify(doc)).not.toContain('SENTINEL')
+  })
+
+  it('follows the dynamic docPersistIdRef instead of hardcoding persist id 1', () => {
+    const buffer = buildSingleSlidePpt({
+      placeholderTexts: ['动态标题占位'],
+      slideAtoms: [pptTextChars('动态文本框')],
+      documentPersistId: 5,
+      slidePersistId: 6,
+    })
+    expect(preflightOle2Container(buffer)).toEqual({ ok: true })
+    const doc = extractPpt(buffer)
+    expect(doc.status).toBe('indexed')
+    expect(doc.sections).toHaveLength(1)
+    expect(doc.sections[0]?.locator).toEqual({ kind: 'slide', slide: 1 })
+    expect(doc.sections[0]?.text).toBe('动态标题占位\n动态文本框')
+  })
+
+  it('decodes one PersistDirectoryAtom entry covering consecutive ids (cPersist >= 2)', () => {
+    const slideList = pptContainer(PPT_SLIDE_LIST_WITH_TEXT, [
+      pptSlidePersistAtom(2),
+      pptTextChars('第一页占位'),
+      pptSlidePersistAtom(3),
+      pptTextChars('第二页占位'),
+    ])
+    const document = pptContainer(PPT_DOCUMENT, [slideList])
+    const firstSlide = pptContainer(PPT_SLIDE, [pptTextChars('第一页文本框')])
+    const secondSlide = pptContainer(PPT_SLIDE, [pptTextChars('第二页文本框')])
+    const layout = buildPptInlineLayout({
+      objects: [
+        { persistId: 1, record: document },
+        { persistId: 2, record: firstSlide },
+        { persistId: 3, record: secondSlide },
+      ],
+      groupedPersistEntries: true,
+    })
+    const buffer = buildPptContainer([
+      { name: 'Current User', data: pptCurrentUserStream(layout.userEditOffset) },
+      { name: 'PowerPoint Document', data: layout.bytes },
+    ])
+    expect(preflightOle2Container(buffer)).toEqual({ ok: true })
+    const doc = extractPpt(buffer)
+    expect(doc.status).toBe('indexed')
+    expect(doc.sections.map(section => section.locator)).toEqual([
+      { kind: 'slide', slide: 1 },
+      { kind: 'slide', slide: 2 },
+    ])
+    expect(doc.sections.map(section => section.text)).toEqual([
+      '第一页占位\n第一页文本框',
+      '第二页占位\n第二页文本框',
+    ])
+  })
+
+  it('widens TextBytesAtom bytes to UTF-16 with a zero high byte', () => {
+    const buffer = buildSingleSlidePpt({ slideAtoms: [pptTextBytes([0x50, 0x54, 0xe9])] })
+    expect(preflightOle2Container(buffer)).toEqual({ ok: true })
+    const doc = extractPpt(buffer)
+    expect(doc.status).toBe('indexed')
+    expect(doc.sections).toHaveLength(1)
+    const expected = `PT${String.fromCharCode(0xe9)}`
+    expect(doc.sections[0]?.text).toBe(expected)
+    expect(Buffer.byteLength(expected, 'utf8')).toBe(4)
+  })
+
+  it('P3-encrypted-ppt: classifies the encrypted fixture as encrypted', () => {
+    const doc = extractPpt(fixture('p3-encrypted-ppt'))
+    expect(doc.status).toBe('skipped')
+    expect(doc.statusReason).toBe('encrypted')
+    expect(doc.extractMode).toBe('none')
+    expect(doc.sections).toEqual([])
+    expect(JSON.stringify(doc)).not.toContain('P3_加密占位文本')
+  })
+
+  it('classifies an EncryptionInfo/EncryptedPackage-only OLE2 as encrypted without a PowerPoint Document stream', () => {
+    const buffer = buildPptContainer([
+      { name: 'EncryptionInfo', data: Buffer.from([0x04, 0x00, 0x02, 0x00]) },
+      { name: 'EncryptedPackage', data: Buffer.from([0x01, 0x00, 0x00, 0x00]) },
+    ])
+    expect(preflightOle2Container(buffer)).toEqual({ ok: true })
+    const doc = extractPpt(buffer)
+    expect(doc.status).toBe('skipped')
+    expect(doc.statusReason).toBe('encrypted')
+    expect(doc.sections).toEqual([])
+  })
+
+  it('classifies CurrentUserAtom.headerToken 0xF3D1C4DF as encrypted without any encryption stream', () => {
+    const buffer = buildSingleSlidePpt({
+      placeholderTexts: ['令牌加密占位'],
+      currentUserToken: PPT_ENCRYPTED_CURRENT_USER_TOKEN,
+    })
+    expect(preflightOle2Container(buffer)).toEqual({ ok: true })
+    const doc = extractPpt(buffer)
+    expect(doc.status).toBe('skipped')
+    expect(doc.statusReason).toBe('encrypted')
+    expect(doc.sections).toEqual([])
+  })
+
+  it('classifies UserEditAtom.encryptSessionPersistIdRef !== 0 as encrypted without any encryption stream', () => {
+    const buffer = buildSingleSlidePpt({
+      placeholderTexts: ['会话加密占位'],
+      encryptSessionPersistIdRef: 9,
+    })
+    expect(preflightOle2Container(buffer)).toEqual({ ok: true })
+    const doc = extractPpt(buffer)
+    expect(doc.status).toBe('skipped')
+    expect(doc.statusReason).toBe('encrypted')
+    expect(doc.sections).toEqual([])
+  })
+
+  it.each(['p3-corrupt-ole2-ppt', 'r1-ppt-sector-loop', 'r1-ppt-sector-overlap'] as const)(
+    'classifies corrupt OLE2 fixture %s as corrupt-ole2',
+    id => {
+      const doc = extractPpt(fixture(id))
+      expect(doc.status).toBe('skipped')
+      expect(doc.statusReason).toBe('corrupt-ole2')
+      expect(doc.extractMode).toBe('none')
+      expect(doc.sections).toEqual([])
+    },
+  )
+
+  it('R1-ppt-oversized-record: rejects the oversized record header at stream offset 0', () => {
+    const doc = extractPpt(fixture('r1-ppt-oversized-record'))
+    expect(doc.status).toBe('skipped')
+    expect(doc.statusReason).toBe('legacy-ppt-unsupported')
+    expect(doc.extractMode).toBe('none')
+    expect(doc.sections).toEqual([])
+  })
+
+  it('returns legacy-ppt-unsupported when the Current User stream is absent', () => {
+    const layout = buildPptInlineLayout({
+      objects: [
+        { persistId: 1, record: pptContainer(PPT_DOCUMENT, []) },
+      ],
+    })
+    const buffer = buildPptContainer([{ name: 'PowerPoint Document', data: layout.bytes }])
+    expect(preflightOle2Container(buffer)).toEqual({ ok: true })
+    const doc = extractPpt(buffer)
+    expect(doc.status).toBe('skipped')
+    expect(doc.statusReason).toBe('legacy-ppt-unsupported')
+    expect(doc.sections).toEqual([])
+  })
+
+  it('returns legacy-ppt-unsupported (not container-mismatch) for legal OLE2 without a PowerPoint Document stream', () => {
+    const buffer = buildPptContainer([
+      { name: 'Current User', data: pptCurrentUserStream(0) },
+      { name: 'Data', data: Buffer.from('NOT_A_PPT_STREAM') },
+    ])
+    expect(preflightOle2Container(buffer)).toEqual({ ok: true })
+    const doc = extractPpt(buffer)
+    expect(doc.status).toBe('skipped')
+    expect(doc.statusReason).toBe('legacy-ppt-unsupported')
+    expect(doc.sections).toEqual([])
+  })
+
+  it('fails closed when container nesting exceeds MAX_PPT_DEPTH (32)', () => {
+    let nested = pptTextChars('深度越界文本')
+    for (let depth = 0; depth < 40; depth += 1) nested = pptContainer(0x040c, [nested])
+    const buffer = buildSingleSlidePpt({ slideContainers: [nested] })
+    expect(preflightOle2Container(buffer)).toEqual({ ok: true })
+    const doc = extractPpt(buffer)
+    expect(doc.status).toBe('skipped')
+    expect(doc.statusReason).toBe('legacy-ppt-unsupported')
+    expect(doc.sections).toEqual([])
+  })
+
+  it('truncates slide sections at maxDocTextBytes while keeping slide locators', () => {
+    const doc = extractPpt(fixture('p1-current-slides'), 24)
+    expect(doc.status).toBe('partial')
+    expect(doc.statusReason).toBe('text-truncated')
+    expect(doc.extractMode).toBe('text')
+    expect(doc.sections.map(section => section.locator)).toEqual([
+      { kind: 'slide', slide: 1 },
+      { kind: 'slide', slide: 2 },
+    ])
+    expect(doc.sections[0]?.text).toBe('P1_第一页_中文')
+    expect(doc.sections[1]?.text).toBe('P1_')
+    const totalBytes = doc.sections.reduce((sum, section) => sum + Buffer.byteLength(section.text, 'utf8'), 0)
+    expect(totalBytes).toBeLessThanOrEqual(24)
+    expect(totalBytes).toBeGreaterThan(20)
   })
 })
