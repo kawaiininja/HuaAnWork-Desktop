@@ -401,7 +401,11 @@ export function extractLegacyDocDocument(input: LegacyOfficeExtractionInput): Ex
       && fields.lcbPlcfHdd % 4 === 0
       && inBounds(tableStream.byteLength, fields.fcPlcfHdd, fields.lcbPlcfHdd)
     ) {
-      const storyCount = fields.lcbPlcfHdd / 4 - 1
+      // Per [MS-DOC] Plcfhdd, each CP except the last two begins a story: the
+      // second-to-last CP only ends the last story and MUST equal ccpHdd - 1,
+      // while the last CP is undefined and MUST be ignored. With n CPs only
+      // stories 0..n-3 are real, so the phantom final story is excluded here.
+      const storyCount = fields.lcbPlcfHdd / 4 - 2
       // Stories 0..5 are the MS-DOC separator CPs; every later story is a real
       // header/footer variant and is extracted in PlcfHdd order without trying
       // to classify odd/even/first-page slots.

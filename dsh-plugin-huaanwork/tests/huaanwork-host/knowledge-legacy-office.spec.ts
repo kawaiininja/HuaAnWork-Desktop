@@ -583,7 +583,9 @@ describe('legacy .doc extractor', () => {
     const fcPlcfHdd = buffer.readUInt32LE(wordOffset + 0x00f2)
     const lcbPlcfHdd = buffer.readUInt32LE(wordOffset + 0x00f6)
     expect(lcbPlcfHdd).toBe(56)
-    buffer.writeUInt32LE(0x1000, tableOffset + fcPlcfHdd + (lcbPlcfHdd / 4 - 1) * 4)
+    // The second-to-last CP only terminates the last real story ([MS-DOC]
+    // Plcfhdd); the final CP is undefined and MUST be ignored.
+    buffer.writeUInt32LE(0x1000, tableOffset + fcPlcfHdd + (lcbPlcfHdd / 4 - 2) * 4)
     const doc = extractDoc(buffer)
     expect(doc.status).toBe('partial')
     expect(doc.statusReason).toBe('legacy-doc-headers-footers-unsupported')
@@ -591,6 +593,26 @@ describe('legacy .doc extractor', () => {
     expect(text).toContain('D2_正文')
     expect(text).toContain('D2_页眉')
     expect(text).toContain('D2_页脚')
+  })
+
+  it('ignores the undefined final PlcfHdd CP instead of slicing a phantom story', () => {
+    for (const hostileLastCp of [0x1000, 0]) {
+      const buffer = fixture('d2-body-table-headers')
+      const wordOffset = cfbStreamDataOffset(buffer, 'WordDocument')
+      const tableOffset = cfbStreamDataOffset(buffer, '1Table')
+      const fcPlcfHdd = buffer.readUInt32LE(wordOffset + 0x00f2)
+      const lcbPlcfHdd = buffer.readUInt32LE(wordOffset + 0x00f6)
+      expect(lcbPlcfHdd).toBe(56)
+      // The final CP is undefined per [MS-DOC] Plcfhdd and must never be read.
+      buffer.writeUInt32LE(hostileLastCp, tableOffset + fcPlcfHdd + (lcbPlcfHdd / 4 - 1) * 4)
+      const doc = extractDoc(buffer)
+      expect(doc.status).toBe('indexed')
+      expect(doc.statusReason).toBe('legacy-doc-file-coordinates')
+      const text = mergedSectionText(doc)
+      expect(text).toContain('D2_正文')
+      expect(text).toContain('D2_页眉')
+      expect(text).toContain('D2_页脚')
+    }
   })
 
   it('skips when ccpText exceeds the decoded piece text instead of short-reading', () => {
