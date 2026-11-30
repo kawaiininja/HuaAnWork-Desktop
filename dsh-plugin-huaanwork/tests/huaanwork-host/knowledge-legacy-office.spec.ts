@@ -1,6 +1,22 @@
+import { createHash } from 'node:crypto'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { describe, expect, it, vi } from 'vitest'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { generateLegacyOfficeFixture } from '../fixtures/knowledge/legacy-office/generators.ts'
+import { createExtractionPool } from '../../src/huaanwork-host/knowledge/extraction-pool.ts'
+import {
+  computeExtractConfigHash,
+  extractFromBuffer,
+  extractLegacyDocDocument as extractLegacyDocFromDispatch,
+  extractLegacyPptDocument as extractLegacyPptFromDispatch,
+  extractLegacyXlsDocument as extractLegacyXlsFromDispatch,
+  LEGACY_OFFICE_STATUS_REASONS as DISPATCH_LEGACY_OFFICE_STATUS_REASONS,
+} from '../../src/huaanwork-host/knowledge/extractors/index.ts'
+import type { LegacyOfficeExtractionInput } from '../../src/huaanwork-host/knowledge/extractors/index.ts'
+import { MAX_DOC_TEXT_BYTES } from '../../src/huaanwork-host/knowledge/types.ts'
 import {
   LEGACY_OFFICE_STATUS_REASONS,
   findCfbEntry,
@@ -984,6 +1000,24 @@ describe('legacy .xls extractor', () => {
     }
   })
 
+  it('classifies any SheetJS-phase failure as legacy-xls-unsupported, never extract-failed', () => {
+    const XLSX = createRequire(import.meta.url)('xlsx') as typeof import('xlsx')
+    const readSpy = vi.spyOn(XLSX, 'read').mockImplementation(() => {
+      throw new Error('synthetic SheetJS failure')
+    })
+    try {
+      // 预检已通过的 BIFF8 工作簿：SheetJS 惰性加载 / read / 解码 / 遍历任一阶段抛错
+      // 都必须由 `.xls` 提取器局部 catch 收敛为 `legacy-xls-unsupported`。
+      const doc = extractXls(fixture('x1-biff8'))
+      expect(doc.status).toBe('skipped')
+      expect(doc.statusReason).toBe('legacy-xls-unsupported')
+      expect(doc.extractMode).toBe('none')
+      expect(doc.sections).toEqual([])
+    } finally {
+      readSpy.mockRestore()
+    }
+  })
+
   it('X3-text-limit: truncates streaming sections at the byte budget and keeps sheet coordinates', () => {
     const maxDocTextBytes = 25_000
     const doc = extractXls(fixture('x3-text-limit'), maxDocTextBytes)
@@ -1593,5 +1627,395 @@ describe('legacy .ppt extractor', () => {
     const totalBytes = doc.sections.reduce((sum, section) => sum + Buffer.byteLength(section.text, 'utf8'), 0)
     expect(totalBytes).toBeLessThanOrEqual(24)
     expect(totalBytes).toBeGreaterThan(20)
+  })
+})
+
+/* -------------------------------------------------------------------------- */
+/* M2-1 Task 6: 30-sample manifest matrix, 13-reason coverage, fingerprint     */
+/* -------------------------------------------------------------------------- */
+
+interface LegacyOfficeManifestLocatorFile {
+  readonly kind: 'file'
+}
+
+interface LegacyOfficeManifestLocatorSheet {
+  readonly kind: 'sheet'
+  readonly sheet: string
+  readonly rowStart: number
+  readonly rowEnd: number
+}
+
+interface LegacyOfficeManifestLocatorSlide {
+  readonly kind: 'slide'
+  readonly slide: number
+}
+
+type LegacyOfficeManifestLocator =
+  | LegacyOfficeManifestLocatorFile
+  | LegacyOfficeManifestLocatorSheet
+  | LegacyOfficeManifestLocatorSlide
+
+/** `oneOf` 分支（D3 / P2 / X2）只保留 M2-0 `run.mjs` 使用过的字段。 */
+interface LegacyOfficeManifestOutcome {
+  readonly status?: 'indexed' | 'partial' | 'skipped' | 'error'
+  readonly statusReason?: string | null
+  readonly sections?: readonly unknown[]
+  readonly locator?: LegacyOfficeManifestLocator | readonly LegacyOfficeManifestLocator[] | null
+  readonly evidence?: string
+  readonly oneOf?: readonly LegacyOfficeManifestOutcome[]
+}
+
+interface LegacyOfficeManifestSample {
+  readonly id: string
+  readonly classId: string
+  readonly caseId?: string
+  readonly format: 'doc' | 'xls' | 'ppt'
+  readonly path: string
+  readonly generator: string
+  readonly requiredText: readonly string[]
+  readonly forbiddenText: readonly string[]
+  readonly locator: LegacyOfficeManifestLocator | readonly LegacyOfficeManifestLocator[] | null
+  readonly sha256: string
+  readonly expectedByCandidate: Record<string, LegacyOfficeManifestOutcome | undefined>
+}
+
+interface LegacyOfficeManifestFile {
+  readonly schema: string
+  readonly samples: readonly LegacyOfficeManifestSample[]
+}
+
+/** 测试侧最小结构契约：同时接受 `extractFromBuffer` 结果与 Worker 回传的 `doc`。 */
+interface LegacyOfficeDocumentShape {
+  readonly format: string
+  readonly status: 'indexed' | 'partial' | 'skipped' | 'error'
+  readonly statusReason?: string
+  readonly sections: readonly {
+    readonly headingPath?: string
+    readonly locator: unknown
+    readonly text: string
+  }[]
+}
+
+const LEGACY_OFFICE_MANIFEST = JSON.parse(
+  readFileSync(new URL('../fixtures/knowledge/legacy-office/manifest.json', import.meta.url), 'utf8'),
+) as LegacyOfficeManifestFile
+
+/** 每个格式在 M2-0 锁定的选定候选（manifest `expectedByCandidate` 键）。 */
+const LEGACY_OFFICE_SELECTED_CANDIDATE: Record<LegacyOfficeManifestSample['format'], string> = {
+  doc: 'doc-cfb-clx-pcd',
+  xls: 'xls-sheetjs-0-20-3',
+  ppt: 'ppt-cfb-current-persist',
+}
+
+/** 四个样本由收窄断言覆盖（D3 / P2 fail-closed、X2 BIFF5 codepage、X3 生产分批截断）。 */
+const LEGACY_OFFICE_NARROWED_SAMPLE_IDS: ReadonlySet<string> = new Set([
+  'D3',
+  'P2',
+  'X2',
+  'X3-text-limit',
+])
+
+const legacyOfficeTempDirs: string[] = []
+
+function makeLegacyOfficeTempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  legacyOfficeTempDirs.push(dir)
+  return dir
+}
+
+function sha256HexOf(bytes: Buffer): string {
+  return createHash('sha256').update(bytes).digest('hex')
+}
+
+function isManifestLocatorArray(
+  value: LegacyOfficeManifestLocator | readonly LegacyOfficeManifestLocator[],
+): value is readonly LegacyOfficeManifestLocator[] {
+  return Array.isArray(value)
+}
+
+function selectedOutcomeFor(sample: LegacyOfficeManifestSample): LegacyOfficeManifestOutcome {
+  const outcome = sample.expectedByCandidate[LEGACY_OFFICE_SELECTED_CANDIDATE[sample.format]]
+  if (outcome === undefined) {
+    throw new Error(`manifest sample ${sample.id} lacks its selected candidate outcome`)
+  }
+  return outcome
+}
+
+/** 全部 30 个样本共用的正文契约：requiredText / forbiddenText / 成功 `.doc` 坐标披露。 */
+function assertLegacyOfficeSampleText(
+  sample: LegacyOfficeManifestSample,
+  doc: LegacyOfficeDocumentShape,
+  label: string,
+): void {
+  expect(doc.format, `${label}: format`).toBe(sample.format)
+  // 与 M2-0 `run.mjs` 一致：可见正文连同 section 标题路径（表格名）一起参与文本比对。
+  const contentText = [
+    doc.sections.map(section => section.text).join('\n'),
+    doc.sections.map(section => section.headingPath ?? '').join('\n'),
+  ].join('\n')
+  // requiredText 只对非 skipped 结果成立（D3/P2 的收窄分支按设计无正文）。
+  if (doc.status !== 'skipped') {
+    for (const required of sample.requiredText) {
+      expect(contentText, `${label}: requiredText ${required}`).toContain(required)
+    }
+  }
+  for (const forbidden of sample.forbiddenText) {
+    expect(contentText, `${label}: forbiddenText ${forbidden}`).not.toContain(forbidden)
+  }
+  if (sample.format === 'doc' && doc.status === 'indexed') {
+    expect(doc.statusReason, `${label}: successful .doc must disclose file coordinates`)
+      .toBe('legacy-doc-file-coordinates')
+  }
+}
+
+/**
+ * 非收窄样本精确命中 manifest 选定候选：status / statusReason（`null` 规范化为属性缺省）、
+ * sections、locator 与 ran.mjs 相同的包含语义（对象期望只需实际数组中至少一项深度相等）。
+ */
+function assertLegacyOfficeOutcome(
+  sample: LegacyOfficeManifestSample,
+  expectation: LegacyOfficeManifestOutcome,
+  doc: LegacyOfficeDocumentShape,
+  label: string,
+): void {
+  expect(doc.status, `${label}: status`).toBe(expectation.status)
+  const expectedReason = expectation.statusReason ?? undefined
+  if (expectedReason === undefined) {
+    expect(Object.hasOwn(doc, 'statusReason'), `${label}: statusReason must be absent`).toBe(false)
+  } else {
+    expect(Object.hasOwn(doc, 'statusReason'), `${label}: statusReason must be present`).toBe(true)
+    expect(doc.statusReason, `${label}: statusReason`).toBe(expectedReason)
+  }
+  if (expectation.sections !== undefined) {
+    expect(doc.sections.length, `${label}: sections length`).toBe(expectation.sections.length)
+  }
+  const expectedLocator = expectation.locator !== undefined ? expectation.locator : sample.locator
+  if (expectedLocator === null) {
+    expect(doc.sections, `${label}: skipped sample has no sections or locators`).toEqual([])
+    return
+  }
+  const locators = doc.sections.map(section => section.locator)
+  if (isManifestLocatorArray(expectedLocator)) {
+    expect(locators, `${label}: locator array`).toEqual([...expectedLocator])
+    return
+  }
+  expect(
+    locators.some(locator => isDeepStrictEqual(locator, expectedLocator)),
+    `${label}: locator containment ${JSON.stringify(expectedLocator)}`,
+  ).toBe(true)
+}
+
+function requireSheetLocator(
+  locator: unknown,
+  label: string,
+): { readonly sheet: string; readonly rowStart: number; readonly rowEnd: number } {
+  const record = typeof locator === 'object' && locator !== null ? locator as Record<string, unknown> : undefined
+  if (record === undefined || record['kind'] !== 'sheet') {
+    throw new Error(`${label}: expected a sheet locator, got ${JSON.stringify(locator)}`)
+  }
+  const sheet = record['sheet']
+  const rowStart = record['rowStart']
+  const rowEnd = record['rowEnd']
+  if (typeof sheet !== 'string' || typeof rowStart !== 'number' || typeof rowEnd !== 'number') {
+    throw new Error(`${label}: malformed sheet locator ${JSON.stringify(locator)}`)
+  }
+  return { sheet, rowStart, rowEnd }
+}
+
+/**
+ * `X3-text-limit` 的生产契约：按 200 行分批且流式早停，不再是 M2-0 spike 单表到第
+ * 1400 行；坐标仍严格 `{ kind: 'sheet', sheet: '文本上限', 1..1400 }` 且单调不重叠。
+ */
+function assertX3TextLimitNarrowed(doc: LegacyOfficeDocumentShape, label: string): void {
+  expect(doc.status, `${label}: status`).toBe('partial')
+  expect(doc.statusReason, `${label}: statusReason`).toBe('text-truncated')
+  expect(doc.sections.length, `${label}: non-empty sections`).toBeGreaterThan(0)
+  expect(
+    doc.sections.map(section => section.text).join('\n'),
+    `${label}: X3_TEXT_LIMIT_ required text`,
+  ).toContain('X3_TEXT_LIMIT_')
+  let totalBytes = 0
+  let previousRowEnd = 0
+  doc.sections.forEach((section, index) => {
+    const { sheet, rowStart, rowEnd } = requireSheetLocator(section.locator, `${label}: section ${String(index)}`)
+    expect(sheet, `${label}: section ${String(index)} sheet`).toBe('文本上限')
+    expect(rowStart, `${label}: section ${String(index)} rowStart`).toBeGreaterThanOrEqual(1)
+    expect(rowEnd, `${label}: section ${String(index)} rowEnd`).toBeGreaterThanOrEqual(rowStart)
+    expect(rowEnd, `${label}: section ${String(index)} rowEnd`).toBeLessThanOrEqual(1400)
+    if (index === 0) expect(rowStart, `${label}: first section starts at row 1`).toBe(1)
+    expect(rowStart, `${label}: section ${String(index)} must not overlap the previous range`)
+      .toBeGreaterThan(previousRowEnd)
+    previousRowEnd = rowEnd
+    totalBytes += Buffer.byteLength(section.text, 'utf8')
+  })
+  expect(totalBytes, `${label}: total UTF-8 bytes`).toBeLessThanOrEqual(MAX_DOC_TEXT_BYTES)
+}
+
+/** 依样本 ID 分派收窄断言；其余 26 个样本走 manifest 精确比对。 */
+function assertLegacyOfficeSampleOutcome(
+  sample: LegacyOfficeManifestSample,
+  doc: LegacyOfficeDocumentShape,
+  label: string,
+): void {
+  if (sample.id === 'D3') {
+    expect(doc.status, `${label}: D3 status`).toBe('skipped')
+    expect(doc.statusReason, `${label}: D3 statusReason`).toBe('legacy-doc-fastsave-unsupported')
+    expect(doc.sections, `${label}: D3 sections`).toEqual([])
+  } else if (sample.id === 'P2') {
+    expect(doc.status, `${label}: P2 status`).toBe('skipped')
+    expect(doc.statusReason, `${label}: P2 statusReason`).toBe('legacy-ppt-incremental-unsupported')
+    expect(doc.sections, `${label}: P2 sections`).toEqual([])
+  } else if (sample.id === 'X2') {
+    // BIFF5 codepage 936 已实测锁定：不再放宽为 oneOf 中的 skipped。
+    expect(doc.status, `${label}: X2 status`).toBe('indexed')
+    expect(Object.hasOwn(doc, 'statusReason'), `${label}: X2 statusReason must be absent`).toBe(false)
+    expect(
+      doc.sections.some(section => isDeepStrictEqual(section.locator, {
+        kind: 'sheet',
+        sheet: '旧版中文',
+        rowStart: 1,
+        rowEnd: 2,
+      })),
+      `${label}: X2 sheet locator`,
+    ).toBe(true)
+  } else if (sample.id === 'X3-text-limit') {
+    assertX3TextLimitNarrowed(doc, label)
+  } else {
+    assertLegacyOfficeOutcome(sample, selectedOutcomeFor(sample), doc, label)
+  }
+  if (sample.id === 'X1' || sample.id === 'X2' || sample.id === 'P1') {
+    expect(Object.hasOwn(doc, 'statusReason'), `${label}: successful sample keeps statusReason absent`).toBe(false)
+  }
+}
+
+describe('legacy Office 30-sample manifest matrix (M2-1 Task 6)', () => {
+  afterEach(() => {
+    for (const dir of legacyOfficeTempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  })
+
+  const samples = LEGACY_OFFICE_MANIFEST.samples
+
+  it('locks 30 unique manifest samples and the four narrowed sample ids', () => {
+    expect(samples).toHaveLength(30)
+    expect(new Set(samples.map(sample => sample.id)).size).toBe(30)
+    expect(samples.filter(sample => LEGACY_OFFICE_NARROWED_SAMPLE_IDS.has(sample.id)).map(sample => sample.id).sort())
+      .toEqual(['D3', 'P2', 'X2', 'X3-text-limit'])
+  })
+
+  it('matches manifest status/statusReason/text/locator/sha256 for all 30 samples via extractFromBuffer', async () => {
+    for (const sample of samples) {
+      const label = `extractFromBuffer ${sample.id}`
+      const bytes = generateLegacyOfficeFixture(sample.generator)
+      expect(sha256HexOf(bytes), `${label}: generator sha256`).toBe(sample.sha256)
+      const doc = await extractFromBuffer({ buffer: bytes, ext: `.${sample.format}` })
+      expect(doc.extractConfigHash, `${label}: extractConfigHash`).toBe(computeExtractConfigHash())
+      assertLegacyOfficeSampleText(sample, doc, label)
+      assertLegacyOfficeSampleOutcome(sample, doc, label)
+    }
+  }, 120_000)
+
+  it('matches manifest status/statusReason/text/locator/sha256 for all 30 samples through a real ExtractionPool worker', async () => {
+    const sourceDir = makeLegacyOfficeTempDir('kb-legacy-office-matrix-')
+    const pool = createExtractionPool()
+    expect(pool.config).toEqual({ maxWorkers: 1, timeoutMs: 60_000, maxOldGenerationSizeMb: 256 })
+    try {
+      for (const sample of samples) {
+        const label = `ExtractionPool ${sample.id}`
+        const bytes = generateLegacyOfficeFixture(sample.generator)
+        expect(sha256HexOf(bytes), `${label}: generator sha256`).toBe(sample.sha256)
+        const relPath = `${sample.id}.${sample.format}`
+        const filePath = join(sourceDir, relPath)
+        writeFileSync(filePath, bytes)
+        const extracted = await pool.extractFile('kb-legacy-office-matrix', {
+          sourceRoot: sourceDir,
+          filePath,
+          relPath,
+        })
+        if (!extracted.ok) throw new Error(`${label}: worker extraction failed: ${extracted.reason}`)
+        if (extracted.hashOnly === true) throw new Error(`${label}: worker returned no document payload`)
+        expect(extracted.sha256, `${label}: worker sha256`).toBe(sample.sha256)
+        expect(extracted.size, `${label}: worker size`).toBe(bytes.byteLength)
+        expect(extracted.doc.extractConfigHash, `${label}: extractConfigHash`).toBe(computeExtractConfigHash())
+        assertLegacyOfficeSampleText(sample, extracted.doc, label)
+        assertLegacyOfficeSampleOutcome(sample, extracted.doc, label)
+      }
+    } finally {
+      await pool.dispose()
+    }
+  }, 180_000)
+
+  it('exercises all 13 LEGACY_OFFICE_STATUS_REASONS values with the production dispatch', async () => {
+    interface ReasonCase {
+      readonly reason: (typeof LEGACY_OFFICE_STATUS_REASONS)[number]
+      readonly status: 'indexed' | 'partial' | 'skipped'
+      readonly label: string
+      readonly run: () => Promise<LegacyOfficeDocumentShape>
+    }
+    const d2WithoutPlcfHdd = (): Buffer => {
+      const buffer = fixture('d2-body-table-headers')
+      const wordOffset = cfbStreamDataOffset(buffer, 'WordDocument')
+      buffer.writeUInt32LE(0, wordOffset + 0x00f6)
+      return buffer
+    }
+    const reasonCases: readonly ReasonCase[] = [
+      { reason: 'legacy-doc-file-coordinates', status: 'indexed', label: 'D1',
+        run: () => extractFromBuffer({ buffer: fixture('d1-standard'), ext: '.doc' }) },
+      { reason: 'legacy-doc-headers-footers-unsupported', status: 'partial', label: 'D2 without PlcfHdd',
+        run: () => extractFromBuffer({ buffer: d2WithoutPlcfHdd(), ext: '.doc' }) },
+      { reason: 'legacy-doc-fastsave-unsupported', status: 'skipped', label: 'D3',
+        run: () => extractFromBuffer({ buffer: fixture('d3-fastsave'), ext: '.doc' }) },
+      { reason: 'legacy-doc-version-unsupported', status: 'skipped', label: 'R1 word-6-or-95',
+        run: () => extractFromBuffer({ buffer: fixture('r1-word-6-or-95'), ext: '.doc' }) },
+      { reason: 'legacy-doc-unsupported', status: 'skipped', label: 'R1 doc oversized Clx',
+        run: () => extractFromBuffer({ buffer: fixture('r1-doc-oversized-record'), ext: '.doc' }) },
+      { reason: 'legacy-xls-biff5-unsupported', status: 'skipped', label: 'BIFF5 codepage 437',
+        run: () => extractFromBuffer({
+          buffer: buildMiniStreamContainerWith([{ name: 'Book', data: biff5WorkbookStream(437) }]),
+          ext: '.xls',
+        }) },
+      { reason: 'legacy-xls-unsupported', status: 'skipped', label: 'X3 oversized BIFF record',
+        run: () => extractFromBuffer({ buffer: fixture('x3-oversized-or-malformed-record'), ext: '.xls' }) },
+      { reason: 'legacy-ppt-incremental-unsupported', status: 'skipped', label: 'P2',
+        run: () => extractFromBuffer({ buffer: fixture('p2-incremental-deleted-slide'), ext: '.ppt' }) },
+      { reason: 'legacy-ppt-unsupported', status: 'skipped', label: 'R1 ppt oversized record',
+        run: () => extractFromBuffer({ buffer: fixture('r1-ppt-oversized-record'), ext: '.ppt' }) },
+      { reason: 'legacy-office-container-mismatch', status: 'skipped', label: 'M1 RTF disguised as .doc',
+        run: () => extractFromBuffer({ buffer: fixture('m1-rtf'), ext: '.doc' }) },
+      { reason: 'encrypted', status: 'skipped', label: 'D4 encrypted .doc',
+        run: () => extractFromBuffer({ buffer: fixture('d4-encrypted-doc'), ext: '.doc' }) },
+      { reason: 'corrupt-ole2', status: 'skipped', label: 'D4 truncated OLE2 .doc',
+        run: () => extractFromBuffer({ buffer: fixture('d4-truncated-ole2-doc'), ext: '.doc' }) },
+      { reason: 'text-truncated', status: 'partial', label: 'D1 with a 24-byte budget',
+        run: () => extractFromBuffer({ buffer: fixture('d1-standard'), ext: '.doc', maxDocTextBytes: 24 }) },
+    ]
+    const covered = new Map<string, string>()
+    for (const reasonCase of reasonCases) {
+      const doc = await reasonCase.run()
+      expect(doc.status, `${reasonCase.label}: status`).toBe(reasonCase.status)
+      expect(doc.statusReason, `${reasonCase.label}: statusReason`).toBe(reasonCase.reason)
+      expect(covered.has(reasonCase.reason), `${reasonCase.reason} covered twice`).toBe(false)
+      covered.set(reasonCase.reason, reasonCase.label)
+    }
+    expect(covered.size).toBe(13)
+    expect([...covered.keys()].sort()).toEqual([...LEGACY_OFFICE_STATUS_REASONS].sort())
+  }, 60_000)
+
+  it('re-exports the three extractors, the reason tuple and LegacyOfficeExtractionInput from the dispatch module', () => {
+    expect(DISPATCH_LEGACY_OFFICE_STATUS_REASONS).toBe(LEGACY_OFFICE_STATUS_REASONS)
+    expect(extractLegacyDocFromDispatch).toBe(extractLegacyDocDocument)
+    expect(extractLegacyXlsFromDispatch).toBe(extractLegacyXlsDocument)
+    expect(extractLegacyPptFromDispatch).toBe(extractLegacyPptDocument)
+    const input: LegacyOfficeExtractionInput = {
+      buffer: fixture('d1-standard'),
+      extractConfigHash: computeExtractConfigHash({ pipelineVersion: 'm1-v1' }),
+      maxDocTextBytes: 1_000_000,
+    }
+    const doc = extractLegacyDocFromDispatch(input)
+    expect(doc.extractConfigHash).toBe(computeExtractConfigHash({ pipelineVersion: 'm1-v1' }))
+    expect(doc.status).toBe('indexed')
+  })
+
+  it('changes the extract config fingerprint from m1-v1 to m2-v1 (fingerprint-only proof)', () => {
+    expect(computeExtractConfigHash()).not.toBe(computeExtractConfigHash({ pipelineVersion: 'm1-v1' }))
   })
 })

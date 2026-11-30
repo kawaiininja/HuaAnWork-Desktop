@@ -913,6 +913,13 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
         if (cloudState !== 'dehydrated') {
           upserts.push({ file, existing: doc })
         }
+      } else if (opts.trigger === 'rebind' && doc.extractConfigHash !== computeExtractConfigHash()) {
+        // 规格 §6.4（Owner 裁定纳入 M2-1）：只有重绑对账会对「内容与元数据都没变、
+        // 仅提取配置指纹漂移」的历史行重提；启动/防抖/周期/手动/恢复对账保持
+        // `size + mtimeMs` 门闩，绝不因 `m2-v1` 指纹变化悄悄重跑旧文件。
+        // 该行进入 `prepareFile` 后由既有 `hashProbe`（同 `sha256`、不同配置指纹）
+        // 触发完整重提并保留 `doc_id`，无需新增提取路径。
+        upserts.push({ file, existing: doc })
       }
     }
     for (const file of selected) {
