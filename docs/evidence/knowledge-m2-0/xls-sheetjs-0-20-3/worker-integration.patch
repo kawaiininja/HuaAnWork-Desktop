@@ -1,0 +1,380 @@
+diff --git a/dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/index.ts b/dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/index.ts
+index 9392b85a38..7100f77011 100644
+--- a/dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/index.ts
++++ b/dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/index.ts
+@@ -14,6 +14,7 @@
+ import { MAX_DOC_TEXT_BYTES } from '../types.ts'
+ import type { ExtractedDocument } from '../types.ts'
+ import { computeExtractConfigHash } from './extract-config.ts'
++import { extractLegacyOfficeSpike } from './legacy-office-spike.ts'
+ import { extractOoxmlDocument } from './ooxml.ts'
+ import { extractPdfTextDocument } from './pdf-text.ts'
+ import { extractTextDocument, TEXT_EXTENSIONS } from './text.ts'
+@@ -91,6 +92,9 @@ export async function extractFromBuffer(input: ExtractFromBufferInput): Promise<
+   const base = { format, extractConfigHash }
+
+   try {
++    if (ext === '.doc' || ext === '.xls' || ext === '.ppt') {
++      return await extractLegacyOfficeSpike({ buffer: input.buffer, ext, extractConfigHash, maxDocTextBytes })
++    }
+     if (TEXT_EXTENSIONS.has(ext)) {
+       return extractTextDocument({ buffer: input.buffer, ext, extractConfigHash, maxDocTextBytes })
+     }
+diff --git a/dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/legacy-office-spike.ts b/dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/legacy-office-spike.ts
+new file mode 100644
+index 0000000000..f73c24ea31
+--- /dev/null
++++ b/dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/legacy-office-spike.ts
+@@ -0,0 +1,352 @@
++/**
++ * TEMPORARY M2-0 spike adapter for legacy `.xls` extraction using
++ * `xlsx@0.20.3` (official SheetJS CDN build).
++ *
++ * Not production code. Captured into Task 4 evidence as
++ * `worker-integration.patch`, then removed. It must never be committed.
++ *
++ * The adapter validates the OLE2 container and scans every BIFF record length
++ * before SheetJS runs, detects FILEPASS encryption, and bounds all text by
++ * `maxDocTextBytes`. SheetJS is never handed a structurally malformed stream.
++ */
++
++import { createRequire } from 'node:module'
++
++import type { ExtractedDocument, ExtractedSection } from '../types.ts'
++import type { ExtractFromBufferInput } from './index.ts'
++import { truncateToUtf8Bytes } from './text.ts'
++
++const require = createRequire(import.meta.url)
++
++interface CellLike {
++  readonly v?: unknown
++  readonly t?: string
++  readonly f?: string
++}
++
++interface WorksheetLike {
++  readonly [address: string]: unknown
++}
++
++interface WorkbookLike {
++  readonly SheetNames: readonly string[]
++  readonly Sheets: Readonly<Record<string, WorksheetLike>>
++}
++
++interface XlsxLike {
++  read(buffer: Buffer, options: Record<string, unknown>): WorkbookLike
++  utils: {
++    decode_range(ref: string): { s: { r: number; c: number }; e: { r: number; c: number } }
++    encode_cell(cell: { r: number; c: number }): string
++  }
++}
++
++const XLSX = require('xlsx') as XlsxLike
++
++const CFB_MAGIC = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])
++const END_OF_CHAIN = 0xffff_fffe
++const FREE_SECTOR = 0xffff_ffff
++const MAX_RECORDS = 1_000_000
++
++interface SpikeDoc extends ExtractedDocument {
++  readonly sheets?: readonly {
++    readonly sheet: string
++    readonly rows: readonly (readonly unknown[])[]
++    readonly formulaCachedValues?: Readonly<Record<string, unknown>>
++    readonly coordinate: { readonly kind: 'sheet'; readonly sheet: string; readonly rowStart: number; readonly rowEnd: number }
++  }[]
++  readonly codepageEvidenceRequired?: boolean
++  readonly codepage?: number
++  readonly extensionFallbackUsed?: boolean
++  readonly lengthValidatedBeforeAllocation?: boolean
++  readonly observedTextUnitsAtCap?: boolean
++  readonly silentTextLoss?: boolean
++  readonly sheetCoordinatesPreserved?: boolean
++}
++
++class CorruptOle2Error extends Error {}
++
++function corrupt(message: string): never {
++  throw new CorruptOle2Error(message)
++}
++
++/** Bounded CFB (MS-CFB) reader. Validates FAT/DIFAT/directory chains and returns stream bytes. */
++function readCfb(buffer: Buffer): Map<string, Buffer> {
++  if (buffer.length < 512) corrupt('OLE2 header is truncated')
++  if (!buffer.subarray(0, 8).equals(CFB_MAGIC)) corrupt('OLE2 signature is missing')
++  const sectorShift = buffer.readUInt16LE(30)
++  if (sectorShift !== 9 && sectorShift !== 12) corrupt('unsupported OLE2 sector size')
++  const sectorSize = 1 << sectorShift
++  const maxSector = Math.floor((buffer.length - 512) / sectorSize)
++  if (maxSector < 1) corrupt('OLE2 file has no sectors')
++  const numFatSectors = buffer.readUInt32LE(44)
++  const firstDirectorySector = buffer.readUInt32LE(48)
++  const miniStreamCutoff = buffer.readUInt32LE(56)
++  const firstMiniFatSector = buffer.readUInt32LE(60)
++  const numMiniFatSectors = buffer.readUInt32LE(64)
++  const firstDifatSector = buffer.readUInt32LE(68)
++  const numDifatSectors = buffer.readUInt32LE(72)
++  if (numFatSectors < 1 || numFatSectors > maxSector + 1) corrupt('OLE2 FAT count is out of range')
++  if (numDifatSectors > maxSector + 1) corrupt('OLE2 DIFAT count is out of range')
++  const fatSectorIds: number[] = []
++  for (let index = 0; index < 109 && fatSectorIds.length < numFatSectors; index += 1) {
++    const sector = buffer.readUInt32LE(76 + index * 4)
++    if (sector !== FREE_SECTOR) fatSectorIds.push(sector)
++  }
++  let difatSector = firstDifatSector
++  const seenDifat = new Set<number>()
++  for (let index = 0; index < numDifatSectors; index += 1) {
++    if (difatSector === END_OF_CHAIN || difatSector === FREE_SECTOR) corrupt('OLE2 DIFAT chain ends early')
++    if (seenDifat.has(difatSector)) corrupt('OLE2 DIFAT sector loop')
++    seenDifat.add(difatSector)
++    if (difatSector > maxSector) corrupt('OLE2 DIFAT sector is out of bounds')
++    const base = 512 + difatSector * sectorSize
++    for (let entry = 0; entry < sectorSize / 4 - 1 && fatSectorIds.length < numFatSectors; entry += 1) {
++      const sector = buffer.readUInt32LE(base + entry * 4)
++      if (sector !== FREE_SECTOR) fatSectorIds.push(sector)
++    }
++    difatSector = buffer.readUInt32LE(base + sectorSize - 4)
++  }
++  if (fatSectorIds.length !== numFatSectors) corrupt('OLE2 FAT sector count does not match the DIFAT')
++  for (const sector of fatSectorIds) if (sector > maxSector) corrupt('OLE2 FAT sector is out of bounds')
++  const fat = new Uint32Array(numFatSectors * (sectorSize / 4))
++  for (let index = 0; index < fatSectorIds.length; index += 1) {
++    const base = 512 + fatSectorIds[index]! * sectorSize
++    for (let entry = 0; entry < sectorSize / 4; entry += 1) fat[index * (sectorSize / 4) + entry] = buffer.readUInt32LE(base + entry * 4)
++  }
++  const ownership = new Map<number, string>()
++  const claim = (sector: number, owner: string): void => {
++    const existing = ownership.get(sector)
++    if (existing !== undefined && existing !== owner) corrupt(`OLE2 sector ${String(sector)} is shared`)
++    ownership.set(sector, owner)
++  }
++  const walk = (start: number, owner: string, expectedSectors: number): number[] => {
++    if (expectedSectors === 0) {
++      if (start !== END_OF_CHAIN && start !== FREE_SECTOR) corrupt(`OLE2 ${owner} has sectors but zero size`)
++      return []
++    }
++    if (start === END_OF_CHAIN || start === FREE_SECTOR) corrupt(`OLE2 ${owner} chain is missing`)
++    const sectors: number[] = []
++    const seen = new Set<number>()
++    let current = start
++    while (current !== END_OF_CHAIN) {
++      if (current === FREE_SECTOR) corrupt(`OLE2 ${owner} chain hits a free sector`)
++      if (seen.has(current)) corrupt(`OLE2 ${owner} chain loops`)
++      seen.add(current)
++      if (current > maxSector || current >= fat.length) corrupt(`OLE2 ${owner} sector is out of bounds`)
++      sectors.push(current)
++      claim(current, owner)
++      if (sectors.length > maxSector + 1) corrupt(`OLE2 ${owner} chain is unbounded`)
++      current = fat[current]!
++    }
++    if (sectors.length < expectedSectors) corrupt(`OLE2 ${owner} chain is shorter than declared`)
++    return sectors
++  }
++  const readChain = (sectors: readonly number[]): Buffer => Buffer.concat(sectors.map((sector) => buffer.subarray(512 + sector * sectorSize, 512 + (sector + 1) * sectorSize)))
++  for (const sector of fatSectorIds) claim(sector, 'FAT')
++  for (const sector of seenDifat) claim(sector, 'DIFAT')
++  const directoryBytes = readChain(walk(firstDirectorySector, 'directory', 1))
++  const entries: { name: string; type: number; start: number; size: number }[] = []
++  for (let index = 0; index < directoryBytes.length / 128; index += 1) {
++    const offset = index * 128
++    const type = directoryBytes.readUInt8(offset + 66)
++    if (type === 0) continue
++    const nameLength = directoryBytes.readUInt16LE(offset + 64)
++    if (nameLength < 2 || nameLength > 64 || nameLength % 2 !== 0) corrupt('OLE2 directory name is invalid')
++    const sizeLow = directoryBytes.readUInt32LE(offset + 120)
++    const sizeHigh = directoryBytes.readUInt32LE(offset + 124)
++    if (sectorShift === 9 && sizeHigh !== 0) corrupt('OLE2 v3 stream size exceeds 32 bits')
++    entries.push({
++      name: directoryBytes.toString('utf16le', offset, offset + nameLength - 2),
++      type,
++      start: directoryBytes.readUInt32LE(offset + 116),
++      size: sizeLow + sizeHigh * 0x1_0000_0000,
++    })
++  }
++  const root = entries[0]
++  if (root === undefined || root.type !== 5) corrupt('OLE2 root entry is missing')
++  let miniFat: Uint32Array | undefined
++  let miniStream: Buffer | undefined
++  if (numMiniFatSectors > 0) {
++    const miniFatSectors = walk(firstMiniFatSector, 'miniFAT', numMiniFatSectors)
++    const bytes = readChain(miniFatSectors)
++    miniFat = new Uint32Array(bytes.length / 4)
++    for (let index = 0; index < miniFat.length; index += 1) miniFat[index] = bytes.readUInt32LE(index * 4)
++  }
++  if (root.size > 0) miniStream = readChain(walk(root.start, 'root mini stream', Math.ceil(root.size / sectorSize))).subarray(0, root.size)
++  const miniOwnership = new Map<number, string>()
++  const readMini = (entry: { name: string; type: number; start: number; size: number }): Buffer => {
++    if (miniFat === undefined || miniStream === undefined) corrupt('OLE2 mini stream is missing')
++    const expected = Math.ceil(entry.size / 64)
++    const chunks: Buffer[] = []
++    const seen = new Set<number>()
++    let current = entry.start
++    while (current !== END_OF_CHAIN) {
++      if (current === FREE_SECTOR) corrupt('OLE2 mini chain hits a free sector')
++      if (seen.has(current)) corrupt('OLE2 mini chain loops')
++      seen.add(current)
++      if (current >= miniFat.length || current * 64 + 64 > miniStream.length) corrupt('OLE2 mini sector is out of bounds')
++      const existing = miniOwnership.get(current)
++      if (existing !== undefined && existing !== entry.name) corrupt('OLE2 mini sector is shared')
++      miniOwnership.set(current, entry.name)
++      chunks.push(miniStream.subarray(current * 64, current * 64 + 64))
++      if (chunks.length > miniFat.length) corrupt('OLE2 mini chain is unbounded')
++      current = miniFat[current]!
++    }
++    if (chunks.length < expected) corrupt('OLE2 mini chain is shorter than declared')
++    return Buffer.concat(chunks).subarray(0, entry.size)
++  }
++  const streams = new Map<string, Buffer>()
++  for (const entry of entries) {
++    if (entry.type !== 2 || entry.size === 0) continue
++    streams.set(entry.name, entry.size < miniStreamCutoff ? readMini(entry) : readChain(walk(entry.start, entry.name, Math.ceil(entry.size / sectorSize))).subarray(0, entry.size))
++  }
++  return streams
++}
++
++interface BiffScan {
++  readonly version: number
++  readonly encrypted: boolean
++  readonly malformed: boolean
++  readonly codepage: number
++}
++
++function scanBiff(stream: Buffer): BiffScan {
++  if (stream.length < 8) return { version: 0, encrypted: false, malformed: true, codepage: 0 }
++  let version = 0
++  let encrypted = false
++  let codepage = 0
++  let offset = 0
++  let records = 0
++  while (offset + 4 <= stream.length && records < MAX_RECORDS) {
++    const type = stream.readUInt16LE(offset)
++    const length = stream.readUInt16LE(offset + 2)
++    if (type === 0 && length === 0) break
++    records += 1
++    if (length > stream.length - (offset + 4)) return { version, encrypted, malformed: true, codepage }
++    if (records === 1) {
++      if (type !== 0x0809 || length < 4) return { version: 0, encrypted, malformed: true, codepage }
++      version = stream.readUInt16LE(offset + 4)
++    }
++    if (type === 0x002f) encrypted = true
++    if (type === 0x0042 && length >= 2) codepage = stream.readUInt16LE(offset + 4)
++    offset += 4 + length
++  }
++  return { version, encrypted, malformed: false, codepage }
++}
++
++function skipped(extractConfigHash: string, statusReason: string, extra: Partial<SpikeDoc> = {}): SpikeDoc {
++  return { format: 'xls', extractMode: 'none', extractConfigHash, status: 'skipped', statusReason, sections: [], ...extra }
++}
++
++function sheetLocator(sheet: string, rowStart: number, rowEnd: number): ExtractedSection['locator'] {
++  return { kind: 'sheet', sheet, rowStart, rowEnd }
++}
++
++function cellValue(cell: CellLike | undefined): unknown {
++  if (cell === undefined || cell.v === undefined) return null
++  return cell.v
++}
++
++function readSheetRows(ws: WorksheetLike, range: { s: { r: number; c: number }; e: { r: number; c: number } }): {
++  rows: unknown[][]
++  formulaCachedValues: Record<string, unknown>
++} {
++  const rows: unknown[][] = []
++  const formulaCachedValues: Record<string, unknown> = {}
++  for (let row = range.s.r; row <= range.e.r; row += 1) {
++    const values: unknown[] = []
++    for (let column = range.s.c; column <= range.e.c; column += 1) {
++      const address = XLSX.utils.encode_cell({ r: row, c: column })
++      const cell = ws[address] as CellLike | undefined
++      values.push(cellValue(cell))
++      if (cell !== undefined && cell.f !== undefined && cell.v !== undefined) formulaCachedValues[address] = cell.v
++    }
++    rows.push(values)
++  }
++  return { rows, formulaCachedValues }
++}
++
++function rowLine(row: readonly unknown[]): string {
++  return row.map((value) => (value === null || value === undefined ? '' : String(value))).join('\t')
++}
++
++export async function extractLegacyOfficeSpike(input: ExtractFromBufferInput & {
++  readonly ext: string
++  readonly extractConfigHash: string
++  readonly maxDocTextBytes: number
++}): Promise<ExtractedDocument> {
++  if (input.ext !== '.xls') return skipped(input.extractConfigHash, 'unsupported-format')
++  if (input.buffer.length < 8 || !input.buffer.subarray(0, 8).equals(CFB_MAGIC)) {
++    return skipped(input.extractConfigHash, 'legacy-office-container-mismatch', { extensionFallbackUsed: false })
++  }
++  let streams: Map<string, Buffer>
++  try {
++    streams = readCfb(input.buffer)
++  } catch {
++    return skipped(input.extractConfigHash, 'corrupt-ole2')
++  }
++  const workbookStream = streams.get('Workbook') ?? streams.get('Book')
++  if (workbookStream === undefined) {
++    return skipped(input.extractConfigHash, 'legacy-office-container-mismatch', { extensionFallbackUsed: false })
++  }
++  const scan = scanBiff(workbookStream)
++  if (scan.malformed) {
++    return skipped(input.extractConfigHash, 'legacy-xls-unsupported', { lengthValidatedBeforeAllocation: true })
++  }
++  if (scan.encrypted) return skipped(input.extractConfigHash, 'encrypted')
++  if (scan.version !== 0x0600 && scan.version !== 0x0500) {
++    return skipped(input.extractConfigHash, 'legacy-xls-unsupported')
++  }
++  let workbook: WorkbookLike
++  try {
++    workbook = XLSX.read(input.buffer, { type: 'buffer', cellFormula: true, cellHTML: false, cellStyles: false })
++  } catch {
++    return skipped(input.extractConfigHash, scan.version === 0x0500 ? 'legacy-xls-biff5-unsupported' : 'legacy-xls-unsupported')
++  }
++  const sections: ExtractedSection[] = []
++  const sheets: SpikeDoc['sheets'] = []
++  for (const name of workbook.SheetNames) {
++    const ws = workbook.Sheets[name]
++    if (ws === undefined) continue
++    const ref = typeof ws['!ref'] === 'string' ? ws['!ref'] : undefined
++    if (ref === undefined) continue
++    const range = XLSX.utils.decode_range(ref)
++    const { rows, formulaCachedValues } = readSheetRows(ws, range)
++    const lines = rows.map(rowLine)
++    const locator = sheetLocator(name, range.s.r + 1, range.e.r + 1)
++    const text = lines.join('\n')
++    const textBytes = Buffer.byteLength(text, 'utf8')
++    if (textBytes > input.maxDocTextBytes) {
++      const truncated = truncateToUtf8Bytes(text, input.maxDocTextBytes)
++      sections.push({ headingPath: name, locator, text: truncated })
++      return {
++        format: 'xls',
++        extractMode: 'text',
++        extractConfigHash: input.extractConfigHash,
++        status: 'partial',
++        statusReason: 'text-truncated',
++        sections,
++        observedTextUnitsAtCap: true,
++        silentTextLoss: false,
++        sheetCoordinatesPreserved: true,
++      }
++    }
++    sections.push({ headingPath: name, locator, text, headerRow: lines[0] ?? '' })
++    sheets.push({
++      sheet: name,
++      rows,
++      ...(Object.keys(formulaCachedValues).length > 0 ? { formulaCachedValues } : {}),
++      coordinate: { kind: 'sheet', sheet: name, rowStart: range.s.r + 1, rowEnd: range.e.r + 1 },
++    })
++  }
++  return {
++    format: 'xls',
++    extractMode: 'text',
++    extractConfigHash: input.extractConfigHash,
++    status: 'indexed',
++    sections,
++    ...(scan.version === 0x0500 ? { codepageEvidenceRequired: true, codepage: scan.codepage } : {}),
++    ...(sheets.length > 0 ? { sheets } : {}),
++  }
++}

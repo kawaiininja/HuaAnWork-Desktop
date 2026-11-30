@@ -1,0 +1,9 @@
+$ rm -f dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/legacy-office-spike.ts
+$ git restore --source=HEAD --worktree -- dsh-plugin-huaanwork/package.json yarn.lock dsh-plugin-huaanwork/THIRD_PARTY_NOTICES.md dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/index.ts
+RESTORE_EXIT=0
+$ corepack yarn install --immutable
+INSTALL_EXIT=0
+$ git diff --exit-code -- ...
+DIFF_EXIT=0
+$ test -d dsh-plugin-huaanwork/node_modules/word-extractor
+REMOVED

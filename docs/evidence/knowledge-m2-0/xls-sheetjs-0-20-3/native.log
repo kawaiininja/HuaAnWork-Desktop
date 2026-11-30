@@ -1,0 +1,2 @@
+$ node dsh-plugin-huaanwork/scripts/legacy-office-spike/audit.mjs closure --candidate xls-sheetjs-0-20-3 --baseline docs/evidence/knowledge-m2-0/dependency-baseline.json --output docs/evidence/knowledge-m2-0/xls-sheetjs-0-20-3/native.json
+EXIT_CODE=0

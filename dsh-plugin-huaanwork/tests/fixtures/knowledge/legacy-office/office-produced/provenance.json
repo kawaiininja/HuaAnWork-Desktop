@@ -1,0 +1,65 @@
+{
+  "schema": "legacy-office-provenance-v1",
+  "recordedAt": "2026-11-29",
+  "realSamples": {
+    "status": "BLOCKED",
+    "reason": "No isolated Office VM and no licensed Microsoft Office product are available in this execution environment, so no true Office-produced .doc/.xls/.ppt sample could be created.",
+    "producedSamples": [],
+    "product": null,
+    "productVersion": null,
+    "operatingSystem": null,
+    "stepByStepOperations": [],
+    "saveFormat": null,
+    "metadataCleaned": null,
+    "bytes": null,
+    "sha256": null,
+    "contentSource": null,
+    "repositoryMitCoverage": null,
+    "realSampleBinariesPresent": false,
+    "note": "No product, version, OS, byte count or SHA-256 is asserted for a real sample because none exists. Do not read this file as E2E-REAL evidence."
+  },
+  "syntheticSamples": [
+    {
+      "id": "D3",
+      "classId": "D3",
+      "format": "doc",
+      "path": "generated/D3.doc",
+      "generator": "d3-fastsave",
+      "generatorSource": "generators.ts",
+      "evidenceLevel": "E2E-SYNTHETIC",
+      "sha256": "ca686e55ad1809e5df1367aaa94ef08ad5931d444f8cb00be7157e14be12a216",
+      "description": "Synthetic Word 97 container with FibBase.fComplex set and a current Clx/Pcd piece table; the deleted-text sentinel is written outside the current piece table.",
+      "trueOfficeBehaviorVerified": false,
+      "trueOfficeProduced": false
+    },
+    {
+      "id": "P2",
+      "classId": "P2",
+      "format": "ppt",
+      "path": "generated/P2.ppt",
+      "generator": "p2-incremental-deleted-slide",
+      "generatorSource": "generators.ts",
+      "evidenceLevel": "E2E-SYNTHETIC",
+      "sha256": "bbfac82f333c7b2f0ca6c885db921cbee22a8e95d2000b76ee02f00948d2bd48",
+      "description": "Synthetic PowerPoint container whose current UserEditAtom points at a current persist directory with one current slide; the deleted-slide sentinel lives only in the unreferenced historical prefix.",
+      "trueOfficeBehaviorVerified": false,
+      "trueOfficeProduced": false
+    }
+  ],
+  "syntheticSuite": {
+    "manifest": "manifest.json",
+    "generatorSource": "generators.ts",
+    "allSamplesSynthetic": true,
+    "note": "Every registered legacy Office fixture is deterministically synthesized by generators.ts. The SHA-256 values are hashes of those synthetic bytes, not of Office-produced files."
+  },
+  "capabilityNarrowing": {
+    "docFastSave": "Without a true Office FastSave sample, word-extractor is declared fail-closed (legacy-doc-fastsave-unsupported). The own Clx/Pcd adapter only demonstrates current-piece-table parsing on the synthetic D3; real Office FastSave semantics are unverified and must remain fail-closed until a VM sample exists.",
+    "pptIncremental": "Without a true Office incremental-save sample, ppt-cfb-current-persist demonstrates CurrentUserAtom -> latest UserEditAtom -> current persist directory traversal on the synthetic P2 only. ppt-fail-closed rejects the detected incremental chain as legacy-ppt-incremental-unsupported. Real Office incremental semantics are unverified.",
+    "headerFooterStories": "D2 header/footer text is extracted from the synthetic PlcfHdd/PAPX fixture; other real Office header/footer variants (first/even/odd page, linked stories, textboxes) are unverified."
+  },
+  "evidenceLevels": {
+    "E2E-REAL": "BLOCKED",
+    "E2E-SYNTHETIC": "PRODUCED",
+    "trueOfficeBehaviorVerified": false
+  }
+}

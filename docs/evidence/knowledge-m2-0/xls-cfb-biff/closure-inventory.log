@@ -1,0 +1,4 @@
+currentPackageCount 724 introduced 3 removed 0
+{"name":"adler-32","version":"1.3.1","relation":"transitive","license":"Apache-2.0","licenseFile":true,"allowed":true,"os":null,"cpu":null,"installScripts":[]}
+{"name":"cfb","version":"1.2.2","relation":"direct","license":"Apache-2.0","licenseFile":true,"allowed":true,"os":null,"cpu":null,"installScripts":[]}
+{"name":"crc-32","version":"1.2.2","relation":"transitive","license":"Apache-2.0","licenseFile":true,"allowed":true,"os":null,"cpu":null,"installScripts":[]}

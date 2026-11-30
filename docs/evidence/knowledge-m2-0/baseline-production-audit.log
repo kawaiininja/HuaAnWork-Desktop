@@ -1,0 +1,5 @@
+$ corepack yarn npm audit --recursive --environment production --severity high --json
+# baseline HEAD 6c2688bd9b9cd07451b74d4f3053071b4d904e3c
+# stdout bytes:        0
+EXIT_CODE=0
+--- stderr ---

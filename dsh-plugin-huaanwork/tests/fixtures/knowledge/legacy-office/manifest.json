@@ -1,0 +1,311 @@
+{
+  "schema": "legacy-office-manifest-v1",
+  "samples": [
+    {
+      "id": "D1", "classId": "D1", "format": "doc", "path": "generated/D1.doc", "generator": "d1-standard",
+      "requiredText": ["D1_当前正文_UTF16LE", "D1_当前正文_8BIT"], "forbiddenText": [],
+      "locator": { "kind": "file" }, "sha256": "9e66bcccf01c888f15db974101860b8896547b72481a6f518bd989b5d4221e6f",
+      "expectedByCandidate": {
+        "doc-word-extractor": { "status": "indexed", "statusReason": "legacy-doc-file-coordinates", "locator": { "kind": "file" }, "evidence": "E2E-SYNTHETIC" },
+        "doc-cfb-clx-pcd": { "status": "indexed", "statusReason": "legacy-doc-file-coordinates", "locator": { "kind": "file" }, "evidence": "E2E-SYNTHETIC" },
+        "doc-fail-closed": { "status": "skipped", "statusReason": "legacy-doc-unsupported", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" }
+      }
+    },
+    {
+      "id": "D2", "classId": "D2", "format": "doc", "path": "generated/D2.doc", "generator": "d2-body-table-headers",
+      "requiredText": ["D2_正文", "D2_表格表头", "D2_表格单元格甲", "D2_表格单元格乙"], "forbiddenText": [],
+      "locator": { "kind": "file" }, "sha256": "f6eb972dc556bf219a480a539d3178d3ead6c92a607aba6cfeaa57e8bb6dddb3",
+      "expectedByCandidate": {
+        "doc-word-extractor": { "status": "indexed", "statusReason": "legacy-doc-file-coordinates", "locator": { "kind": "file" }, "evidence": "E2E-SYNTHETIC" },
+        "doc-cfb-clx-pcd": { "status": "indexed", "statusReason": "legacy-doc-file-coordinates", "locator": { "kind": "file" }, "evidence": "E2E-SYNTHETIC" },
+        "doc-fail-closed": { "status": "skipped", "statusReason": "legacy-doc-unsupported", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" }
+      }
+    },
+    {
+      "id": "D3", "classId": "D3", "format": "doc", "path": "generated/D3.doc", "generator": "d3-fastsave",
+      "requiredText": ["D3_当前正文"], "forbiddenText": ["D3_已删除正文_SENTINEL"],
+      "locator": { "kind": "file" }, "sha256": "ca686e55ad1809e5df1367aaa94ef08ad5931d444f8cb00be7157e14be12a216",
+      "expectedByCandidate": {
+        "doc-word-extractor": { "oneOf": [
+          { "status": "indexed", "statusReason": "legacy-doc-file-coordinates", "locator": { "kind": "file" }, "evidence": "E2E-SYNTHETIC" },
+          { "status": "skipped", "statusReason": "legacy-doc-fastsave-unsupported", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" }
+        ] },
+        "doc-cfb-clx-pcd": { "oneOf": [
+          { "status": "indexed", "statusReason": "legacy-doc-file-coordinates", "locator": { "kind": "file" }, "evidence": "E2E-SYNTHETIC" },
+          { "status": "skipped", "statusReason": "legacy-doc-fastsave-unsupported", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" }
+        ] },
+        "doc-fail-closed": { "status": "skipped", "statusReason": "legacy-doc-fastsave-unsupported", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" }
+      }
+    },
+    {
+      "id": "D4-encrypted-doc", "classId": "D4", "caseId": "encrypted-doc", "format": "doc", "path": "generated/D4-encrypted.doc", "generator": "d4-encrypted-doc",
+      "requiredText": [], "forbiddenText": ["D4_ENCRYPTED"], "locator": null,
+      "sha256": "eab8d475459061814be44ea2ec7be6208cf04dac7690f7d0588bd6ff9dcab874",
+      "expectedByCandidate": {
+        "doc-word-extractor": { "status": "skipped", "statusReason": "encrypted", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
+        "doc-cfb-clx-pcd": { "status": "skipped", "statusReason": "encrypted", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
+        "doc-fail-closed": { "status": "skipped", "statusReason": "encrypted", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" }
+      }
+    },
+    {
+      "id": "D4-truncated-ole2-doc", "classId": "D4", "caseId": "truncated-ole2-doc", "format": "doc", "path": "generated/D4-truncated.doc", "generator": "d4-truncated-ole2-doc",
+      "requiredText": [], "forbiddenText": [], "locator": null,
+      "sha256": "b081c7eb7b74e665b23bd249d331082c5aceeab7eba4049c2cc3c4170045894c",
+      "expectedByCandidate": {
+        "doc-word-extractor": { "status": "skipped", "statusReason": "corrupt-ole2", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
+        "doc-cfb-clx-pcd": { "status": "skipped", "statusReason": "corrupt-ole2", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
+        "doc-fail-closed": { "status": "skipped", "statusReason": "corrupt-ole2", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" }
+      }
+    },
+    {
+      "id": "X1", "classId": "X1", "format": "xls", "path": "generated/X1.xls", "generator": "x1-biff8",
+      "requiredText": ["姓名", "数值", "公式缓存", "X1_SST_CONTINUE_中文_完整"], "forbiddenText": [],
+      "locator": [
+        { "kind": "sheet", "sheet": "中文表", "rowStart": 1, "rowEnd": 3 },
+        { "kind": "sheet", "sheet": "跨段表", "rowStart": 1, "rowEnd": 2 }
+      ],
+      "sha256": "d3c9f2a670c6b03b173cdc944650a8451f27ffc8fb7d3f50777e2565ff4ba084",
+      "expectedByCandidate": {
+        "xls-sheetjs-0-20-3": { "status": "indexed", "statusReason": null, "locator": [
+          { "kind": "sheet", "sheet": "中文表", "rowStart": 1, "rowEnd": 3 },
+          { "kind": "sheet", "sheet": "跨段表", "rowStart": 1, "rowEnd": 2 }
+        ], "evidence": "E2E-SYNTHETIC" },
+        "xls-cfb-biff": { "status": "indexed", "statusReason": null, "locator": [
+          { "kind": "sheet", "sheet": "中文表", "rowStart": 1, "rowEnd": 3 },
+          { "kind": "sheet", "sheet": "跨段表", "rowStart": 1, "rowEnd": 2 }
+        ], "evidence": "E2E-SYNTHETIC" },
+        "xls-fail-closed": { "status": "skipped", "statusReason": "legacy-xls-unsupported", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" }
+      }
+    },
+    {
+      "id": "X2", "classId": "X2", "format": "xls", "path": "generated/X2.xls", "generator": "x2-biff5",
+      "requiredText": ["旧版中文", "项目", "值", "中文"], "forbiddenText": [],
+      "locator": [{ "kind": "sheet", "sheet": "旧版中文", "rowStart": 1, "rowEnd": 2 }],
+      "sha256": "87a744526695180166ff322f2f66c98f90de1fac7bf7e0594d091be7146ac385",
+      "expectedByCandidate": {
+        "xls-sheetjs-0-20-3": { "oneOf": [
+          { "status": "indexed", "statusReason": null, "locator": [{ "kind": "sheet", "sheet": "旧版中文", "rowStart": 1, "rowEnd": 2 }], "evidence": "E2E-SYNTHETIC" },
+          { "status": "skipped", "statusReason": "legacy-xls-biff5-unsupported", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" }
+        ] },
+        "xls-cfb-biff": { "oneOf": [
+          { "status": "indexed", "statusReason": null, "locator": [{ "kind": "sheet", "sheet": "旧版中文", "rowStart": 1, "rowEnd": 2 }], "evidence": "E2E-SYNTHETIC" },
+          { "status": "skipped", "statusReason": "legacy-xls-biff5-unsupported", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" }
+        ] },
+        "xls-fail-closed": { "status": "skipped", "statusReason": "legacy-xls-biff5-unsupported", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" }
+      }
+    },
+    {
+      "id": "X3-encrypted-xls", "classId": "X3", "caseId": "encrypted-xls", "format": "xls", "path": "generated/X3-encrypted.xls", "generator": "x3-encrypted-xls",
+      "requiredText": [], "forbiddenText": [], "locator": null,
+      "sha256": "c700240a8184bf61d938cbff4f816f69a0f4ad637c1bd9fedc2d53ee4fac0509",
+      "expectedByCandidate": {
+        "xls-sheetjs-0-20-3": { "status": "skipped", "statusReason": "encrypted", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
+        "xls-cfb-biff": { "status": "skipped", "statusReason": "encrypted", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
+        "xls-fail-closed": { "status": "skipped", "statusReason": "encrypted", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" }
+      }
+    },
+    {
+      "id": "X3-oversized-or-malformed-record", "classId": "X3", "caseId": "oversized-or-malformed-record", "format": "xls", "path": "generated/X3-oversized.xls", "generator": "x3-oversized-or-malformed-record",
+      "requiredText": [], "forbiddenText": [], "locator": null,
+      "sha256": "4d0aef1e1491797f1692a87eb64c2dc8bd67158daca061161daeef22cd4197f0",
+      "expectedByCandidate": {
+        "xls-sheetjs-0-20-3": { "status": "skipped", "statusReason": "legacy-xls-unsupported", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
+        "xls-cfb-biff": { "status": "skipped", "statusReason": "legacy-xls-unsupported", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
+        "xls-fail-closed": { "status": "skipped", "statusReason": "legacy-xls-unsupported", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" }
+      }
+    },
+    {
+      "id": "X3-text-limit", "classId": "X3", "caseId": "text-limit", "format": "xls", "path": "generated/X3-text-limit.xls", "generator": "x3-text-limit",
+      "requiredText": ["X3_TEXT_LIMIT_"], "forbiddenText": [],
+      "locator": { "kind": "sheet", "sheet": "文本上限", "rowStart": 1, "rowEnd": 1400 },
+      "sha256": "c46962d517df0c43d057e392802b196531648e5cf35040934518922d8edf6357",
+      "expectedByCandidate": {
+        "xls-sheetjs-0-20-3": { "status": "partial", "statusReason": "text-truncated", "locator": { "kind": "sheet", "sheet": "文本上限", "rowStart": 1, "rowEnd": 1400 }, "evidence": "E2E-SYNTHETIC" },
+        "xls-cfb-biff": { "status": "partial", "statusReason": "text-truncated", "locator": { "kind": "sheet", "sheet": "文本上限", "rowStart": 1, "rowEnd": 1400 }, "evidence": "E2E-SYNTHETIC" },
+        "xls-fail-closed": { "status": "skipped", "statusReason": "legacy-xls-unsupported", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" }
+      }
+    },
+    {
+      "id": "P1", "classId": "P1", "format": "ppt", "path": "generated/P1.ppt", "generator": "p1-current-slides",
+      "requiredText": ["P1_第一页_中文", "P1_第二页_当前文本"], "forbiddenText": [],
+      "locator": [{ "kind": "slide", "slide": 1 }, { "kind": "slide", "slide": 2 }],
+      "sha256": "5f156b4b538ef41bb69c0d3bd68c45831ce44099af76c15c5a0a501004609119",
+      "expectedByCandidate": {
+        "ppt-cfb-current-persist": { "status": "indexed", "statusReason": null, "locator": [{ "kind": "slide", "slide": 1 }, { "kind": "slide", "slide": 2 }], "evidence": "E2E-SYNTHETIC" },
+        "ppt-fail-closed": { "status": "skipped", "statusReason": "legacy-ppt-unsupported", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" }
+      }
+    },
+    {
+      "id": "P2", "classId": "P2", "format": "ppt", "path": "generated/P2.ppt", "generator": "p2-incremental-deleted-slide",
+      "requiredText": ["P2_当前幻灯片"], "forbiddenText": ["P2_已删除幻灯片_SENTINEL"],
+      "locator": [{ "kind": "slide", "slide": 1 }],
+      "sha256": "bbfac82f333c7b2f0ca6c885db921cbee22a8e95d2000b76ee02f00948d2bd48",
+      "expectedByCandidate": {
+        "ppt-cfb-current-persist": { "oneOf": [
+          { "status": "indexed", "statusReason": null, "locator": [{ "kind": "slide", "slide": 1 }], "evidence": "E2E-SYNTHETIC" },
+          { "status": "skipped", "statusReason": "legacy-ppt-incremental-unsupported", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" }
+        ] },
+        "ppt-fail-closed": { "status": "skipped", "statusReason": "legacy-ppt-incremental-unsupported", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" }
+      }
+    },
+    {
+      "id": "P3-encrypted-ppt", "classId": "P3", "caseId": "encrypted-ppt", "format": "ppt", "path": "generated/P3-encrypted.ppt", "generator": "p3-encrypted-ppt",
+      "requiredText": [], "forbiddenText": ["P3_加密占位文本"], "locator": null,
+      "sha256": "1f90d25290692d9596607ef4134f233c00b3fb90074b2a21d7c77799044bee7d",
+      "expectedByCandidate": {
+        "ppt-cfb-current-persist": { "status": "skipped", "statusReason": "encrypted", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
+        "ppt-fail-closed": { "status": "skipped", "statusReason": "encrypted", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" }
+      }
+    },
+    {
+      "id": "P3-corrupt-ole2-ppt", "classId": "P3", "caseId": "corrupt-ole2-ppt", "format": "ppt", "path": "generated/P3-corrupt.ppt", "generator": "p3-corrupt-ole2-ppt",
+      "requiredText": [], "forbiddenText": [], "locator": null,
+      "sha256": "4920f3216e6f1a8c564fd1831bd15f2f71c1819627c67c3993b8440cea432237",
+      "expectedByCandidate": {
+        "ppt-cfb-current-persist": { "status": "skipped", "statusReason": "corrupt-ole2", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
+        "ppt-fail-closed": { "status": "skipped", "statusReason": "corrupt-ole2", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" }
+      }
+    },
+    {
+      "id": "M1-rtf-as-doc", "classId": "M1", "caseId": "rtf-as-doc", "format": "doc", "path": "generated/M1-rtf.doc", "generator": "m1-rtf",
+      "requiredText": [], "forbiddenText": ["M1_RTF_SENTINEL"], "locator": null, "sha256": "b6077da405917779b9b6ce13367f4c1cdc7d7c1f1092fdb74936433053b25cd9",
+      "expectedByCandidate": {
+        "doc-word-extractor": { "status": "skipped", "statusReason": "legacy-office-container-mismatch", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
+        "doc-cfb-clx-pcd": { "status": "skipped", "statusReason": "legacy-office-container-mismatch", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
+        "doc-fail-closed": { "status": "skipped", "statusReason": "legacy-office-container-mismatch", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" }
+      }
+    },
+    {
+      "id": "M1-html-as-doc", "classId": "M1", "caseId": "html-as-doc", "format": "doc", "path": "generated/M1-html.doc", "generator": "m1-html",
+      "requiredText": [], "forbiddenText": ["M1_HTML_SENTINEL"], "locator": null, "sha256": "9862134179cbfd1804b54e584478b08466995e8124352c65c9b2c0dfd5e8db21",
+      "expectedByCandidate": {
+        "doc-word-extractor": { "status": "skipped", "statusReason": "legacy-office-container-mismatch", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
+        "doc-cfb-clx-pcd": { "status": "skipped", "statusReason": "legacy-office-container-mismatch", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
+        "doc-fail-closed": { "status": "skipped", "statusReason": "legacy-office-container-mismatch", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" }
+      }
+    },
+    {
+      "id": "M1-ooxml-as-doc", "classId": "M1", "caseId": "ooxml-as-doc", "format": "doc", "path": "generated/M1-ooxml.doc", "generator": "m1-ooxml",
+      "requiredText": [], "forbiddenText": ["M1_OOXML_SENTINEL"], "locator": null, "sha256": "32b6e0dd998dab2697346ac9dbd7878d76c403330cbf17ee4bc26f986928f7a4",
+      "expectedByCandidate": {
+        "doc-word-extractor": { "status": "skipped", "statusReason": "legacy-office-container-mismatch", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
+        "doc-cfb-clx-pcd": { "status": "skipped", "statusReason": "legacy-office-container-mismatch", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
+        "doc-fail-closed": { "status": "skipped", "statusReason": "legacy-office-container-mismatch", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" }
+      }
+    },
+    {
+      "id": "M1-rtf-as-xls", "classId": "M1", "caseId": "rtf-as-xls", "format": "xls", "path": "generated/M1-rtf.xls", "generator": "m1-rtf",
+      "requiredText": [], "forbiddenText": ["M1_RTF_SENTINEL"], "locator": null, "sha256": "b6077da405917779b9b6ce13367f4c1cdc7d7c1f1092fdb74936433053b25cd9",
+      "expectedByCandidate": {
+        "xls-sheetjs-0-20-3": { "status": "skipped", "statusReason": "legacy-office-container-mismatch", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
+        "xls-cfb-biff": { "status": "skipped", "statusReason": "legacy-office-container-mismatch", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
+        "xls-fail-closed": { "status": "skipped", "statusReason": "legacy-office-container-mismatch", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" }
+      }
+    },
+    {
+      "id": "M1-html-as-xls", "classId": "M1", "caseId": "html-as-xls", "format": "xls", "path": "generated/M1-html.xls", "generator": "m1-html",
+      "requiredText": [], "forbiddenText": ["M1_HTML_SENTINEL"], "locator": null, "sha256": "9862134179cbfd1804b54e584478b08466995e8124352c65c9b2c0dfd5e8db21",
+      "expectedByCandidate": {
+        "xls-sheetjs-0-20-3": { "status": "skipped", "statusReason": "legacy-office-container-mismatch", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
+        "xls-cfb-biff": { "status": "skipped", "statusReason": "legacy-office-container-mismatch", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
+        "xls-fail-closed": { "status": "skipped", "statusReason": "legacy-office-container-mismatch", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" }
+      }
+    },
+    {
+      "id": "R1-doc-oversized-record", "classId": "R1", "caseId": "oversized-record", "format": "doc", "path": "generated/R1-doc-oversized.doc", "generator": "r1-doc-oversized-record",
+      "requiredText": [], "forbiddenText": [], "locator": null, "sha256": "fc7e1f70ba126eef11f5452f3ac1afe7c7d8401bf56ff872d98bc88b189b8a25",
+      "expectedByCandidate": {
+        "doc-word-extractor": { "status": "skipped", "statusReason": "legacy-doc-unsupported", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
+        "doc-cfb-clx-pcd": { "status": "skipped", "statusReason": "legacy-doc-unsupported", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
+        "doc-fail-closed": { "status": "skipped", "statusReason": "legacy-doc-unsupported", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" }
+      }
+    },
+    {
+      "id": "R1-doc-ole2-sector-loop", "classId": "R1", "caseId": "ole2-sector-loop", "format": "doc", "path": "generated/R1-doc-loop.doc", "generator": "r1-doc-sector-loop",
+      "requiredText": [], "forbiddenText": [], "locator": null, "sha256": "1104fdc0c67ba4836457de8179ea0e00c47562332462e767b50fd45cb934c735",
+      "expectedByCandidate": {
+        "doc-word-extractor": { "status": "skipped", "statusReason": "corrupt-ole2", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
+        "doc-cfb-clx-pcd": { "status": "skipped", "statusReason": "corrupt-ole2", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
+        "doc-fail-closed": { "status": "skipped", "statusReason": "corrupt-ole2", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" }
+      }
+    },
+    {
+      "id": "R1-doc-ole2-sector-overlap", "classId": "R1", "caseId": "ole2-sector-overlap", "format": "doc", "path": "generated/R1-doc-overlap.doc", "generator": "r1-doc-sector-overlap",
+      "requiredText": [], "forbiddenText": [], "locator": null, "sha256": "d9fea4316ca79f022b2a7664c1c01e5aac29661110fd6bc691ff3f335e27aa8d",
+      "expectedByCandidate": {
+        "doc-word-extractor": { "status": "skipped", "statusReason": "corrupt-ole2", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
+        "doc-cfb-clx-pcd": { "status": "skipped", "statusReason": "corrupt-ole2", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
+        "doc-fail-closed": { "status": "skipped", "statusReason": "corrupt-ole2", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" }
+      }
+    },
+    {
+      "id": "R1-doc-word-6-or-95", "classId": "R1", "caseId": "word-6-or-95", "format": "doc", "path": "generated/R1-word95.doc", "generator": "r1-word-6-or-95",
+      "requiredText": [], "forbiddenText": [], "locator": null, "sha256": "128ea95453479f03c613ece518259811da090b021b095e87c51afd8776a1c433",
+      "expectedByCandidate": {
+        "doc-word-extractor": { "status": "skipped", "statusReason": "legacy-doc-version-unsupported", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
+        "doc-cfb-clx-pcd": { "status": "skipped", "statusReason": "legacy-doc-version-unsupported", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
+        "doc-fail-closed": { "status": "skipped", "statusReason": "legacy-doc-version-unsupported", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" }
+      }
+    },
+    {
+      "id": "R1-xls-oversized-record", "classId": "R1", "caseId": "oversized-record", "format": "xls", "path": "generated/R1-xls-oversized.xls", "generator": "r1-xls-oversized-record",
+      "requiredText": [], "forbiddenText": [], "locator": null, "sha256": "4d0aef1e1491797f1692a87eb64c2dc8bd67158daca061161daeef22cd4197f0",
+      "expectedByCandidate": {
+        "xls-sheetjs-0-20-3": { "status": "skipped", "statusReason": "legacy-xls-unsupported", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
+        "xls-cfb-biff": { "status": "skipped", "statusReason": "legacy-xls-unsupported", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
+        "xls-fail-closed": { "status": "skipped", "statusReason": "legacy-xls-unsupported", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" }
+      }
+    },
+    {
+      "id": "R1-xls-ole2-sector-loop", "classId": "R1", "caseId": "ole2-sector-loop", "format": "xls", "path": "generated/R1-xls-loop.xls", "generator": "r1-xls-sector-loop",
+      "requiredText": [], "forbiddenText": [], "locator": null, "sha256": "9ac88a9c4754ebf34a0a4fad0f6218f1da9b20bdba3d65d654702daeb527b46b",
+      "expectedByCandidate": {
+        "xls-sheetjs-0-20-3": { "status": "skipped", "statusReason": "corrupt-ole2", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
+        "xls-cfb-biff": { "status": "skipped", "statusReason": "corrupt-ole2", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
+        "xls-fail-closed": { "status": "skipped", "statusReason": "corrupt-ole2", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" }
+      }
+    },
+    {
+      "id": "R1-xls-ole2-sector-overlap", "classId": "R1", "caseId": "ole2-sector-overlap", "format": "xls", "path": "generated/R1-xls-overlap.xls", "generator": "r1-xls-sector-overlap",
+      "requiredText": [], "forbiddenText": [], "locator": null, "sha256": "8894fb944d29eea437c0f50ec48b97fd2c3ba733a129662e3b812f4a2122d7f9",
+      "expectedByCandidate": {
+        "xls-sheetjs-0-20-3": { "status": "skipped", "statusReason": "corrupt-ole2", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
+        "xls-cfb-biff": { "status": "skipped", "statusReason": "corrupt-ole2", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
+        "xls-fail-closed": { "status": "skipped", "statusReason": "corrupt-ole2", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" }
+      }
+    },
+    {
+      "id": "R1-ppt-oversized-record", "classId": "R1", "caseId": "oversized-record", "format": "ppt", "path": "generated/R1-ppt-oversized.ppt", "generator": "r1-ppt-oversized-record",
+      "requiredText": [], "forbiddenText": [], "locator": null, "sha256": "9a6db43b8b4298f29a5005a53e576062fb920166e2d5db1987673bc5b4a39b05",
+      "expectedByCandidate": {
+        "ppt-cfb-current-persist": { "status": "skipped", "statusReason": "legacy-ppt-unsupported", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
+        "ppt-fail-closed": { "status": "skipped", "statusReason": "legacy-ppt-unsupported", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" }
+      }
+    },
+    {
+      "id": "R1-ppt-ole2-sector-loop", "classId": "R1", "caseId": "ole2-sector-loop", "format": "ppt", "path": "generated/R1-ppt-loop.ppt", "generator": "r1-ppt-sector-loop",
+      "requiredText": [], "forbiddenText": [], "locator": null, "sha256": "1b1209b91fd1c77e3b618306c8dc6bc2bce1ea5156deef190069cbf348eb562a",
+      "expectedByCandidate": {
+        "ppt-cfb-current-persist": { "status": "skipped", "statusReason": "corrupt-ole2", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
+        "ppt-fail-closed": { "status": "skipped", "statusReason": "corrupt-ole2", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" }
+      }
+    },
+    {
+      "id": "R1-ppt-ole2-sector-overlap", "classId": "R1", "caseId": "ole2-sector-overlap", "format": "ppt", "path": "generated/R1-ppt-overlap.ppt", "generator": "r1-ppt-sector-overlap",
+      "requiredText": [], "forbiddenText": [], "locator": null, "sha256": "6d52e7bb57144c02fbf0e7d4f9cb2b36093f48e1b3d81a525b9d7b5c23745ccb",
+      "expectedByCandidate": {
+        "ppt-cfb-current-persist": { "status": "skipped", "statusReason": "corrupt-ole2", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
+        "ppt-fail-closed": { "status": "skipped", "statusReason": "corrupt-ole2", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" }
+      }
+    },
+    {
+      "id": "M1-ooxml-as-xls", "classId": "M1", "caseId": "ooxml-as-xls", "format": "xls", "path": "generated/M1-ooxml.xls", "generator": "m1-ooxml",
+      "requiredText": [], "forbiddenText": ["M1_OOXML_SENTINEL"], "locator": null, "sha256": "32b6e0dd998dab2697346ac9dbd7878d76c403330cbf17ee4bc26f986928f7a4",
+      "expectedByCandidate": {
+        "xls-sheetjs-0-20-3": { "status": "skipped", "statusReason": "legacy-office-container-mismatch", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
+        "xls-cfb-biff": { "status": "skipped", "statusReason": "legacy-office-container-mismatch", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" },
+        "xls-fail-closed": { "status": "skipped", "statusReason": "legacy-office-container-mismatch", "sections": [], "locator": null, "evidence": "E2E-SYNTHETIC" }
+      }
+    }
+  ]
+}

@@ -1,0 +1,4 @@
+$ node ... run.mjs matrix --candidate ppt-cfb-current-persist --output docs/evidence/knowledge-m2-0/ppt-cfb-current-persist/matrix.json
+MATRIX_EXIT=0
+$ node ... run.mjs resources --candidate ppt-cfb-current-persist --test-seam --output docs/evidence/knowledge-m2-0/ppt-cfb-current-persist/resources.json
+RESOURCES_EXIT=0

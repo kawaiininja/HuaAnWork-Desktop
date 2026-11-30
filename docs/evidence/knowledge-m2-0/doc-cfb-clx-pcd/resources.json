@@ -1,0 +1,19 @@
+{
+  "schema": "legacy-office-resources-v1",
+  "candidateId": "doc-cfb-clx-pcd",
+  "evidence": "E2E-SYNTHETIC",
+  "defaultAssertions": {
+    "timeoutMs": 60000,
+    "maxOldGenerationSizeMb": 256
+  },
+  "shortenedSeam": {
+    "timeoutMs": 100,
+    "busyLoopMs": 500,
+    "poolResult": "extract-timeout",
+    "workerTerminated": true,
+    "replacementWorkerCreated": true,
+    "mainProcessAlive": true,
+    "observedHeapBytes": 8467216
+  },
+  "ok": true
+}

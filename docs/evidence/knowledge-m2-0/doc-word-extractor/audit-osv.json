@@ -1,0 +1,36 @@
+{
+  "endpoint": "https://api.osv.dev/v1/query",
+  "queriedAt": "2026-11-29T10:36:39.140Z",
+  "results": {
+    "buffer-crc32@0.2.13": {
+      "httpStatus": 200,
+      "vulnCount": 0,
+      "raw": "{}"
+    },
+    "fd-slicer@1.1.0": {
+      "httpStatus": 200,
+      "vulnCount": 0,
+      "raw": "{}"
+    },
+    "pend@1.2.0": {
+      "httpStatus": 200,
+      "vulnCount": 0,
+      "raw": "{}"
+    },
+    "saxes@5.0.1": {
+      "httpStatus": 200,
+      "vulnCount": 0,
+      "raw": "{}"
+    },
+    "word-extractor@1.0.4": {
+      "httpStatus": 200,
+      "vulnCount": 0,
+      "raw": "{}"
+    },
+    "yauzl@2.10.0": {
+      "httpStatus": 200,
+      "vulnCount": 0,
+      "raw": "{}"
+    }
+  }
+}

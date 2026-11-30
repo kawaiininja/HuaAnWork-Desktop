@@ -1,0 +1,2 @@
+install: parser:none no-op by design
+detector imports: node builtins only (no rejected PPT parser)

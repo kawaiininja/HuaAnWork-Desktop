@@ -1,0 +1,351 @@
+{
+  "schema": "legacy-office-matrix-v1",
+  "candidateId": "ppt-cfb-current-persist",
+  "evidence": "E2E-SYNTHETIC",
+  "platform": "darwin",
+  "arch": "arm64",
+  "config": {
+    "timeoutMs": 60000,
+    "maxOldGenerationSizeMb": 256
+  },
+  "results": [
+    {
+      "id": "P1",
+      "path": "<worktree>/docs/evidence/knowledge-m2-0/ppt-cfb-current-persist/fixtures/generated/P1.ppt",
+      "sha256": "5f156b4b538ef41bb69c0d3bd68c45831ce44099af76c15c5a0a501004609119",
+      "expected": {
+        "status": "indexed",
+        "statusReason": null,
+        "slides": [
+          {
+            "slide": 1,
+            "text": "P1_第一页_中文"
+          },
+          {
+            "slide": 2,
+            "text": "P1_第二页_当前文本"
+          }
+        ],
+        "coordinateKind": "slide",
+        "fileLevelFallbackAllowed": false,
+        "uncaughtException": false,
+        "locator": [
+          {
+            "kind": "slide",
+            "slide": 1
+          },
+          {
+            "kind": "slide",
+            "slide": 2
+          }
+        ],
+        "evidence": "E2E-SYNTHETIC",
+        "requiredText": [
+          "P1_第一页_中文",
+          "P1_第二页_当前文本"
+        ],
+        "forbiddenText": [],
+        "sha256": "5f156b4b538ef41bb69c0d3bd68c45831ce44099af76c15c5a0a501004609119"
+      },
+      "actual": {
+        "kind": "document",
+        "format": "ppt",
+        "extractMode": "text",
+        "extractConfigHash": "4905fac099521572fbbca44466252e4215175134444912f1deee50a2a166dd97",
+        "status": "indexed",
+        "sections": [
+          {
+            "headingPath": "Slide 1",
+            "locator": {
+              "kind": "slide",
+              "slide": 1
+            },
+            "text": "P1_第一页_中文"
+          },
+          {
+            "headingPath": "Slide 2",
+            "locator": {
+              "kind": "slide",
+              "slide": 2
+            },
+            "text": "P1_第二页_当前文本"
+          }
+        ],
+        "slides": [
+          {
+            "slide": 1,
+            "text": "P1_第一页_中文"
+          },
+          {
+            "slide": 2,
+            "text": "P1_第二页_当前文本"
+          }
+        ],
+        "coordinateKind": "slide",
+        "fileLevelFallbackAllowed": false,
+        "text": "P1_第一页_中文\nP1_第二页_当前文本",
+        "sha256": "5f156b4b538ef41bb69c0d3bd68c45831ce44099af76c15c5a0a501004609119",
+        "evidence": "E2E-SYNTHETIC",
+        "truncated": false,
+        "durationMs": 58.50945800000001,
+        "observedHeapBytes": 10189904
+      },
+      "ok": true,
+      "errors": []
+    },
+    {
+      "id": "P2",
+      "path": "<worktree>/docs/evidence/knowledge-m2-0/ppt-cfb-current-persist/fixtures/generated/P2.ppt",
+      "sha256": "bbfac82f333c7b2f0ca6c885db921cbee22a8e95d2000b76ee02f00948d2bd48",
+      "expected": {
+        "oneOf": [
+          {
+            "status": "indexed",
+            "statusReason": null,
+            "slides": [
+              {
+                "slide": 1,
+                "text": "P2_当前幻灯片"
+              }
+            ],
+            "forbiddenText": [
+              "P2_已删除幻灯片_SENTINEL"
+            ],
+            "coordinateKind": "slide",
+            "uncaughtException": false,
+            "locator": [
+              {
+                "kind": "slide",
+                "slide": 1
+              }
+            ],
+            "evidence": "E2E-SYNTHETIC",
+            "requiredText": [
+              "P2_当前幻灯片"
+            ],
+            "sha256": "bbfac82f333c7b2f0ca6c885db921cbee22a8e95d2000b76ee02f00948d2bd48"
+          },
+          {
+            "status": "skipped",
+            "statusReason": "legacy-ppt-incremental-unsupported",
+            "sections": [],
+            "forbiddenText": [
+              "P2_已删除幻灯片_SENTINEL"
+            ],
+            "uncaughtException": false,
+            "locator": null,
+            "evidence": "E2E-SYNTHETIC",
+            "requiredText": [
+              "P2_当前幻灯片"
+            ],
+            "sha256": "bbfac82f333c7b2f0ca6c885db921cbee22a8e95d2000b76ee02f00948d2bd48"
+          }
+        ]
+      },
+      "actual": {
+        "kind": "document",
+        "format": "ppt",
+        "extractMode": "text",
+        "extractConfigHash": "4905fac099521572fbbca44466252e4215175134444912f1deee50a2a166dd97",
+        "status": "indexed",
+        "sections": [
+          {
+            "headingPath": "Slide 1",
+            "locator": {
+              "kind": "slide",
+              "slide": 1
+            },
+            "text": "P2_当前幻灯片"
+          }
+        ],
+        "slides": [
+          {
+            "slide": 1,
+            "text": "P2_当前幻灯片"
+          }
+        ],
+        "coordinateKind": "slide",
+        "fileLevelFallbackAllowed": false,
+        "text": "P2_当前幻灯片",
+        "sha256": "bbfac82f333c7b2f0ca6c885db921cbee22a8e95d2000b76ee02f00948d2bd48",
+        "evidence": "E2E-SYNTHETIC",
+        "truncated": false,
+        "durationMs": 0.8925419999999917,
+        "observedHeapBytes": 10230136
+      },
+      "ok": true,
+      "errors": [],
+      "matchedBranch": 0
+    },
+    {
+      "id": "P3-encrypted-ppt",
+      "path": "<worktree>/docs/evidence/knowledge-m2-0/ppt-cfb-current-persist/fixtures/generated/P3-encrypted.ppt",
+      "sha256": "1f90d25290692d9596607ef4134f233c00b3fb90074b2a21d7c77799044bee7d",
+      "expected": {
+        "status": "skipped",
+        "statusReason": "encrypted",
+        "sections": [],
+        "uncaughtException": false,
+        "locator": null,
+        "evidence": "E2E-SYNTHETIC",
+        "requiredText": [],
+        "forbiddenText": [
+          "P3_加密占位文本"
+        ],
+        "sha256": "1f90d25290692d9596607ef4134f233c00b3fb90074b2a21d7c77799044bee7d"
+      },
+      "actual": {
+        "kind": "document",
+        "format": "ppt",
+        "extractMode": "none",
+        "extractConfigHash": "4905fac099521572fbbca44466252e4215175134444912f1deee50a2a166dd97",
+        "status": "skipped",
+        "statusReason": "encrypted",
+        "sections": [],
+        "text": "",
+        "sha256": "1f90d25290692d9596607ef4134f233c00b3fb90074b2a21d7c77799044bee7d",
+        "evidence": "E2E-SYNTHETIC",
+        "truncated": false,
+        "durationMs": 0.6394999999999982,
+        "observedHeapBytes": 10290352
+      },
+      "ok": true,
+      "errors": []
+    },
+    {
+      "id": "P3-corrupt-ole2-ppt",
+      "path": "<worktree>/docs/evidence/knowledge-m2-0/ppt-cfb-current-persist/fixtures/generated/P3-corrupt.ppt",
+      "sha256": "4920f3216e6f1a8c564fd1831bd15f2f71c1819627c67c3993b8440cea432237",
+      "expected": {
+        "status": "skipped",
+        "statusReason": "corrupt-ole2",
+        "sections": [],
+        "uncaughtException": false,
+        "locator": null,
+        "evidence": "E2E-SYNTHETIC",
+        "requiredText": [],
+        "forbiddenText": [],
+        "sha256": "4920f3216e6f1a8c564fd1831bd15f2f71c1819627c67c3993b8440cea432237"
+      },
+      "actual": {
+        "kind": "document",
+        "format": "ppt",
+        "extractMode": "none",
+        "extractConfigHash": "4905fac099521572fbbca44466252e4215175134444912f1deee50a2a166dd97",
+        "status": "skipped",
+        "statusReason": "corrupt-ole2",
+        "sections": [],
+        "text": "",
+        "sha256": "4920f3216e6f1a8c564fd1831bd15f2f71c1819627c67c3993b8440cea432237",
+        "evidence": "E2E-SYNTHETIC",
+        "truncated": false,
+        "durationMs": 0.4145420000000115,
+        "observedHeapBytes": 10308104
+      },
+      "ok": true,
+      "errors": []
+    },
+    {
+      "id": "R1-ppt-oversized-record",
+      "path": "<worktree>/docs/evidence/knowledge-m2-0/ppt-cfb-current-persist/fixtures/generated/R1-ppt-oversized.ppt",
+      "sha256": "9a6db43b8b4298f29a5005a53e576062fb920166e2d5db1987673bc5b4a39b05",
+      "expected": {
+        "status": "skipped",
+        "statusReason": "legacy-ppt-unsupported",
+        "lengthValidatedBeforeAllocation": true,
+        "uncaughtException": false,
+        "sections": [],
+        "locator": null,
+        "evidence": "E2E-SYNTHETIC",
+        "requiredText": [],
+        "forbiddenText": [],
+        "sha256": "9a6db43b8b4298f29a5005a53e576062fb920166e2d5db1987673bc5b4a39b05"
+      },
+      "actual": {
+        "kind": "document",
+        "format": "ppt",
+        "extractMode": "none",
+        "extractConfigHash": "4905fac099521572fbbca44466252e4215175134444912f1deee50a2a166dd97",
+        "status": "skipped",
+        "statusReason": "legacy-ppt-unsupported",
+        "sections": [],
+        "lengthValidatedBeforeAllocation": true,
+        "text": "",
+        "sha256": "9a6db43b8b4298f29a5005a53e576062fb920166e2d5db1987673bc5b4a39b05",
+        "evidence": "E2E-SYNTHETIC",
+        "truncated": false,
+        "durationMs": 1.0312079999999924,
+        "observedHeapBytes": 9399312
+      },
+      "ok": true,
+      "errors": []
+    },
+    {
+      "id": "R1-ppt-ole2-sector-loop",
+      "path": "<worktree>/docs/evidence/knowledge-m2-0/ppt-cfb-current-persist/fixtures/generated/R1-ppt-loop.ppt",
+      "sha256": "1b1209b91fd1c77e3b618306c8dc6bc2bce1ea5156deef190069cbf348eb562a",
+      "expected": {
+        "status": "skipped",
+        "statusReason": "corrupt-ole2",
+        "uncaughtException": false,
+        "sections": [],
+        "locator": null,
+        "evidence": "E2E-SYNTHETIC",
+        "requiredText": [],
+        "forbiddenText": [],
+        "sha256": "1b1209b91fd1c77e3b618306c8dc6bc2bce1ea5156deef190069cbf348eb562a"
+      },
+      "actual": {
+        "kind": "document",
+        "format": "ppt",
+        "extractMode": "none",
+        "extractConfigHash": "4905fac099521572fbbca44466252e4215175134444912f1deee50a2a166dd97",
+        "status": "skipped",
+        "statusReason": "corrupt-ole2",
+        "sections": [],
+        "text": "",
+        "sha256": "1b1209b91fd1c77e3b618306c8dc6bc2bce1ea5156deef190069cbf348eb562a",
+        "evidence": "E2E-SYNTHETIC",
+        "truncated": false,
+        "durationMs": 0.6894580000000019,
+        "observedHeapBytes": 8670200
+      },
+      "ok": true,
+      "errors": []
+    },
+    {
+      "id": "R1-ppt-ole2-sector-overlap",
+      "path": "<worktree>/docs/evidence/knowledge-m2-0/ppt-cfb-current-persist/fixtures/generated/R1-ppt-overlap.ppt",
+      "sha256": "6d52e7bb57144c02fbf0e7d4f9cb2b36093f48e1b3d81a525b9d7b5c23745ccb",
+      "expected": {
+        "status": "skipped",
+        "statusReason": "corrupt-ole2",
+        "uncaughtException": false,
+        "sections": [],
+        "locator": null,
+        "evidence": "E2E-SYNTHETIC",
+        "requiredText": [],
+        "forbiddenText": [],
+        "sha256": "6d52e7bb57144c02fbf0e7d4f9cb2b36093f48e1b3d81a525b9d7b5c23745ccb"
+      },
+      "actual": {
+        "kind": "document",
+        "format": "ppt",
+        "extractMode": "none",
+        "extractConfigHash": "4905fac099521572fbbca44466252e4215175134444912f1deee50a2a166dd97",
+        "status": "skipped",
+        "statusReason": "corrupt-ole2",
+        "sections": [],
+        "text": "",
+        "sha256": "6d52e7bb57144c02fbf0e7d4f9cb2b36093f48e1b3d81a525b9d7b5c23745ccb",
+        "evidence": "E2E-SYNTHETIC",
+        "truncated": false,
+        "durationMs": 0.8125410000000102,
+        "observedHeapBytes": 8691072
+      },
+      "ok": true,
+      "errors": []
+    }
+  ],
+  "ok": true
+}

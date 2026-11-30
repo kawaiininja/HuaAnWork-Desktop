@@ -1,0 +1,258 @@
+$ node --test dsh-plugin-huaanwork/scripts/legacy-office-spike/self-test.spec.mjs
+TAP version 13
+# Subtest: matrix rejects revived deleted content and wrong evidence
+ok 1 - matrix rejects revived deleted content and wrong evidence
+  ---
+  duration_ms: 0.770042
+  type: 'test'
+  ...
+# Subtest: matrix enforces exact outcome, required text, locator, SHA and skipped sections
+ok 2 - matrix enforces exact outcome, required text, locator, SHA and skipped sections
+  ---
+  duration_ms: 0.669167
+  type: 'test'
+  ...
+# Subtest: matrix cannot hide forbidden structured text or omit fallback evidence
+ok 3 - matrix cannot hide forbidden structured text or omit fallback evidence
+  ---
+  duration_ms: 0.059042
+  type: 'test'
+  ...
+# Subtest: document outcomes and pool failures cannot be confused
+ok 4 - document outcomes and pool failures cannot be confused
+  ---
+  duration_ms: 0.098042
+  type: 'test'
+  ...
+# Subtest: manifest validation rejects duplicate sample IDs
+ok 5 - manifest validation rejects duplicate sample IDs
+  ---
+  duration_ms: 0.269792
+  type: 'test'
+  ...
+# Subtest: fixture verification rejects SHA mismatch and propagates read failures
+ok 6 - fixture verification rejects SHA mismatch and propagates read failures
+  ---
+  duration_ms: 4.675917
+  type: 'test'
+  ...
+# Subtest: install candidate uses exact package@source and parser:none is a no-op
+ok 7 - install candidate uses exact package@source and parser:none is a no-op
+  ---
+  duration_ms: 0.224291
+  type: 'test'
+  ...
+# Subtest: selection install batches LOCKED dependencies and skips fail-closed targets
+ok 8 - selection install batches LOCKED dependencies and skips fail-closed targets
+  ---
+  duration_ms: 0.278542
+  type: 'test'
+  ...
+# Subtest: selection install dedupes identical package@source specs into one argument
+ok 9 - selection install dedupes identical package@source specs into one argument
+  ---
+  duration_ms: 0.208041
+  type: 'test'
+  ...
+# Subtest: matrix removes Electron/Vitest variables before loading the real pool factory
+ok 10 - matrix removes Electron/Vitest variables before loading the real pool factory
+  ---
+  duration_ms: 4.1395
+  type: 'test'
+  ...
+# Subtest: resource seam checks defaults, uses 100ms/500ms, and restores VITEST after disposal
+ok 11 - resource seam checks defaults, uses 100ms/500ms, and restores VITEST after disposal
+  ---
+  duration_ms: 0.294417
+  type: 'test'
+  ...
+# Subtest: resource probe restores VITEST when default assertions or disposal throw
+ok 12 - resource probe restores VITEST when default assertions or disposal throw
+  ---
+  duration_ms: 1.099167
+  type: 'test'
+  ...
+# Subtest: prepare-packaged derives absolute paths, real SHA and selected expectations
+ok 13 - prepare-packaged derives absolute paths, real SHA and selected expectations
+  ---
+  duration_ms: 36.052708
+  type: 'test'
+  ...
+# Subtest: verify-packaged rejects an OK marker and validates selection, SHA and every actual result
+ok 14 - verify-packaged rejects an OK marker and validates selection, SHA and every actual result
+  ---
+  duration_ms: 2.92075
+  type: 'test'
+  ...
+# Subtest: verify-packaged rejects empty expectations and non-document or kind-less actual results
+ok 15 - verify-packaged rejects empty expectations and non-document or kind-less actual results
+  ---
+  duration_ms: 2.235375
+  type: 'test'
+  ...
+# Subtest: dependency compare reports only newly introduced direct/transitive/optional packages
+ok 16 - dependency compare reports only newly introduced direct/transitive/optional packages
+  ---
+  duration_ms: 0.090125
+  type: 'test'
+  ...
+# Subtest: tarball inspection detects native payloads and install scripts without executing them
+ok 17 - tarball inspection detects native payloads and install scripts without executing them
+  ---
+  duration_ms: 0.915708
+  type: 'test'
+  ...
+# Subtest: tarball inspection resolves links and long names instead of silently skipping them
+ok 18 - tarball inspection resolves links and long names instead of silently skipping them
+  ---
+  duration_ms: 0.938084
+  type: 'test'
+  ...
+# Subtest: closure audit enumerates target optional tarballs and fails NOT-EVALUATED on fetch/read errors
+ok 19 - closure audit enumerates target optional tarballs and fails NOT-EVALUATED on fetch/read errors
+  ---
+  duration_ms: 0.241167
+  type: 'test'
+  ...
+# Subtest: closure audit refuses guessed optional versions and records lockfile provenance
+ok 20 - closure audit refuses guessed optional versions and records lockfile provenance
+  ---
+  duration_ms: 0.239
+  type: 'test'
+  ...
+# Subtest: closure audit keeps every target-OS optional tarball in scope and records registry provenance
+ok 21 - closure audit keeps every target-OS optional tarball in scope and records registry provenance
+  ---
+  duration_ms: 0.109375
+  type: 'test'
+  ...
+# Subtest: yarn.lock parsing skips the __metadata block and resolves every descriptor of a shared entry
+ok 22 - yarn.lock parsing skips the __metadata block and resolves every descriptor of a shared entry
+  ---
+  duration_ms: 0.266542
+  type: 'test'
+  ...
+# Subtest: yarn.lock parsing accepts the repository lockfile and distinguishes genuinely absent descriptors
+ok 23 - yarn.lock parsing accepts the repository lockfile and distinguishes genuinely absent descriptors
+  ---
+  duration_ms: 6.849792
+  type: 'test'
+  ...
+# Subtest: optional lock resolver reports provenance and never turns a lock failure into an absent descriptor
+ok 24 - optional lock resolver reports provenance and never turns a lock failure into an absent descriptor
+  ---
+  duration_ms: 7.926083
+  type: 'test'
+  ...
+# Subtest: closure audit surfaces an unevaluable lockfile as scoped NOT-EVALUATED instead of an absent entry
+ok 25 - closure audit surfaces an unevaluable lockfile as scoped NOT-EVALUATED instead of an absent entry
+  ---
+  duration_ms: 0.119458
+  type: 'test'
+  ...
+# Subtest: dependency snapshot rethrows genuine required failures of installed optional packages
+ok 26 - dependency snapshot rethrows genuine required failures of installed optional packages
+  ---
+  duration_ms: 2.819042
+  type: 'test'
+  ...
+# Subtest: audit closure writes a candidate-scoped NOT-EVALUATED artifact for input failures
+ok 27 - audit closure writes a candidate-scoped NOT-EVALUATED artifact for input failures
+  ---
+  duration_ms: 117.258875
+  type: 'test'
+  ...
+# Subtest: app root resolution handles exactly the six contract mappings and rejects anything else
+ok 28 - app root resolution handles exactly the six contract mappings and rejects anything else
+  ---
+  duration_ms: 6.137959
+  type: 'test'
+  ...
+# Subtest: package compare counts actual additions, removals, changes, bytes, budget and native violations
+ok 29 - package compare counts actual additions, removals, changes, bytes, budget and native violations
+  ---
+  duration_ms: 6.231542
+  type: 'test'
+  ...
+# Subtest: package compare fails removals and an empty candidate instead of reporting zero additions
+ok 30 - package compare fails removals and an empty candidate instead of reporting zero additions
+  ---
+  duration_ms: 0.166542
+  type: 'test'
+  ...
+# Subtest: inventory compare validates schema, counts, totals, SHA, kind, platform and arch
+ok 31 - inventory compare validates schema, counts, totals, SHA, kind, platform and arch
+  ---
+  duration_ms: 0.256083
+  type: 'test'
+  ...
+# Subtest: package compare rejects aliasing paths and unsafe totals
+ok 32 - package compare rejects aliasing paths and unsafe totals
+  ---
+  duration_ms: 0.091291
+  type: 'test'
+  ...
+# Subtest: inventory has no 60000-file cap and propagates lstat/read failures
+ok 33 - inventory has no 60000-file cap and propagates lstat/read failures
+  ---
+  duration_ms: 119.357042
+  type: 'test'
+  ...
+# Subtest: manifest covers all matrix classes, exact selected candidates and implemented deterministic generators
+ok 34 - manifest covers all matrix classes, exact selected candidates and implemented deterministic generators
+  ---
+  duration_ms: 52.139667
+  type: 'test'
+  ...
+# Subtest: global resolver adds empty sections to every skipped R1/X3 outcome without rewriting candidates
+ok 35 - global resolver adds empty sections to every skipped R1/X3 outcome without rewriting candidates
+  ---
+  duration_ms: 0.380208
+  type: 'test'
+  ...
+# Subtest: P1 current chain follows MS-PPT CurrentUserAtom, UserEditAtom, PersistDirectoryAtom and SlidePersistAtom layouts
+ok 36 - P1 current chain follows MS-PPT CurrentUserAtom, UserEditAtom, PersistDirectoryAtom and SlidePersistAtom layouts
+  ---
+  duration_ms: 0.514375
+  type: 'test'
+  ...
+# Subtest: P2 incremental chain links the previous edit and excludes the deleted slide from the current directory
+ok 37 - P2 incremental chain links the previous edit and excludes the deleted slide from the current directory
+  ---
+  duration_ms: 0.09275
+  type: 'test'
+  ...
+# Subtest: P3 declares encryption through CurrentUserAtom, CryptSession10Container and the EncryptedSummary stream
+ok 38 - P3 declares encryption through CurrentUserAtom, CryptSession10Container and the EncryptedSummary stream
+  ---
+  duration_ms: 0.120833
+  type: 'test'
+  ...
+# Subtest: R1 oversized PPT shifts the whole chain by the oversized record length
+ok 39 - R1 oversized PPT shifts the whole chain by the oversized record length
+  ---
+  duration_ms: 0.073916
+  type: 'test'
+  ...
+# Subtest: D2 contains a real Word table (cell marks, TAP and PlcfHdd) instead of overclaimed paragraphs
+ok 40 - D2 contains a real Word table (cell marks, TAP and PlcfHdd) instead of overclaimed paragraphs
+  ---
+  duration_ms: 0.207417
+  type: 'test'
+  ...
+# Subtest: package compare keeps rebuilt pre-existing native strict by default and allows only exact same-size file rebuilds when opted in
+ok 41 - package compare keeps rebuilt pre-existing native strict by default and allows only exact same-size file rebuilds when opted in
+  ---
+  duration_ms: 0.210125
+  type: 'test'
+  ...
+1..41
+# tests 41
+# suites 0
+# pass 41
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 497.012334
+EXIT_CODE=0

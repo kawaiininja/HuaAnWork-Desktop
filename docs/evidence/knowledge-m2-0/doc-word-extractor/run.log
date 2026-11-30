@@ -1,0 +1,4 @@
+$ node dsh-plugin-huaanwork/scripts/legacy-office-spike/run.mjs matrix --candidate doc-word-extractor --output docs/evidence/knowledge-m2-0/doc-word-extractor/matrix.json
+MATRIX_EXIT=0
+$ node dsh-plugin-huaanwork/scripts/legacy-office-spike/run.mjs resources --candidate doc-word-extractor --test-seam --output docs/evidence/knowledge-m2-0/doc-word-extractor/resources.json
+RESOURCES_EXIT=0

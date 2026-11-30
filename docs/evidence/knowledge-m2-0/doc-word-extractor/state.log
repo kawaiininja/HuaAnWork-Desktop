@@ -1,0 +1,14 @@
+install spec: word-extractor@https://registry.npmjs.org/word-extractor/-/word-extractor-1.0.4.tgz
+installed word-extractor 1.0.4
+--- git status short ---
+ M docs/evidence/knowledge-m2-0/doc-word-extractor/dependency.diff
+ M dsh-plugin-huaanwork/package.json
+ M dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/index.ts
+ M yarn.lock
+?? docs/evidence/knowledge-m2-0/doc-word-extractor/fixtures/
+?? docs/evidence/knowledge-m2-0/doc-word-extractor/matrix.json
+?? docs/evidence/knowledge-m2-0/doc-word-extractor/resources.json
+?? docs/evidence/knowledge-m2-0/doc-word-extractor/run.log
+?? docs/evidence/knowledge-m2-0/doc-word-extractor/state.log
+?? docs/evidence/knowledge-m2-0/doc-word-extractor/worker-integration.patch
+?? dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/legacy-office-spike.ts

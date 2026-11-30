@@ -1,0 +1,18 @@
+{
+  "schema": "legacy-office-npm-bulk-invalid-shape-reproduction-v1",
+  "endpoint": "https://registry.npmjs.org/-/npm/v1/security/advisories/bulk",
+  "queriedAt": "2026-11-29T11:08:28.501Z",
+  "purpose": "Reproduce the original evidence defect: the original Task 3 queries used \"<name>@<version>\" object keys. The npm bulk advisories endpoint contract is { \"<name>\": [\"<version>\", ...] }; a name@version key is an unknown package name and returns HTTP 200 with an empty object, i.e. an empty query, not a clean closure.",
+  "originalInvalidRequest": {
+    "payloadFormat": "\"<name>@<version>\": [\"<version>\"]",
+    "payload": {
+      "lodash@4.17.20": [
+        "4.17.20"
+      ]
+    },
+    "payloadSha256": "41452facfc45d4d117c8cd0b1fe6145ba8d267935f3a7e077479ccc153031f69"
+  },
+  "httpStatus": 200,
+  "response": {},
+  "comparedWith": "positive-control-npm-bulk-corrected.json: same endpoint, same method, payload { \"lodash\": [\"4.17.20\"] } returns 4 advisories including 2 High."
+}

@@ -1,0 +1,40 @@
+diff --git a/dsh-plugin-huaanwork/package.json b/dsh-plugin-huaanwork/package.json
+index 3d38aa6335..33f3d648da 100644
+--- a/dsh-plugin-huaanwork/package.json
++++ b/dsh-plugin-huaanwork/package.json
+@@ -418,6 +418,7 @@
+     "semver": "^7.8.5",
+     "sonner": "^2.0.8",
+     "ws": "^8.21.0",
++    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
+     "yaml": "^2.9.0"
+   },
+   "peerDependencies": {
+diff --git a/yarn.lock b/yarn.lock
+index 27c5763f80..117a1515cc 100644
+--- a/yarn.lock
++++ b/yarn.lock
+@@ -10962,6 +10962,7 @@ __metadata:
+     vite: "npm:8.2.1"
+     vitest: "npm:4.1.8"
+     ws: "npm:^8.21.0"
++    xlsx: "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
+     yaml: "npm:^2.9.0"
+     zustand: "npm:~4.5.7"
+   peerDependencies:
+@@ -17666,6 +17667,15 @@ __metadata:
+   languageName: node
+   linkType: hard
+
++"xlsx@https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz":
++  version: 0.20.3
++  resolution: "xlsx@https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
++  bin:
++    xlsx: ./bin/xlsx.njs
++  checksum: 10c0/eb20749e56ffa23ffc4a5a6fd983524e0406308e53992e24112424de9f30ec64d7dd80e8e56363e39c3853687f7b4151f97a6f5373050b23c0c2758796803b6b
++  languageName: node
++  linkType: hard
++
+ "xml-name-validator@npm:^5.0.0":
+   version: 5.0.0
+   resolution: "xml-name-validator@npm:5.0.0"

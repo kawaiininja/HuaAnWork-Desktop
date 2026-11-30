@@ -1,0 +1,141 @@
+{
+  "schema": "legacy-office-npm-bulk-advisory-query-v2",
+  "endpoint": "https://registry.npmjs.org/-/npm/v1/security/advisories/bulk",
+  "queriedAt": "2026-11-29T11:07:35.308Z",
+  "request": {
+    "endpoint": "https://registry.npmjs.org/-/npm/v1/security/advisories/bulk",
+    "httpMethod": "POST",
+    "payloadFormat": "{ \"package-name\": [\"version\", ...] } (npm bulk advisories contract)",
+    "canonicalization": "Exact request body bytes = JSON.stringify(payload) with package names sorted lexicographically and each version array sorted lexicographically, no insignificant whitespace, UTF-8.",
+    "packageVersionPairCount": 1,
+    "uniquePackageNameCount": 1,
+    "payloadSha256": "81a5094ba9487c0f129a35978182a57b146c3f26130baf7bc9ee4f5e2446d0ec",
+    "payload": {
+      "lodash": [
+        "4.17.20"
+      ]
+    }
+  },
+  "httpStatus": 200,
+  "response": {
+    "lodash": [
+      {
+        "id": 1106913,
+        "url": "https://github.com/advisories/GHSA-35jh-r3h4-6jhm",
+        "title": "Command Injection in lodash",
+        "severity": "high",
+        "vulnerable_versions": "<4.17.21",
+        "cwe": [
+          "CWE-77",
+          "CWE-94"
+        ],
+        "cvss": {
+          "score": 7.2,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:U/C:H/I:H/A:H"
+        }
+      },
+      {
+        "id": 1108258,
+        "url": "https://github.com/advisories/GHSA-29mw-wpgm-hmr9",
+        "title": "Regular Expression Denial of Service (ReDoS) in lodash",
+        "severity": "moderate",
+        "vulnerable_versions": ">=4.0.0 <4.17.21",
+        "cwe": [
+          "CWE-400",
+          "CWE-1333"
+        ],
+        "cvss": {
+          "score": 5.3,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L"
+        }
+      },
+      {
+        "id": 1115806,
+        "url": "https://github.com/advisories/GHSA-r5fr-rjxr-66jc",
+        "title": "lodash vulnerable to Code Injection via `_.template` imports key names",
+        "severity": "high",
+        "vulnerable_versions": ">=4.0.0 <=4.17.23",
+        "cwe": [
+          "CWE-94"
+        ],
+        "cvss": {
+          "score": 8.1,
+          "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H"
+        }
+      },
+      {
+        "id": 1244531,
+        "url": "https://github.com/advisories/GHSA-xxjr-mmjv-4gpg",
+        "title": "Lodash has Prototype Pollution Vulnerability in `_.unset`, `_.omit`, and `_.pullAt` functions",
+        "severity": "moderate",
+        "vulnerable_versions": ">=4.0.0 <=4.17.22",
+        "cwe": [
+          "CWE-1321"
+        ],
+        "cvss": {
+          "score": 6.5,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:L/A:L"
+        }
+      }
+    ]
+  },
+  "attributedAdvisories": [
+    {
+      "key": "lodash@4.17.20#1106913",
+      "name": "lodash",
+      "version": "4.17.20",
+      "advisoryId": 1106913,
+      "advisoryUrl": "https://github.com/advisories/GHSA-35jh-r3h4-6jhm",
+      "title": "Command Injection in lodash",
+      "severity": "high",
+      "vulnerableVersions": "<4.17.21",
+      "cvss": {
+        "score": 7.2,
+        "vectorString": "CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:U/C:H/I:H/A:H"
+      }
+    },
+    {
+      "key": "lodash@4.17.20#1108258",
+      "name": "lodash",
+      "version": "4.17.20",
+      "advisoryId": 1108258,
+      "advisoryUrl": "https://github.com/advisories/GHSA-29mw-wpgm-hmr9",
+      "title": "Regular Expression Denial of Service (ReDoS) in lodash",
+      "severity": "moderate",
+      "vulnerableVersions": ">=4.0.0 <4.17.21",
+      "cvss": {
+        "score": 5.3,
+        "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L"
+      }
+    },
+    {
+      "key": "lodash@4.17.20#1115806",
+      "name": "lodash",
+      "version": "4.17.20",
+      "advisoryId": 1115806,
+      "advisoryUrl": "https://github.com/advisories/GHSA-r5fr-rjxr-66jc",
+      "title": "lodash vulnerable to Code Injection via `_.template` imports key names",
+      "severity": "high",
+      "vulnerableVersions": ">=4.0.0 <=4.17.23",
+      "cvss": {
+        "score": 8.1,
+        "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H"
+      }
+    },
+    {
+      "key": "lodash@4.17.20#1244531",
+      "name": "lodash",
+      "version": "4.17.20",
+      "advisoryId": 1244531,
+      "advisoryUrl": "https://github.com/advisories/GHSA-xxjr-mmjv-4gpg",
+      "title": "Lodash has Prototype Pollution Vulnerability in `_.unset`, `_.omit`, and `_.pullAt` functions",
+      "severity": "moderate",
+      "vulnerableVersions": ">=4.0.0 <=4.17.22",
+      "cvss": {
+        "score": 6.5,
+        "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:L/A:L"
+      }
+    }
+  ],
+  "attributionWarnings": []
+}

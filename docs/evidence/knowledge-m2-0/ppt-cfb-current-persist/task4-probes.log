@@ -1,0 +1,6 @@
+P1 slides: [{"slide":1,"text":"P1_第一页_中文"},{"slide":2,"text":"P1_第二页_当前文本"}]
+P2 raw stream contains historical sentinel: true at 64
+P2 indexed slides: [{"slide":1,"text":"P2_当前幻灯片"}] sentinel present in output: false
+P2 CurrentUser headerToken: 0xe391c05f offsetToCurrentEdit: 372
+P2 UserEdit offsetLastEdit (nonzero means incremental): 188
+P3 status: skipped encrypted

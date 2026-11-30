@@ -1,0 +1,64 @@
+# Audit tooling trace (baseline HEAD 6c2688bd9b9cd07451b74d4f3053071b4d904e3c, no candidate installed)
+# Purpose: prove what 'corepack yarn npm audit' actually inspects in this monorepo.
+
+## A. Required command at repository root
+$ corepack yarn npm audit --recursive --environment production --severity high --json
+EXIT_CODE=0
+# (empty stdout; exit 0)
+
+## B. Same command with the npm registry redirected to a local capture server
+$ YARN_UNSAFE_HTTP_WHITELIST=127.0.0.1 YARN_NPM_REGISTRY_SERVER=http://127.0.0.1:41236 corepack yarn npm audit --recursive --environment production --severity high --json
+EXIT_CODE=0
+CAPTURED_REQUEST:
+{
+  "method": "POST",
+  "url": "/-/npm/v1/security/advisories/bulk",
+  "payloadPackageCount": 0,
+  "payload": "{}"
+}
+
+## C. --all (all workspaces)
+$ corepack yarn npm audit --all --recursive --environment production --severity high --json
+[31m[1mInternal Error[22m[39m: Assertion failed: The resolution should have been registered
+    at h (/Users/amonmiao/.cache/node/corepack/v1/yarn/4.18.0/yarn.js:721:3974)
+    at h (/Users/amonmiao/.cache/node/corepack/v1/yarn/4.18.0/yarn.js:721:4372)
+    at yie (/Users/amonmiao/.cache/node/corepack/v1/yarn/4.18.0/yarn.js:721:4722)
+    at VB.execute (/Users/amonmiao/.cache/node/corepack/v1/yarn/4.18.0/yarn.js:735:974)
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at async VB.validateAndExecute (/Users/amonmiao/.cache/node/corepack/v1/yarn/4.18.0/yarn.js:96:787)
+    at async t.run (/Users/amonmiao/.cache/node/corepack/v1/yarn/4.18.0/yarn.js:100:3263)
+    at async Njt (/Users/amonmiao/.cache/node/corepack/v1/yarn/4.18.0/yarn.js:773:8146)
+    at async _O (/Users/amonmiao/.cache/node/corepack/v1/yarn/4.18.0/yarn.js:774:142)
+EXIT_CODE=1
+
+## D. Workspace-scoped invocation
+$ corepack yarn workspace dsh-plugin-huaanwork npm audit --recursive --environment production --severity high --json
+[31m[1mInternal Error[22m[39m: Assertion failed: The resolution should have been registered
+    at h (/Users/amonmiao/.cache/node/corepack/v1/yarn/4.18.0/yarn.js:721:3974)
+    at h (/Users/amonmiao/.cache/node/corepack/v1/yarn/4.18.0/yarn.js:721:4372)
+    at yie (/Users/amonmiao/.cache/node/corepack/v1/yarn/4.18.0/yarn.js:721:4722)
+    at VB.execute (/Users/amonmiao/.cache/node/corepack/v1/yarn/4.18.0/yarn.js:735:974)
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at async VB.validateAndExecute (/Users/amonmiao/.cache/node/corepack/v1/yarn/4.18.0/yarn.js:96:787)
+    at async t.run (/Users/amonmiao/.cache/node/corepack/v1/yarn/4.18.0/yarn.js:100:3263)
+    at async B1.validateAndExecute (/Users/amonmiao/.cache/node/corepack/v1/yarn/4.18.0/yarn.js:96:787)
+    at async t.run (/Users/amonmiao/.cache/node/corepack/v1/yarn/4.18.0/yarn.js:100:3263)
+    at async Njt (/Users/amonmiao/.cache/node/corepack/v1/yarn/4.18.0/yarn.js:773:8146)
+EXIT_CODE=1
+
+## E. Positive control: same wrapper in a synthetic project with lodash@4.17.20
+(see /tmp/audit-sanity, created outside the repository)
+
+## E (actual capture): positive control in /tmp/audit-sanity (package.json: lodash@4.17.20)
+$ corepack yarn npm audit --recursive --environment production --severity high --json
+{"value":"lodash","children":{"ID":1106913,"Issue":"Command Injection in lodash","URL":"https://github.com/advisories/GHSA-35jh-r3h4-6jhm","Severity":"high","Vulnerable Versions":"<4.17.21","Tree Versions":["4.17.20"],"Dependents":["audit-sanity@workspace:."]}}
+{"value":"lodash","children":{"ID":1115806,"Issue":"lodash vulnerable to Code Injection via `_.template` imports key names","URL":"https://github.com/advisories/GHSA-r5fr-rjxr-66jc","Severity":"high","Vulnerable Versions":">=4.0.0 <=4.17.23","Tree Versions":["4.17.20"],"Dependents":["audit-sanity@workspace:."]}}
+EXIT_CODE=1
+# => the same CLI and flags do report official high advisories when the audited workspace declares production dependencies,
+#    so the baseline empty payload above is the root-workspace scope, not a broken audit client.
+
+## F. Conclusion
+# - root recursive audit sends an empty payload: the root workspace declares zero dependencies; -A/--all is required to cover child workspaces.
+# - -A/--all and workspace-scoped invocations abort with a Yarn 4.18 internal assertion (see C/D), so yarn's audit cannot evaluate the dsh-plugin-huaanwork production graph in this repo.
+# - Substitute used per candidate: direct POST to the same npm bulk advisories endpoint with the complete production closure,
+#   plus OSV exact-version queries for every introduced package (see <candidate>/audit-npm-bulk.json and audit-osv.json).

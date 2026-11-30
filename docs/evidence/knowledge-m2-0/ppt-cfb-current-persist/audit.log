@@ -1,0 +1,16 @@
+$ corepack yarn npm audit --recursive --environment production --severity high --json   # repository root
+EXIT_CODE=0
+
+$ corepack yarn workspace dsh-plugin-huaanwork npm audit --recursive --environment production --severity high --json
+[31m[1mInternal Error[22m[39m: Assertion failed: The resolution should have been registered
+    at h (/Users/amonmiao/.cache/node/corepack/v1/yarn/4.18.0/yarn.js:721:3974)
+    at h (/Users/amonmiao/.cache/node/corepack/v1/yarn/4.18.0/yarn.js:721:4372)
+    at yie (/Users/amonmiao/.cache/node/corepack/v1/yarn/4.18.0/yarn.js:721:4722)
+    at VB.execute (/Users/amonmiao/.cache/node/corepack/v1/yarn/4.18.0/yarn.js:735:974)
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at async VB.validateAndExecute (/Users/amonmiao/.cache/node/corepack/v1/yarn/4.18.0/yarn.js:96:787)
+    at async t.run (/Users/amonmiao/.cache/node/corepack/v1/yarn/4.18.0/yarn.js:100:3263)
+    at async B1.validateAndExecute (/Users/amonmiao/.cache/node/corepack/v1/yarn/4.18.0/yarn.js:96:787)
+    at async t.run (/Users/amonmiao/.cache/node/corepack/v1/yarn/4.18.0/yarn.js:100:3263)
+    at async Njt (/Users/amonmiao/.cache/node/corepack/v1/yarn/4.18.0/yarn.js:773:8146)
+EXIT_CODE=1

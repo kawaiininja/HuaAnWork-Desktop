@@ -1,0 +1,3805 @@
+{
+  "schema": "legacy-office-advisory-corrected-comparison-v2",
+  "queriedAt": "2026-11-29T11:07:34.326Z",
+  "endpoint": "https://registry.npmjs.org/-/npm/v1/security/advisories/bulk",
+  "baseline": {
+    "packageVersionPairs": 721,
+    "uniqueNames": 695,
+    "payloadSha256": "279f9dc893f74ba32c31b51647f6b58d098414182cc5dc93efe0ed3015b661cc",
+    "httpStatus": 200,
+    "severityCounts": {
+      "critical": 0,
+      "high": 24,
+      "moderate": 16,
+      "low": 3,
+      "unknown": 0,
+      "total": 43
+    },
+    "advisories": [
+      {
+        "key": "@modelcontextprotocol/client@2.2.0#1244497",
+        "name": "@modelcontextprotocol/client",
+        "version": "2.2.0",
+        "advisoryId": 1244497,
+        "advisoryUrl": "https://github.com/advisories/GHSA-6prh-2h8m-c8cw",
+        "title": "MCP TypeScript client SDK: HTTP client transports and OAuth requests followed cross-origin redirects and re-sent custom headers and request bodies",
+        "severity": "moderate",
+        "vulnerableVersions": ">=2.0.0 <2.3.0",
+        "cvss": {
+          "score": 6.5,
+          "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:L/A:N"
+        }
+      },
+      {
+        "key": "adm-zip@0.6.0#1193734",
+        "name": "adm-zip",
+        "version": "0.6.0",
+        "advisoryId": 1193734,
+        "advisoryUrl": "https://github.com/advisories/GHSA-vwc7-r8mq-g2x9",
+        "title": "adm-zip extraction follows destination symlinks, allowing arbitrary file overwrite",
+        "severity": "moderate",
+        "vulnerableVersions": ">=0.5.9 <=0.6.0",
+        "cvss": {
+          "score": 6.5,
+          "vectorString": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:C/C:N/I:H/A:N"
+        }
+      },
+      {
+        "key": "adm-zip@0.6.0#1239030",
+        "name": "adm-zip",
+        "version": "0.6.0",
+        "advisoryId": 1239030,
+        "advisoryUrl": "https://github.com/advisories/GHSA-7q85-xj36-vmfc",
+        "title": "adm-zip: Uncontrolled memory allocation via the declared uncompressed size (DoS)",
+        "severity": "high",
+        "vulnerableVersions": "<0.6.1",
+        "cvss": {
+          "score": 7.5,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+        }
+      },
+      {
+        "key": "adm-zip@0.6.0#1240032",
+        "name": "adm-zip",
+        "version": "0.6.0",
+        "advisoryId": 1240032,
+        "advisoryUrl": "https://github.com/advisories/GHSA-rcw4-f5rp-g42v",
+        "title": "adm-zip: Decompression-bomb protection (fix for CVE-2026-39244) can be bypassed by declaring uncompressed size as 0",
+        "severity": "high",
+        "vulnerableVersions": "<=0.6.0",
+        "cvss": {
+          "score": 7.5,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+        }
+      },
+      {
+        "key": "adm-zip@0.6.0#1240034",
+        "name": "adm-zip",
+        "version": "0.6.0",
+        "advisoryId": 1240034,
+        "advisoryUrl": "https://github.com/advisories/GHSA-j5f4-cc29-5x44",
+        "title": "adm-zip extraction preserves SUID/SGID bits from untrusted ZIPs -> local privilege escalation",
+        "severity": "high",
+        "vulnerableVersions": "<=0.6.0",
+        "cvss": {
+          "score": 7.1,
+          "vectorString": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N"
+        }
+      },
+      {
+        "key": "adm-zip@0.6.0#1240064",
+        "name": "adm-zip",
+        "version": "0.6.0",
+        "advisoryId": 1240064,
+        "advisoryUrl": "https://github.com/advisories/GHSA-p634-w6r4-rjp2",
+        "title": "adm-zip: Duplicate ZIP entry names: getEntry() and extractAllTo() resolve to different content",
+        "severity": "moderate",
+        "vulnerableVersions": "<=0.6.0",
+        "cvss": {
+          "score": 5.9,
+          "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:N"
+        }
+      },
+      {
+        "key": "adm-zip@0.6.0#1240065",
+        "name": "adm-zip",
+        "version": "0.6.0",
+        "advisoryId": 1240065,
+        "advisoryUrl": "https://github.com/advisories/GHSA-c6fg-446q-cg94",
+        "title": "adm-zip: getDataAsync() bypasses the maxOutputLength size guard enforced by the synchronous getData() path",
+        "severity": "moderate",
+        "vulnerableVersions": "<=0.6.0",
+        "cvss": {
+          "score": 5.3,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L"
+        }
+      },
+      {
+        "key": "adm-zip@0.6.0#1240066",
+        "name": "adm-zip",
+        "version": "0.6.0",
+        "advisoryId": 1240066,
+        "advisoryUrl": "https://github.com/advisories/GHSA-8238-w5pm-2374",
+        "title": "adm-zip: Unhandled error event in async DEFLATE decompression crashes Node.js process (DoS)",
+        "severity": "high",
+        "vulnerableVersions": "<=0.6.0",
+        "cvss": {
+          "score": 7.5,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+        }
+      },
+      {
+        "key": "compression@1.8.1#1241221",
+        "name": "compression",
+        "version": "1.8.1",
+        "advisoryId": 1241221,
+        "advisoryUrl": "https://github.com/advisories/GHSA-vc2v-76pw-4v95",
+        "title": "compression vulnerable to Denial of Service via memory leak on premature response close",
+        "severity": "high",
+        "vulnerableVersions": "<1.8.2",
+        "cvss": {
+          "score": 7.5,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+        }
+      },
+      {
+        "key": "fast-uri@3.1.5#1158521",
+        "name": "fast-uri",
+        "version": "3.1.5",
+        "advisoryId": 1158521,
+        "advisoryUrl": "https://github.com/advisories/GHSA-5jgf-p345-68v8",
+        "title": "fast-uri vulnerable to host confusion via skipped IDN canonicalization on scheme-relative references",
+        "severity": "high",
+        "vulnerableVersions": ">=3.1.3 <3.1.6",
+        "cvss": {
+          "score": 7.5,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+        }
+      },
+      {
+        "key": "fast-uri@3.1.5#1158524",
+        "name": "fast-uri",
+        "version": "3.1.5",
+        "advisoryId": 1158524,
+        "advisoryUrl": "https://github.com/advisories/GHSA-f65p-4m7j-42xc",
+        "title": "fast-uri vulnerable to server-side request forgery via malformed IPv6 normalization",
+        "severity": "high",
+        "vulnerableVersions": ">=3.0.0 <3.1.6",
+        "cvss": {
+          "score": 7.5,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+        }
+      },
+      {
+        "key": "fast-uri@3.1.5#1158527",
+        "name": "fast-uri",
+        "version": "3.1.5",
+        "advisoryId": 1158527,
+        "advisoryUrl": "https://github.com/advisories/GHSA-fph4-wmhf-6fwf",
+        "title": "fast-uri vulnerable to server-side request forgery via repeated hostname percent-decoding",
+        "severity": "high",
+        "vulnerableVersions": ">=3.1.2 <3.1.6",
+        "cvss": {
+          "score": 7.5,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+        }
+      },
+      {
+        "key": "fast-uri@3.1.5#1158530",
+        "name": "fast-uri",
+        "version": "3.1.5",
+        "advisoryId": 1158530,
+        "advisoryUrl": "https://github.com/advisories/GHSA-jqff-g426-hqxp",
+        "title": "fast-uri vulnerable to host confusion via percent-encoded scheme normalization",
+        "severity": "high",
+        "vulnerableVersions": ">=3.0.0 <3.1.6",
+        "cvss": {
+          "score": 7.5,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+        }
+      },
+      {
+        "key": "fast-uri@3.1.5#1239943",
+        "name": "fast-uri",
+        "version": "3.1.5",
+        "advisoryId": 1239943,
+        "advisoryUrl": "https://github.com/advisories/GHSA-qw65-cvwx-89v3",
+        "title": "fast-uri vulnerable to authority injection via an unvalidated port in serialize",
+        "severity": "high",
+        "vulnerableVersions": ">=3.0.0 <3.1.7",
+        "cvss": {
+          "score": 7.5,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+        }
+      },
+      {
+        "key": "fast-uri@3.1.5#1240091",
+        "name": "fast-uri",
+        "version": "3.1.5",
+        "advisoryId": 1240091,
+        "advisoryUrl": "https://github.com/advisories/GHSA-hrr3-gc8f-f4qj",
+        "title": "fast-uri vulnerable to inconsistent host case normalization via percent-encoded octets",
+        "severity": "moderate",
+        "vulnerableVersions": ">=3.0.0 <3.1.8",
+        "cvss": {
+          "score": 4.8,
+          "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:N"
+        }
+      },
+      {
+        "key": "fast-uri@3.1.5#1243098",
+        "name": "fast-uri",
+        "version": "3.1.5",
+        "advisoryId": 1243098,
+        "advisoryUrl": "https://github.com/advisories/GHSA-w74x-v6f9-j3xg",
+        "title": "fast-uri vulnerable to URI scheme spoofing via percent-encoded scheme decoding",
+        "severity": "moderate",
+        "vulnerableVersions": ">=3.0.0 <3.1.9",
+        "cvss": {
+          "score": 6.1,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"
+        }
+      },
+      {
+        "key": "fast-uri@3.1.5#1243101",
+        "name": "fast-uri",
+        "version": "3.1.5",
+        "advisoryId": 1243101,
+        "advisoryUrl": "https://github.com/advisories/GHSA-xhq7-xmqj-769h",
+        "title": "fast-uri vulnerable to improper path equivalence in relative reference normalization",
+        "severity": "low",
+        "vulnerableVersions": ">=3.0.0 <3.1.9",
+        "cvss": {
+          "score": 3.7,
+          "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:N"
+        }
+      },
+      {
+        "key": "fast-uri@3.1.5#1243104",
+        "name": "fast-uri",
+        "version": "3.1.5",
+        "advisoryId": 1243104,
+        "advisoryUrl": "https://github.com/advisories/GHSA-wjr9-j795-jxcr",
+        "title": "fast-uri vulnerable to host confusion via unchecked WHATWG host canonicalization",
+        "severity": "moderate",
+        "vulnerableVersions": ">=3.1.3 <3.1.9",
+        "cvss": {
+          "score": 4.8,
+          "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:N"
+        }
+      },
+      {
+        "key": "fast-uri@3.1.5#1243107",
+        "name": "fast-uri",
+        "version": "3.1.5",
+        "advisoryId": 1243107,
+        "advisoryUrl": "https://github.com/advisories/GHSA-333x-w4r6-6crp",
+        "title": "fast-uri vulnerable to scheme injection via an unescaped first-segment colon in suffix references",
+        "severity": "low",
+        "vulnerableVersions": ">=3.0.0 <3.1.9",
+        "cvss": {
+          "score": 3.7,
+          "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:N"
+        }
+      },
+      {
+        "key": "fflate@0.8.2#1164782",
+        "name": "fflate",
+        "version": "0.8.2",
+        "advisoryId": 1164782,
+        "advisoryUrl": "https://github.com/advisories/GHSA-px8p-9vwx-vf98",
+        "title": "fflate unzipSync can enter an infinite loop when parsing malformed ZIP64 archives",
+        "severity": "moderate",
+        "vulnerableVersions": ">=0.8.0 <0.8.3",
+        "cvss": {
+          "score": 7.5,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+        }
+      },
+      {
+        "key": "js-yaml@4.3.1#1193727",
+        "name": "js-yaml",
+        "version": "4.3.1",
+        "advisoryId": 1193727,
+        "advisoryUrl": "https://github.com/advisories/GHSA-2883-xcg3-v3hh",
+        "title": "js-yaml: maxTotalMergeKeys does not limit CPU use for empty merge sources",
+        "severity": "high",
+        "vulnerableVersions": ">=4.0.0 <4.3.2",
+        "cvss": {
+          "score": 7.5,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+        }
+      },
+      {
+        "key": "katex@0.16.47#1241206",
+        "name": "katex",
+        "version": "0.16.47",
+        "advisoryId": 1241206,
+        "advisoryUrl": "https://github.com/advisories/GHSA-238p-pmpm-9mq7",
+        "title": "KaTeX: Existing prototype pollution can bypass trust restrictions",
+        "severity": "low",
+        "vulnerableVersions": ">=0.11.0 <0.18.2",
+        "cvss": {
+          "score": 0,
+          "vectorString": null
+        }
+      },
+      {
+        "key": "pnpm@11.8.0#1158509",
+        "name": "pnpm",
+        "version": "11.8.0",
+        "advisoryId": 1158509,
+        "advisoryUrl": "https://github.com/advisories/GHSA-c59q-g84q-2gj5",
+        "title": "pnpm: Virtual store linker path traversal via unvalidated depPath name in lockfileToDepGraph",
+        "severity": "high",
+        "vulnerableVersions": ">=11.0.0 <11.11.0",
+        "cvss": {
+          "score": 7.1,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:N/I:H/A:L"
+        }
+      },
+      {
+        "key": "pnpm@11.8.0#1158511",
+        "name": "pnpm",
+        "version": "11.8.0",
+        "advisoryId": 1158511,
+        "advisoryUrl": "https://github.com/advisories/GHSA-vq4v-j7r6-jq4m",
+        "title": "pnpm: A tarball dependency's manifest `name` escapes node_modules → arbitrary file write/overwrite on install",
+        "severity": "high",
+        "vulnerableVersions": ">=11.0.0 <11.11.0",
+        "cvss": {
+          "score": 7.5,
+          "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H"
+        }
+      },
+      {
+        "key": "pnpm@11.8.0#1153191",
+        "name": "pnpm",
+        "version": "11.8.0",
+        "advisoryId": 1153191,
+        "advisoryUrl": "https://github.com/advisories/GHSA-vx52-2968-3vc6",
+        "title": "pnpm: Environment secrets exfiltrated via env-placeholder expansion in proxy settings read from an untrusted pnpm-workspace.yaml",
+        "severity": "high",
+        "vulnerableVersions": ">=11.0.0 <11.11.0",
+        "cvss": {
+          "score": 7.4,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:H/I:N/A:N"
+        }
+      },
+      {
+        "key": "undici@8.11.2#1243077",
+        "name": "undici",
+        "version": "8.11.2",
+        "advisoryId": 1243077,
+        "advisoryUrl": "https://github.com/advisories/GHSA-4qv8-2p9j-2685",
+        "title": "undici vulnerable to Denial of Service via unbounded memory in the EventSource parser",
+        "severity": "moderate",
+        "vulnerableVersions": ">=8.0.0 <8.12.2",
+        "cvss": {
+          "score": 5.9,
+          "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+        }
+      },
+      {
+        "key": "undici@7.30.0#1243078",
+        "name": "undici",
+        "version": "7.30.0",
+        "advisoryId": 1243078,
+        "advisoryUrl": "https://github.com/advisories/GHSA-4qv8-2p9j-2685",
+        "title": "undici vulnerable to Denial of Service via unbounded memory in the EventSource parser",
+        "severity": "moderate",
+        "vulnerableVersions": ">=7.0.0 <7.30.1",
+        "cvss": {
+          "score": 5.9,
+          "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+        }
+      },
+      {
+        "key": "undici@8.11.2#1243080",
+        "name": "undici",
+        "version": "8.11.2",
+        "advisoryId": 1243080,
+        "advisoryUrl": "https://github.com/advisories/GHSA-f72v-6w45-q472",
+        "title": "undici vulnerable to Subresource Integrity bypass via non-lowercase algorithm tokens",
+        "severity": "moderate",
+        "vulnerableVersions": ">=8.0.0 <8.12.2",
+        "cvss": {
+          "score": 5.9,
+          "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:N"
+        }
+      },
+      {
+        "key": "undici@7.30.0#1243081",
+        "name": "undici",
+        "version": "7.30.0",
+        "advisoryId": 1243081,
+        "advisoryUrl": "https://github.com/advisories/GHSA-f72v-6w45-q472",
+        "title": "undici vulnerable to Subresource Integrity bypass via non-lowercase algorithm tokens",
+        "severity": "moderate",
+        "vulnerableVersions": ">=7.15.0 <7.30.1",
+        "cvss": {
+          "score": 5.9,
+          "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:N"
+        }
+      },
+      {
+        "key": "undici@8.11.2#1243112",
+        "name": "undici",
+        "version": "8.11.2",
+        "advisoryId": 1243112,
+        "advisoryUrl": "https://github.com/advisories/GHSA-xjj6-f33q-929c",
+        "title": "undici vulnerable to Denial of Service via unhandled error on excessive content-encodings",
+        "severity": "high",
+        "vulnerableVersions": ">=8.0.0 <8.12.2",
+        "cvss": {
+          "score": 7.5,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+        }
+      },
+      {
+        "key": "undici@7.30.0#1243113",
+        "name": "undici",
+        "version": "7.30.0",
+        "advisoryId": 1243113,
+        "advisoryUrl": "https://github.com/advisories/GHSA-xjj6-f33q-929c",
+        "title": "undici vulnerable to Denial of Service via unhandled error on excessive content-encodings",
+        "severity": "high",
+        "vulnerableVersions": ">=7.18.0 <7.30.1",
+        "cvss": {
+          "score": 7.5,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+        }
+      },
+      {
+        "key": "undici@8.11.2#1243472",
+        "name": "undici",
+        "version": "8.11.2",
+        "advisoryId": 1243472,
+        "advisoryUrl": "https://github.com/advisories/GHSA-4w7w-5xrc-9h26",
+        "title": "undici vulnerable to cache poisoning and cross-user disclosure via cross-origin redirects",
+        "severity": "high",
+        "vulnerableVersions": ">=8.0.0 <8.12.2",
+        "cvss": {
+          "score": 7.4,
+          "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+        }
+      },
+      {
+        "key": "undici@7.30.0#1243473",
+        "name": "undici",
+        "version": "7.30.0",
+        "advisoryId": 1243473,
+        "advisoryUrl": "https://github.com/advisories/GHSA-4w7w-5xrc-9h26",
+        "title": "undici vulnerable to cache poisoning and cross-user disclosure via cross-origin redirects",
+        "severity": "high",
+        "vulnerableVersions": ">=7.0.0 <7.30.1",
+        "cvss": {
+          "score": 7.4,
+          "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+        }
+      },
+      {
+        "key": "undici@8.11.2#1243474",
+        "name": "undici",
+        "version": "8.11.2",
+        "advisoryId": 1243474,
+        "advisoryUrl": "https://github.com/advisories/GHSA-2m5v-pch6-74hx",
+        "title": "undici vulnerable to TLS certificate validation bypass via dropped tls options in Agent",
+        "severity": "high",
+        "vulnerableVersions": ">=8.0.0 <8.12.2",
+        "cvss": {
+          "score": 7.4,
+          "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+        }
+      },
+      {
+        "key": "undici@7.30.0#1243475",
+        "name": "undici",
+        "version": "7.30.0",
+        "advisoryId": 1243475,
+        "advisoryUrl": "https://github.com/advisories/GHSA-2m5v-pch6-74hx",
+        "title": "undici vulnerable to TLS certificate validation bypass via dropped tls options in Agent",
+        "severity": "high",
+        "vulnerableVersions": ">=7.0.0 <7.30.1",
+        "cvss": {
+          "score": 7.4,
+          "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+        }
+      },
+      {
+        "key": "undici@8.11.2#1243477",
+        "name": "undici",
+        "version": "8.11.2",
+        "advisoryId": 1243477,
+        "advisoryUrl": "https://github.com/advisories/GHSA-qrxm-fqhp-jwvm",
+        "title": "undici vulnerable to Denial of Service via TLS 1.2 certificate-changing renegotiation",
+        "severity": "high",
+        "vulnerableVersions": ">=8.0.0 <8.12.2",
+        "cvss": {
+          "score": 7.5,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+        }
+      },
+      {
+        "key": "undici@7.30.0#1243478",
+        "name": "undici",
+        "version": "7.30.0",
+        "advisoryId": 1243478,
+        "advisoryUrl": "https://github.com/advisories/GHSA-qrxm-fqhp-jwvm",
+        "title": "undici vulnerable to Denial of Service via TLS 1.2 certificate-changing renegotiation",
+        "severity": "high",
+        "vulnerableVersions": ">=7.0.0 <7.30.1",
+        "cvss": {
+          "score": 7.5,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+        }
+      },
+      {
+        "key": "undici@8.11.2#1243480",
+        "name": "undici",
+        "version": "8.11.2",
+        "advisoryId": 1243480,
+        "advisoryUrl": "https://github.com/advisories/GHSA-9fm3-97px-rjf6",
+        "title": "undici WebSocket client vulnerable to Denial of Service via unbounded automatic PONG buffering",
+        "severity": "moderate",
+        "vulnerableVersions": ">=8.0.0 <8.12.2",
+        "cvss": {
+          "score": 5.9,
+          "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+        }
+      },
+      {
+        "key": "undici@7.30.0#1243481",
+        "name": "undici",
+        "version": "7.30.0",
+        "advisoryId": 1243481,
+        "advisoryUrl": "https://github.com/advisories/GHSA-9fm3-97px-rjf6",
+        "title": "undici WebSocket client vulnerable to Denial of Service via unbounded automatic PONG buffering",
+        "severity": "moderate",
+        "vulnerableVersions": ">=7.0.0 <7.30.1",
+        "cvss": {
+          "score": 5.9,
+          "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+        }
+      },
+      {
+        "key": "undici@8.11.2#1243483",
+        "name": "undici",
+        "version": "8.11.2",
+        "advisoryId": 1243483,
+        "advisoryUrl": "https://github.com/advisories/GHSA-55wc-3pg8-jfw6",
+        "title": "undici vulnerable to Denial of Service via unhandled exception in the decompress interceptor",
+        "severity": "moderate",
+        "vulnerableVersions": ">=8.0.0 <8.12.2",
+        "cvss": {
+          "score": 5.9,
+          "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+        }
+      },
+      {
+        "key": "undici@7.30.0#1243484",
+        "name": "undici",
+        "version": "7.30.0",
+        "advisoryId": 1243484,
+        "advisoryUrl": "https://github.com/advisories/GHSA-55wc-3pg8-jfw6",
+        "title": "undici vulnerable to Denial of Service via unhandled exception in the decompress interceptor",
+        "severity": "moderate",
+        "vulnerableVersions": ">=7.15.0 <7.30.1",
+        "cvss": {
+          "score": 5.9,
+          "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+        }
+      },
+      {
+        "key": "zod@4.4.3#1243066",
+        "name": "zod",
+        "version": "4.4.3",
+        "advisoryId": 1243066,
+        "advisoryUrl": "https://github.com/advisories/GHSA-mrhx-c7xc-m3w5",
+        "title": "Zod can exhaust memory while validating oversized constrained collections",
+        "severity": "high",
+        "vulnerableVersions": "<4.6.6",
+        "cvss": {
+          "score": 7.5,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+        }
+      },
+      {
+        "key": "zod@4.6.5#1243066",
+        "name": "zod",
+        "version": "4.6.5",
+        "advisoryId": 1243066,
+        "advisoryUrl": "https://github.com/advisories/GHSA-mrhx-c7xc-m3w5",
+        "title": "Zod can exhaust memory while validating oversized constrained collections",
+        "severity": "high",
+        "vulnerableVersions": "<4.6.6",
+        "cvss": {
+          "score": 7.5,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+        }
+      }
+    ]
+  },
+  "positiveControl": {
+    "payload": {
+      "lodash": [
+        "4.17.20"
+      ]
+    },
+    "payloadSha256": "81a5094ba9487c0f129a35978182a57b146c3f26130baf7bc9ee4f5e2446d0ec",
+    "httpStatus": 200,
+    "severityCounts": {
+      "critical": 0,
+      "high": 2,
+      "moderate": 2,
+      "low": 0,
+      "unknown": 0,
+      "total": 4
+    },
+    "advisories": [
+      {
+        "key": "lodash@4.17.20#1106913",
+        "name": "lodash",
+        "version": "4.17.20",
+        "advisoryId": 1106913,
+        "advisoryUrl": "https://github.com/advisories/GHSA-35jh-r3h4-6jhm",
+        "title": "Command Injection in lodash",
+        "severity": "high",
+        "vulnerableVersions": "<4.17.21",
+        "cvss": {
+          "score": 7.2,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:U/C:H/I:H/A:H"
+        }
+      },
+      {
+        "key": "lodash@4.17.20#1108258",
+        "name": "lodash",
+        "version": "4.17.20",
+        "advisoryId": 1108258,
+        "advisoryUrl": "https://github.com/advisories/GHSA-29mw-wpgm-hmr9",
+        "title": "Regular Expression Denial of Service (ReDoS) in lodash",
+        "severity": "moderate",
+        "vulnerableVersions": ">=4.0.0 <4.17.21",
+        "cvss": {
+          "score": 5.3,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L"
+        }
+      },
+      {
+        "key": "lodash@4.17.20#1115806",
+        "name": "lodash",
+        "version": "4.17.20",
+        "advisoryId": 1115806,
+        "advisoryUrl": "https://github.com/advisories/GHSA-r5fr-rjxr-66jc",
+        "title": "lodash vulnerable to Code Injection via `_.template` imports key names",
+        "severity": "high",
+        "vulnerableVersions": ">=4.0.0 <=4.17.23",
+        "cvss": {
+          "score": 8.1,
+          "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H"
+        }
+      },
+      {
+        "key": "lodash@4.17.20#1244531",
+        "name": "lodash",
+        "version": "4.17.20",
+        "advisoryId": 1244531,
+        "advisoryUrl": "https://github.com/advisories/GHSA-xxjr-mmjv-4gpg",
+        "title": "Lodash has Prototype Pollution Vulnerability in `_.unset`, `_.omit`, and `_.pullAt` functions",
+        "severity": "moderate",
+        "vulnerableVersions": ">=4.0.0 <=4.17.22",
+        "cvss": {
+          "score": 6.5,
+          "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:L/A:L"
+        }
+      }
+    ]
+  },
+  "candidates": {
+    "doc-word-extractor": {
+      "closurePackageVersionPairs": 727,
+      "recordedCurrentPackageCount": 727,
+      "uniqueNames": 700,
+      "payloadSha256": "c811ef2df1bd4bc4d6f4afa9d018ee17280900b6560bb4ea29c41f175e156dd8",
+      "httpStatus": 200,
+      "severityCounts": {
+        "critical": 0,
+        "high": 24,
+        "moderate": 16,
+        "low": 3,
+        "unknown": 0,
+        "total": 43
+      },
+      "advisories": [
+        {
+          "key": "@modelcontextprotocol/client@2.2.0#1244497",
+          "name": "@modelcontextprotocol/client",
+          "version": "2.2.0",
+          "advisoryId": 1244497,
+          "advisoryUrl": "https://github.com/advisories/GHSA-6prh-2h8m-c8cw",
+          "title": "MCP TypeScript client SDK: HTTP client transports and OAuth requests followed cross-origin redirects and re-sent custom headers and request bodies",
+          "severity": "moderate",
+          "vulnerableVersions": ">=2.0.0 <2.3.0",
+          "cvss": {
+            "score": 6.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:L/A:N"
+          }
+        },
+        {
+          "key": "adm-zip@0.6.0#1193734",
+          "name": "adm-zip",
+          "version": "0.6.0",
+          "advisoryId": 1193734,
+          "advisoryUrl": "https://github.com/advisories/GHSA-vwc7-r8mq-g2x9",
+          "title": "adm-zip extraction follows destination symlinks, allowing arbitrary file overwrite",
+          "severity": "moderate",
+          "vulnerableVersions": ">=0.5.9 <=0.6.0",
+          "cvss": {
+            "score": 6.5,
+            "vectorString": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:C/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "adm-zip@0.6.0#1239030",
+          "name": "adm-zip",
+          "version": "0.6.0",
+          "advisoryId": 1239030,
+          "advisoryUrl": "https://github.com/advisories/GHSA-7q85-xj36-vmfc",
+          "title": "adm-zip: Uncontrolled memory allocation via the declared uncompressed size (DoS)",
+          "severity": "high",
+          "vulnerableVersions": "<0.6.1",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "adm-zip@0.6.0#1240032",
+          "name": "adm-zip",
+          "version": "0.6.0",
+          "advisoryId": 1240032,
+          "advisoryUrl": "https://github.com/advisories/GHSA-rcw4-f5rp-g42v",
+          "title": "adm-zip: Decompression-bomb protection (fix for CVE-2026-39244) can be bypassed by declaring uncompressed size as 0",
+          "severity": "high",
+          "vulnerableVersions": "<=0.6.0",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "adm-zip@0.6.0#1240034",
+          "name": "adm-zip",
+          "version": "0.6.0",
+          "advisoryId": 1240034,
+          "advisoryUrl": "https://github.com/advisories/GHSA-j5f4-cc29-5x44",
+          "title": "adm-zip extraction preserves SUID/SGID bits from untrusted ZIPs -> local privilege escalation",
+          "severity": "high",
+          "vulnerableVersions": "<=0.6.0",
+          "cvss": {
+            "score": 7.1,
+            "vectorString": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N"
+          }
+        },
+        {
+          "key": "adm-zip@0.6.0#1240064",
+          "name": "adm-zip",
+          "version": "0.6.0",
+          "advisoryId": 1240064,
+          "advisoryUrl": "https://github.com/advisories/GHSA-p634-w6r4-rjp2",
+          "title": "adm-zip: Duplicate ZIP entry names: getEntry() and extractAllTo() resolve to different content",
+          "severity": "moderate",
+          "vulnerableVersions": "<=0.6.0",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "adm-zip@0.6.0#1240065",
+          "name": "adm-zip",
+          "version": "0.6.0",
+          "advisoryId": 1240065,
+          "advisoryUrl": "https://github.com/advisories/GHSA-c6fg-446q-cg94",
+          "title": "adm-zip: getDataAsync() bypasses the maxOutputLength size guard enforced by the synchronous getData() path",
+          "severity": "moderate",
+          "vulnerableVersions": "<=0.6.0",
+          "cvss": {
+            "score": 5.3,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L"
+          }
+        },
+        {
+          "key": "adm-zip@0.6.0#1240066",
+          "name": "adm-zip",
+          "version": "0.6.0",
+          "advisoryId": 1240066,
+          "advisoryUrl": "https://github.com/advisories/GHSA-8238-w5pm-2374",
+          "title": "adm-zip: Unhandled error event in async DEFLATE decompression crashes Node.js process (DoS)",
+          "severity": "high",
+          "vulnerableVersions": "<=0.6.0",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "compression@1.8.1#1241221",
+          "name": "compression",
+          "version": "1.8.1",
+          "advisoryId": 1241221,
+          "advisoryUrl": "https://github.com/advisories/GHSA-vc2v-76pw-4v95",
+          "title": "compression vulnerable to Denial of Service via memory leak on premature response close",
+          "severity": "high",
+          "vulnerableVersions": "<1.8.2",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1158521",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1158521,
+          "advisoryUrl": "https://github.com/advisories/GHSA-5jgf-p345-68v8",
+          "title": "fast-uri vulnerable to host confusion via skipped IDN canonicalization on scheme-relative references",
+          "severity": "high",
+          "vulnerableVersions": ">=3.1.3 <3.1.6",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1158524",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1158524,
+          "advisoryUrl": "https://github.com/advisories/GHSA-f65p-4m7j-42xc",
+          "title": "fast-uri vulnerable to server-side request forgery via malformed IPv6 normalization",
+          "severity": "high",
+          "vulnerableVersions": ">=3.0.0 <3.1.6",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1158527",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1158527,
+          "advisoryUrl": "https://github.com/advisories/GHSA-fph4-wmhf-6fwf",
+          "title": "fast-uri vulnerable to server-side request forgery via repeated hostname percent-decoding",
+          "severity": "high",
+          "vulnerableVersions": ">=3.1.2 <3.1.6",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1158530",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1158530,
+          "advisoryUrl": "https://github.com/advisories/GHSA-jqff-g426-hqxp",
+          "title": "fast-uri vulnerable to host confusion via percent-encoded scheme normalization",
+          "severity": "high",
+          "vulnerableVersions": ">=3.0.0 <3.1.6",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1239943",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1239943,
+          "advisoryUrl": "https://github.com/advisories/GHSA-qw65-cvwx-89v3",
+          "title": "fast-uri vulnerable to authority injection via an unvalidated port in serialize",
+          "severity": "high",
+          "vulnerableVersions": ">=3.0.0 <3.1.7",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1240091",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1240091,
+          "advisoryUrl": "https://github.com/advisories/GHSA-hrr3-gc8f-f4qj",
+          "title": "fast-uri vulnerable to inconsistent host case normalization via percent-encoded octets",
+          "severity": "moderate",
+          "vulnerableVersions": ">=3.0.0 <3.1.8",
+          "cvss": {
+            "score": 4.8,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1243098",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1243098,
+          "advisoryUrl": "https://github.com/advisories/GHSA-w74x-v6f9-j3xg",
+          "title": "fast-uri vulnerable to URI scheme spoofing via percent-encoded scheme decoding",
+          "severity": "moderate",
+          "vulnerableVersions": ">=3.0.0 <3.1.9",
+          "cvss": {
+            "score": 6.1,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1243101",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1243101,
+          "advisoryUrl": "https://github.com/advisories/GHSA-xhq7-xmqj-769h",
+          "title": "fast-uri vulnerable to improper path equivalence in relative reference normalization",
+          "severity": "low",
+          "vulnerableVersions": ">=3.0.0 <3.1.9",
+          "cvss": {
+            "score": 3.7,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1243104",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1243104,
+          "advisoryUrl": "https://github.com/advisories/GHSA-wjr9-j795-jxcr",
+          "title": "fast-uri vulnerable to host confusion via unchecked WHATWG host canonicalization",
+          "severity": "moderate",
+          "vulnerableVersions": ">=3.1.3 <3.1.9",
+          "cvss": {
+            "score": 4.8,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1243107",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1243107,
+          "advisoryUrl": "https://github.com/advisories/GHSA-333x-w4r6-6crp",
+          "title": "fast-uri vulnerable to scheme injection via an unescaped first-segment colon in suffix references",
+          "severity": "low",
+          "vulnerableVersions": ">=3.0.0 <3.1.9",
+          "cvss": {
+            "score": 3.7,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:N"
+          }
+        },
+        {
+          "key": "fflate@0.8.2#1164782",
+          "name": "fflate",
+          "version": "0.8.2",
+          "advisoryId": 1164782,
+          "advisoryUrl": "https://github.com/advisories/GHSA-px8p-9vwx-vf98",
+          "title": "fflate unzipSync can enter an infinite loop when parsing malformed ZIP64 archives",
+          "severity": "moderate",
+          "vulnerableVersions": ">=0.8.0 <0.8.3",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "js-yaml@4.3.1#1193727",
+          "name": "js-yaml",
+          "version": "4.3.1",
+          "advisoryId": 1193727,
+          "advisoryUrl": "https://github.com/advisories/GHSA-2883-xcg3-v3hh",
+          "title": "js-yaml: maxTotalMergeKeys does not limit CPU use for empty merge sources",
+          "severity": "high",
+          "vulnerableVersions": ">=4.0.0 <4.3.2",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "katex@0.16.47#1241206",
+          "name": "katex",
+          "version": "0.16.47",
+          "advisoryId": 1241206,
+          "advisoryUrl": "https://github.com/advisories/GHSA-238p-pmpm-9mq7",
+          "title": "KaTeX: Existing prototype pollution can bypass trust restrictions",
+          "severity": "low",
+          "vulnerableVersions": ">=0.11.0 <0.18.2",
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          }
+        },
+        {
+          "key": "pnpm@11.8.0#1158509",
+          "name": "pnpm",
+          "version": "11.8.0",
+          "advisoryId": 1158509,
+          "advisoryUrl": "https://github.com/advisories/GHSA-c59q-g84q-2gj5",
+          "title": "pnpm: Virtual store linker path traversal via unvalidated depPath name in lockfileToDepGraph",
+          "severity": "high",
+          "vulnerableVersions": ">=11.0.0 <11.11.0",
+          "cvss": {
+            "score": 7.1,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:N/I:H/A:L"
+          }
+        },
+        {
+          "key": "pnpm@11.8.0#1158511",
+          "name": "pnpm",
+          "version": "11.8.0",
+          "advisoryId": 1158511,
+          "advisoryUrl": "https://github.com/advisories/GHSA-vq4v-j7r6-jq4m",
+          "title": "pnpm: A tarball dependency's manifest `name` escapes node_modules → arbitrary file write/overwrite on install",
+          "severity": "high",
+          "vulnerableVersions": ">=11.0.0 <11.11.0",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H"
+          }
+        },
+        {
+          "key": "pnpm@11.8.0#1153191",
+          "name": "pnpm",
+          "version": "11.8.0",
+          "advisoryId": 1153191,
+          "advisoryUrl": "https://github.com/advisories/GHSA-vx52-2968-3vc6",
+          "title": "pnpm: Environment secrets exfiltrated via env-placeholder expansion in proxy settings read from an untrusted pnpm-workspace.yaml",
+          "severity": "high",
+          "vulnerableVersions": ">=11.0.0 <11.11.0",
+          "cvss": {
+            "score": 7.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:H/I:N/A:N"
+          }
+        },
+        {
+          "key": "undici@8.11.2#1243077",
+          "name": "undici",
+          "version": "8.11.2",
+          "advisoryId": 1243077,
+          "advisoryUrl": "https://github.com/advisories/GHSA-4qv8-2p9j-2685",
+          "title": "undici vulnerable to Denial of Service via unbounded memory in the EventSource parser",
+          "severity": "moderate",
+          "vulnerableVersions": ">=8.0.0 <8.12.2",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@7.30.0#1243078",
+          "name": "undici",
+          "version": "7.30.0",
+          "advisoryId": 1243078,
+          "advisoryUrl": "https://github.com/advisories/GHSA-4qv8-2p9j-2685",
+          "title": "undici vulnerable to Denial of Service via unbounded memory in the EventSource parser",
+          "severity": "moderate",
+          "vulnerableVersions": ">=7.0.0 <7.30.1",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@8.11.2#1243080",
+          "name": "undici",
+          "version": "8.11.2",
+          "advisoryId": 1243080,
+          "advisoryUrl": "https://github.com/advisories/GHSA-f72v-6w45-q472",
+          "title": "undici vulnerable to Subresource Integrity bypass via non-lowercase algorithm tokens",
+          "severity": "moderate",
+          "vulnerableVersions": ">=8.0.0 <8.12.2",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "undici@7.30.0#1243081",
+          "name": "undici",
+          "version": "7.30.0",
+          "advisoryId": 1243081,
+          "advisoryUrl": "https://github.com/advisories/GHSA-f72v-6w45-q472",
+          "title": "undici vulnerable to Subresource Integrity bypass via non-lowercase algorithm tokens",
+          "severity": "moderate",
+          "vulnerableVersions": ">=7.15.0 <7.30.1",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "undici@8.11.2#1243112",
+          "name": "undici",
+          "version": "8.11.2",
+          "advisoryId": 1243112,
+          "advisoryUrl": "https://github.com/advisories/GHSA-xjj6-f33q-929c",
+          "title": "undici vulnerable to Denial of Service via unhandled error on excessive content-encodings",
+          "severity": "high",
+          "vulnerableVersions": ">=8.0.0 <8.12.2",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@7.30.0#1243113",
+          "name": "undici",
+          "version": "7.30.0",
+          "advisoryId": 1243113,
+          "advisoryUrl": "https://github.com/advisories/GHSA-xjj6-f33q-929c",
+          "title": "undici vulnerable to Denial of Service via unhandled error on excessive content-encodings",
+          "severity": "high",
+          "vulnerableVersions": ">=7.18.0 <7.30.1",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@8.11.2#1243472",
+          "name": "undici",
+          "version": "8.11.2",
+          "advisoryId": 1243472,
+          "advisoryUrl": "https://github.com/advisories/GHSA-4w7w-5xrc-9h26",
+          "title": "undici vulnerable to cache poisoning and cross-user disclosure via cross-origin redirects",
+          "severity": "high",
+          "vulnerableVersions": ">=8.0.0 <8.12.2",
+          "cvss": {
+            "score": 7.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+          }
+        },
+        {
+          "key": "undici@7.30.0#1243473",
+          "name": "undici",
+          "version": "7.30.0",
+          "advisoryId": 1243473,
+          "advisoryUrl": "https://github.com/advisories/GHSA-4w7w-5xrc-9h26",
+          "title": "undici vulnerable to cache poisoning and cross-user disclosure via cross-origin redirects",
+          "severity": "high",
+          "vulnerableVersions": ">=7.0.0 <7.30.1",
+          "cvss": {
+            "score": 7.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+          }
+        },
+        {
+          "key": "undici@8.11.2#1243474",
+          "name": "undici",
+          "version": "8.11.2",
+          "advisoryId": 1243474,
+          "advisoryUrl": "https://github.com/advisories/GHSA-2m5v-pch6-74hx",
+          "title": "undici vulnerable to TLS certificate validation bypass via dropped tls options in Agent",
+          "severity": "high",
+          "vulnerableVersions": ">=8.0.0 <8.12.2",
+          "cvss": {
+            "score": 7.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+          }
+        },
+        {
+          "key": "undici@7.30.0#1243475",
+          "name": "undici",
+          "version": "7.30.0",
+          "advisoryId": 1243475,
+          "advisoryUrl": "https://github.com/advisories/GHSA-2m5v-pch6-74hx",
+          "title": "undici vulnerable to TLS certificate validation bypass via dropped tls options in Agent",
+          "severity": "high",
+          "vulnerableVersions": ">=7.0.0 <7.30.1",
+          "cvss": {
+            "score": 7.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+          }
+        },
+        {
+          "key": "undici@8.11.2#1243477",
+          "name": "undici",
+          "version": "8.11.2",
+          "advisoryId": 1243477,
+          "advisoryUrl": "https://github.com/advisories/GHSA-qrxm-fqhp-jwvm",
+          "title": "undici vulnerable to Denial of Service via TLS 1.2 certificate-changing renegotiation",
+          "severity": "high",
+          "vulnerableVersions": ">=8.0.0 <8.12.2",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@7.30.0#1243478",
+          "name": "undici",
+          "version": "7.30.0",
+          "advisoryId": 1243478,
+          "advisoryUrl": "https://github.com/advisories/GHSA-qrxm-fqhp-jwvm",
+          "title": "undici vulnerable to Denial of Service via TLS 1.2 certificate-changing renegotiation",
+          "severity": "high",
+          "vulnerableVersions": ">=7.0.0 <7.30.1",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@8.11.2#1243480",
+          "name": "undici",
+          "version": "8.11.2",
+          "advisoryId": 1243480,
+          "advisoryUrl": "https://github.com/advisories/GHSA-9fm3-97px-rjf6",
+          "title": "undici WebSocket client vulnerable to Denial of Service via unbounded automatic PONG buffering",
+          "severity": "moderate",
+          "vulnerableVersions": ">=8.0.0 <8.12.2",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@7.30.0#1243481",
+          "name": "undici",
+          "version": "7.30.0",
+          "advisoryId": 1243481,
+          "advisoryUrl": "https://github.com/advisories/GHSA-9fm3-97px-rjf6",
+          "title": "undici WebSocket client vulnerable to Denial of Service via unbounded automatic PONG buffering",
+          "severity": "moderate",
+          "vulnerableVersions": ">=7.0.0 <7.30.1",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@8.11.2#1243483",
+          "name": "undici",
+          "version": "8.11.2",
+          "advisoryId": 1243483,
+          "advisoryUrl": "https://github.com/advisories/GHSA-55wc-3pg8-jfw6",
+          "title": "undici vulnerable to Denial of Service via unhandled exception in the decompress interceptor",
+          "severity": "moderate",
+          "vulnerableVersions": ">=8.0.0 <8.12.2",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@7.30.0#1243484",
+          "name": "undici",
+          "version": "7.30.0",
+          "advisoryId": 1243484,
+          "advisoryUrl": "https://github.com/advisories/GHSA-55wc-3pg8-jfw6",
+          "title": "undici vulnerable to Denial of Service via unhandled exception in the decompress interceptor",
+          "severity": "moderate",
+          "vulnerableVersions": ">=7.15.0 <7.30.1",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "zod@4.4.3#1243066",
+          "name": "zod",
+          "version": "4.4.3",
+          "advisoryId": 1243066,
+          "advisoryUrl": "https://github.com/advisories/GHSA-mrhx-c7xc-m3w5",
+          "title": "Zod can exhaust memory while validating oversized constrained collections",
+          "severity": "high",
+          "vulnerableVersions": "<4.6.6",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "zod@4.6.5#1243066",
+          "name": "zod",
+          "version": "4.6.5",
+          "advisoryId": 1243066,
+          "advisoryUrl": "https://github.com/advisories/GHSA-mrhx-c7xc-m3w5",
+          "title": "Zod can exhaust memory while validating oversized constrained collections",
+          "severity": "high",
+          "vulnerableVersions": "<4.6.6",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        }
+      ],
+      "introducedOrUpgradedAdvisories": [],
+      "introducedHighOrCritical": 0
+    },
+    "doc-cfb-clx-pcd": {
+      "closurePackageVersionPairs": 724,
+      "recordedCurrentPackageCount": 724,
+      "uniqueNames": 698,
+      "payloadSha256": "9dfc721acb179d9e62657be0a98126069fcbaf0826c159cff5efa770b300b9ce",
+      "httpStatus": 200,
+      "severityCounts": {
+        "critical": 0,
+        "high": 24,
+        "moderate": 16,
+        "low": 3,
+        "unknown": 0,
+        "total": 43
+      },
+      "advisories": [
+        {
+          "key": "@modelcontextprotocol/client@2.2.0#1244497",
+          "name": "@modelcontextprotocol/client",
+          "version": "2.2.0",
+          "advisoryId": 1244497,
+          "advisoryUrl": "https://github.com/advisories/GHSA-6prh-2h8m-c8cw",
+          "title": "MCP TypeScript client SDK: HTTP client transports and OAuth requests followed cross-origin redirects and re-sent custom headers and request bodies",
+          "severity": "moderate",
+          "vulnerableVersions": ">=2.0.0 <2.3.0",
+          "cvss": {
+            "score": 6.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:L/A:N"
+          }
+        },
+        {
+          "key": "adm-zip@0.6.0#1193734",
+          "name": "adm-zip",
+          "version": "0.6.0",
+          "advisoryId": 1193734,
+          "advisoryUrl": "https://github.com/advisories/GHSA-vwc7-r8mq-g2x9",
+          "title": "adm-zip extraction follows destination symlinks, allowing arbitrary file overwrite",
+          "severity": "moderate",
+          "vulnerableVersions": ">=0.5.9 <=0.6.0",
+          "cvss": {
+            "score": 6.5,
+            "vectorString": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:C/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "adm-zip@0.6.0#1239030",
+          "name": "adm-zip",
+          "version": "0.6.0",
+          "advisoryId": 1239030,
+          "advisoryUrl": "https://github.com/advisories/GHSA-7q85-xj36-vmfc",
+          "title": "adm-zip: Uncontrolled memory allocation via the declared uncompressed size (DoS)",
+          "severity": "high",
+          "vulnerableVersions": "<0.6.1",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "adm-zip@0.6.0#1240032",
+          "name": "adm-zip",
+          "version": "0.6.0",
+          "advisoryId": 1240032,
+          "advisoryUrl": "https://github.com/advisories/GHSA-rcw4-f5rp-g42v",
+          "title": "adm-zip: Decompression-bomb protection (fix for CVE-2026-39244) can be bypassed by declaring uncompressed size as 0",
+          "severity": "high",
+          "vulnerableVersions": "<=0.6.0",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "adm-zip@0.6.0#1240034",
+          "name": "adm-zip",
+          "version": "0.6.0",
+          "advisoryId": 1240034,
+          "advisoryUrl": "https://github.com/advisories/GHSA-j5f4-cc29-5x44",
+          "title": "adm-zip extraction preserves SUID/SGID bits from untrusted ZIPs -> local privilege escalation",
+          "severity": "high",
+          "vulnerableVersions": "<=0.6.0",
+          "cvss": {
+            "score": 7.1,
+            "vectorString": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N"
+          }
+        },
+        {
+          "key": "adm-zip@0.6.0#1240064",
+          "name": "adm-zip",
+          "version": "0.6.0",
+          "advisoryId": 1240064,
+          "advisoryUrl": "https://github.com/advisories/GHSA-p634-w6r4-rjp2",
+          "title": "adm-zip: Duplicate ZIP entry names: getEntry() and extractAllTo() resolve to different content",
+          "severity": "moderate",
+          "vulnerableVersions": "<=0.6.0",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "adm-zip@0.6.0#1240065",
+          "name": "adm-zip",
+          "version": "0.6.0",
+          "advisoryId": 1240065,
+          "advisoryUrl": "https://github.com/advisories/GHSA-c6fg-446q-cg94",
+          "title": "adm-zip: getDataAsync() bypasses the maxOutputLength size guard enforced by the synchronous getData() path",
+          "severity": "moderate",
+          "vulnerableVersions": "<=0.6.0",
+          "cvss": {
+            "score": 5.3,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L"
+          }
+        },
+        {
+          "key": "adm-zip@0.6.0#1240066",
+          "name": "adm-zip",
+          "version": "0.6.0",
+          "advisoryId": 1240066,
+          "advisoryUrl": "https://github.com/advisories/GHSA-8238-w5pm-2374",
+          "title": "adm-zip: Unhandled error event in async DEFLATE decompression crashes Node.js process (DoS)",
+          "severity": "high",
+          "vulnerableVersions": "<=0.6.0",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "compression@1.8.1#1241221",
+          "name": "compression",
+          "version": "1.8.1",
+          "advisoryId": 1241221,
+          "advisoryUrl": "https://github.com/advisories/GHSA-vc2v-76pw-4v95",
+          "title": "compression vulnerable to Denial of Service via memory leak on premature response close",
+          "severity": "high",
+          "vulnerableVersions": "<1.8.2",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1158521",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1158521,
+          "advisoryUrl": "https://github.com/advisories/GHSA-5jgf-p345-68v8",
+          "title": "fast-uri vulnerable to host confusion via skipped IDN canonicalization on scheme-relative references",
+          "severity": "high",
+          "vulnerableVersions": ">=3.1.3 <3.1.6",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1158524",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1158524,
+          "advisoryUrl": "https://github.com/advisories/GHSA-f65p-4m7j-42xc",
+          "title": "fast-uri vulnerable to server-side request forgery via malformed IPv6 normalization",
+          "severity": "high",
+          "vulnerableVersions": ">=3.0.0 <3.1.6",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1158527",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1158527,
+          "advisoryUrl": "https://github.com/advisories/GHSA-fph4-wmhf-6fwf",
+          "title": "fast-uri vulnerable to server-side request forgery via repeated hostname percent-decoding",
+          "severity": "high",
+          "vulnerableVersions": ">=3.1.2 <3.1.6",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1158530",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1158530,
+          "advisoryUrl": "https://github.com/advisories/GHSA-jqff-g426-hqxp",
+          "title": "fast-uri vulnerable to host confusion via percent-encoded scheme normalization",
+          "severity": "high",
+          "vulnerableVersions": ">=3.0.0 <3.1.6",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1239943",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1239943,
+          "advisoryUrl": "https://github.com/advisories/GHSA-qw65-cvwx-89v3",
+          "title": "fast-uri vulnerable to authority injection via an unvalidated port in serialize",
+          "severity": "high",
+          "vulnerableVersions": ">=3.0.0 <3.1.7",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1240091",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1240091,
+          "advisoryUrl": "https://github.com/advisories/GHSA-hrr3-gc8f-f4qj",
+          "title": "fast-uri vulnerable to inconsistent host case normalization via percent-encoded octets",
+          "severity": "moderate",
+          "vulnerableVersions": ">=3.0.0 <3.1.8",
+          "cvss": {
+            "score": 4.8,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1243098",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1243098,
+          "advisoryUrl": "https://github.com/advisories/GHSA-w74x-v6f9-j3xg",
+          "title": "fast-uri vulnerable to URI scheme spoofing via percent-encoded scheme decoding",
+          "severity": "moderate",
+          "vulnerableVersions": ">=3.0.0 <3.1.9",
+          "cvss": {
+            "score": 6.1,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1243101",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1243101,
+          "advisoryUrl": "https://github.com/advisories/GHSA-xhq7-xmqj-769h",
+          "title": "fast-uri vulnerable to improper path equivalence in relative reference normalization",
+          "severity": "low",
+          "vulnerableVersions": ">=3.0.0 <3.1.9",
+          "cvss": {
+            "score": 3.7,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1243104",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1243104,
+          "advisoryUrl": "https://github.com/advisories/GHSA-wjr9-j795-jxcr",
+          "title": "fast-uri vulnerable to host confusion via unchecked WHATWG host canonicalization",
+          "severity": "moderate",
+          "vulnerableVersions": ">=3.1.3 <3.1.9",
+          "cvss": {
+            "score": 4.8,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1243107",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1243107,
+          "advisoryUrl": "https://github.com/advisories/GHSA-333x-w4r6-6crp",
+          "title": "fast-uri vulnerable to scheme injection via an unescaped first-segment colon in suffix references",
+          "severity": "low",
+          "vulnerableVersions": ">=3.0.0 <3.1.9",
+          "cvss": {
+            "score": 3.7,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:N"
+          }
+        },
+        {
+          "key": "fflate@0.8.2#1164782",
+          "name": "fflate",
+          "version": "0.8.2",
+          "advisoryId": 1164782,
+          "advisoryUrl": "https://github.com/advisories/GHSA-px8p-9vwx-vf98",
+          "title": "fflate unzipSync can enter an infinite loop when parsing malformed ZIP64 archives",
+          "severity": "moderate",
+          "vulnerableVersions": ">=0.8.0 <0.8.3",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "js-yaml@4.3.1#1193727",
+          "name": "js-yaml",
+          "version": "4.3.1",
+          "advisoryId": 1193727,
+          "advisoryUrl": "https://github.com/advisories/GHSA-2883-xcg3-v3hh",
+          "title": "js-yaml: maxTotalMergeKeys does not limit CPU use for empty merge sources",
+          "severity": "high",
+          "vulnerableVersions": ">=4.0.0 <4.3.2",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "katex@0.16.47#1241206",
+          "name": "katex",
+          "version": "0.16.47",
+          "advisoryId": 1241206,
+          "advisoryUrl": "https://github.com/advisories/GHSA-238p-pmpm-9mq7",
+          "title": "KaTeX: Existing prototype pollution can bypass trust restrictions",
+          "severity": "low",
+          "vulnerableVersions": ">=0.11.0 <0.18.2",
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          }
+        },
+        {
+          "key": "pnpm@11.8.0#1158509",
+          "name": "pnpm",
+          "version": "11.8.0",
+          "advisoryId": 1158509,
+          "advisoryUrl": "https://github.com/advisories/GHSA-c59q-g84q-2gj5",
+          "title": "pnpm: Virtual store linker path traversal via unvalidated depPath name in lockfileToDepGraph",
+          "severity": "high",
+          "vulnerableVersions": ">=11.0.0 <11.11.0",
+          "cvss": {
+            "score": 7.1,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:N/I:H/A:L"
+          }
+        },
+        {
+          "key": "pnpm@11.8.0#1158511",
+          "name": "pnpm",
+          "version": "11.8.0",
+          "advisoryId": 1158511,
+          "advisoryUrl": "https://github.com/advisories/GHSA-vq4v-j7r6-jq4m",
+          "title": "pnpm: A tarball dependency's manifest `name` escapes node_modules → arbitrary file write/overwrite on install",
+          "severity": "high",
+          "vulnerableVersions": ">=11.0.0 <11.11.0",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H"
+          }
+        },
+        {
+          "key": "pnpm@11.8.0#1153191",
+          "name": "pnpm",
+          "version": "11.8.0",
+          "advisoryId": 1153191,
+          "advisoryUrl": "https://github.com/advisories/GHSA-vx52-2968-3vc6",
+          "title": "pnpm: Environment secrets exfiltrated via env-placeholder expansion in proxy settings read from an untrusted pnpm-workspace.yaml",
+          "severity": "high",
+          "vulnerableVersions": ">=11.0.0 <11.11.0",
+          "cvss": {
+            "score": 7.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:H/I:N/A:N"
+          }
+        },
+        {
+          "key": "undici@8.11.2#1243077",
+          "name": "undici",
+          "version": "8.11.2",
+          "advisoryId": 1243077,
+          "advisoryUrl": "https://github.com/advisories/GHSA-4qv8-2p9j-2685",
+          "title": "undici vulnerable to Denial of Service via unbounded memory in the EventSource parser",
+          "severity": "moderate",
+          "vulnerableVersions": ">=8.0.0 <8.12.2",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@7.30.0#1243078",
+          "name": "undici",
+          "version": "7.30.0",
+          "advisoryId": 1243078,
+          "advisoryUrl": "https://github.com/advisories/GHSA-4qv8-2p9j-2685",
+          "title": "undici vulnerable to Denial of Service via unbounded memory in the EventSource parser",
+          "severity": "moderate",
+          "vulnerableVersions": ">=7.0.0 <7.30.1",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@8.11.2#1243080",
+          "name": "undici",
+          "version": "8.11.2",
+          "advisoryId": 1243080,
+          "advisoryUrl": "https://github.com/advisories/GHSA-f72v-6w45-q472",
+          "title": "undici vulnerable to Subresource Integrity bypass via non-lowercase algorithm tokens",
+          "severity": "moderate",
+          "vulnerableVersions": ">=8.0.0 <8.12.2",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "undici@7.30.0#1243081",
+          "name": "undici",
+          "version": "7.30.0",
+          "advisoryId": 1243081,
+          "advisoryUrl": "https://github.com/advisories/GHSA-f72v-6w45-q472",
+          "title": "undici vulnerable to Subresource Integrity bypass via non-lowercase algorithm tokens",
+          "severity": "moderate",
+          "vulnerableVersions": ">=7.15.0 <7.30.1",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "undici@8.11.2#1243112",
+          "name": "undici",
+          "version": "8.11.2",
+          "advisoryId": 1243112,
+          "advisoryUrl": "https://github.com/advisories/GHSA-xjj6-f33q-929c",
+          "title": "undici vulnerable to Denial of Service via unhandled error on excessive content-encodings",
+          "severity": "high",
+          "vulnerableVersions": ">=8.0.0 <8.12.2",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@7.30.0#1243113",
+          "name": "undici",
+          "version": "7.30.0",
+          "advisoryId": 1243113,
+          "advisoryUrl": "https://github.com/advisories/GHSA-xjj6-f33q-929c",
+          "title": "undici vulnerable to Denial of Service via unhandled error on excessive content-encodings",
+          "severity": "high",
+          "vulnerableVersions": ">=7.18.0 <7.30.1",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@8.11.2#1243472",
+          "name": "undici",
+          "version": "8.11.2",
+          "advisoryId": 1243472,
+          "advisoryUrl": "https://github.com/advisories/GHSA-4w7w-5xrc-9h26",
+          "title": "undici vulnerable to cache poisoning and cross-user disclosure via cross-origin redirects",
+          "severity": "high",
+          "vulnerableVersions": ">=8.0.0 <8.12.2",
+          "cvss": {
+            "score": 7.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+          }
+        },
+        {
+          "key": "undici@7.30.0#1243473",
+          "name": "undici",
+          "version": "7.30.0",
+          "advisoryId": 1243473,
+          "advisoryUrl": "https://github.com/advisories/GHSA-4w7w-5xrc-9h26",
+          "title": "undici vulnerable to cache poisoning and cross-user disclosure via cross-origin redirects",
+          "severity": "high",
+          "vulnerableVersions": ">=7.0.0 <7.30.1",
+          "cvss": {
+            "score": 7.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+          }
+        },
+        {
+          "key": "undici@8.11.2#1243474",
+          "name": "undici",
+          "version": "8.11.2",
+          "advisoryId": 1243474,
+          "advisoryUrl": "https://github.com/advisories/GHSA-2m5v-pch6-74hx",
+          "title": "undici vulnerable to TLS certificate validation bypass via dropped tls options in Agent",
+          "severity": "high",
+          "vulnerableVersions": ">=8.0.0 <8.12.2",
+          "cvss": {
+            "score": 7.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+          }
+        },
+        {
+          "key": "undici@7.30.0#1243475",
+          "name": "undici",
+          "version": "7.30.0",
+          "advisoryId": 1243475,
+          "advisoryUrl": "https://github.com/advisories/GHSA-2m5v-pch6-74hx",
+          "title": "undici vulnerable to TLS certificate validation bypass via dropped tls options in Agent",
+          "severity": "high",
+          "vulnerableVersions": ">=7.0.0 <7.30.1",
+          "cvss": {
+            "score": 7.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+          }
+        },
+        {
+          "key": "undici@8.11.2#1243477",
+          "name": "undici",
+          "version": "8.11.2",
+          "advisoryId": 1243477,
+          "advisoryUrl": "https://github.com/advisories/GHSA-qrxm-fqhp-jwvm",
+          "title": "undici vulnerable to Denial of Service via TLS 1.2 certificate-changing renegotiation",
+          "severity": "high",
+          "vulnerableVersions": ">=8.0.0 <8.12.2",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@7.30.0#1243478",
+          "name": "undici",
+          "version": "7.30.0",
+          "advisoryId": 1243478,
+          "advisoryUrl": "https://github.com/advisories/GHSA-qrxm-fqhp-jwvm",
+          "title": "undici vulnerable to Denial of Service via TLS 1.2 certificate-changing renegotiation",
+          "severity": "high",
+          "vulnerableVersions": ">=7.0.0 <7.30.1",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@8.11.2#1243480",
+          "name": "undici",
+          "version": "8.11.2",
+          "advisoryId": 1243480,
+          "advisoryUrl": "https://github.com/advisories/GHSA-9fm3-97px-rjf6",
+          "title": "undici WebSocket client vulnerable to Denial of Service via unbounded automatic PONG buffering",
+          "severity": "moderate",
+          "vulnerableVersions": ">=8.0.0 <8.12.2",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@7.30.0#1243481",
+          "name": "undici",
+          "version": "7.30.0",
+          "advisoryId": 1243481,
+          "advisoryUrl": "https://github.com/advisories/GHSA-9fm3-97px-rjf6",
+          "title": "undici WebSocket client vulnerable to Denial of Service via unbounded automatic PONG buffering",
+          "severity": "moderate",
+          "vulnerableVersions": ">=7.0.0 <7.30.1",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@8.11.2#1243483",
+          "name": "undici",
+          "version": "8.11.2",
+          "advisoryId": 1243483,
+          "advisoryUrl": "https://github.com/advisories/GHSA-55wc-3pg8-jfw6",
+          "title": "undici vulnerable to Denial of Service via unhandled exception in the decompress interceptor",
+          "severity": "moderate",
+          "vulnerableVersions": ">=8.0.0 <8.12.2",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@7.30.0#1243484",
+          "name": "undici",
+          "version": "7.30.0",
+          "advisoryId": 1243484,
+          "advisoryUrl": "https://github.com/advisories/GHSA-55wc-3pg8-jfw6",
+          "title": "undici vulnerable to Denial of Service via unhandled exception in the decompress interceptor",
+          "severity": "moderate",
+          "vulnerableVersions": ">=7.15.0 <7.30.1",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "zod@4.4.3#1243066",
+          "name": "zod",
+          "version": "4.4.3",
+          "advisoryId": 1243066,
+          "advisoryUrl": "https://github.com/advisories/GHSA-mrhx-c7xc-m3w5",
+          "title": "Zod can exhaust memory while validating oversized constrained collections",
+          "severity": "high",
+          "vulnerableVersions": "<4.6.6",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "zod@4.6.5#1243066",
+          "name": "zod",
+          "version": "4.6.5",
+          "advisoryId": 1243066,
+          "advisoryUrl": "https://github.com/advisories/GHSA-mrhx-c7xc-m3w5",
+          "title": "Zod can exhaust memory while validating oversized constrained collections",
+          "severity": "high",
+          "vulnerableVersions": "<4.6.6",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        }
+      ],
+      "introducedOrUpgradedAdvisories": [],
+      "introducedHighOrCritical": 0
+    },
+    "xls-sheetjs-0-20-3": {
+      "closurePackageVersionPairs": 722,
+      "recordedCurrentPackageCount": 722,
+      "uniqueNames": 696,
+      "payloadSha256": "11fd5da4cd3c698dd00feb7f62197779e2c88512b1c1c2e5044501a215c03a47",
+      "httpStatus": 200,
+      "severityCounts": {
+        "critical": 0,
+        "high": 24,
+        "moderate": 16,
+        "low": 3,
+        "unknown": 0,
+        "total": 43
+      },
+      "advisories": [
+        {
+          "key": "@modelcontextprotocol/client@2.2.0#1244497",
+          "name": "@modelcontextprotocol/client",
+          "version": "2.2.0",
+          "advisoryId": 1244497,
+          "advisoryUrl": "https://github.com/advisories/GHSA-6prh-2h8m-c8cw",
+          "title": "MCP TypeScript client SDK: HTTP client transports and OAuth requests followed cross-origin redirects and re-sent custom headers and request bodies",
+          "severity": "moderate",
+          "vulnerableVersions": ">=2.0.0 <2.3.0",
+          "cvss": {
+            "score": 6.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:L/A:N"
+          }
+        },
+        {
+          "key": "adm-zip@0.6.0#1193734",
+          "name": "adm-zip",
+          "version": "0.6.0",
+          "advisoryId": 1193734,
+          "advisoryUrl": "https://github.com/advisories/GHSA-vwc7-r8mq-g2x9",
+          "title": "adm-zip extraction follows destination symlinks, allowing arbitrary file overwrite",
+          "severity": "moderate",
+          "vulnerableVersions": ">=0.5.9 <=0.6.0",
+          "cvss": {
+            "score": 6.5,
+            "vectorString": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:C/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "adm-zip@0.6.0#1239030",
+          "name": "adm-zip",
+          "version": "0.6.0",
+          "advisoryId": 1239030,
+          "advisoryUrl": "https://github.com/advisories/GHSA-7q85-xj36-vmfc",
+          "title": "adm-zip: Uncontrolled memory allocation via the declared uncompressed size (DoS)",
+          "severity": "high",
+          "vulnerableVersions": "<0.6.1",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "adm-zip@0.6.0#1240032",
+          "name": "adm-zip",
+          "version": "0.6.0",
+          "advisoryId": 1240032,
+          "advisoryUrl": "https://github.com/advisories/GHSA-rcw4-f5rp-g42v",
+          "title": "adm-zip: Decompression-bomb protection (fix for CVE-2026-39244) can be bypassed by declaring uncompressed size as 0",
+          "severity": "high",
+          "vulnerableVersions": "<=0.6.0",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "adm-zip@0.6.0#1240034",
+          "name": "adm-zip",
+          "version": "0.6.0",
+          "advisoryId": 1240034,
+          "advisoryUrl": "https://github.com/advisories/GHSA-j5f4-cc29-5x44",
+          "title": "adm-zip extraction preserves SUID/SGID bits from untrusted ZIPs -> local privilege escalation",
+          "severity": "high",
+          "vulnerableVersions": "<=0.6.0",
+          "cvss": {
+            "score": 7.1,
+            "vectorString": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N"
+          }
+        },
+        {
+          "key": "adm-zip@0.6.0#1240064",
+          "name": "adm-zip",
+          "version": "0.6.0",
+          "advisoryId": 1240064,
+          "advisoryUrl": "https://github.com/advisories/GHSA-p634-w6r4-rjp2",
+          "title": "adm-zip: Duplicate ZIP entry names: getEntry() and extractAllTo() resolve to different content",
+          "severity": "moderate",
+          "vulnerableVersions": "<=0.6.0",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "adm-zip@0.6.0#1240065",
+          "name": "adm-zip",
+          "version": "0.6.0",
+          "advisoryId": 1240065,
+          "advisoryUrl": "https://github.com/advisories/GHSA-c6fg-446q-cg94",
+          "title": "adm-zip: getDataAsync() bypasses the maxOutputLength size guard enforced by the synchronous getData() path",
+          "severity": "moderate",
+          "vulnerableVersions": "<=0.6.0",
+          "cvss": {
+            "score": 5.3,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L"
+          }
+        },
+        {
+          "key": "adm-zip@0.6.0#1240066",
+          "name": "adm-zip",
+          "version": "0.6.0",
+          "advisoryId": 1240066,
+          "advisoryUrl": "https://github.com/advisories/GHSA-8238-w5pm-2374",
+          "title": "adm-zip: Unhandled error event in async DEFLATE decompression crashes Node.js process (DoS)",
+          "severity": "high",
+          "vulnerableVersions": "<=0.6.0",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "compression@1.8.1#1241221",
+          "name": "compression",
+          "version": "1.8.1",
+          "advisoryId": 1241221,
+          "advisoryUrl": "https://github.com/advisories/GHSA-vc2v-76pw-4v95",
+          "title": "compression vulnerable to Denial of Service via memory leak on premature response close",
+          "severity": "high",
+          "vulnerableVersions": "<1.8.2",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1158521",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1158521,
+          "advisoryUrl": "https://github.com/advisories/GHSA-5jgf-p345-68v8",
+          "title": "fast-uri vulnerable to host confusion via skipped IDN canonicalization on scheme-relative references",
+          "severity": "high",
+          "vulnerableVersions": ">=3.1.3 <3.1.6",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1158524",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1158524,
+          "advisoryUrl": "https://github.com/advisories/GHSA-f65p-4m7j-42xc",
+          "title": "fast-uri vulnerable to server-side request forgery via malformed IPv6 normalization",
+          "severity": "high",
+          "vulnerableVersions": ">=3.0.0 <3.1.6",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1158527",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1158527,
+          "advisoryUrl": "https://github.com/advisories/GHSA-fph4-wmhf-6fwf",
+          "title": "fast-uri vulnerable to server-side request forgery via repeated hostname percent-decoding",
+          "severity": "high",
+          "vulnerableVersions": ">=3.1.2 <3.1.6",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1158530",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1158530,
+          "advisoryUrl": "https://github.com/advisories/GHSA-jqff-g426-hqxp",
+          "title": "fast-uri vulnerable to host confusion via percent-encoded scheme normalization",
+          "severity": "high",
+          "vulnerableVersions": ">=3.0.0 <3.1.6",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1239943",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1239943,
+          "advisoryUrl": "https://github.com/advisories/GHSA-qw65-cvwx-89v3",
+          "title": "fast-uri vulnerable to authority injection via an unvalidated port in serialize",
+          "severity": "high",
+          "vulnerableVersions": ">=3.0.0 <3.1.7",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1240091",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1240091,
+          "advisoryUrl": "https://github.com/advisories/GHSA-hrr3-gc8f-f4qj",
+          "title": "fast-uri vulnerable to inconsistent host case normalization via percent-encoded octets",
+          "severity": "moderate",
+          "vulnerableVersions": ">=3.0.0 <3.1.8",
+          "cvss": {
+            "score": 4.8,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1243098",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1243098,
+          "advisoryUrl": "https://github.com/advisories/GHSA-w74x-v6f9-j3xg",
+          "title": "fast-uri vulnerable to URI scheme spoofing via percent-encoded scheme decoding",
+          "severity": "moderate",
+          "vulnerableVersions": ">=3.0.0 <3.1.9",
+          "cvss": {
+            "score": 6.1,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1243101",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1243101,
+          "advisoryUrl": "https://github.com/advisories/GHSA-xhq7-xmqj-769h",
+          "title": "fast-uri vulnerable to improper path equivalence in relative reference normalization",
+          "severity": "low",
+          "vulnerableVersions": ">=3.0.0 <3.1.9",
+          "cvss": {
+            "score": 3.7,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1243104",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1243104,
+          "advisoryUrl": "https://github.com/advisories/GHSA-wjr9-j795-jxcr",
+          "title": "fast-uri vulnerable to host confusion via unchecked WHATWG host canonicalization",
+          "severity": "moderate",
+          "vulnerableVersions": ">=3.1.3 <3.1.9",
+          "cvss": {
+            "score": 4.8,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1243107",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1243107,
+          "advisoryUrl": "https://github.com/advisories/GHSA-333x-w4r6-6crp",
+          "title": "fast-uri vulnerable to scheme injection via an unescaped first-segment colon in suffix references",
+          "severity": "low",
+          "vulnerableVersions": ">=3.0.0 <3.1.9",
+          "cvss": {
+            "score": 3.7,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:N"
+          }
+        },
+        {
+          "key": "fflate@0.8.2#1164782",
+          "name": "fflate",
+          "version": "0.8.2",
+          "advisoryId": 1164782,
+          "advisoryUrl": "https://github.com/advisories/GHSA-px8p-9vwx-vf98",
+          "title": "fflate unzipSync can enter an infinite loop when parsing malformed ZIP64 archives",
+          "severity": "moderate",
+          "vulnerableVersions": ">=0.8.0 <0.8.3",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "js-yaml@4.3.1#1193727",
+          "name": "js-yaml",
+          "version": "4.3.1",
+          "advisoryId": 1193727,
+          "advisoryUrl": "https://github.com/advisories/GHSA-2883-xcg3-v3hh",
+          "title": "js-yaml: maxTotalMergeKeys does not limit CPU use for empty merge sources",
+          "severity": "high",
+          "vulnerableVersions": ">=4.0.0 <4.3.2",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "katex@0.16.47#1241206",
+          "name": "katex",
+          "version": "0.16.47",
+          "advisoryId": 1241206,
+          "advisoryUrl": "https://github.com/advisories/GHSA-238p-pmpm-9mq7",
+          "title": "KaTeX: Existing prototype pollution can bypass trust restrictions",
+          "severity": "low",
+          "vulnerableVersions": ">=0.11.0 <0.18.2",
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          }
+        },
+        {
+          "key": "pnpm@11.8.0#1158509",
+          "name": "pnpm",
+          "version": "11.8.0",
+          "advisoryId": 1158509,
+          "advisoryUrl": "https://github.com/advisories/GHSA-c59q-g84q-2gj5",
+          "title": "pnpm: Virtual store linker path traversal via unvalidated depPath name in lockfileToDepGraph",
+          "severity": "high",
+          "vulnerableVersions": ">=11.0.0 <11.11.0",
+          "cvss": {
+            "score": 7.1,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:N/I:H/A:L"
+          }
+        },
+        {
+          "key": "pnpm@11.8.0#1158511",
+          "name": "pnpm",
+          "version": "11.8.0",
+          "advisoryId": 1158511,
+          "advisoryUrl": "https://github.com/advisories/GHSA-vq4v-j7r6-jq4m",
+          "title": "pnpm: A tarball dependency's manifest `name` escapes node_modules → arbitrary file write/overwrite on install",
+          "severity": "high",
+          "vulnerableVersions": ">=11.0.0 <11.11.0",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H"
+          }
+        },
+        {
+          "key": "pnpm@11.8.0#1153191",
+          "name": "pnpm",
+          "version": "11.8.0",
+          "advisoryId": 1153191,
+          "advisoryUrl": "https://github.com/advisories/GHSA-vx52-2968-3vc6",
+          "title": "pnpm: Environment secrets exfiltrated via env-placeholder expansion in proxy settings read from an untrusted pnpm-workspace.yaml",
+          "severity": "high",
+          "vulnerableVersions": ">=11.0.0 <11.11.0",
+          "cvss": {
+            "score": 7.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:H/I:N/A:N"
+          }
+        },
+        {
+          "key": "undici@8.11.2#1243077",
+          "name": "undici",
+          "version": "8.11.2",
+          "advisoryId": 1243077,
+          "advisoryUrl": "https://github.com/advisories/GHSA-4qv8-2p9j-2685",
+          "title": "undici vulnerable to Denial of Service via unbounded memory in the EventSource parser",
+          "severity": "moderate",
+          "vulnerableVersions": ">=8.0.0 <8.12.2",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@7.30.0#1243078",
+          "name": "undici",
+          "version": "7.30.0",
+          "advisoryId": 1243078,
+          "advisoryUrl": "https://github.com/advisories/GHSA-4qv8-2p9j-2685",
+          "title": "undici vulnerable to Denial of Service via unbounded memory in the EventSource parser",
+          "severity": "moderate",
+          "vulnerableVersions": ">=7.0.0 <7.30.1",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@8.11.2#1243080",
+          "name": "undici",
+          "version": "8.11.2",
+          "advisoryId": 1243080,
+          "advisoryUrl": "https://github.com/advisories/GHSA-f72v-6w45-q472",
+          "title": "undici vulnerable to Subresource Integrity bypass via non-lowercase algorithm tokens",
+          "severity": "moderate",
+          "vulnerableVersions": ">=8.0.0 <8.12.2",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "undici@7.30.0#1243081",
+          "name": "undici",
+          "version": "7.30.0",
+          "advisoryId": 1243081,
+          "advisoryUrl": "https://github.com/advisories/GHSA-f72v-6w45-q472",
+          "title": "undici vulnerable to Subresource Integrity bypass via non-lowercase algorithm tokens",
+          "severity": "moderate",
+          "vulnerableVersions": ">=7.15.0 <7.30.1",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "undici@8.11.2#1243112",
+          "name": "undici",
+          "version": "8.11.2",
+          "advisoryId": 1243112,
+          "advisoryUrl": "https://github.com/advisories/GHSA-xjj6-f33q-929c",
+          "title": "undici vulnerable to Denial of Service via unhandled error on excessive content-encodings",
+          "severity": "high",
+          "vulnerableVersions": ">=8.0.0 <8.12.2",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@7.30.0#1243113",
+          "name": "undici",
+          "version": "7.30.0",
+          "advisoryId": 1243113,
+          "advisoryUrl": "https://github.com/advisories/GHSA-xjj6-f33q-929c",
+          "title": "undici vulnerable to Denial of Service via unhandled error on excessive content-encodings",
+          "severity": "high",
+          "vulnerableVersions": ">=7.18.0 <7.30.1",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@8.11.2#1243472",
+          "name": "undici",
+          "version": "8.11.2",
+          "advisoryId": 1243472,
+          "advisoryUrl": "https://github.com/advisories/GHSA-4w7w-5xrc-9h26",
+          "title": "undici vulnerable to cache poisoning and cross-user disclosure via cross-origin redirects",
+          "severity": "high",
+          "vulnerableVersions": ">=8.0.0 <8.12.2",
+          "cvss": {
+            "score": 7.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+          }
+        },
+        {
+          "key": "undici@7.30.0#1243473",
+          "name": "undici",
+          "version": "7.30.0",
+          "advisoryId": 1243473,
+          "advisoryUrl": "https://github.com/advisories/GHSA-4w7w-5xrc-9h26",
+          "title": "undici vulnerable to cache poisoning and cross-user disclosure via cross-origin redirects",
+          "severity": "high",
+          "vulnerableVersions": ">=7.0.0 <7.30.1",
+          "cvss": {
+            "score": 7.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+          }
+        },
+        {
+          "key": "undici@8.11.2#1243474",
+          "name": "undici",
+          "version": "8.11.2",
+          "advisoryId": 1243474,
+          "advisoryUrl": "https://github.com/advisories/GHSA-2m5v-pch6-74hx",
+          "title": "undici vulnerable to TLS certificate validation bypass via dropped tls options in Agent",
+          "severity": "high",
+          "vulnerableVersions": ">=8.0.0 <8.12.2",
+          "cvss": {
+            "score": 7.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+          }
+        },
+        {
+          "key": "undici@7.30.0#1243475",
+          "name": "undici",
+          "version": "7.30.0",
+          "advisoryId": 1243475,
+          "advisoryUrl": "https://github.com/advisories/GHSA-2m5v-pch6-74hx",
+          "title": "undici vulnerable to TLS certificate validation bypass via dropped tls options in Agent",
+          "severity": "high",
+          "vulnerableVersions": ">=7.0.0 <7.30.1",
+          "cvss": {
+            "score": 7.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+          }
+        },
+        {
+          "key": "undici@8.11.2#1243477",
+          "name": "undici",
+          "version": "8.11.2",
+          "advisoryId": 1243477,
+          "advisoryUrl": "https://github.com/advisories/GHSA-qrxm-fqhp-jwvm",
+          "title": "undici vulnerable to Denial of Service via TLS 1.2 certificate-changing renegotiation",
+          "severity": "high",
+          "vulnerableVersions": ">=8.0.0 <8.12.2",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@7.30.0#1243478",
+          "name": "undici",
+          "version": "7.30.0",
+          "advisoryId": 1243478,
+          "advisoryUrl": "https://github.com/advisories/GHSA-qrxm-fqhp-jwvm",
+          "title": "undici vulnerable to Denial of Service via TLS 1.2 certificate-changing renegotiation",
+          "severity": "high",
+          "vulnerableVersions": ">=7.0.0 <7.30.1",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@8.11.2#1243480",
+          "name": "undici",
+          "version": "8.11.2",
+          "advisoryId": 1243480,
+          "advisoryUrl": "https://github.com/advisories/GHSA-9fm3-97px-rjf6",
+          "title": "undici WebSocket client vulnerable to Denial of Service via unbounded automatic PONG buffering",
+          "severity": "moderate",
+          "vulnerableVersions": ">=8.0.0 <8.12.2",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@7.30.0#1243481",
+          "name": "undici",
+          "version": "7.30.0",
+          "advisoryId": 1243481,
+          "advisoryUrl": "https://github.com/advisories/GHSA-9fm3-97px-rjf6",
+          "title": "undici WebSocket client vulnerable to Denial of Service via unbounded automatic PONG buffering",
+          "severity": "moderate",
+          "vulnerableVersions": ">=7.0.0 <7.30.1",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@8.11.2#1243483",
+          "name": "undici",
+          "version": "8.11.2",
+          "advisoryId": 1243483,
+          "advisoryUrl": "https://github.com/advisories/GHSA-55wc-3pg8-jfw6",
+          "title": "undici vulnerable to Denial of Service via unhandled exception in the decompress interceptor",
+          "severity": "moderate",
+          "vulnerableVersions": ">=8.0.0 <8.12.2",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@7.30.0#1243484",
+          "name": "undici",
+          "version": "7.30.0",
+          "advisoryId": 1243484,
+          "advisoryUrl": "https://github.com/advisories/GHSA-55wc-3pg8-jfw6",
+          "title": "undici vulnerable to Denial of Service via unhandled exception in the decompress interceptor",
+          "severity": "moderate",
+          "vulnerableVersions": ">=7.15.0 <7.30.1",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "zod@4.4.3#1243066",
+          "name": "zod",
+          "version": "4.4.3",
+          "advisoryId": 1243066,
+          "advisoryUrl": "https://github.com/advisories/GHSA-mrhx-c7xc-m3w5",
+          "title": "Zod can exhaust memory while validating oversized constrained collections",
+          "severity": "high",
+          "vulnerableVersions": "<4.6.6",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "zod@4.6.5#1243066",
+          "name": "zod",
+          "version": "4.6.5",
+          "advisoryId": 1243066,
+          "advisoryUrl": "https://github.com/advisories/GHSA-mrhx-c7xc-m3w5",
+          "title": "Zod can exhaust memory while validating oversized constrained collections",
+          "severity": "high",
+          "vulnerableVersions": "<4.6.6",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        }
+      ],
+      "introducedOrUpgradedAdvisories": [],
+      "introducedHighOrCritical": 0
+    },
+    "xls-cfb-biff": {
+      "closurePackageVersionPairs": 724,
+      "recordedCurrentPackageCount": 724,
+      "uniqueNames": 698,
+      "payloadSha256": "9dfc721acb179d9e62657be0a98126069fcbaf0826c159cff5efa770b300b9ce",
+      "httpStatus": 200,
+      "severityCounts": {
+        "critical": 0,
+        "high": 24,
+        "moderate": 16,
+        "low": 3,
+        "unknown": 0,
+        "total": 43
+      },
+      "advisories": [
+        {
+          "key": "@modelcontextprotocol/client@2.2.0#1244497",
+          "name": "@modelcontextprotocol/client",
+          "version": "2.2.0",
+          "advisoryId": 1244497,
+          "advisoryUrl": "https://github.com/advisories/GHSA-6prh-2h8m-c8cw",
+          "title": "MCP TypeScript client SDK: HTTP client transports and OAuth requests followed cross-origin redirects and re-sent custom headers and request bodies",
+          "severity": "moderate",
+          "vulnerableVersions": ">=2.0.0 <2.3.0",
+          "cvss": {
+            "score": 6.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:L/A:N"
+          }
+        },
+        {
+          "key": "adm-zip@0.6.0#1193734",
+          "name": "adm-zip",
+          "version": "0.6.0",
+          "advisoryId": 1193734,
+          "advisoryUrl": "https://github.com/advisories/GHSA-vwc7-r8mq-g2x9",
+          "title": "adm-zip extraction follows destination symlinks, allowing arbitrary file overwrite",
+          "severity": "moderate",
+          "vulnerableVersions": ">=0.5.9 <=0.6.0",
+          "cvss": {
+            "score": 6.5,
+            "vectorString": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:C/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "adm-zip@0.6.0#1239030",
+          "name": "adm-zip",
+          "version": "0.6.0",
+          "advisoryId": 1239030,
+          "advisoryUrl": "https://github.com/advisories/GHSA-7q85-xj36-vmfc",
+          "title": "adm-zip: Uncontrolled memory allocation via the declared uncompressed size (DoS)",
+          "severity": "high",
+          "vulnerableVersions": "<0.6.1",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "adm-zip@0.6.0#1240032",
+          "name": "adm-zip",
+          "version": "0.6.0",
+          "advisoryId": 1240032,
+          "advisoryUrl": "https://github.com/advisories/GHSA-rcw4-f5rp-g42v",
+          "title": "adm-zip: Decompression-bomb protection (fix for CVE-2026-39244) can be bypassed by declaring uncompressed size as 0",
+          "severity": "high",
+          "vulnerableVersions": "<=0.6.0",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "adm-zip@0.6.0#1240034",
+          "name": "adm-zip",
+          "version": "0.6.0",
+          "advisoryId": 1240034,
+          "advisoryUrl": "https://github.com/advisories/GHSA-j5f4-cc29-5x44",
+          "title": "adm-zip extraction preserves SUID/SGID bits from untrusted ZIPs -> local privilege escalation",
+          "severity": "high",
+          "vulnerableVersions": "<=0.6.0",
+          "cvss": {
+            "score": 7.1,
+            "vectorString": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N"
+          }
+        },
+        {
+          "key": "adm-zip@0.6.0#1240064",
+          "name": "adm-zip",
+          "version": "0.6.0",
+          "advisoryId": 1240064,
+          "advisoryUrl": "https://github.com/advisories/GHSA-p634-w6r4-rjp2",
+          "title": "adm-zip: Duplicate ZIP entry names: getEntry() and extractAllTo() resolve to different content",
+          "severity": "moderate",
+          "vulnerableVersions": "<=0.6.0",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "adm-zip@0.6.0#1240065",
+          "name": "adm-zip",
+          "version": "0.6.0",
+          "advisoryId": 1240065,
+          "advisoryUrl": "https://github.com/advisories/GHSA-c6fg-446q-cg94",
+          "title": "adm-zip: getDataAsync() bypasses the maxOutputLength size guard enforced by the synchronous getData() path",
+          "severity": "moderate",
+          "vulnerableVersions": "<=0.6.0",
+          "cvss": {
+            "score": 5.3,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L"
+          }
+        },
+        {
+          "key": "adm-zip@0.6.0#1240066",
+          "name": "adm-zip",
+          "version": "0.6.0",
+          "advisoryId": 1240066,
+          "advisoryUrl": "https://github.com/advisories/GHSA-8238-w5pm-2374",
+          "title": "adm-zip: Unhandled error event in async DEFLATE decompression crashes Node.js process (DoS)",
+          "severity": "high",
+          "vulnerableVersions": "<=0.6.0",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "compression@1.8.1#1241221",
+          "name": "compression",
+          "version": "1.8.1",
+          "advisoryId": 1241221,
+          "advisoryUrl": "https://github.com/advisories/GHSA-vc2v-76pw-4v95",
+          "title": "compression vulnerable to Denial of Service via memory leak on premature response close",
+          "severity": "high",
+          "vulnerableVersions": "<1.8.2",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1158521",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1158521,
+          "advisoryUrl": "https://github.com/advisories/GHSA-5jgf-p345-68v8",
+          "title": "fast-uri vulnerable to host confusion via skipped IDN canonicalization on scheme-relative references",
+          "severity": "high",
+          "vulnerableVersions": ">=3.1.3 <3.1.6",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1158524",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1158524,
+          "advisoryUrl": "https://github.com/advisories/GHSA-f65p-4m7j-42xc",
+          "title": "fast-uri vulnerable to server-side request forgery via malformed IPv6 normalization",
+          "severity": "high",
+          "vulnerableVersions": ">=3.0.0 <3.1.6",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1158527",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1158527,
+          "advisoryUrl": "https://github.com/advisories/GHSA-fph4-wmhf-6fwf",
+          "title": "fast-uri vulnerable to server-side request forgery via repeated hostname percent-decoding",
+          "severity": "high",
+          "vulnerableVersions": ">=3.1.2 <3.1.6",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1158530",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1158530,
+          "advisoryUrl": "https://github.com/advisories/GHSA-jqff-g426-hqxp",
+          "title": "fast-uri vulnerable to host confusion via percent-encoded scheme normalization",
+          "severity": "high",
+          "vulnerableVersions": ">=3.0.0 <3.1.6",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1239943",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1239943,
+          "advisoryUrl": "https://github.com/advisories/GHSA-qw65-cvwx-89v3",
+          "title": "fast-uri vulnerable to authority injection via an unvalidated port in serialize",
+          "severity": "high",
+          "vulnerableVersions": ">=3.0.0 <3.1.7",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1240091",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1240091,
+          "advisoryUrl": "https://github.com/advisories/GHSA-hrr3-gc8f-f4qj",
+          "title": "fast-uri vulnerable to inconsistent host case normalization via percent-encoded octets",
+          "severity": "moderate",
+          "vulnerableVersions": ">=3.0.0 <3.1.8",
+          "cvss": {
+            "score": 4.8,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1243098",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1243098,
+          "advisoryUrl": "https://github.com/advisories/GHSA-w74x-v6f9-j3xg",
+          "title": "fast-uri vulnerable to URI scheme spoofing via percent-encoded scheme decoding",
+          "severity": "moderate",
+          "vulnerableVersions": ">=3.0.0 <3.1.9",
+          "cvss": {
+            "score": 6.1,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1243101",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1243101,
+          "advisoryUrl": "https://github.com/advisories/GHSA-xhq7-xmqj-769h",
+          "title": "fast-uri vulnerable to improper path equivalence in relative reference normalization",
+          "severity": "low",
+          "vulnerableVersions": ">=3.0.0 <3.1.9",
+          "cvss": {
+            "score": 3.7,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1243104",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1243104,
+          "advisoryUrl": "https://github.com/advisories/GHSA-wjr9-j795-jxcr",
+          "title": "fast-uri vulnerable to host confusion via unchecked WHATWG host canonicalization",
+          "severity": "moderate",
+          "vulnerableVersions": ">=3.1.3 <3.1.9",
+          "cvss": {
+            "score": 4.8,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1243107",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1243107,
+          "advisoryUrl": "https://github.com/advisories/GHSA-333x-w4r6-6crp",
+          "title": "fast-uri vulnerable to scheme injection via an unescaped first-segment colon in suffix references",
+          "severity": "low",
+          "vulnerableVersions": ">=3.0.0 <3.1.9",
+          "cvss": {
+            "score": 3.7,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:N"
+          }
+        },
+        {
+          "key": "fflate@0.8.2#1164782",
+          "name": "fflate",
+          "version": "0.8.2",
+          "advisoryId": 1164782,
+          "advisoryUrl": "https://github.com/advisories/GHSA-px8p-9vwx-vf98",
+          "title": "fflate unzipSync can enter an infinite loop when parsing malformed ZIP64 archives",
+          "severity": "moderate",
+          "vulnerableVersions": ">=0.8.0 <0.8.3",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "js-yaml@4.3.1#1193727",
+          "name": "js-yaml",
+          "version": "4.3.1",
+          "advisoryId": 1193727,
+          "advisoryUrl": "https://github.com/advisories/GHSA-2883-xcg3-v3hh",
+          "title": "js-yaml: maxTotalMergeKeys does not limit CPU use for empty merge sources",
+          "severity": "high",
+          "vulnerableVersions": ">=4.0.0 <4.3.2",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "katex@0.16.47#1241206",
+          "name": "katex",
+          "version": "0.16.47",
+          "advisoryId": 1241206,
+          "advisoryUrl": "https://github.com/advisories/GHSA-238p-pmpm-9mq7",
+          "title": "KaTeX: Existing prototype pollution can bypass trust restrictions",
+          "severity": "low",
+          "vulnerableVersions": ">=0.11.0 <0.18.2",
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          }
+        },
+        {
+          "key": "pnpm@11.8.0#1158509",
+          "name": "pnpm",
+          "version": "11.8.0",
+          "advisoryId": 1158509,
+          "advisoryUrl": "https://github.com/advisories/GHSA-c59q-g84q-2gj5",
+          "title": "pnpm: Virtual store linker path traversal via unvalidated depPath name in lockfileToDepGraph",
+          "severity": "high",
+          "vulnerableVersions": ">=11.0.0 <11.11.0",
+          "cvss": {
+            "score": 7.1,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:N/I:H/A:L"
+          }
+        },
+        {
+          "key": "pnpm@11.8.0#1158511",
+          "name": "pnpm",
+          "version": "11.8.0",
+          "advisoryId": 1158511,
+          "advisoryUrl": "https://github.com/advisories/GHSA-vq4v-j7r6-jq4m",
+          "title": "pnpm: A tarball dependency's manifest `name` escapes node_modules → arbitrary file write/overwrite on install",
+          "severity": "high",
+          "vulnerableVersions": ">=11.0.0 <11.11.0",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H"
+          }
+        },
+        {
+          "key": "pnpm@11.8.0#1153191",
+          "name": "pnpm",
+          "version": "11.8.0",
+          "advisoryId": 1153191,
+          "advisoryUrl": "https://github.com/advisories/GHSA-vx52-2968-3vc6",
+          "title": "pnpm: Environment secrets exfiltrated via env-placeholder expansion in proxy settings read from an untrusted pnpm-workspace.yaml",
+          "severity": "high",
+          "vulnerableVersions": ">=11.0.0 <11.11.0",
+          "cvss": {
+            "score": 7.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:H/I:N/A:N"
+          }
+        },
+        {
+          "key": "undici@8.11.2#1243077",
+          "name": "undici",
+          "version": "8.11.2",
+          "advisoryId": 1243077,
+          "advisoryUrl": "https://github.com/advisories/GHSA-4qv8-2p9j-2685",
+          "title": "undici vulnerable to Denial of Service via unbounded memory in the EventSource parser",
+          "severity": "moderate",
+          "vulnerableVersions": ">=8.0.0 <8.12.2",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@7.30.0#1243078",
+          "name": "undici",
+          "version": "7.30.0",
+          "advisoryId": 1243078,
+          "advisoryUrl": "https://github.com/advisories/GHSA-4qv8-2p9j-2685",
+          "title": "undici vulnerable to Denial of Service via unbounded memory in the EventSource parser",
+          "severity": "moderate",
+          "vulnerableVersions": ">=7.0.0 <7.30.1",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@8.11.2#1243080",
+          "name": "undici",
+          "version": "8.11.2",
+          "advisoryId": 1243080,
+          "advisoryUrl": "https://github.com/advisories/GHSA-f72v-6w45-q472",
+          "title": "undici vulnerable to Subresource Integrity bypass via non-lowercase algorithm tokens",
+          "severity": "moderate",
+          "vulnerableVersions": ">=8.0.0 <8.12.2",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "undici@7.30.0#1243081",
+          "name": "undici",
+          "version": "7.30.0",
+          "advisoryId": 1243081,
+          "advisoryUrl": "https://github.com/advisories/GHSA-f72v-6w45-q472",
+          "title": "undici vulnerable to Subresource Integrity bypass via non-lowercase algorithm tokens",
+          "severity": "moderate",
+          "vulnerableVersions": ">=7.15.0 <7.30.1",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "undici@8.11.2#1243112",
+          "name": "undici",
+          "version": "8.11.2",
+          "advisoryId": 1243112,
+          "advisoryUrl": "https://github.com/advisories/GHSA-xjj6-f33q-929c",
+          "title": "undici vulnerable to Denial of Service via unhandled error on excessive content-encodings",
+          "severity": "high",
+          "vulnerableVersions": ">=8.0.0 <8.12.2",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@7.30.0#1243113",
+          "name": "undici",
+          "version": "7.30.0",
+          "advisoryId": 1243113,
+          "advisoryUrl": "https://github.com/advisories/GHSA-xjj6-f33q-929c",
+          "title": "undici vulnerable to Denial of Service via unhandled error on excessive content-encodings",
+          "severity": "high",
+          "vulnerableVersions": ">=7.18.0 <7.30.1",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@8.11.2#1243472",
+          "name": "undici",
+          "version": "8.11.2",
+          "advisoryId": 1243472,
+          "advisoryUrl": "https://github.com/advisories/GHSA-4w7w-5xrc-9h26",
+          "title": "undici vulnerable to cache poisoning and cross-user disclosure via cross-origin redirects",
+          "severity": "high",
+          "vulnerableVersions": ">=8.0.0 <8.12.2",
+          "cvss": {
+            "score": 7.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+          }
+        },
+        {
+          "key": "undici@7.30.0#1243473",
+          "name": "undici",
+          "version": "7.30.0",
+          "advisoryId": 1243473,
+          "advisoryUrl": "https://github.com/advisories/GHSA-4w7w-5xrc-9h26",
+          "title": "undici vulnerable to cache poisoning and cross-user disclosure via cross-origin redirects",
+          "severity": "high",
+          "vulnerableVersions": ">=7.0.0 <7.30.1",
+          "cvss": {
+            "score": 7.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+          }
+        },
+        {
+          "key": "undici@8.11.2#1243474",
+          "name": "undici",
+          "version": "8.11.2",
+          "advisoryId": 1243474,
+          "advisoryUrl": "https://github.com/advisories/GHSA-2m5v-pch6-74hx",
+          "title": "undici vulnerable to TLS certificate validation bypass via dropped tls options in Agent",
+          "severity": "high",
+          "vulnerableVersions": ">=8.0.0 <8.12.2",
+          "cvss": {
+            "score": 7.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+          }
+        },
+        {
+          "key": "undici@7.30.0#1243475",
+          "name": "undici",
+          "version": "7.30.0",
+          "advisoryId": 1243475,
+          "advisoryUrl": "https://github.com/advisories/GHSA-2m5v-pch6-74hx",
+          "title": "undici vulnerable to TLS certificate validation bypass via dropped tls options in Agent",
+          "severity": "high",
+          "vulnerableVersions": ">=7.0.0 <7.30.1",
+          "cvss": {
+            "score": 7.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+          }
+        },
+        {
+          "key": "undici@8.11.2#1243477",
+          "name": "undici",
+          "version": "8.11.2",
+          "advisoryId": 1243477,
+          "advisoryUrl": "https://github.com/advisories/GHSA-qrxm-fqhp-jwvm",
+          "title": "undici vulnerable to Denial of Service via TLS 1.2 certificate-changing renegotiation",
+          "severity": "high",
+          "vulnerableVersions": ">=8.0.0 <8.12.2",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@7.30.0#1243478",
+          "name": "undici",
+          "version": "7.30.0",
+          "advisoryId": 1243478,
+          "advisoryUrl": "https://github.com/advisories/GHSA-qrxm-fqhp-jwvm",
+          "title": "undici vulnerable to Denial of Service via TLS 1.2 certificate-changing renegotiation",
+          "severity": "high",
+          "vulnerableVersions": ">=7.0.0 <7.30.1",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@8.11.2#1243480",
+          "name": "undici",
+          "version": "8.11.2",
+          "advisoryId": 1243480,
+          "advisoryUrl": "https://github.com/advisories/GHSA-9fm3-97px-rjf6",
+          "title": "undici WebSocket client vulnerable to Denial of Service via unbounded automatic PONG buffering",
+          "severity": "moderate",
+          "vulnerableVersions": ">=8.0.0 <8.12.2",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@7.30.0#1243481",
+          "name": "undici",
+          "version": "7.30.0",
+          "advisoryId": 1243481,
+          "advisoryUrl": "https://github.com/advisories/GHSA-9fm3-97px-rjf6",
+          "title": "undici WebSocket client vulnerable to Denial of Service via unbounded automatic PONG buffering",
+          "severity": "moderate",
+          "vulnerableVersions": ">=7.0.0 <7.30.1",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@8.11.2#1243483",
+          "name": "undici",
+          "version": "8.11.2",
+          "advisoryId": 1243483,
+          "advisoryUrl": "https://github.com/advisories/GHSA-55wc-3pg8-jfw6",
+          "title": "undici vulnerable to Denial of Service via unhandled exception in the decompress interceptor",
+          "severity": "moderate",
+          "vulnerableVersions": ">=8.0.0 <8.12.2",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@7.30.0#1243484",
+          "name": "undici",
+          "version": "7.30.0",
+          "advisoryId": 1243484,
+          "advisoryUrl": "https://github.com/advisories/GHSA-55wc-3pg8-jfw6",
+          "title": "undici vulnerable to Denial of Service via unhandled exception in the decompress interceptor",
+          "severity": "moderate",
+          "vulnerableVersions": ">=7.15.0 <7.30.1",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "zod@4.4.3#1243066",
+          "name": "zod",
+          "version": "4.4.3",
+          "advisoryId": 1243066,
+          "advisoryUrl": "https://github.com/advisories/GHSA-mrhx-c7xc-m3w5",
+          "title": "Zod can exhaust memory while validating oversized constrained collections",
+          "severity": "high",
+          "vulnerableVersions": "<4.6.6",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "zod@4.6.5#1243066",
+          "name": "zod",
+          "version": "4.6.5",
+          "advisoryId": 1243066,
+          "advisoryUrl": "https://github.com/advisories/GHSA-mrhx-c7xc-m3w5",
+          "title": "Zod can exhaust memory while validating oversized constrained collections",
+          "severity": "high",
+          "vulnerableVersions": "<4.6.6",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        }
+      ],
+      "introducedOrUpgradedAdvisories": [],
+      "introducedHighOrCritical": 0
+    },
+    "ppt-cfb-current-persist": {
+      "closurePackageVersionPairs": 724,
+      "recordedCurrentPackageCount": 724,
+      "uniqueNames": 698,
+      "payloadSha256": "9dfc721acb179d9e62657be0a98126069fcbaf0826c159cff5efa770b300b9ce",
+      "httpStatus": 200,
+      "severityCounts": {
+        "critical": 0,
+        "high": 24,
+        "moderate": 16,
+        "low": 3,
+        "unknown": 0,
+        "total": 43
+      },
+      "advisories": [
+        {
+          "key": "@modelcontextprotocol/client@2.2.0#1244497",
+          "name": "@modelcontextprotocol/client",
+          "version": "2.2.0",
+          "advisoryId": 1244497,
+          "advisoryUrl": "https://github.com/advisories/GHSA-6prh-2h8m-c8cw",
+          "title": "MCP TypeScript client SDK: HTTP client transports and OAuth requests followed cross-origin redirects and re-sent custom headers and request bodies",
+          "severity": "moderate",
+          "vulnerableVersions": ">=2.0.0 <2.3.0",
+          "cvss": {
+            "score": 6.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:L/A:N"
+          }
+        },
+        {
+          "key": "adm-zip@0.6.0#1193734",
+          "name": "adm-zip",
+          "version": "0.6.0",
+          "advisoryId": 1193734,
+          "advisoryUrl": "https://github.com/advisories/GHSA-vwc7-r8mq-g2x9",
+          "title": "adm-zip extraction follows destination symlinks, allowing arbitrary file overwrite",
+          "severity": "moderate",
+          "vulnerableVersions": ">=0.5.9 <=0.6.0",
+          "cvss": {
+            "score": 6.5,
+            "vectorString": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:C/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "adm-zip@0.6.0#1239030",
+          "name": "adm-zip",
+          "version": "0.6.0",
+          "advisoryId": 1239030,
+          "advisoryUrl": "https://github.com/advisories/GHSA-7q85-xj36-vmfc",
+          "title": "adm-zip: Uncontrolled memory allocation via the declared uncompressed size (DoS)",
+          "severity": "high",
+          "vulnerableVersions": "<0.6.1",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "adm-zip@0.6.0#1240032",
+          "name": "adm-zip",
+          "version": "0.6.0",
+          "advisoryId": 1240032,
+          "advisoryUrl": "https://github.com/advisories/GHSA-rcw4-f5rp-g42v",
+          "title": "adm-zip: Decompression-bomb protection (fix for CVE-2026-39244) can be bypassed by declaring uncompressed size as 0",
+          "severity": "high",
+          "vulnerableVersions": "<=0.6.0",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "adm-zip@0.6.0#1240034",
+          "name": "adm-zip",
+          "version": "0.6.0",
+          "advisoryId": 1240034,
+          "advisoryUrl": "https://github.com/advisories/GHSA-j5f4-cc29-5x44",
+          "title": "adm-zip extraction preserves SUID/SGID bits from untrusted ZIPs -> local privilege escalation",
+          "severity": "high",
+          "vulnerableVersions": "<=0.6.0",
+          "cvss": {
+            "score": 7.1,
+            "vectorString": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N"
+          }
+        },
+        {
+          "key": "adm-zip@0.6.0#1240064",
+          "name": "adm-zip",
+          "version": "0.6.0",
+          "advisoryId": 1240064,
+          "advisoryUrl": "https://github.com/advisories/GHSA-p634-w6r4-rjp2",
+          "title": "adm-zip: Duplicate ZIP entry names: getEntry() and extractAllTo() resolve to different content",
+          "severity": "moderate",
+          "vulnerableVersions": "<=0.6.0",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "adm-zip@0.6.0#1240065",
+          "name": "adm-zip",
+          "version": "0.6.0",
+          "advisoryId": 1240065,
+          "advisoryUrl": "https://github.com/advisories/GHSA-c6fg-446q-cg94",
+          "title": "adm-zip: getDataAsync() bypasses the maxOutputLength size guard enforced by the synchronous getData() path",
+          "severity": "moderate",
+          "vulnerableVersions": "<=0.6.0",
+          "cvss": {
+            "score": 5.3,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L"
+          }
+        },
+        {
+          "key": "adm-zip@0.6.0#1240066",
+          "name": "adm-zip",
+          "version": "0.6.0",
+          "advisoryId": 1240066,
+          "advisoryUrl": "https://github.com/advisories/GHSA-8238-w5pm-2374",
+          "title": "adm-zip: Unhandled error event in async DEFLATE decompression crashes Node.js process (DoS)",
+          "severity": "high",
+          "vulnerableVersions": "<=0.6.0",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "compression@1.8.1#1241221",
+          "name": "compression",
+          "version": "1.8.1",
+          "advisoryId": 1241221,
+          "advisoryUrl": "https://github.com/advisories/GHSA-vc2v-76pw-4v95",
+          "title": "compression vulnerable to Denial of Service via memory leak on premature response close",
+          "severity": "high",
+          "vulnerableVersions": "<1.8.2",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1158521",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1158521,
+          "advisoryUrl": "https://github.com/advisories/GHSA-5jgf-p345-68v8",
+          "title": "fast-uri vulnerable to host confusion via skipped IDN canonicalization on scheme-relative references",
+          "severity": "high",
+          "vulnerableVersions": ">=3.1.3 <3.1.6",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1158524",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1158524,
+          "advisoryUrl": "https://github.com/advisories/GHSA-f65p-4m7j-42xc",
+          "title": "fast-uri vulnerable to server-side request forgery via malformed IPv6 normalization",
+          "severity": "high",
+          "vulnerableVersions": ">=3.0.0 <3.1.6",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1158527",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1158527,
+          "advisoryUrl": "https://github.com/advisories/GHSA-fph4-wmhf-6fwf",
+          "title": "fast-uri vulnerable to server-side request forgery via repeated hostname percent-decoding",
+          "severity": "high",
+          "vulnerableVersions": ">=3.1.2 <3.1.6",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1158530",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1158530,
+          "advisoryUrl": "https://github.com/advisories/GHSA-jqff-g426-hqxp",
+          "title": "fast-uri vulnerable to host confusion via percent-encoded scheme normalization",
+          "severity": "high",
+          "vulnerableVersions": ">=3.0.0 <3.1.6",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1239943",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1239943,
+          "advisoryUrl": "https://github.com/advisories/GHSA-qw65-cvwx-89v3",
+          "title": "fast-uri vulnerable to authority injection via an unvalidated port in serialize",
+          "severity": "high",
+          "vulnerableVersions": ">=3.0.0 <3.1.7",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1240091",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1240091,
+          "advisoryUrl": "https://github.com/advisories/GHSA-hrr3-gc8f-f4qj",
+          "title": "fast-uri vulnerable to inconsistent host case normalization via percent-encoded octets",
+          "severity": "moderate",
+          "vulnerableVersions": ">=3.0.0 <3.1.8",
+          "cvss": {
+            "score": 4.8,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1243098",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1243098,
+          "advisoryUrl": "https://github.com/advisories/GHSA-w74x-v6f9-j3xg",
+          "title": "fast-uri vulnerable to URI scheme spoofing via percent-encoded scheme decoding",
+          "severity": "moderate",
+          "vulnerableVersions": ">=3.0.0 <3.1.9",
+          "cvss": {
+            "score": 6.1,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1243101",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1243101,
+          "advisoryUrl": "https://github.com/advisories/GHSA-xhq7-xmqj-769h",
+          "title": "fast-uri vulnerable to improper path equivalence in relative reference normalization",
+          "severity": "low",
+          "vulnerableVersions": ">=3.0.0 <3.1.9",
+          "cvss": {
+            "score": 3.7,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1243104",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1243104,
+          "advisoryUrl": "https://github.com/advisories/GHSA-wjr9-j795-jxcr",
+          "title": "fast-uri vulnerable to host confusion via unchecked WHATWG host canonicalization",
+          "severity": "moderate",
+          "vulnerableVersions": ">=3.1.3 <3.1.9",
+          "cvss": {
+            "score": 4.8,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:N"
+          }
+        },
+        {
+          "key": "fast-uri@3.1.5#1243107",
+          "name": "fast-uri",
+          "version": "3.1.5",
+          "advisoryId": 1243107,
+          "advisoryUrl": "https://github.com/advisories/GHSA-333x-w4r6-6crp",
+          "title": "fast-uri vulnerable to scheme injection via an unescaped first-segment colon in suffix references",
+          "severity": "low",
+          "vulnerableVersions": ">=3.0.0 <3.1.9",
+          "cvss": {
+            "score": 3.7,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:N"
+          }
+        },
+        {
+          "key": "fflate@0.8.2#1164782",
+          "name": "fflate",
+          "version": "0.8.2",
+          "advisoryId": 1164782,
+          "advisoryUrl": "https://github.com/advisories/GHSA-px8p-9vwx-vf98",
+          "title": "fflate unzipSync can enter an infinite loop when parsing malformed ZIP64 archives",
+          "severity": "moderate",
+          "vulnerableVersions": ">=0.8.0 <0.8.3",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "js-yaml@4.3.1#1193727",
+          "name": "js-yaml",
+          "version": "4.3.1",
+          "advisoryId": 1193727,
+          "advisoryUrl": "https://github.com/advisories/GHSA-2883-xcg3-v3hh",
+          "title": "js-yaml: maxTotalMergeKeys does not limit CPU use for empty merge sources",
+          "severity": "high",
+          "vulnerableVersions": ">=4.0.0 <4.3.2",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "katex@0.16.47#1241206",
+          "name": "katex",
+          "version": "0.16.47",
+          "advisoryId": 1241206,
+          "advisoryUrl": "https://github.com/advisories/GHSA-238p-pmpm-9mq7",
+          "title": "KaTeX: Existing prototype pollution can bypass trust restrictions",
+          "severity": "low",
+          "vulnerableVersions": ">=0.11.0 <0.18.2",
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          }
+        },
+        {
+          "key": "pnpm@11.8.0#1158509",
+          "name": "pnpm",
+          "version": "11.8.0",
+          "advisoryId": 1158509,
+          "advisoryUrl": "https://github.com/advisories/GHSA-c59q-g84q-2gj5",
+          "title": "pnpm: Virtual store linker path traversal via unvalidated depPath name in lockfileToDepGraph",
+          "severity": "high",
+          "vulnerableVersions": ">=11.0.0 <11.11.0",
+          "cvss": {
+            "score": 7.1,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:N/I:H/A:L"
+          }
+        },
+        {
+          "key": "pnpm@11.8.0#1158511",
+          "name": "pnpm",
+          "version": "11.8.0",
+          "advisoryId": 1158511,
+          "advisoryUrl": "https://github.com/advisories/GHSA-vq4v-j7r6-jq4m",
+          "title": "pnpm: A tarball dependency's manifest `name` escapes node_modules → arbitrary file write/overwrite on install",
+          "severity": "high",
+          "vulnerableVersions": ">=11.0.0 <11.11.0",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H"
+          }
+        },
+        {
+          "key": "pnpm@11.8.0#1153191",
+          "name": "pnpm",
+          "version": "11.8.0",
+          "advisoryId": 1153191,
+          "advisoryUrl": "https://github.com/advisories/GHSA-vx52-2968-3vc6",
+          "title": "pnpm: Environment secrets exfiltrated via env-placeholder expansion in proxy settings read from an untrusted pnpm-workspace.yaml",
+          "severity": "high",
+          "vulnerableVersions": ">=11.0.0 <11.11.0",
+          "cvss": {
+            "score": 7.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:H/I:N/A:N"
+          }
+        },
+        {
+          "key": "undici@8.11.2#1243077",
+          "name": "undici",
+          "version": "8.11.2",
+          "advisoryId": 1243077,
+          "advisoryUrl": "https://github.com/advisories/GHSA-4qv8-2p9j-2685",
+          "title": "undici vulnerable to Denial of Service via unbounded memory in the EventSource parser",
+          "severity": "moderate",
+          "vulnerableVersions": ">=8.0.0 <8.12.2",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@7.30.0#1243078",
+          "name": "undici",
+          "version": "7.30.0",
+          "advisoryId": 1243078,
+          "advisoryUrl": "https://github.com/advisories/GHSA-4qv8-2p9j-2685",
+          "title": "undici vulnerable to Denial of Service via unbounded memory in the EventSource parser",
+          "severity": "moderate",
+          "vulnerableVersions": ">=7.0.0 <7.30.1",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@8.11.2#1243080",
+          "name": "undici",
+          "version": "8.11.2",
+          "advisoryId": 1243080,
+          "advisoryUrl": "https://github.com/advisories/GHSA-f72v-6w45-q472",
+          "title": "undici vulnerable to Subresource Integrity bypass via non-lowercase algorithm tokens",
+          "severity": "moderate",
+          "vulnerableVersions": ">=8.0.0 <8.12.2",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "undici@7.30.0#1243081",
+          "name": "undici",
+          "version": "7.30.0",
+          "advisoryId": 1243081,
+          "advisoryUrl": "https://github.com/advisories/GHSA-f72v-6w45-q472",
+          "title": "undici vulnerable to Subresource Integrity bypass via non-lowercase algorithm tokens",
+          "severity": "moderate",
+          "vulnerableVersions": ">=7.15.0 <7.30.1",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:N"
+          }
+        },
+        {
+          "key": "undici@8.11.2#1243112",
+          "name": "undici",
+          "version": "8.11.2",
+          "advisoryId": 1243112,
+          "advisoryUrl": "https://github.com/advisories/GHSA-xjj6-f33q-929c",
+          "title": "undici vulnerable to Denial of Service via unhandled error on excessive content-encodings",
+          "severity": "high",
+          "vulnerableVersions": ">=8.0.0 <8.12.2",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@7.30.0#1243113",
+          "name": "undici",
+          "version": "7.30.0",
+          "advisoryId": 1243113,
+          "advisoryUrl": "https://github.com/advisories/GHSA-xjj6-f33q-929c",
+          "title": "undici vulnerable to Denial of Service via unhandled error on excessive content-encodings",
+          "severity": "high",
+          "vulnerableVersions": ">=7.18.0 <7.30.1",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@8.11.2#1243472",
+          "name": "undici",
+          "version": "8.11.2",
+          "advisoryId": 1243472,
+          "advisoryUrl": "https://github.com/advisories/GHSA-4w7w-5xrc-9h26",
+          "title": "undici vulnerable to cache poisoning and cross-user disclosure via cross-origin redirects",
+          "severity": "high",
+          "vulnerableVersions": ">=8.0.0 <8.12.2",
+          "cvss": {
+            "score": 7.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+          }
+        },
+        {
+          "key": "undici@7.30.0#1243473",
+          "name": "undici",
+          "version": "7.30.0",
+          "advisoryId": 1243473,
+          "advisoryUrl": "https://github.com/advisories/GHSA-4w7w-5xrc-9h26",
+          "title": "undici vulnerable to cache poisoning and cross-user disclosure via cross-origin redirects",
+          "severity": "high",
+          "vulnerableVersions": ">=7.0.0 <7.30.1",
+          "cvss": {
+            "score": 7.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+          }
+        },
+        {
+          "key": "undici@8.11.2#1243474",
+          "name": "undici",
+          "version": "8.11.2",
+          "advisoryId": 1243474,
+          "advisoryUrl": "https://github.com/advisories/GHSA-2m5v-pch6-74hx",
+          "title": "undici vulnerable to TLS certificate validation bypass via dropped tls options in Agent",
+          "severity": "high",
+          "vulnerableVersions": ">=8.0.0 <8.12.2",
+          "cvss": {
+            "score": 7.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+          }
+        },
+        {
+          "key": "undici@7.30.0#1243475",
+          "name": "undici",
+          "version": "7.30.0",
+          "advisoryId": 1243475,
+          "advisoryUrl": "https://github.com/advisories/GHSA-2m5v-pch6-74hx",
+          "title": "undici vulnerable to TLS certificate validation bypass via dropped tls options in Agent",
+          "severity": "high",
+          "vulnerableVersions": ">=7.0.0 <7.30.1",
+          "cvss": {
+            "score": 7.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+          }
+        },
+        {
+          "key": "undici@8.11.2#1243477",
+          "name": "undici",
+          "version": "8.11.2",
+          "advisoryId": 1243477,
+          "advisoryUrl": "https://github.com/advisories/GHSA-qrxm-fqhp-jwvm",
+          "title": "undici vulnerable to Denial of Service via TLS 1.2 certificate-changing renegotiation",
+          "severity": "high",
+          "vulnerableVersions": ">=8.0.0 <8.12.2",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@7.30.0#1243478",
+          "name": "undici",
+          "version": "7.30.0",
+          "advisoryId": 1243478,
+          "advisoryUrl": "https://github.com/advisories/GHSA-qrxm-fqhp-jwvm",
+          "title": "undici vulnerable to Denial of Service via TLS 1.2 certificate-changing renegotiation",
+          "severity": "high",
+          "vulnerableVersions": ">=7.0.0 <7.30.1",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@8.11.2#1243480",
+          "name": "undici",
+          "version": "8.11.2",
+          "advisoryId": 1243480,
+          "advisoryUrl": "https://github.com/advisories/GHSA-9fm3-97px-rjf6",
+          "title": "undici WebSocket client vulnerable to Denial of Service via unbounded automatic PONG buffering",
+          "severity": "moderate",
+          "vulnerableVersions": ">=8.0.0 <8.12.2",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@7.30.0#1243481",
+          "name": "undici",
+          "version": "7.30.0",
+          "advisoryId": 1243481,
+          "advisoryUrl": "https://github.com/advisories/GHSA-9fm3-97px-rjf6",
+          "title": "undici WebSocket client vulnerable to Denial of Service via unbounded automatic PONG buffering",
+          "severity": "moderate",
+          "vulnerableVersions": ">=7.0.0 <7.30.1",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@8.11.2#1243483",
+          "name": "undici",
+          "version": "8.11.2",
+          "advisoryId": 1243483,
+          "advisoryUrl": "https://github.com/advisories/GHSA-55wc-3pg8-jfw6",
+          "title": "undici vulnerable to Denial of Service via unhandled exception in the decompress interceptor",
+          "severity": "moderate",
+          "vulnerableVersions": ">=8.0.0 <8.12.2",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "undici@7.30.0#1243484",
+          "name": "undici",
+          "version": "7.30.0",
+          "advisoryId": 1243484,
+          "advisoryUrl": "https://github.com/advisories/GHSA-55wc-3pg8-jfw6",
+          "title": "undici vulnerable to Denial of Service via unhandled exception in the decompress interceptor",
+          "severity": "moderate",
+          "vulnerableVersions": ">=7.15.0 <7.30.1",
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "zod@4.4.3#1243066",
+          "name": "zod",
+          "version": "4.4.3",
+          "advisoryId": 1243066,
+          "advisoryUrl": "https://github.com/advisories/GHSA-mrhx-c7xc-m3w5",
+          "title": "Zod can exhaust memory while validating oversized constrained collections",
+          "severity": "high",
+          "vulnerableVersions": "<4.6.6",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        },
+        {
+          "key": "zod@4.6.5#1243066",
+          "name": "zod",
+          "version": "4.6.5",
+          "advisoryId": 1243066,
+          "advisoryUrl": "https://github.com/advisories/GHSA-mrhx-c7xc-m3w5",
+          "title": "Zod can exhaust memory while validating oversized constrained collections",
+          "severity": "high",
+          "vulnerableVersions": "<4.6.6",
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          }
+        }
+      ],
+      "introducedOrUpgradedAdvisories": [],
+      "introducedHighOrCritical": 0
+    }
+  }
+}

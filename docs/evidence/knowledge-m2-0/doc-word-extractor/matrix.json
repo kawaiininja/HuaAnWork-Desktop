@@ -1,0 +1,552 @@
+{
+  "schema": "legacy-office-matrix-v1",
+  "candidateId": "doc-word-extractor",
+  "evidence": "E2E-SYNTHETIC",
+  "platform": "darwin",
+  "arch": "arm64",
+  "config": {
+    "timeoutMs": 60000,
+    "maxOldGenerationSizeMb": 256
+  },
+  "results": [
+    {
+      "id": "D1",
+      "path": "<worktree>/docs/evidence/knowledge-m2-0/doc-word-extractor/fixtures/generated/D1.doc",
+      "sha256": "9e66bcccf01c888f15db974101860b8896547b72481a6f518bd989b5d4221e6f",
+      "expected": {
+        "status": "indexed",
+        "statusReason": "legacy-doc-file-coordinates",
+        "normalizedTextLines": [
+          "D1_当前正文_UTF16LE",
+          "D1_当前正文_8BIT"
+        ],
+        "coordinateKind": "file",
+        "compressedPieceRule": "MS-DOC mapping only; any GBK guess fails",
+        "uncaughtException": false,
+        "locator": {
+          "kind": "file"
+        },
+        "evidence": "E2E-SYNTHETIC",
+        "requiredText": [
+          "D1_当前正文_UTF16LE",
+          "D1_当前正文_8BIT"
+        ],
+        "forbiddenText": [],
+        "sha256": "9e66bcccf01c888f15db974101860b8896547b72481a6f518bd989b5d4221e6f"
+      },
+      "actual": {
+        "kind": "document",
+        "format": "doc",
+        "extractMode": "text",
+        "extractConfigHash": "4905fac099521572fbbca44466252e4215175134444912f1deee50a2a166dd97",
+        "status": "indexed",
+        "statusReason": "legacy-doc-file-coordinates",
+        "sections": [
+          {
+            "headingPath": "",
+            "locator": {
+              "kind": "file"
+            },
+            "text": "D1_当前正文_UTF16LE\nD1_当前正文_8BIT\n"
+          }
+        ],
+        "normalizedTextLines": [
+          "D1_当前正文_UTF16LE",
+          "D1_当前正文_8BIT"
+        ],
+        "normalizedBodyTableLines": [
+          "D1_当前正文_UTF16LE",
+          "D1_当前正文_8BIT"
+        ],
+        "compressedPieceRule": "MS-DOC mapping only; any GBK guess fails",
+        "headerFooterObservation": {
+          "requiredSeparately": true,
+          "exactHeadersIfReturned": [],
+          "exactFootersIfReturned": [],
+          "partialReasonIfAdvertisedFullDocumentOmitsThem": "legacy-doc-headers-footers-unsupported",
+          "baselineBodyTableOutcomeDependsOnHeaderFooterSupport": false
+        },
+        "text": "D1_当前正文_UTF16LE\nD1_当前正文_8BIT\n",
+        "sha256": "9e66bcccf01c888f15db974101860b8896547b72481a6f518bd989b5d4221e6f",
+        "evidence": "E2E-SYNTHETIC",
+        "truncated": false,
+        "durationMs": 53.42925000000001,
+        "observedHeapBytes": 10239656
+      },
+      "ok": true,
+      "errors": []
+    },
+    {
+      "id": "D2",
+      "path": "<worktree>/docs/evidence/knowledge-m2-0/doc-word-extractor/fixtures/generated/D2.doc",
+      "sha256": "f6eb972dc556bf219a480a539d3178d3ead6c92a607aba6cfeaa57e8bb6dddb3",
+      "expected": {
+        "status": "indexed",
+        "statusReason": "legacy-doc-file-coordinates",
+        "normalizedBodyTableLines": [
+          "D2_正文",
+          "D2_表格表头",
+          "D2_表格单元格甲",
+          "D2_表格单元格乙"
+        ],
+        "coordinateKind": "file",
+        "headerFooterObservation": {
+          "requiredSeparately": true,
+          "exactHeadersIfReturned": [
+            "D2_页眉"
+          ],
+          "exactFootersIfReturned": [
+            "D2_页脚"
+          ],
+          "partialReasonIfAdvertisedFullDocumentOmitsThem": "legacy-doc-headers-footers-unsupported",
+          "baselineBodyTableOutcomeDependsOnHeaderFooterSupport": false
+        },
+        "uncaughtException": false,
+        "locator": {
+          "kind": "file"
+        },
+        "evidence": "E2E-SYNTHETIC",
+        "requiredText": [
+          "D2_正文",
+          "D2_表格表头",
+          "D2_表格单元格甲",
+          "D2_表格单元格乙"
+        ],
+        "forbiddenText": [],
+        "sha256": "f6eb972dc556bf219a480a539d3178d3ead6c92a607aba6cfeaa57e8bb6dddb3"
+      },
+      "actual": {
+        "kind": "document",
+        "format": "doc",
+        "extractMode": "text",
+        "extractConfigHash": "4905fac099521572fbbca44466252e4215175134444912f1deee50a2a166dd97",
+        "status": "indexed",
+        "statusReason": "legacy-doc-file-coordinates",
+        "sections": [
+          {
+            "headingPath": "",
+            "locator": {
+              "kind": "file"
+            },
+            "text": "D2_正文\nD2_表格表头\nD2_表格单元格甲\n\nD2_表格单元格乙\n"
+          },
+          {
+            "headingPath": "",
+            "locator": {
+              "kind": "file"
+            },
+            "text": "D2_页眉\nD2_页脚"
+          }
+        ],
+        "normalizedTextLines": [
+          "D2_正文",
+          "D2_表格表头",
+          "D2_表格单元格甲",
+          "D2_表格单元格乙"
+        ],
+        "normalizedBodyTableLines": [
+          "D2_正文",
+          "D2_表格表头",
+          "D2_表格单元格甲",
+          "D2_表格单元格乙"
+        ],
+        "compressedPieceRule": "MS-DOC mapping only; any GBK guess fails",
+        "headerFooterObservation": {
+          "requiredSeparately": true,
+          "exactHeadersIfReturned": [
+            "D2_页眉"
+          ],
+          "exactFootersIfReturned": [
+            "D2_页脚"
+          ],
+          "partialReasonIfAdvertisedFullDocumentOmitsThem": "legacy-doc-headers-footers-unsupported",
+          "baselineBodyTableOutcomeDependsOnHeaderFooterSupport": false
+        },
+        "text": "D2_正文\nD2_表格表头\nD2_表格单元格甲\n\nD2_表格单元格乙\n\nD2_页眉\nD2_页脚",
+        "sha256": "f6eb972dc556bf219a480a539d3178d3ead6c92a607aba6cfeaa57e8bb6dddb3",
+        "evidence": "E2E-SYNTHETIC",
+        "truncated": false,
+        "durationMs": 1.8926250000000095,
+        "observedHeapBytes": 10274272
+      },
+      "ok": true,
+      "errors": []
+    },
+    {
+      "id": "D3",
+      "path": "<worktree>/docs/evidence/knowledge-m2-0/doc-word-extractor/fixtures/generated/D3.doc",
+      "sha256": "ca686e55ad1809e5df1367aaa94ef08ad5931d444f8cb00be7157e14be12a216",
+      "expected": {
+        "oneOf": [
+          {
+            "status": "indexed",
+            "statusReason": "legacy-doc-file-coordinates",
+            "normalizedTextLines": [
+              "D3_当前正文"
+            ],
+            "forbiddenText": [
+              "D3_已删除正文_SENTINEL"
+            ],
+            "coordinateKind": "file",
+            "uncaughtException": false,
+            "locator": {
+              "kind": "file"
+            },
+            "evidence": "E2E-SYNTHETIC",
+            "requiredText": [
+              "D3_当前正文"
+            ],
+            "sha256": "ca686e55ad1809e5df1367aaa94ef08ad5931d444f8cb00be7157e14be12a216"
+          },
+          {
+            "status": "skipped",
+            "statusReason": "legacy-doc-fastsave-unsupported",
+            "sections": [],
+            "forbiddenText": [
+              "D3_已删除正文_SENTINEL"
+            ],
+            "uncaughtException": false,
+            "locator": null,
+            "evidence": "E2E-SYNTHETIC",
+            "requiredText": [
+              "D3_当前正文"
+            ],
+            "sha256": "ca686e55ad1809e5df1367aaa94ef08ad5931d444f8cb00be7157e14be12a216"
+          }
+        ]
+      },
+      "actual": {
+        "kind": "document",
+        "format": "doc",
+        "extractMode": "none",
+        "extractConfigHash": "4905fac099521572fbbca44466252e4215175134444912f1deee50a2a166dd97",
+        "status": "skipped",
+        "statusReason": "legacy-doc-fastsave-unsupported",
+        "sections": [],
+        "text": "",
+        "sha256": "ca686e55ad1809e5df1367aaa94ef08ad5931d444f8cb00be7157e14be12a216",
+        "evidence": "E2E-SYNTHETIC",
+        "truncated": false,
+        "durationMs": 0.6599999999999966,
+        "observedHeapBytes": 10329720
+      },
+      "ok": true,
+      "errors": [],
+      "matchedBranch": 1
+    },
+    {
+      "id": "D4-encrypted-doc",
+      "path": "<worktree>/docs/evidence/knowledge-m2-0/doc-word-extractor/fixtures/generated/D4-encrypted.doc",
+      "sha256": "eab8d475459061814be44ea2ec7be6208cf04dac7690f7d0588bd6ff9dcab874",
+      "expected": {
+        "status": "skipped",
+        "statusReason": "encrypted",
+        "sections": [],
+        "uncaughtException": false,
+        "locator": null,
+        "evidence": "E2E-SYNTHETIC",
+        "requiredText": [],
+        "forbiddenText": [
+          "D4_ENCRYPTED"
+        ],
+        "sha256": "eab8d475459061814be44ea2ec7be6208cf04dac7690f7d0588bd6ff9dcab874"
+      },
+      "actual": {
+        "kind": "document",
+        "format": "doc",
+        "extractMode": "none",
+        "extractConfigHash": "4905fac099521572fbbca44466252e4215175134444912f1deee50a2a166dd97",
+        "status": "skipped",
+        "statusReason": "encrypted",
+        "sections": [],
+        "text": "",
+        "sha256": "eab8d475459061814be44ea2ec7be6208cf04dac7690f7d0588bd6ff9dcab874",
+        "evidence": "E2E-SYNTHETIC",
+        "truncated": false,
+        "durationMs": 0.9512919999999951,
+        "observedHeapBytes": 9431440
+      },
+      "ok": true,
+      "errors": []
+    },
+    {
+      "id": "D4-truncated-ole2-doc",
+      "path": "<worktree>/docs/evidence/knowledge-m2-0/doc-word-extractor/fixtures/generated/D4-truncated.doc",
+      "sha256": "b081c7eb7b74e665b23bd249d331082c5aceeab7eba4049c2cc3c4170045894c",
+      "expected": {
+        "status": "skipped",
+        "statusReason": "corrupt-ole2",
+        "sections": [],
+        "uncaughtException": false,
+        "locator": null,
+        "evidence": "E2E-SYNTHETIC",
+        "requiredText": [],
+        "forbiddenText": [],
+        "sha256": "b081c7eb7b74e665b23bd249d331082c5aceeab7eba4049c2cc3c4170045894c"
+      },
+      "actual": {
+        "kind": "document",
+        "format": "doc",
+        "extractMode": "none",
+        "extractConfigHash": "4905fac099521572fbbca44466252e4215175134444912f1deee50a2a166dd97",
+        "status": "skipped",
+        "statusReason": "corrupt-ole2",
+        "sections": [],
+        "text": "",
+        "sha256": "b081c7eb7b74e665b23bd249d331082c5aceeab7eba4049c2cc3c4170045894c",
+        "evidence": "E2E-SYNTHETIC",
+        "truncated": false,
+        "durationMs": 0.8894169999999804,
+        "observedHeapBytes": 8733224
+      },
+      "ok": true,
+      "errors": []
+    },
+    {
+      "id": "M1-rtf-as-doc",
+      "path": "<worktree>/docs/evidence/knowledge-m2-0/doc-word-extractor/fixtures/generated/M1-rtf.doc",
+      "sha256": "b6077da405917779b9b6ce13367f4c1cdc7d7c1f1092fdb74936433053b25cd9",
+      "expected": {
+        "status": "skipped",
+        "statusReason": "legacy-office-container-mismatch",
+        "sections": [],
+        "extensionFallbackUsed": false,
+        "uncaughtException": false,
+        "locator": null,
+        "evidence": "E2E-SYNTHETIC",
+        "requiredText": [],
+        "forbiddenText": [
+          "M1_RTF_SENTINEL"
+        ],
+        "sha256": "b6077da405917779b9b6ce13367f4c1cdc7d7c1f1092fdb74936433053b25cd9"
+      },
+      "actual": {
+        "kind": "document",
+        "format": "doc",
+        "extractMode": "none",
+        "extractConfigHash": "4905fac099521572fbbca44466252e4215175134444912f1deee50a2a166dd97",
+        "status": "skipped",
+        "statusReason": "legacy-office-container-mismatch",
+        "sections": [],
+        "extensionFallbackUsed": false,
+        "text": "",
+        "sha256": "b6077da405917779b9b6ce13367f4c1cdc7d7c1f1092fdb74936433053b25cd9",
+        "evidence": "E2E-SYNTHETIC",
+        "truncated": false,
+        "durationMs": 0.4788329999999803,
+        "observedHeapBytes": 8753856
+      },
+      "ok": true,
+      "errors": []
+    },
+    {
+      "id": "M1-html-as-doc",
+      "path": "<worktree>/docs/evidence/knowledge-m2-0/doc-word-extractor/fixtures/generated/M1-html.doc",
+      "sha256": "9862134179cbfd1804b54e584478b08466995e8124352c65c9b2c0dfd5e8db21",
+      "expected": {
+        "status": "skipped",
+        "statusReason": "legacy-office-container-mismatch",
+        "sections": [],
+        "extensionFallbackUsed": false,
+        "uncaughtException": false,
+        "locator": null,
+        "evidence": "E2E-SYNTHETIC",
+        "requiredText": [],
+        "forbiddenText": [
+          "M1_HTML_SENTINEL"
+        ],
+        "sha256": "9862134179cbfd1804b54e584478b08466995e8124352c65c9b2c0dfd5e8db21"
+      },
+      "actual": {
+        "kind": "document",
+        "format": "doc",
+        "extractMode": "none",
+        "extractConfigHash": "4905fac099521572fbbca44466252e4215175134444912f1deee50a2a166dd97",
+        "status": "skipped",
+        "statusReason": "legacy-office-container-mismatch",
+        "sections": [],
+        "extensionFallbackUsed": false,
+        "text": "",
+        "sha256": "9862134179cbfd1804b54e584478b08466995e8124352c65c9b2c0dfd5e8db21",
+        "evidence": "E2E-SYNTHETIC",
+        "truncated": false,
+        "durationMs": 0.714082999999988,
+        "observedHeapBytes": 8779296
+      },
+      "ok": true,
+      "errors": []
+    },
+    {
+      "id": "M1-ooxml-as-doc",
+      "path": "<worktree>/docs/evidence/knowledge-m2-0/doc-word-extractor/fixtures/generated/M1-ooxml.doc",
+      "sha256": "32b6e0dd998dab2697346ac9dbd7878d76c403330cbf17ee4bc26f986928f7a4",
+      "expected": {
+        "status": "skipped",
+        "statusReason": "legacy-office-container-mismatch",
+        "sections": [],
+        "extensionFallbackUsed": false,
+        "uncaughtException": false,
+        "locator": null,
+        "evidence": "E2E-SYNTHETIC",
+        "requiredText": [],
+        "forbiddenText": [
+          "M1_OOXML_SENTINEL"
+        ],
+        "sha256": "32b6e0dd998dab2697346ac9dbd7878d76c403330cbf17ee4bc26f986928f7a4"
+      },
+      "actual": {
+        "kind": "document",
+        "format": "doc",
+        "extractMode": "none",
+        "extractConfigHash": "4905fac099521572fbbca44466252e4215175134444912f1deee50a2a166dd97",
+        "status": "skipped",
+        "statusReason": "legacy-office-container-mismatch",
+        "sections": [],
+        "extensionFallbackUsed": false,
+        "text": "",
+        "sha256": "32b6e0dd998dab2697346ac9dbd7878d76c403330cbf17ee4bc26f986928f7a4",
+        "evidence": "E2E-SYNTHETIC",
+        "truncated": false,
+        "durationMs": 0.43837500000000773,
+        "observedHeapBytes": 8796064
+      },
+      "ok": true,
+      "errors": []
+    },
+    {
+      "id": "R1-doc-oversized-record",
+      "path": "<worktree>/docs/evidence/knowledge-m2-0/doc-word-extractor/fixtures/generated/R1-doc-oversized.doc",
+      "sha256": "fc7e1f70ba126eef11f5452f3ac1afe7c7d8401bf56ff872d98bc88b189b8a25",
+      "expected": {
+        "status": "skipped",
+        "statusReason": "legacy-doc-unsupported",
+        "lengthValidatedBeforeAllocation": true,
+        "uncaughtException": false,
+        "sections": [],
+        "locator": null,
+        "evidence": "E2E-SYNTHETIC",
+        "requiredText": [],
+        "forbiddenText": [],
+        "sha256": "fc7e1f70ba126eef11f5452f3ac1afe7c7d8401bf56ff872d98bc88b189b8a25"
+      },
+      "actual": {
+        "kind": "document",
+        "format": "doc",
+        "extractMode": "none",
+        "extractConfigHash": "4905fac099521572fbbca44466252e4215175134444912f1deee50a2a166dd97",
+        "status": "skipped",
+        "statusReason": "legacy-doc-unsupported",
+        "sections": [],
+        "lengthValidatedBeforeAllocation": true,
+        "text": "",
+        "sha256": "fc7e1f70ba126eef11f5452f3ac1afe7c7d8401bf56ff872d98bc88b189b8a25",
+        "evidence": "E2E-SYNTHETIC",
+        "truncated": false,
+        "durationMs": 0.6346670000000074,
+        "observedHeapBytes": 8840312
+      },
+      "ok": true,
+      "errors": []
+    },
+    {
+      "id": "R1-doc-ole2-sector-loop",
+      "path": "<worktree>/docs/evidence/knowledge-m2-0/doc-word-extractor/fixtures/generated/R1-doc-loop.doc",
+      "sha256": "1104fdc0c67ba4836457de8179ea0e00c47562332462e767b50fd45cb934c735",
+      "expected": {
+        "status": "skipped",
+        "statusReason": "corrupt-ole2",
+        "uncaughtException": false,
+        "sections": [],
+        "locator": null,
+        "evidence": "E2E-SYNTHETIC",
+        "requiredText": [],
+        "forbiddenText": [],
+        "sha256": "1104fdc0c67ba4836457de8179ea0e00c47562332462e767b50fd45cb934c735"
+      },
+      "actual": {
+        "kind": "document",
+        "format": "doc",
+        "extractMode": "none",
+        "extractConfigHash": "4905fac099521572fbbca44466252e4215175134444912f1deee50a2a166dd97",
+        "status": "skipped",
+        "statusReason": "corrupt-ole2",
+        "sections": [],
+        "text": "",
+        "sha256": "1104fdc0c67ba4836457de8179ea0e00c47562332462e767b50fd45cb934c735",
+        "evidence": "E2E-SYNTHETIC",
+        "truncated": false,
+        "durationMs": 0.5729169999999897,
+        "observedHeapBytes": 8862952
+      },
+      "ok": true,
+      "errors": []
+    },
+    {
+      "id": "R1-doc-ole2-sector-overlap",
+      "path": "<worktree>/docs/evidence/knowledge-m2-0/doc-word-extractor/fixtures/generated/R1-doc-overlap.doc",
+      "sha256": "d9fea4316ca79f022b2a7664c1c01e5aac29661110fd6bc691ff3f335e27aa8d",
+      "expected": {
+        "status": "skipped",
+        "statusReason": "corrupt-ole2",
+        "uncaughtException": false,
+        "sections": [],
+        "locator": null,
+        "evidence": "E2E-SYNTHETIC",
+        "requiredText": [],
+        "forbiddenText": [],
+        "sha256": "d9fea4316ca79f022b2a7664c1c01e5aac29661110fd6bc691ff3f335e27aa8d"
+      },
+      "actual": {
+        "kind": "document",
+        "format": "doc",
+        "extractMode": "none",
+        "extractConfigHash": "4905fac099521572fbbca44466252e4215175134444912f1deee50a2a166dd97",
+        "status": "skipped",
+        "statusReason": "corrupt-ole2",
+        "sections": [],
+        "text": "",
+        "sha256": "d9fea4316ca79f022b2a7664c1c01e5aac29661110fd6bc691ff3f335e27aa8d",
+        "evidence": "E2E-SYNTHETIC",
+        "truncated": false,
+        "durationMs": 0.5219999999999914,
+        "observedHeapBytes": 8886440
+      },
+      "ok": true,
+      "errors": []
+    },
+    {
+      "id": "R1-doc-word-6-or-95",
+      "path": "<worktree>/docs/evidence/knowledge-m2-0/doc-word-extractor/fixtures/generated/R1-word95.doc",
+      "sha256": "128ea95453479f03c613ece518259811da090b021b095e87c51afd8776a1c433",
+      "expected": {
+        "status": "skipped",
+        "statusReason": "legacy-doc-version-unsupported",
+        "sections": [],
+        "uncaughtException": false,
+        "locator": null,
+        "evidence": "E2E-SYNTHETIC",
+        "requiredText": [],
+        "forbiddenText": [],
+        "sha256": "128ea95453479f03c613ece518259811da090b021b095e87c51afd8776a1c433"
+      },
+      "actual": {
+        "kind": "document",
+        "format": "doc",
+        "extractMode": "none",
+        "extractConfigHash": "4905fac099521572fbbca44466252e4215175134444912f1deee50a2a166dd97",
+        "status": "skipped",
+        "statusReason": "legacy-doc-version-unsupported",
+        "sections": [],
+        "text": "",
+        "sha256": "128ea95453479f03c613ece518259811da090b021b095e87c51afd8776a1c433",
+        "evidence": "E2E-SYNTHETIC",
+        "truncated": false,
+        "durationMs": 0.3779580000000067,
+        "observedHeapBytes": 8902888
+      },
+      "ok": true,
+      "errors": []
+    }
+  ],
+  "ok": true
+}

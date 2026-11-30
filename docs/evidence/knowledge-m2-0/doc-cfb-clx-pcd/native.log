@@ -1,0 +1,2 @@
+$ node dsh-plugin-huaanwork/scripts/legacy-office-spike/audit.mjs closure --candidate doc-cfb-clx-pcd --baseline docs/evidence/knowledge-m2-0/dependency-baseline.json --output docs/evidence/knowledge-m2-0/doc-cfb-clx-pcd/native.json
+EXIT_CODE=0

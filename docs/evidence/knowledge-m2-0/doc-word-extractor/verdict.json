@@ -1,0 +1,147 @@
+{
+  "schema": "legacy-office-static-gate-v1",
+  "candidateId": "doc-word-extractor",
+  "evaluatedAt": "2026-11-29T10:46:14Z",
+  "baselineCommit": "6c2688bd9b9cd07451b74d4f3053071b4d904e3c",
+  "checks": {
+    "exactInstall": {
+      "result": "PASS",
+      "evidence": [
+        "install.log",
+        "dependency.diff"
+      ]
+    },
+    "verifyLicenses": {
+      "result": "PASS",
+      "exitCode": 0,
+      "evidence": [
+        "licenses.log"
+      ]
+    },
+    "verifyNotices": {
+      "result": "PASS",
+      "exitCode": 0,
+      "evidence": [
+        "notices.log",
+        "notices.diff",
+        "THIRD_PARTY_NOTICES.generated.md"
+      ]
+    },
+    "npmAuditGate": {
+      "result": "NOT-EVALUABLE",
+      "evidence": [
+        "audit.log",
+        "../audit-tooling-trace.log"
+      ],
+      "detail": "Root-level --recursive --environment production posts an empty payload (root workspace declares no dependencies); --all and workspace-scoped forms abort with a Yarn 4.18 internal assertion. Same npm bulk endpoint queried directly instead: audit-npm-bulk.json"
+    },
+    "advisory": {
+      "result": "PASS",
+      "baselineAdvisories": 0,
+      "npmBulkClosureAdvisories": 0,
+      "osvIntroducedVulnerabilities": 0,
+      "evidence": [
+        "audit-npm-bulk.json",
+        "audit-osv.json",
+        "audit-summary.txt",
+        "../baseline-npm-bulk-advisories.json"
+      ],
+      "detail": "No advisory for the 727-package production closure; OSV returned zero for buffer-crc32, fd-slicer, pend, saxes@5.0.1, word-extractor and yauzl.",
+      "supersededBy": "advisoryCorrection",
+      "originalEvidenceValidity": "INVALID - the original npm bulk request used \"<name>@<version>\" keys, which the endpoint treats as unknown package names and answers with HTTP 200 {}; those responses were empty queries, not clean closures. Original files retained unmodified. See ../advisory-correction-note.md."
+    },
+    "nativeClosure": {
+      "result": "PASS",
+      "status": "EVALUATED",
+      "introducedCount": 6,
+      "violations": [],
+      "evidence": [
+        "native.json",
+        "native.log"
+      ]
+    },
+    "reproducibility": {
+      "result": "PASS",
+      "evidence": [
+        "tarball-reproducibility.log"
+      ],
+      "detail": "sha256/sha1/sha512 of the pinned registry tarball match candidates.json."
+    },
+    "rollback": {
+      "result": "PASS",
+      "evidence": [
+        "restore.log"
+      ],
+      "detail": "git restore + corepack yarn install --immutable; git diff --exit-code returned 0, word-extractor and @types/word-extractor were pruned, and the production graph returned to 721 packages."
+    },
+    "advisoryCorrection": {
+      "result": "PASS",
+      "baselineAdvisories": {
+        "affectedPackageNames": 10,
+        "affectedNameVersionPairs": 12,
+        "advisoryRecords": 43,
+        "severityCounts": {
+          "critical": 0,
+          "high": 24,
+          "moderate": 16,
+          "low": 3,
+          "unknown": 0,
+          "total": 43
+        },
+        "attribution": "pre-existing baseline closure risk; not introduced or upgraded by this candidate"
+      },
+      "candidateClosureAdvisories": {
+        "advisoryRecords": 43,
+        "severityCounts": {
+          "critical": 0,
+          "high": 24,
+          "moderate": 16,
+          "low": 3,
+          "unknown": 0,
+          "total": 43
+        }
+      },
+      "introducedOrUpgradedAdvisories": [],
+      "introducedHighOrCritical": 0,
+      "reachabilityDecision": "No advisory is introduced or upgraded: all returned records already affect the baseline closure at the same name@version. The candidate adds no advisory risk on its read path or elsewhere; baseline advisories remain pre-existing repository risk.",
+      "osvRelation": "audit-osv.json exact-version OSV results remain valid and unchanged. OSV and npm bulk are independent sources and are not conflated.",
+      "evidence": [
+        "audit-npm-bulk-corrected.json",
+        "audit-advisories-corrected-summary.txt",
+        "../advisory-corrected-comparison.log",
+        "../advisory-corrected-comparison.json",
+        "../baseline-npm-bulk-advisories-corrected.json",
+        "../positive-control-npm-bulk-corrected.json",
+        "../invalid-payload-shape-reproduction-corrected.json",
+        "../advisory-correction-note.md"
+      ]
+    }
+  },
+  "result": "PASS",
+  "notes": [
+    "yarn add also added @types/word-extractor@1.0.6 to devDependencies; it is outside the production graph and is removed by the rollback.",
+    "verify:notices regenerated the notices table with saxes 5.0.1 instead of the previously listed 6.0.0 because verify-licenses dedupes by package name while both saxes 5.0.1 (nested under word-extractor) and saxes 6.0.0 (hoisted, used by jsdom) ship. Both are ISC; the same name-dedupe limitation already exists for open@11.0.4 vs 11.0.1 in the committed notices. Not a license failure, but the notices file would under-report the hoisted version if this candidate were selected.",
+    "All introduced SPDX licenses are MIT or ISC, both on the ALLOWED_LICENSES set, and each package ships a LICENSE file with no install script. [CORRECTED 2026-11-29: false for saxes@5.0.1, which ships no LICENSE file; see correction.licenseCorrection.]"
+  ],
+  "correction": {
+    "round": 1,
+    "correctedAt": "2026-11-29",
+    "reason": "Fix round 1: original npm bulk advisory payloads were invalid (name@version keys instead of {name:[versions]}), so audit-npm-bulk.json, audit-summary.txt and ../baseline-npm-bulk-advisories.json recorded empty queries, not clean closures. Those files are preserved unmodified as invalid evidence. The corrected full-closure re-query above is authoritative.",
+    "correctedEvidence": [
+      "audit-npm-bulk-corrected.json",
+      "audit-advisories-corrected-summary.txt",
+      "../advisory-corrected-comparison.log",
+      "../advisory-corrected-comparison.json",
+      "../baseline-npm-bulk-advisories-corrected.json",
+      "../positive-control-npm-bulk-corrected.json",
+      "../invalid-payload-shape-reproduction-corrected.json",
+      "../advisory-correction-note.md"
+    ],
+    "finalStaticResult": "PASS",
+    "licenseCorrection": {
+      "originalClaim": "All introduced packages ship a LICENSE file.",
+      "correctedClaim": "False for saxes@5.0.1: closure-inventory.log records licenseFile=false and native.json lists no LICENSE/NOTICE/COPYING file in its tarball. Its package.json declares ISC, which is on the allowlist, so verify:licenses still passes.",
+      "m2Requirement": "If doc-word-extractor is selected for M2, add ISC copyright/permission notice handling for saxes@5.0.1 (license text or equivalent notice) before the dependency commit."
+    }
+  }
+}

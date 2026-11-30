@@ -1,0 +1,12 @@
+diff --git a/dsh-plugin-huaanwork/THIRD_PARTY_NOTICES.md b/dsh-plugin-huaanwork/THIRD_PARTY_NOTICES.md
+index 66385f43e3..74e272fbf8 100644
+--- a/dsh-plugin-huaanwork/THIRD_PARTY_NOTICES.md
++++ b/dsh-plugin-huaanwork/THIRD_PARTY_NOTICES.md
+@@ -698,6 +698,7 @@ This list records package names, versions, licenses, and how each package ships.
+ | wrap-ansi | 6.2.0 | MIT | installed |
+ | ws | 8.21.3 | MIT | installed |
+ | wsl-utils | 1.0.0 | MIT | installed |
++| xlsx | 0.20.3 | Apache-2.0 | installed |
+ | xmlchars | 2.2.0 | MIT | installed |
+ | y18n | 4.0.3 | ISC | installed |
+ | yallist | 5.0.0 | BlueOak-1.0.0 | bundled |
