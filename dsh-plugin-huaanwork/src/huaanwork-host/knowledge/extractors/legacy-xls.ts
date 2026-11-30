@@ -6,7 +6,8 @@
  * 2. `CFB.read` 包在局部 `try/catch` 中，失败一律 `skipped: 'corrupt-ole2'`，
  *    与后续 SheetJS 异常分类彼此独立；
  * 3. 加密包流 `EncryptionInfo` / `EncryptedPackage` 先于 `Workbook` / `Book` 判定；
- * 4. `Workbook` / `Book` 流在交给 SheetJS 之前先做有界 BIFF 预检：逐条记录校验
+ * 4. `Workbook` / `Book` 流（`Workbook` 优先，与 SheetJS 选流一致）在交给
+ *    SheetJS 之前先做有界 BIFF 预检：逐条记录校验
  *    `inBounds`（任何越界 → `legacy-xls-unsupported`），记录数超过
  *    `MAX_BIFF_RECORDS` 显式 fail-closed（绝不静默停止扫描后继续读表），首条必须
  *    是 BIFF8/BIFF5 的 `BOF`，任意 `FILEPASS` → `encrypted`，BIFF5 只接受已实测
@@ -95,10 +96,27 @@ function skippedXlsDocument(extractConfigHash: string, statusReason: LegacyOffic
   }
 }
 
+/**
+ * Preference-ordered CFB entry lookup: every candidate name is resolved on its
+ * own and the first existing entry wins. This mirrors SheetJS stream selection,
+ * `CFB.find(cfb, '/Workbook') || CFB.find(cfb, '/Book')`
+ * (`node_modules/xlsx/xlsx.js:20399`). A single combined
+ * `findCfbEntry(container, ['Workbook', 'Book'])` call would instead depend on
+ * container order: MS-CFB sorts `Book` before `Workbook`, so a crafted
+ * dual-stream container could pass preflight on `Book` while SheetJS parses the
+ * unchecked `Workbook` (e.g. hiding `FILEPASS` or a non-936 BIFF5 codepage).
+ */
+function findCfbEntryInOrder(container: CFB$Container, candidateNames: readonly string[]): CFB$Entry | undefined {
+  for (const name of candidateNames) {
+    const entry = findCfbEntry(container, [name])
+    if (entry !== undefined) return entry
+  }
+  return undefined
+}
+
 /** True only for real CFB stream entries (type 2), never storages or the root. */
 function isCfbStream(container: CFB$Container, candidateNames: readonly string[]): boolean {
-  const entry = findCfbEntry(container, candidateNames)
-  return entry !== undefined && entry.type === 2
+  return findCfbEntryInOrder(container, candidateNames)?.type === 2
 }
 
 /**
@@ -300,7 +318,7 @@ export function extractLegacyXlsDocument(input: LegacyOfficeExtractionInput): Ex
     return skippedXlsDocument(input.extractConfigHash, 'encrypted')
   }
 
-  const workbookEntry = findCfbEntry(container, ['Workbook', 'Book'])
+  const workbookEntry = findCfbEntryInOrder(container, ['Workbook', 'Book'])
   if (workbookEntry === undefined || workbookEntry.type !== 2) {
     return skippedXlsDocument(input.extractConfigHash, 'legacy-office-container-mismatch')
   }

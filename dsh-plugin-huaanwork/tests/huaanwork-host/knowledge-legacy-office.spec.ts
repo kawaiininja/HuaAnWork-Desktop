@@ -764,6 +764,18 @@ function biff5WorkbookStream(codepage: number | undefined): Buffer {
 }
 
 /**
+ * Minimal BIFF8 workbook stream: `BOF(0x0600)` + optional extra records + `EOF`.
+ * Passes the bounded BIFF preflight, so it can stand in for a benign `Book`
+ * stream or carry a preflight-rejected record such as `FILEPASS`.
+ */
+function biff8WorkbookStream(extraRecords: readonly Buffer[] = []): Buffer {
+  const bofPayload = Buffer.alloc(8)
+  bofPayload.writeUInt16LE(0x0600, 0)
+  bofPayload.writeUInt16LE(0x0005, 2)
+  return Buffer.concat([biffRecord(0x0809, bofPayload), ...extraRecords, biffRecord(0x000a)])
+}
+
+/**
  * In-bounds BIFF8 stream with `recordCount` zero-length records after `BOF`:
  * `recordCount + 1` scanned records, used to prove the explicit
  * `MAX_BIFF_RECORDS = 500_000` fail-closed branch (never a silent scan stop).
@@ -905,6 +917,31 @@ describe('legacy .xls extractor', () => {
     expect(doc.status).toBe('skipped')
     expect(doc.statusReason).toBe('encrypted')
     expect(doc.sections).toEqual([])
+  })
+
+  it('validates the Workbook stream SheetJS parses, not the container-order-first Book stream', () => {
+    // MS-CFB sorts `Book` before `Workbook`, so a container-order lookup
+    // (`findCfbEntry(container, ['Workbook', 'Book'])`) validated the benign
+    // `Book` while SheetJS parses `/Workbook` first (`xlsx.js:20399`).
+    const dualStream = (workbookStream: Buffer): Buffer => buildMiniStreamContainerWith([
+      { name: 'Book', data: biff8WorkbookStream() },
+      { name: 'Workbook', data: workbookStream },
+    ])
+
+    const filepassBuffer = dualStream(biff8WorkbookStream([biffRecord(0x002f, Buffer.alloc(6))]))
+    expect(preflightOle2Container(filepassBuffer)).toEqual({ ok: true })
+    const filepassDoc = extractXls(filepassBuffer)
+    expect(filepassDoc.status).toBe('skipped')
+    expect(filepassDoc.statusReason).toBe('encrypted')
+    expect(filepassDoc.extractMode).toBe('none')
+    expect(filepassDoc.sections).toEqual([])
+
+    const biff5Buffer = dualStream(biff5WorkbookStream(437))
+    expect(preflightOle2Container(biff5Buffer)).toEqual({ ok: true })
+    const biff5Doc = extractXls(biff5Buffer)
+    expect(biff5Doc.status).toBe('skipped')
+    expect(biff5Doc.statusReason).toBe('legacy-xls-biff5-unsupported')
+    expect(biff5Doc.sections).toEqual([])
   })
 
   for (const id of ['x3-oversized-or-malformed-record', 'r1-xls-oversized-record'] as const) {
