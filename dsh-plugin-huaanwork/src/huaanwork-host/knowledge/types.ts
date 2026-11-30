@@ -18,7 +18,7 @@ export const MAX_ZIP_ENTRIES = 2_000
 export const MAX_WIKI_FILE_BYTES = 256 * 1024
 export const MAX_WIKI_TOTAL_BYTES = 50 * 1024 * 1024
 export const MAX_VISION_PDF_PAGES = 50
-export const EXTRACTOR_PIPELINE_VERSION = 'm1-v1'
+export const EXTRACTOR_PIPELINE_VERSION = 'm2-v1'
 
 export interface KnowledgeBaseRecord {
   readonly id: string
