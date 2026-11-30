@@ -100,7 +100,7 @@
 
 ### C.3 完整仓内门禁（Task 6 Step 3 — 主工作树实测通过）
 
-在主工作树 `/Users/amonmiao/Downloads/cursor/智能办公平台/HuaAnWork-Desktop`（`feat/knowledge-base-m2-0-legacy-office`、基于工作树合并提交 `33f139a0d5`、`darwin/arm64`）无并发 AA 门禁顺序执行全部三项门禁（完整脱敏输出见 [task6-check.log](../../evidence/knowledge-m2-0/task6-check.log)）：
+在主工作树根目录（`feat/knowledge-base-m2-0-legacy-office`、基于工作树合并提交 `33f139a0d5`、`darwin/arm64`）无并发 AA 门禁顺序执行全部三项门禁（完整脱敏输出见 [task6-check.log](../../evidence/knowledge-m2-0/task6-check.log)）：
 
 - `node --test dsh-plugin-huaanwork/scripts/legacy-office-spike/self-test.spec.mjs`：`PASS`（`41/41 pass`，`SELF_TEST_EXIT=0`；工作树阶段存档见 [self-test-step3.log](../../evidence/knowledge-m2-0/final-combination/self-test-step3.log)）
 - `env -u ELECTRON_RUN_AS_NODE corepack yarn check`（覆盖 `check:whitespace`、`check:layout`、`test:aa-connector` 及全部 workspace 检查；含 `verify-licenses: 701 packages checked (10 bundled); 2 use notice-required licenses (LGPL-3.0-or-later)`）：`PASS`（`YARN_CHECK_EXIT=0`，`darwin/arm64`）

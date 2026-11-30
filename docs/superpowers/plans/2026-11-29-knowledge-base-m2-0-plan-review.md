@@ -39,7 +39,7 @@
 - **位置**：Architecture L7（"真实样本测试矩阵"）与 Task 2 L49（"合成/脱敏样本集"）冲突；Task 2 Step 2 L69 未写来源与执行方式。
 - **规则与实证**：
   - 规格 §11.2 L592 要求"经 M2-0 锁定的 `.doc`/`.xls`/`.ppt` 真实中文样本可正常提取或按边界 fail-closed"。
-  - 仓内 knowledge 夹具惯例是纯 JS/TS 字节构造：[`generators.ts`](../../dsh-plugin-huaanwork/tests/fixtures/knowledge/generators.ts) 生成最小 docx/xlsx/pptx、ZIP 炸弹、加密 ZIP 与超条目 ZIP；中文 CID PDF 在 `src/huaanwork-host/knowledge/pdf-fixture.ts`。`git ls-files` 中没有任何 `.doc/.xls/.ppt` 二进制夹具。
+  - 仓内 knowledge 夹具惯例是纯 JS/TS 字节构造：[`generators.ts`](../../../dsh-plugin-huaanwork/tests/fixtures/knowledge/generators.ts) 生成最小 docx/xlsx/pptx、ZIP 炸弹、加密 ZIP 与超条目 ZIP；中文 CID PDF 在 `src/huaanwork-host/knowledge/pdf-fixture.ts`。`git ls-files` 中没有任何 `.doc/.xls/.ppt` 二进制夹具。
   - Word FastSave 与 PowerPoint 增量保存是 Microsoft Office 专有保存行为，LibreOffice 不提供对应生成能力；仅靠最小合成文件无法证明这两行的真实行为。
   - 计划未指定：生成器路径、真 Office 产样本的来源/版本、样本是否入库、每格证据等级、拿不到时的处理。
 - **修法（含 §5 `R-2` 裁定）**：
