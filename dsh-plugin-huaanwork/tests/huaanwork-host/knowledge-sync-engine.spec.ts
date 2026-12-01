@@ -1390,6 +1390,8 @@ describe('knowledge Extraction Worker pool, cloud probe, and sync engine', () =>
       await engine.rebindSourceDir(kbId, sourceB, sourceB, () =>
         writeKnowledgeBases(profileDir, [{ ...kb, sourceDir: sourceB }]))
       expect(engine.getMetricsForTest(kbId).fullRechunkCount).toBe(baseline + 1)
+      // 正向对照：漂移行确经 extractFile 记录（hashProbe + 完整重提共 2 次），匹配行零调用断言才非空转。
+      expect(extractSpy.mock.calls.some(([, request]) => request.relPath === 'drift.doc'), 'drift.doc re-extracted via extractFile').toBe(true)
       docs = (await storage.listDocs(kbId)).docs
       expect(docs.find(doc => doc.relPath === 'drift.doc')).toMatchObject({
         docId: driftDocId,

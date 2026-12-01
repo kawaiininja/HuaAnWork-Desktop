@@ -397,7 +397,7 @@ export function extractLegacyDocDocument(input: LegacyOfficeExtractionInput): Ex
     if (storyBase + fields.ccpHdd > rawText.length) {
       headersFootersUnsupported = true
     } else if (
-      fields.lcbPlcfHdd >= 8
+      fields.lcbPlcfHdd >= 12 // >= 3 CPs (>= 1 story); a 2-CP/0-story PlcfHdd cannot describe ccpHdd > 0 text
       && fields.lcbPlcfHdd % 4 === 0
       && inBounds(tableStream.byteLength, fields.fcPlcfHdd, fields.lcbPlcfHdd)
     ) {

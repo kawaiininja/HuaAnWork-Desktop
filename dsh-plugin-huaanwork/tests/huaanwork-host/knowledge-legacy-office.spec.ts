@@ -564,6 +564,19 @@ describe('legacy .doc extractor', () => {
     expect(text).not.toContain('D2_页眉')
   })
 
+  it('degrades to headers-footers-unsupported when ccpHdd > 0 but PlcfHdd describes zero stories', () => {
+    const buffer = fixture('d2-body-table-headers')
+    const wordOffset = cfbStreamDataOffset(buffer, 'WordDocument')
+    buffer.writeUInt32LE(8, wordOffset + 0x00f6) // lcbPlcfHdd = 8 -> 2 CPs -> 0 stories
+    const doc = extractDoc(buffer)
+    expect(doc.status).toBe('partial')
+    expect(doc.statusReason).toBe('legacy-doc-headers-footers-unsupported')
+    const text = mergedSectionText(doc)
+    expect(text).toContain('D2_正文')
+    expect(text).toContain('D2_表格单元格甲')
+    expect(text).not.toContain('D2_页眉')
+  })
+
   it('degrades to headers-footers-unsupported when textbox stories exist', () => {
     const buffer = fixture('d2-body-table-headers')
     const wordOffset = cfbStreamDataOffset(buffer, 'WordDocument')
@@ -1864,6 +1877,7 @@ function assertX3TextLimitNarrowed(doc: LegacyOfficeDocumentShape, label: string
     expect(rowStart, `${label}: section ${String(index)} rowStart`).toBeGreaterThanOrEqual(1)
     expect(rowEnd, `${label}: section ${String(index)} rowEnd`).toBeGreaterThanOrEqual(rowStart)
     expect(rowEnd, `${label}: section ${String(index)} rowEnd`).toBeLessThanOrEqual(1400)
+    expect(rowEnd - rowStart + 1, `${label}: section ${String(index)} spans at most 200 rows`).toBeLessThanOrEqual(200)
     if (index === 0) expect(rowStart, `${label}: first section starts at row 1`).toBe(1)
     expect(rowStart, `${label}: section ${String(index)} must not overlap the previous range`)
       .toBeGreaterThan(previousRowEnd)
@@ -1939,8 +1953,8 @@ describe('legacy Office 30-sample manifest matrix (M2-1 Task 6)', () => {
   it('matches manifest status/statusReason/text/locator/sha256 for all 30 samples through a real ExtractionPool worker', async () => {
     const sourceDir = makeLegacyOfficeTempDir('kb-legacy-office-matrix-')
     const pool = createExtractionPool()
-    expect(pool.config).toEqual({ maxWorkers: 1, timeoutMs: 60_000, maxOldGenerationSizeMb: 256 })
     try {
+      expect(pool.config).toEqual({ maxWorkers: 1, timeoutMs: 60_000, maxOldGenerationSizeMb: 256 })
       for (const sample of samples) {
         const label = `ExtractionPool ${sample.id}`
         const bytes = generateLegacyOfficeFixture(sample.generator)
