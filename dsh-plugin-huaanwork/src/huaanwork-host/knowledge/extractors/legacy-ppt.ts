@@ -42,7 +42,8 @@ import {
   preflightOle2Container,
   readCfbContainer,
 } from './ole2-preflight.ts'
-import { applySectionTextBudget } from './text.ts'
+import { applySectionTextBudget, truncateToUtf8Bytes } from './text.ts'
+import { MAX_DOC_TEXT_BYTES } from '../types.ts'
 
 /** 整流记录头扫描与受控遍历的记录数硬上限（分配前 fail-closed）。 */
 const MAX_PPT_RECORDS = 100_000
@@ -290,7 +291,7 @@ function decodePptTextAtom(ppt: Buffer, record: PptRecord): string {
   const byteLength = record.bodyEnd - record.bodyStart
   if (record.type === RECORD_TYPE_TEXT_CHARS_ATOM) {
     const evenLength = byteLength - (byteLength % 2)
-    return normalizePptText(ppt.toString('utf16le', record.bodyStart, record.bodyStart + evenLength))
+    return truncateToUtf8Bytes(normalizePptText(ppt.toString('utf16le', record.bodyStart, record.bodyStart + evenLength)), MAX_DOC_TEXT_BYTES)
   }
   let text = ''
   let units: number[] = []
@@ -302,7 +303,7 @@ function decodePptTextAtom(ppt: Buffer, record: PptRecord): string {
     }
   }
   if (units.length > 0) text += String.fromCharCode(...units)
-  return normalizePptText(text)
+  return truncateToUtf8Bytes(normalizePptText(text), MAX_DOC_TEXT_BYTES)
 }
 
 /**

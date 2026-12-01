@@ -1,6 +1,7 @@
 # Captured: env -u ELECTRON_RUN_AS_NODE corepack yarn check
 # Run HEAD: e3c6c7436c60f9d2d57c9a9d41ff84f702b10c03 (vitest start 2026-11-30T23:43:04+08:00; committed as 88f4134730)
 # Post-capture edit: added this header and stripped one trailing space from each of the two tsdown "config file" lines (originally 518/558) to satisfy check:whitespace; no other bytes changed.
+# Superseded: the latest full gate is final-check-postfix.log; this file retains the historical run at e3c6c7436c.
 TAP version 13
 # Subtest: resolveTargetBase prioritizes valid BASE_SHA environment variable
 ok 1 - resolveTargetBase prioritizes valid BASE_SHA environment variable

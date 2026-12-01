@@ -50,7 +50,7 @@
 
 ### 1.2 未重跑腿与既有全仓证据边界
 
-- **本轮只读评审未重新执行完整 `env -u ELECTRON_RUN_AS_NODE corepack yarn check`**。仓内已落盘 [final-check-postfix.log](../../evidence/knowledge-m2-1/final-check-postfix.log)，其记录运行在 `805c28c952`（到 `HEAD` `bb0eeb7d4e` 仅修改该日志文件本身），显示 `EXIT:0`（`dsh-plugin-huaanwork` Vitest 355 files / 5390 passed / 15 skipped，及 `build`、`typecheck`、`verify:closure`、`verify:bundled`、`verify:cli`、`verify:loader`、`verify:profile`、`verify:host`、`verify:expert-team`、`verify:aa`、`verify:licenses`、`verify:operations` 全通过）。
+- **本轮只读评审未重新执行完整 `env -u ELECTRON_RUN_AS_NODE corepack yarn check`**。仓内已落盘 [final-check-postfix.log](../../evidence/knowledge-m2-1/final-check-postfix.log)，其记录运行在 `805c28c952`（初审快照；闭环复核后该日志已刷新至 `88ed75b08f`，见 §6.3；到 `HEAD` `bb0eeb7d4e` 仅修改该日志文件本身），显示 `EXIT:0`（`dsh-plugin-huaanwork` Vitest 355 files / 5390 passed / 15 skipped，及 `build`、`typecheck`、`verify:closure`、`verify:bundled`、`verify:cli`、`verify:loader`、`verify:profile`、`verify:host`、`verify:expert-team`、`verify:aa`、`verify:licenses`、`verify:operations` 全通过）。
 - **修完本轮 Important 项后，必须在最新提交上重新运行一次完整 `env -u ELECTRON_RUN_AS_NODE corepack yarn check`**，不可继续沿用修复前的日志。
 - `E2E-REAL`（§11.2）与全部平台打包实测（`PACKAGED-PENDING`）仍未执行，本文档不将其记为通过。
 
@@ -218,11 +218,11 @@
      - `F-4`（`8,704 B` 200×2 宽稀疏 BIFF8 `.xls`，`col = 0 / 16383`，`maxDocTextBytes = 100`）→ `52.67 ms`（含冷进程首次惰性加载 `xlsx`），`status: 'partial'`, `statusReason: 'text-truncated'`, `headerRow: '1\t2'`, `textBytes: 100`, `hasDoubleTab: false`。
    - [boundary-audit.md](../../evidence/knowledge-m2-1/boundary-audit.md) 校验：`0` 失效相对链接、`0` 越界 `file:line` 引用。
 2. **全仓无头门禁与产物/许可证核查（提交 `88ed75b08f` 独跑，无并发 AA 门禁）**：
-   - `env -u ELECTRON_RUN_AS_NODE corepack yarn check` → **EXIT:0**，完整日志见 [final-check-postfix.log](../../evidence/knowledge-m2-1/final-check-postfix.log)（`3510` 行正文；按既有约定清理 tsdown 输出行 `2` 处行尾空格并在日志头说明）：
+   - `env -u ELECTRON_RUN_AS_NODE corepack yarn check` → **EXIT:0**，完整日志见 [final-check-postfix.log](../../evidence/knowledge-m2-1/final-check-postfix.log)（`3513` 行；按既有约定清理 tsdown 输出行 `2` 处行尾空格并在日志头说明）：
      - `dsh-plugin-huaanwork` 主套 Vitest：`355 passed | 4 skipped (359)` files / `5407 passed | 15 skipped (5422)` tests；
      - 其余工作区包 Vitest：`13/13 (303)`、`14/14 (244)`、`5/5 (88)`、`7/7 (112)`；
      - Node TAP 校验套件（共 15 项子套件，含 closure / bundled / cli / loader / profile / host / expert-team / aa / licenses / operations）：全部 **`# fail 0`**，`contract-types: 4 generated type files written`。
-   - 构建产物 `dsh-plugin-huaanwork/lib/huaanwork-host/knowledge/extraction-worker.js`（`106,365 B`）：Worker 入口段保持 `disableAsarArchiveView(import.meta.url)` 先于 `blockOptionalCanvasAddon()`（第 `2945`–`2946` 行），`loadXlsx()` 定义于第 `1703` 行且其前无顶层 `require("xlsx")`（惰性加载契约未破坏）。
+   - 构建产物 `dsh-plugin-huaanwork/lib/huaanwork-host/knowledge/extraction-worker.js`（`112,582` 字节）：Worker 入口段保持 `disableAsarArchiveView(import.meta.url)` 先于 `blockOptionalCanvasAddon()`（第 `2945`–`2946` 行），`loadXlsx()` 定义于第 `1703` 行且其前无顶层 `require("xlsx")`（惰性加载契约未破坏）。
    - 许可证与声明核查：`node dsh-plugin-huaanwork/scripts/verify-licenses.mjs --notices` 检查 `705 packages checked (10 bundled); 2 use notice-required licenses (LGPL-3.0-or-later)`，与 `THIRD_PARTY_NOTICES.md` 零差异；`git diff --check` 与 `corepack yarn check:whitespace` 均返回 `0`。
 
 ### 6.4 复核后总体结论（维持诚实边界）

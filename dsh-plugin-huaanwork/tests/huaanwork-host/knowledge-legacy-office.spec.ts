@@ -726,6 +726,28 @@ describe('legacy .doc extractor', () => {
     expect(text).not.toContain('D2_页眉')
   })
 
+  it('downgrades instead of O(stories x pieces) decode when PlcfHdd story count exceeds the hard cap', () => {
+    const buffer = fixture('d2-body-table-headers')
+    const wordOffset = cfbStreamDataOffset(buffer, 'WordDocument')
+    const tableOffset = cfbStreamDataOffset(buffer, '1Table')
+    buffer.writeUInt32LE(113, wordOffset + 0x00f2) // fcPlcfHdd into the free table region
+    buffer.writeUInt32LE(3980, wordOffset + 0x00f6) // 995 CPs -> 993 stories > MAX_DOC_HDD_STORIES
+    buffer.fill(0, tableOffset + 113, tableOffset + 113 + 3980)
+    const doc = extractDoc(buffer)
+    expect(doc.status).toBe('partial')
+    expect(doc.statusReason).toBe('legacy-doc-headers-footers-unsupported')
+    expect(mergedSectionText(doc)).toContain('D2_正文')
+  })
+
+  it('degrades when lcbPlcfHdd is 28 (fewer than the 8-CP minimum)', () => {
+    const buffer = fixture('d2-body-table-headers')
+    const wordOffset = cfbStreamDataOffset(buffer, 'WordDocument')
+    buffer.writeUInt32LE(28, wordOffset + 0x00f6)
+    const doc = extractDoc(buffer)
+    expect(doc.status).toBe('partial')
+    expect(doc.statusReason).toBe('legacy-doc-headers-footers-unsupported')
+  })
+
   it('degrades to headers-footers-unsupported when textbox stories exist', () => {
     const buffer = fixture('d2-body-table-headers')
     const wordOffset = cfbStreamDataOffset(buffer, 'WordDocument')
@@ -1127,27 +1149,29 @@ describe('legacy .xls extractor', () => {
   })
 
   it('keeps real cells when DIMENSIONS claims a huge empty grid', () => {
-    const buffer = fixture('x1-biff8')
     const pattern = Buffer.from([
       0x00, 0x02, 0x0e, 0x00,
       0x00, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00,
       0x00, 0x00, 0x03, 0x00, 0x00, 0x00,
     ])
-    const at = buffer.indexOf(pattern)
-    expect(at).toBeGreaterThanOrEqual(0)
-    buffer.writeUInt32LE(5000, at + 8)
-    buffer.writeUInt16LE(256, at + 14)
-    const doc = extractXls(buffer, 25_000)
-    expect(doc.status).toBe('indexed')
-    expect(Object.hasOwn(doc, 'statusReason')).toBe(false)
-    expect(doc.sections.map(section => section.locator)).toEqual([
-      { kind: 'sheet', sheet: '中文表', rowStart: 1, rowEnd: 3 },
-      { kind: 'sheet', sheet: '跨段表', rowStart: 1, rowEnd: 2 },
-    ])
-    expect(doc.sections[0]?.text).toBe('姓名\t数值\t公式缓存\n甲\t2\t4\n乙\t3\t6')
-    expect(doc.sections[0]?.headerRow).toBe('姓名\t数值\t公式缓存')
-    expect(doc.sections[1]?.text).toBe('跨段文本\nX1_SST_CONTINUE_中文_完整')
-    expect(doc.sections[0]?.text.includes('\t\t')).toBe(false)
+    for (const [rows, cols] of [[5000, 256], [65536, 256], [1_000_000, 16_384]] as const) {
+      const buffer = fixture('x1-biff8')
+      const at = buffer.indexOf(pattern)
+      expect(at).toBeGreaterThanOrEqual(0)
+      buffer.writeUInt32LE(rows, at + 8)
+      buffer.writeUInt16LE(cols, at + 14)
+      const doc = extractXls(buffer, 25_000)
+      expect(doc.status, `${rows}x${cols}`).toBe('indexed')
+      expect(Object.hasOwn(doc, 'statusReason')).toBe(false)
+      expect(doc.sections.map(section => section.locator)).toEqual([
+        { kind: 'sheet', sheet: '中文表', rowStart: 1, rowEnd: 3 },
+        { kind: 'sheet', sheet: '跨段表', rowStart: 1, rowEnd: 2 },
+      ])
+      expect(doc.sections[0]?.text).toBe('姓名\t数值\t公式缓存\n甲\t2\t4\n乙\t3\t6')
+      expect(doc.sections[0]?.headerRow).toBe('姓名\t数值\t公式缓存')
+      expect(doc.sections[1]?.text).toBe('跨段文本\nX1_SST_CONTINUE_中文_完整')
+      expect(doc.sections[0]?.text.includes('\t\t')).toBe(false)
+    }
   })
 
   it('X2: extracts the locked BIFF5 codepage 936 workbook without mojibake', () => {

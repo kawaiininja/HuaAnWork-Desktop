@@ -17,7 +17,7 @@
 - **M1-2**：[`2026-11-25-knowledge-base-m1-2-single-slot-organizer.md`](./2026-11-25-knowledge-base-m1-2-single-slot-organizer.md)
 - **M1-3**：[`2026-11-25-knowledge-base-m1-3-session-mount-ui-citations.md`](./2026-11-25-knowledge-base-m1-3-session-mount-ui-citations.md)
 - **M2-0**：[`2026-11-25-knowledge-base-m2-0-legacy-office-spike.md`](./2026-11-25-knowledge-base-m2-0-legacy-office-spike.md)（`DONE`）
-- **M2-1（本计划）**：旧版 Office 提取器（`.doc` / `.xls` / `.ppt`）
+- **M2-1（本计划）**：旧版 Office 提取器（`.doc` / `.xls` / `.ppt`）（`DONE`，2026-12-01；评审与闭环见 [2026-12-01 code review](./2026-12-01-knowledge-base-m2-1-code-review.md)）
 - **M2-2**：[`2026-11-30-knowledge-base-m2-2-vision-transcription-offscreen.md`](./2026-11-30-knowledge-base-m2-2-vision-transcription-offscreen.md)
 - **M2-3**：[`2026-11-30-knowledge-base-m2-3-embedding-hybrid-search-settings.md`](./2026-11-30-knowledge-base-m2-3-embedding-hybrid-search-settings.md)
 
@@ -71,7 +71,7 @@
   - 逐包对 `xlsx@0.20.3`、`cfb@1.2.2`、`adler-32@1.3.1`、`crc-32@1.2.2` 查询 `https://api.osv.dev/v1/query`；
   - **硬阻断门槛**：若出现影响 `xlsx@0.20.3` 实际读路径（`XLSX.read` / BIFF / CFB 解码）且无官方修复/缓解的新 High/Critical 漏洞，或命中 `cfb`/`adler-32`/`crc-32` 未缓解 High/Critical 漏洞，**本任务立即中止并退回重新选型**，绝不写入 `package.json`。
 
-- [ ] **Step 1: 在不修改 `package.json` 的前提下执行精确版本 Advisory 重查**
+- [x] **Step 1: 在不修改 `package.json` 的前提下执行精确版本 Advisory 重查**
 
 运行一次性 Node 查询脚本（输出落盘至 `docs/evidence/knowledge-m2-1/advisory-recheck.json`）：
 
@@ -128,11 +128,11 @@ Expected:
 - `npmBulk` 为 `{}`（4 个精确版本零 npm bulk advisory）；
 - `osv` 对 `cfb@1.2.2`、`adler-32@1.3.1`、`crc-32@1.2.2` 返回空（`{}`），对 `xlsx@0.20.3` 仅命中 M2-0 已核实的历史无 `fixed` 事件记录 `GHSA-4r6h-8v6p-xvw6`（CVE-2023-30533，修复于 `0.19.3`）与 `GHSA-5pgg-2g8v-p4x9`（CVE-2024-22363，修复于 `0.20.2`），无新增记录。
 
-- [ ] **Step 2: 核对 SheetJS 官方公告页并写入重查结论摘要**
+- [x] **Step 2: 核对 SheetJS 官方公告页并写入重查结论摘要**
 
 若出现任何新 ID（除 `GHSA-4r6h-8v6p-xvw6`、`GHSA-5pgg-2g8v-p4x9` 之外），核实官方公告与影响范围；确认无影响 `0.20.3` 的新增 High/Critical 漏洞后，编写 `docs/evidence/knowledge-m2-1/advisory-recheck.md` 记录时间戳、查询命令、正向对照结果及 `PASS` 裁决（若出现阻断则记录 `BLOCKED` 并停机）。
 
-- [ ] **Step 3: 提交 Advisory 重查实证**
+- [x] **Step 3: 提交 Advisory 重查实证**
 
 ```bash
 git add docs/evidence/knowledge-m2-1/advisory-recheck.json docs/evidence/knowledge-m2-1/advisory-recheck.md
@@ -150,7 +150,7 @@ git commit -m "docs(knowledge): record M2-1 pre-install advisory recheck for xls
 - Modify: `dsh-plugin-huaanwork/src/huaanwork-host/knowledge/types.ts:21`
 - Create: `docs/evidence/knowledge-m2-1/advisory-recheck-closure.json`
 
-- [ ] **Step 1: 预检两个精确 Tarball SHA-256 与可下载性**
+- [x] **Step 1: 预检两个精确 Tarball SHA-256 与可下载性**
 
 ```bash
 node -e '
@@ -174,7 +174,7 @@ const { createHash } = require("node:crypto");
 
 Expected: 两行均打印 `OK` 且 SHA-256 精确匹配。
 
-- [ ] **Step 2: 安装精确 URL 依赖并升级 `EXTRACTOR_PIPELINE_VERSION`**
+- [x] **Step 2: 安装精确 URL 依赖并升级 `EXTRACTOR_PIPELINE_VERSION`**
 
 ```bash
 corepack yarn workspace dsh-plugin-huaanwork add --exact \
@@ -194,7 +194,7 @@ export const EXTRACTOR_PIPELINE_VERSION = 'm2-v1'
 - 这类存量旧文档在 M2-1 内有三条重提路径：用户点击「重建索引」（`knowledge.rebuild` 在 `sync-engine.ts:1697` 直接完整提取，按 §6.4 保留 `doc_id` 与 `wiki/`）、文件 `size` / `mtimeMs` 变化后进入上述 `hashProbe`、以及**重绑到内容相同目录时的配置指纹漂移分支**（Task 6 新增）。M2-2 的 `knowledge.retrySkipped` 严格仅面向视觉跳过/截断扫描件，不得拿它代替旧 Office 重提。
 - 该重绑分支只影响 `trigger === 'rebind'`，不得扩散到普通/启动/周期同步；专门回归见 Task 6 Step 2 第 5 点。
 
-- [ ] **Step 3: 履行裁决 A 完整生产闭包 Advisory 复核、同步 `THIRD_PARTY_NOTICES.md` 与零 Native 门禁**
+- [x] **Step 3: 履行裁决 A 完整生产闭包 Advisory 复核、同步 `THIRD_PARTY_NOTICES.md` 与零 Native 门禁**
 
 1. 安装后立即履行 **裁决 A 完整生产闭包复核**，执行并落盘以下一次性脚本。闭包必须通过与 M2-0 相同的 `snapshotDependencies({ workspaceRoot: 'dsh-plugin-huaanwork' })` 取得，**不得排除 workspace 包**：M2-0 基线的 721 个 `name@version` pair / 695 个 name 已包含 `dsh-community-market` 与 `dshmarket`，改变枚举口径会使基线比较失真。payload 的 name 与每个 name 的 version 数组均按字典序排序，原始请求体就是 `JSON.stringify(payload)`；按 `name@version + advisory ID` 对照 [`baseline-npm-bulk-advisories-corrected.json`](../../evidence/knowledge-m2-0/baseline-npm-bulk-advisories-corrected.json) 的 43 条基线记录。查询失败或正向对照不成立均为 `NOT-EVALUATED`，不得写成 PASS：
 
@@ -281,7 +281,7 @@ Expected:
 - 零 native 文件命中；
 - `verify:closure`、`build` 与 `verify:bundled` 退出码 `0`。
 
-- [ ] **Step 4: 提交依赖与管线版本变更**
+- [x] **Step 4: 提交依赖与管线版本变更**
 
 ```bash
 git add dsh-plugin-huaanwork/package.json yarn.lock dsh-plugin-huaanwork/THIRD_PARTY_NOTICES.md dsh-plugin-huaanwork/src/huaanwork-host/knowledge/types.ts docs/evidence/knowledge-m2-1/advisory-recheck.md docs/evidence/knowledge-m2-1/advisory-recheck-closure.json
@@ -327,7 +327,7 @@ git commit -m "chore(knowledge): add cfb 1.2.2 and xlsx 0.20.3 for legacy Office
   export function findCfbEntry(container: CFB$Container, candidateNames: readonly string[]): CFB$Entry | undefined
   ```
 
-- [ ] **Step 1: 编写失败的 OLE2 预检单元测试**
+- [x] **Step 1: 编写失败的 OLE2 预检单元测试**
 
 创建 `dsh-plugin-huaanwork/tests/huaanwork-host/knowledge-legacy-office.spec.ts`，引入 `generateLegacyOfficeFixture`（`../fixtures/knowledge/legacy-office/generators.ts`），注意清晰区分 **`generators.ts` 生成器 ID**（小写带连字符）与 **`manifest.json` 样本 ID**（大写前缀），写入首批失败测试：
 1. 伪装容器（`m1-rtf` / `m1-html` / `m1-ooxml`，对应 manifest `M1-rtf-as-*` / `M1-html-as-*` / `M1-ooxml-as-*`）返回 `{ ok: false, reason: 'legacy-office-container-mismatch' }`；
@@ -342,12 +342,12 @@ git commit -m "chore(knowledge): add cfb 1.2.2 and xlsx 0.20.3 for legacy Office
    - **miniFAT / MiniStream 正负路径**：测试内联构造（不改锁定 `generators.ts`）一个含 Root Entry MiniStream、miniFAT 与至少一个 `0 < size < miniStreamCutoffSize` 小流的合法 CFB → `{ ok: true }`；分别把该小流的 miniFAT 下一项指向自身形成环、或把 Root MiniStream 常规链/miniFAT 链改短到不能覆盖声明 `size` → 均 `corrupt-ole2`。现有 30 样本全部被生成器垫到常规 FAT，不能代替这些用例；
 4. 正常构造的 `d1-standard` / `x1-biff8` / `p1-current-slides` 返回 `{ ok: true }`。
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run: `corepack yarn workspace dsh-plugin-huaanwork test tests/huaanwork-host/knowledge-legacy-office.spec.ts`
 Expected: FAIL（`ole2-preflight.ts` 尚未创建）。
 
-- [ ] **Step 3: 实现并逐行审计 `ole2-preflight.ts`**
+- [x] **Step 3: 实现并逐行审计 `ole2-preflight.ts`**
 
 对照 M2-0 [`worker-integration.patch`](../../evidence/knowledge-m2-0/final-combination/worker-integration.patch) 第 150–299 行重构并修复其 v4 与差一越界缺陷，在 `dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/ole2-preflight.ts` 实现：
 1. 魔数 `D0 CF 11 E0 A1 B1 1A E1` 检查，不匹配立即 `legacy-office-container-mismatch`。
@@ -375,12 +375,12 @@ export function inBounds(length: number, offset: number, size: number): boolean 
 }
 ```
 
-- [ ] **Step 4: 运行测试并做 TypeScript 检查**
+- [x] **Step 4: 运行测试并做 TypeScript 检查**
 
 Run: `corepack yarn workspace dsh-plugin-huaanwork test tests/huaanwork-host/knowledge-legacy-office.spec.ts && corepack yarn workspace dsh-plugin-huaanwork typecheck`
 Expected: PASS，零类型错误。
 
-- [ ] **Step 5: 提交 OLE2 预检器**
+- [x] **Step 5: 提交 OLE2 预检器**
 
 ```bash
 git add dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/ole2-preflight.ts dsh-plugin-huaanwork/tests/huaanwork-host/knowledge-legacy-office.spec.ts
@@ -406,7 +406,7 @@ export interface LegacyOfficeExtractionInput {
 export function extractLegacyDocDocument(input: LegacyOfficeExtractionInput): ExtractedDocument
 ```
 
-- [ ] **Step 1: 为 `.doc` 全边界编写失败测试**
+- [x] **Step 1: 为 `.doc` 全边界编写失败测试**
 
 在 `knowledge-legacy-office.spec.ts` 新增 `.doc` 专项用例（括号注记对应 `manifest.json` ID / `generators.ts` ID）：
 1. `D1`（`d1-standard`）：产出 `status: 'indexed'`, `statusReason: 'legacy-doc-file-coordinates'`，含 `D1_当前正文_UTF16LE` 与 `D1_当前正文_8BIT`，section 坐标为 `{ kind: 'file' }`；
@@ -425,12 +425,12 @@ export function extractLegacyDocDocument(input: LegacyOfficeExtractionInput): Ex
 8. 嵌套字段码过滤：输入 `\x13 HYPERLINK "https://x" \x14显示文本\x15` 与嵌套 `\x13 IF \x13 PAGE \x15 \x14结果\x15`，断言只输出 `显示文本` 与 `结果`；
 9. 预算截断：传入较小的 `maxDocTextBytes`（如 `24`），断言返回 `status: 'partial'`, `statusReason: 'text-truncated'` 且 UTF-8 字符不劈裂。
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run: `corepack yarn workspace dsh-plugin-huaanwork test tests/huaanwork-host/knowledge-legacy-office.spec.ts`
 Expected: FAIL（`legacy-doc.ts` 尚未创建）。
 
-- [ ] **Step 3: 实现 `legacy-doc.ts` 并执行逐行边界审计**
+- [x] **Step 3: 实现 `legacy-doc.ts` 并执行逐行边界审计**
 
 对照参考基线 [`worker-integration.patch`](../../evidence/knowledge-m2-0/final-combination/worker-integration.patch) 第 325–538 行，落实其中的必改项 #3/#4/#5/#8，核心实现与逐行审计点（对照 M2-0 报告 §F 第 3 条）：
 1. 调用 `preflightOle2Container(input.buffer)`，失败直接返回 `{ format: 'doc', extractMode: 'none', extractConfigHash, status: 'skipped', statusReason: preflight.reason, sections: [] }`。
@@ -474,20 +474,20 @@ Expected: FAIL（`legacy-doc.ts` 尚未创建）。
    对 `0x80 <= byte <= 0x9F` 使用 `MS_DOC_8BIT_HIGH[byte - 0x80] ?? byte`，其他字节直接 `String.fromCharCode(byte)`。此表只用于把各 piece 解码成**保持 CP 坐标的原始文本**；字段码深度状态机（`\x13` 深度 `+1`，`\x14` 在当前深度标记进入展示段，`\x15` 深度 `-1` 且 `Math.max(0, depth - 1)`）与 `\x07` / `\r` 规范化必须等到下一步已按 CP 切出正文/页眉页脚原始 story 后再逐段执行，不得先过滤整段文本再做 CP 切片，否则删除字段码会平移后续 story 坐标。
 8. **精确 MS-DOC CP 故事提取与降级判定**：
    - 正文区间 `[0, ccpText)`，但切片前必须断言 `ccpText <= text.length`；不满足即返回 `skipped: legacy-doc-unsupported`, `sections: []`，不得让 `slice` 静默短读后误报成功；
-   - 页眉页脚故事（按 MS-DOC `PlcfHdd` 规范，避免按固定偏移把偶数页页脚等误判为页眉）：`storyBase = ccpText + ccpFtn`，区间 `[storyBase, storyBase + ccpHdd)`。先校验 `storyBase + ccpHdd <= text.length`，否则标记 `headersFootersUnsupported = true` 且不读取该故事区间。当 `ccpHdd > 0` 且 `lcbPlcfHdd >= 12 && lcbPlcfHdd % 4 === 0 && inBounds(tableStream.byteLength, fcPlcfHdd, lcbPlcfHdd)` 时，跳过前 6 个分隔符故事（`story >= 6`），**不区分奇偶/首页地按 `PlcfHdd` 原顺序依次提取全部其余非空页眉/页脚故事**；逐切片校验 `storyBase + end <= text.length`，任一 story 越界即置 `headersFootersUnsupported = true` 并跳过该 story，其余合法 story 仍提取并按行去重；
-   - 若 `ccpHdd > 0` 但 `PlcfHdd` 缺失/畸形/越界（含 `lcbPlcfHdd < 12` 的 2 CP / 0 story 退化形，无法描述任何故事），或 `ccpTxbx > 0 || ccpHdrTxbx > 0`（文本框故事需额外 FKP/Drawing 解析，超出本提取器范围），同样标记 `headersFootersUnsupported = true`；脚注/批注/尾注不属于本规格交付面，不新增对应 best-effort 提取分支；
+   - 页眉页脚故事（按 MS-DOC `PlcfHdd` 规范，避免按固定偏移把偶数页页脚等误判为页眉）：`storyBase = ccpText + ccpFtn`，区间 `[storyBase, storyBase + ccpHdd)`。先校验 `storyBase + ccpHdd <= text.length`，否则标记 `headersFootersUnsupported = true` 且不读取该故事区间。当 `ccpHdd > 0` 且 `lcbPlcfHdd >= 32 && lcbPlcfHdd % 4 === 0 && inBounds(tableStream.byteLength, fcPlcfHdd, lcbPlcfHdd)` 时，跳过前 6 个分隔符故事（`story >= 6`），**不区分奇偶/首页地按 `PlcfHdd` 原顺序依次提取全部其余非空页眉/页脚故事**；逐切片校验 `storyBase + end <= text.length`，任一 story 越界即置 `headersFootersUnsupported = true` 并跳过该 story，其余合法 story 仍提取并按行去重；
+   - 若 `ccpHdd > 0` 但 `PlcfHdd` 缺失/畸形/越界（含 `lcbPlcfHdd < 32` 的不足 8 CP 退化形，无法容纳 6 个分隔 story + 终止 CP + 末位哨兵 CP），或 `ccpTxbx > 0 || ccpHdrTxbx > 0`（文本框故事需额外 FKP/Drawing 解析，超出本提取器范围），同样标记 `headersFootersUnsupported = true`；脚注/批注/尾注不属于本规格交付面，不新增对应 best-effort 提取分支；
    - 上述字段码与换行规范化统一作用于**所有实际提取的故事文本**（不仅是主正文）。
 9. 调用 `applySectionTextBudget` 按 `maxDocTextBytes` 截断；产出每段约 `DOC_SECTION_TARGET_CHARS = 2_000` 字符、locator 统一 `{ kind: 'file' }` 的 sections：
    - 若截断 → `status: 'partial', statusReason: 'text-truncated'`；
    - 否则若 `headersFootersUnsupported` → `status: 'partial', statusReason: 'legacy-doc-headers-footers-unsupported'`；
    - 否则 → `status: 'indexed', statusReason: 'legacy-doc-file-coordinates'`。
 
-- [ ] **Step 4: 运行测试并做 TypeScript 检查**
+- [x] **Step 4: 运行测试并做 TypeScript 检查**
 
 Run: `corepack yarn workspace dsh-plugin-huaanwork test tests/huaanwork-host/knowledge-legacy-office.spec.ts && corepack yarn workspace dsh-plugin-huaanwork typecheck`
 Expected: `.doc` 全部测试 PASS，零类型错误。
 
-- [ ] **Step 5: 提交 `.doc` 提取器**
+- [x] **Step 5: 提交 `.doc` 提取器**
 
 ```bash
 git add dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/legacy-doc.ts dsh-plugin-huaanwork/tests/huaanwork-host/knowledge-legacy-office.spec.ts
@@ -507,7 +507,7 @@ git commit -m "feat(knowledge): implement bounded legacy .doc Clx/Pcd extractor"
 export function extractLegacyXlsDocument(input: LegacyOfficeExtractionInput): ExtractedDocument
 ```
 
-- [ ] **Step 1: 为 `.xls` 全边界编写失败测试**
+- [x] **Step 1: 为 `.xls` 全边界编写失败测试**
 
 在 `knowledge-legacy-office.spec.ts` 新增 `.xls` 专项用例：
 1. `X1`（`x1-biff8`）：提取 `中文表` 与 `跨段表`，公式缓存值（`4` / `6`，在 `cellFormula: false` 下仍能读取 `cell.v`）与 SST 跨 `CONTINUE` 字符串 `X1_SST_CONTINUE_中文_完整` 完整存在；locator 为 `{ kind: 'sheet', sheet, rowStart, rowEnd }`，每片带 `headerRow`；
@@ -520,12 +520,12 @@ export function extractLegacyXlsDocument(input: LegacyOfficeExtractionInput): Ex
 5. `X3-text-limit`（`x3-text-limit`）：按 `XLSX_SECTION_ROWS = 200` 流式成批并在达到 `maxDocTextBytes` 时中断后续行读取，断言 `status: 'partial', statusReason: 'text-truncated'`，所有产出 section 均保持 `{ kind: 'sheet', sheet: '文本上限', rowStart, rowEnd }` 坐标且总 UTF-8 字节 `<= maxDocTextBytes`；
 6. `M1-rtf-as-xls` / `M1-html-as-xls` / `M1-ooxml-as-xls`（`m1-rtf` / `m1-html` / `m1-ooxml`）→ `skipped: 'legacy-office-container-mismatch'`；`R1-xls-ole2-sector-loop` / `R1-xls-ole2-sector-overlap`（`r1-xls-sector-loop` / `r1-xls-sector-overlap`）→ `skipped: 'corrupt-ole2'`。
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run: `corepack yarn workspace dsh-plugin-huaanwork test tests/huaanwork-host/knowledge-legacy-office.spec.ts`
 Expected: FAIL（`legacy-xls.ts` 尚未创建）。
 
-- [ ] **Step 3: 实现 `legacy-xls.ts` 并审计预检与流式行截断**
+- [x] **Step 3: 实现 `legacy-xls.ts` 并审计预检与流式行截断**
 
 对照参考基线 [`worker-integration.patch`](../../evidence/knowledge-m2-0/final-combination/worker-integration.patch) 第 540–680 行，落实其中的必改项 #6 与 #8，核心实现细节：
 1. `preflightOle2Container(input.buffer)` → 失败返回对应 reason。
@@ -554,14 +554,14 @@ Expected: FAIL（`legacy-xls.ts` 尚未创建）。
    ```
 
    预检通过后执行 `loadXlsx().read(input.buffer, { type: 'buffer', cellFormula: false, cellHTML: false, cellStyles: false, cellNF: false, WTF: false })`（**不传固定 `sheetRows` 上限**，避免窄长表未达 `10 MB` 即被静默截断）。从 `loadXlsx()`、`XLSX.read` 到后续 `decode_range` / `encode_cell` / 单元格遍历的 SheetJS 阶段统一放在一个局部 `try/catch` 中，未知加载/解析/读表异常均降级 `skipped: 'legacy-xls-unsupported', sections: []`，不得泄漏为 `extract-failed`；此 `catch` 不得包住上一步 `CFB.read`，其 `corrupt-ole2` 分类保持独立。
-5. **流式按格遍历与实时预算中断（禁用 `sheet_to_json`）**：在 `legacy-xls.ts` 自建 `const XLSX_SECTION_ROWS = 200`（`ooxml.ts:40` 的同名常量是文件私有、不得假定可直接 import），对照 `worker-integration.patch` `readSheetRows` 并改进为逐 200 行成批读取——对每张表先用 `xlsx.utils.decode_range(ref)` 取范围，按行用 `xlsx.utils.encode_cell({ r, c })` 读 `ws[addr]?.v`，收集首行作 `headerRow`，每拼一行即计算 UTF-8 字节累计值；一旦触及 `maxDocTextBytes` 立即调用 `truncateToUtf8Bytes` 封口当前 section 并跳出表/行循环返回 `status: 'partial', statusReason: 'text-truncated'`（既节省堆峰值，又对齐 `ooxml.ts` 的 `headerRow` + `{ kind: 'sheet', sheet, rowStart, rowEnd }` 200 行分片契约）。正常截断是返回值而非异常，不得被上述未知异常 `catch` 改写。
+5. **流式按格遍历与实时预算中断（禁用 `sheet_to_json`）**：在 `legacy-xls.ts` 自建 `const XLSX_SECTION_ROWS = 200`（`ooxml.ts:40` 的同名常量是文件私有、不得假定可直接 import），对照 `worker-integration.patch` `readSheetRows` 并改进为逐 200 行成批读取——对每张表枚举 `Object.keys(worksheet)` 的真实非空单元格（`decode_cell` 归行、按行升序；**忽略 `!ref`/`DIMENSIONS` 稠密矩形**，防合法稀疏表/畸形 DIMENSIONS 触发 60s Worker DoS，I-1/F-4 裁定），收集首个非空行作 `headerRow`，每拼一行即计算 UTF-8 字节累计值；一旦触及 `maxDocTextBytes` 立即调用 `truncateToUtf8Bytes` 封口当前 section 并跳出表/行循环返回 `status: 'partial', statusReason: 'text-truncated'`（既节省堆峰值，又对齐 `ooxml.ts` 的 `headerRow` + `{ kind: 'sheet', sheet, rowStart, rowEnd }` 200 行分片契约）。正常截断是返回值而非异常，不得被上述未知异常 `catch` 改写。
 
-- [ ] **Step 4: 运行测试并做 TypeScript 检查**
+- [x] **Step 4: 运行测试并做 TypeScript 检查**
 
 Run: `corepack yarn workspace dsh-plugin-huaanwork test tests/huaanwork-host/knowledge-legacy-office.spec.ts && corepack yarn workspace dsh-plugin-huaanwork typecheck`
 Expected: `.xls` 全部测试 PASS，零类型错误。
 
-- [ ] **Step 5: 提交 `.xls` 提取器**
+- [x] **Step 5: 提交 `.xls` 提取器**
 
 ```bash
 git add dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/legacy-xls.ts dsh-plugin-huaanwork/tests/huaanwork-host/knowledge-legacy-office.spec.ts
@@ -581,7 +581,7 @@ git commit -m "feat(knowledge): implement bounded legacy .xls preflight and Shee
 export function extractLegacyPptDocument(input: LegacyOfficeExtractionInput): ExtractedDocument
 ```
 
-- [ ] **Step 1: 为 `.ppt` 全边界编写失败测试**
+- [x] **Step 1: 为 `.ppt` 全边界编写失败测试**
 
 在 `knowledge-legacy-office.spec.ts` 新增 `.ppt` 专项用例（括号注记 `manifest` ID / 生成器 ID）：
 1. `P1`（`p1-current-slides`）：提取两页幻灯片中文正文 `P1_第一页_中文` 与 `P1_第二页_当前文本`，sections 坐标分别为 `{ kind: 'slide', slide: 1 }` 与 `{ kind: 'slide', slide: 2 }`（且对合成夹具中 `SlideListWithText` 与 `Slide (0x03EE)` 文本相同场景做好每页去重）；
@@ -597,12 +597,12 @@ export function extractLegacyPptDocument(input: LegacyOfficeExtractionInput): Ex
 9. `TextBytesAtom (0x0FA8)` 测试：单字节高字节补 `0x00` 扩为 UTF-16；
 10. `.ppt` `text-truncated` 测试：较小 `maxDocTextBytes` 时返回 `status: 'partial', statusReason: 'text-truncated'` 且保留已提取 `{ kind: 'slide', slide }` 坐标。
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run: `corepack yarn workspace dsh-plugin-huaanwork test tests/huaanwork-host/knowledge-legacy-office.spec.ts`
 Expected: FAIL（`legacy-ppt.ts` 尚未创建）。
 
-- [ ] **Step 3: 实现 `legacy-ppt.ts` 并执行逐行边界审计**
+- [x] **Step 3: 实现 `legacy-ppt.ts` 并执行逐行边界审计**
 
 对照参考基线 [`worker-integration.patch`](../../evidence/knowledge-m2-0/final-combination/worker-integration.patch) 第 682–886 行，落实必改项 #7 与 #8，核心实现细节（对照 M2-0 报告 §F 第 3 条）：
 1. `preflightOle2Container(input.buffer)` → 失败返回对应 reason。
@@ -632,12 +632,12 @@ Expected: FAIL（`legacy-ppt.ts` 尚未创建）。
    - 在每个 `SlideListWithText` 内**按顺序状态分组遍历子记录**（只扫描当前持久容器子树，绝不扫流中历史原子）：每遇到 `SlidePersistAtom (0x03F3, recLen >= 20)` 开启一张幻灯片项并校验 `persistMap.get(slidePersistId)` 指向有效 `Slide (0x03EE)`（缺失或非 Slide → `legacy-ppt-incremental-unsupported`）；既收集该 `Slide (0x03EE)` 子树内的 `TextCharsAtom`/`TextBytesAtom`（文本框/形状文本），**也收集该 `SlidePersistAtom` 紧随其后直至下一个 `SlidePersistAtom` 之前的同级占位符文本原子 `TextCharsAtom (0x0FA0)` / `TextBytesAtom (0x0FA8)`**；按单张幻灯片合并两者文本块并去除完全相同的重复块（确保 `P1` 合成夹具不双份输出，同时兼顾真实 PowerPoint 标题/正文占位符）。
 8. **统一受 `maxDocTextBytes` 截断**：调用 `applySectionTextBudget(slideSections, input.maxDocTextBytes)`；超限返回 `status: 'partial', statusReason: 'text-truncated'` 保留已提取 `{ kind: 'slide', slide }` 坐标。
 
-- [ ] **Step 4: 运行测试并做 TypeScript 检查**
+- [x] **Step 4: 运行测试并做 TypeScript 检查**
 
 Run: `corepack yarn workspace dsh-plugin-huaanwork test tests/huaanwork-host/knowledge-legacy-office.spec.ts && corepack yarn workspace dsh-plugin-huaanwork typecheck`
 Expected: `.ppt` 全部测试 PASS，零类型错误。
 
-- [ ] **Step 5: 提交 `.ppt` 提取器**
+- [x] **Step 5: 提交 `.ppt` 提取器**
 
 ```bash
 git add dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/legacy-ppt.ts dsh-plugin-huaanwork/tests/huaanwork-host/knowledge-legacy-office.spec.ts
@@ -659,7 +659,9 @@ git commit -m "feat(knowledge): implement bounded legacy .ppt current-persist ex
 - Create: `docs/evidence/knowledge-m2-1/final-check.log`（全仓门禁 stdout + EXIT 落盘，含命令/HEAD/时间溯源头部）
 - Create: `docs/evidence/knowledge-m2-1/final-check-postfix.log`（7-Minor 修复后 HEAD 复跑落盘）
 
-- [ ] **Step 1: 接入 `extractors/index.ts` 分派分支**
+> 跟踪裁定：M2-2/M2-3 计划稿与本计划/评审稿随分支一并跟踪，经 Owner 于 2026-12-01 会话裁定（「纳入跟踪，随分支一并提交」）；真实 Office 样本 `docs/samples/` 经同日裁定走 `.git/info/exclude` 本地保留、不入库。
+
+- [x] **Step 1: 接入 `extractors/index.ts` 分派分支**
 
 在 `dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/index.ts` 现有 `try`（当前约 93–111 行）内部、`.pdf` 分支之后与对应 `catch` 之前加入以下分支；不得贴到最终 `unsupported-format` 之前而落在 `try` 外。三个提取器仍须按各自 Task 3–5 局部捕获 `CFB.read`，不能依赖此处兜底把容器损坏改写成 `extract-failed`：
 
@@ -677,7 +679,7 @@ if (ext === '.ppt') {
 
 并再导出 `LEGACY_OFFICE_STATUS_REASONS` 与三个提取函数及 `LegacyOfficeExtractionInput`。
 
-- [ ] **Step 2: 补全 30 样本 + 13 `statusReason` 全矩阵回归（直调 + `ExtractionPool` Worker）与指纹变化校验**
+- [x] **Step 2: 补全 30 样本 + 13 `statusReason` 全矩阵回归（直调 + `ExtractionPool` Worker）与指纹变化校验**
 
 在 `knowledge-legacy-office.spec.ts` 新增以下回归用例：
 1. 读取 [`dsh-plugin-huaanwork/tests/fixtures/knowledge/legacy-office/manifest.json`](../../../dsh-plugin-huaanwork/tests/fixtures/knowledge/legacy-office/manifest.json) 与 `generateLegacyOfficeFixture`，对全部 **30 个样本**在 `extractFromBuffer` 与真实 `createExtractionPool()` Worker 线程内分别执行，校验：
@@ -699,7 +701,7 @@ if (ext === '.ppt') {
    - 先写失败回归：播种一条 M1 漂移行（`unsupported-format`、`m1-v1` 指纹、正确 `sha256`、真实 `size/mtimeMs`）与一条配置指纹已匹配的行。**先**对漂移行执行普通 `syncNow`（非重绑），断言 `fullRechunkCount` 不增加、仍保留旧行；**再**重绑到字节与元数据完全相同的目录副本，断言漂移行 `fullRechunkCount` 增加 1、重提为 `indexed`、新 `m2-v1` 指纹、保留原 `doc_id` 且命中 `requiredText`，而配置指纹已匹配的行在 `planReconcile` 即被排除、不进入 `prepareFile`/`hashProbe`、不重提（计数不增）。普通同步断言必须置于重绑之前（或另播一条独立漂移行），避免重绑后该行已是 `m2-v1` 导致断言空转。
    - 实现（最小定向修改）：在 `sync-engine.ts` `planReconcile` 的同 `relPath` 匹配分支，于现有 `size/mtimeMs` 变化与云占位两个分支之后追加 `else if (opts.trigger === 'rebind' && doc.extractConfigHash !== computeExtractConfigHash()) { upserts.push({ file, existing: doc }) }`；仅 `trigger === 'rebind'` 生效，普通/启动/周期对账保持 `size + mtimeMs` 门闩。该行进入 `prepareFile` 后由既有 `hashProbe`（同 `sha256`、不同配置指纹）触发完整重提并保留 `doc_id`，无需新增提取路径。
 
-- [ ] **Step 3: 扩展 `packaged-runtime-smoke.ts` 验证打包态 `cfb` + `xlsx` Worker 可加载**
+- [x] **Step 3: 扩展 `packaged-runtime-smoke.ts` 验证打包态 `cfb` + `xlsx` Worker 可加载**
 
 对照 [`packaged-smoke.patch`](../../evidence/knowledge-m2-0/final-combination/packaged-smoke.patch) 的 Worker 调用模式但保持常驻自包含（绝不留存 `HUAANWORK_LEGACY_OFFICE_SPIKE_*` 临时环境变量钩子，绝不 import `tests/`），按以下确定性步骤扩展 `smokeKnowledgeWorkers`：
 
@@ -735,7 +737,7 @@ if (ext === '.ppt') {
 4. **预算边界不变**：上述提取全部纳入现有 `try`，`finally` 仍只测 `Promise.allSettled([storage.dispose(), pool.dispose()])` 的 `disposeMs < 1_000`。不要把 `cfb` / `xlsx` 加载或三份提取耗时偷算进这条退场预算，也不要新增未经实证的加载时长门禁。本步完成冒烟代码扩展与三份固定断言的**编写**；真实打包执行与结果核验按 Owner 裁定归 `PACKAGED-PENDING`（见第 5 点），不在 M2-1 无头门禁内宣称打包 `PASS`。
 5. **打包实测边界（Owner 裁定：含 `darwin/arm64` 在内全部标 `PACKAGED-PENDING`）**：`smokeKnowledgeWorkers` 只在 electron-builder 的 `afterAllArtifactBuild` 中经 `verify-electron-fuses.ts` 拉起，`corepack yarn check` 不会执行它。M2-1 只交付冒烟代码与断言，**不**在本计划内运行 `package:dir`、不产出打包体积增量证据，也不得把源码扩展写成打包冒烟已通过。后续打包验收（与 M2-0 同口径）须在各平台真实执行 `node scripts/prepare-agents-anywhere-runtime.mjs` + `env -u ELECTRON_RUN_AS_NODE corepack yarn workspace dsh-plugin-huaanwork package:dir`，再用 `measure.mjs inventory/compare`（基线与候选同机同架构同基线；精确 `--allow-rebuilt-preexisting-native node_modules/fs-ext/prebuilds/darwin-arm64/electron.abi149.node` 只豁免 M2-0 已实证的既有 `fs-ext` 重编漂移）核对 `addedFiles <= 1,500`、`addedBytes <= 134,217,728`、`removedFiles = 0`、`nativeViolations = []`，并确认三份固定断言在真实打包 Electron `RunAsNode` 下命中。`win32/x64`、`darwin/x64`、`darwin/universal`、`darwin/arm64`、`linux/x64`、`linux/arm64` 在未实跑前一律 `PACKAGED-PENDING`，不得混充通过。
 
-- [ ] **Step 4: 落盘逐行审计对照清单并运行全仓无头门禁**
+- [x] **Step 4: 落盘逐行审计对照清单并运行全仓无头门禁**
 
 1. 编写 `docs/evidence/knowledge-m2-1/boundary-audit.md`（履行 M2-0 报告 §F 第 3 条必交付物）：逐项列出 M2-0 §F 第 3 条全部边界检查要求与本计划 Global Constraints 所列 **8 项必改项（7 处 spike 缺陷 + 1 项加密流顺序加固）**，并追加 FAT/DIFAT 精确数量、miniFAT/MiniStream 正负路径、`.doc` `ccpText`/story 上界、`.ppt` 整流记录头扫描、SheetJS 惰性加载与 SheetJS 全阶段异常分类，映射至生产代码精确文件/行号及对应自动化测试用例 ID。
 2. 顺序运行定向测试、类型检查与全仓无头门禁：
@@ -752,7 +754,7 @@ git diff --check
 
 Expected: 全部测试、typecheck、build、closure、bundled、licenses、verify:host、verify:profile、verify:aa 均 PASS，退出码 `0`。`verify:notices` 不在 `check` 脚本内，其证据以 Task 1 Step 3 的退出码 `0` 与四条 notices 新增为准，不得声称由本步 `check` 覆盖；本轮无新增依赖，Task 1 后 notices 不应再漂移。
 
-- [ ] **Step 5: 提交 M2-1 集成与门禁收口**
+- [x] **Step 5: 提交 M2-1 集成与门禁收口**
 
 ```bash
 git add dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/index.ts \

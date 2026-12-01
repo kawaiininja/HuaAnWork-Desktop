@@ -47,6 +47,8 @@ const MAX_CLX_BYTES = 16 * 1024 * 1024
 const MAX_GRPPRL_COUNT = 10_000
 /** 单个 Pcdt 的 piece 数硬上限。 */
 const MAX_DOC_PIECES = 200_000
+/** PlcfHdd story 数硬上限：逐 story 解码全量扫 piece，无界时 O(stories×pieces) 可撞 60s 超时。 */
+const MAX_DOC_HDD_STORIES = 512
 /** 片表总展开字节数硬上限，防止重叠片乘出远超流大小与预算的大文本。 */
 const MAX_DOC_RAW_BYTES = 64 * 1024 * 1024
 /** 流式解码输出字符批刷新阈值。 */
@@ -248,6 +250,7 @@ function decodeNormalizedCpSpan(
   let truncated = false
 
   const displaySegments: boolean[] = []
+  let hiddenCount = 0
   let pendingCr = false
   let pendingHighSurrogate: number | undefined
 
@@ -320,17 +323,21 @@ function decodeNormalizedCpSpan(
   const consumeCodeUnit = (code: number): boolean => {
     if (code === FIELD_BEGIN) {
       displaySegments.push(false)
+      hiddenCount += 1
       return true
     }
     if (code === FIELD_SEPARATOR) {
-      if (displaySegments.length > 0) displaySegments[displaySegments.length - 1] = true
+      if (displaySegments.length > 0) {
+        if (!displaySegments[displaySegments.length - 1]) hiddenCount -= 1
+        displaySegments[displaySegments.length - 1] = true
+      }
       return true
     }
     if (code === FIELD_END) {
-      if (displaySegments.length > 0) displaySegments.pop()
+      if (displaySegments.length > 0 && displaySegments.pop() === false) hiddenCount -= 1
       return true
     }
-    if (displaySegments.every(segment => segment)) {
+    if (hiddenCount === 0) {
       return emitVisibleCode(code)
     }
     return true
@@ -488,6 +495,10 @@ export function extractLegacyDocDocument(input: LegacyOfficeExtractionInput): Ex
       const storyCount = fields.lcbPlcfHdd / 4 - 2
       let previousEnd = 0
       for (let story = 0; story < storyCount; story += 1) {
+        if (story >= MAX_DOC_HDD_STORIES) {
+          headersFootersUnsupported = true
+          break
+        }
         const start = tableStream.readUInt32LE(fields.fcPlcfHdd + story * 4)
         const end = tableStream.readUInt32LE(fields.fcPlcfHdd + (story + 1) * 4)
         if (

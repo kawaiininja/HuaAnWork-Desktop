@@ -1483,4 +1483,53 @@ describe('knowledge Extraction Worker pool, cloud probe, and sync engine', () =>
       await storage.dispose(900)
     }
   }, 60_000)
+
+  // 负向回归：非重绑的纯大小写重命名不得触发配置指纹重提（caseRenames 分支 continue）。
+  // 仅在大小写不敏感卷有意义；Linux 默认大小写敏感会走删除+新增，故跳过。
+  it.skipIf(process.platform === 'linux')('does not re-extract a fingerprint-drift row on a case-only rename during normal sync', async () => {
+    const root = makeSyncTempDir('kb-legacy-case-')
+    const profileDir = join(root, 'profile')
+    const sourceDir = join(root, 'src')
+    mkdirSync(profileDir, { recursive: true })
+    mkdirSync(sourceDir, { recursive: true })
+    const stampedAt = new Date('2026-11-30T09:00:00.000Z')
+    const row = writeLegacySeedFile(sourceDir, 'drift.doc', generateLegacyOfficeFixture('d1-standard'), stampedAt)
+    const kbId = 'kb-legacy-case'
+    const kb = {
+      id: kbId,
+      name: '大小写负向',
+      sourceDir,
+      autoOrganize: false,
+      watchPaused: true,
+      createdAt: '2026-11-30T00:00:00.000Z',
+    } as const
+    const kbDir = neutralKnowledgeRootPath(profileDir, kbId)
+    const storage = createKnowledgeStorageClient()
+    const pool = createExtractionPool({ maxWorkers: 1 })
+    const engine = createKnowledgeSyncEngine({
+      profileDir,
+      storage,
+      pool,
+      debounceMs: 20,
+      writeStableMs: 10,
+      reconcileIntervalMs: 300_000,
+      detectCloudPlaceholder: () => 'local',
+    })
+    try {
+      expect((await storage.openKb(kbId, kbDir)).ok).toBe(true)
+      await seedLegacyM1Row(storage, kbId, row, 'doc')
+      await engine.startKb(kb)
+      const baseline = engine.getMetricsForTest(kbId).fullRechunkCount
+      renameSync(join(sourceDir, 'drift.doc'), join(sourceDir, 'DRIFT.doc'))
+      await engine.syncNow(kbId)
+      expect(engine.getMetricsForTest(kbId).fullRechunkCount).toBe(baseline)
+      const docs = (await storage.listDocs(kbId)).docs
+      expect(docs.find(d => d.relPath.toLowerCase() === 'drift.doc')?.extractConfigHash)
+        .toBe(computeExtractConfigHash({ pipelineVersion: 'm1-v1' }))
+    } finally {
+      await engine.dispose()
+      await pool.dispose()
+      await storage.dispose(900)
+    }
+  }, 60_000)
 })

@@ -196,8 +196,12 @@ function collectSparseCells(xlsx: XlsxModule, worksheet: WorkSheet): SparseCell[
 }
 
 /** Joins a row's non-empty stored cells by `\t` without padding sparse column gaps (matches `ooxml.ts`). */
-function lineForRow(rowCells: readonly SparseCell[]): string {
-  return rowCells.map(cell => cell.value).join('\t')
+function lineForRow(cells: readonly SparseCell[], from: number, to: number): string {
+  let line = ''
+  for (let index = from; index < to; index += 1) {
+    line += (index > from ? '\t' : '') + (cells[index]?.value ?? '')
+  }
+  return line
 }
 
 interface WorkbookTextResult {
@@ -262,7 +266,7 @@ function readWorkbookText(
       if (row === undefined) break
       let next = cursor + 1
       while (next < cells.length && cells[next]?.row === row) next += 1
-      const line = lineForRow(cells.slice(cursor, next))
+      const line = lineForRow(cells, cursor, next)
       cursor = next
 
       if (headerRow === undefined) {
