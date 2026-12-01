@@ -75,6 +75,7 @@
 | PRE-19 | L | CFB entry lookup > `returns undefined instead of throwing when FullPaths and FileIndex disagree` |
 | PRE-20 | L | OLE2 bounds helper > `bounds offsets and sizes without overflowing` |
 | PRE-21 | L | status reasons > `locks the 13 legacy Office status reasons in plan order` |
+| PRE-22 | L | CFB entry lookup > `finds streams when the root storage is not named "Root Entry" (real .ppt root "R")` |
 | DOC-01 | L | `.doc` > `D1: extracts UTF-16LE and 8-bit body pieces with file coordinates` |
 | DOC-02 | L | `.doc` > `decodes compressed bytes <bytes> via the MS-DOC mapping, never GBK`（`0x80` / `0x81` / `0x92 0x31 0x5f` / `0x9f`） |
 | DOC-03 | L | `.doc` > `maps the complete 0x80..0x9F table end-to-end` |
@@ -175,4 +176,5 @@
 - **`legacy-doc-headers-footers-unsupported` 的文案**：M2-1 只钉住 13 个机器常量；中文可读映射与 `KnowledgeBaseView.tsx` 视觉原因统一留待 M2-2 Task 6（本计划零前端改动）。
 - **§6.3 不悄悄重跑**：普通/启动/防抖/周期/手动/恢复对账仍只以 `size + mtimeMs` 为门闩（`sync-engine.ts:899-900`；SYN-01/SYN-02 均先断言非重绑不重提）；配置漂移只在重绑（`:916-923`）、`rebuildIndex`（SYN-01(c)）或文件元数据变化后的 `hashProbe`（SYN-01(b)）路径重提。
 - **BIFF 尾部零填充容忍（有意放宽，已回填计划）**：`preflightBiffStream` 对尾部不足 4 字节且全为零的 CFB 扇区垫齐容忍退出（`legacy-xls.ts:153-192`），非零残留或零记录仍 fail-closed；与计划字面「任一越界即 unsupported」的偏差为安全等价的鲁棒性放宽，已在计划 Task 4 Step 3 注明（A-M1）。
-- **行号锚定（已校正，原 Parked 解除）**：本文行号锚定 7-Minor 修复提交 `d6a12c49fd`。`legacy-doc.ts` 经 `e3c6c7436c`（PlcfHdd 末位 CP，旧 404 行处净增 4 行）后，本轮 A-M2 门槛收紧仅改 `:400` 同行尾注释、不增行；F3-7/F3-8/FIX-5/EXTRA-3 四行原 ≥404 引用已按 +4 校正到当前提交（`412→416`、`423-425→427-429`、`429→433`、`431-441→435-445`、`436-441→440-445`；区间起点 <404 者不变）。本文件无程序化消费者。
+- **非标准根存储名（真实样本测出并修复）**：MS-CFB 根存储名实现自定义；一份真实 .ppt 根名为 `R`，`findCfbEntry` 原硬编码 `Root Entry/` 前缀致误报缺流 `legacy-ppt-unsupported`。改为剥离实际根路径 `FullPaths[0]`（`ole2-preflight.ts:241-257`，提交 `c4a78eda1c`），回归 PRE-22。四份真实样本无头直跑最新代码：.xls `indexed`（6 表）/ .doc `partial`（正文保留、页眉页脚降级）/ .ppt `indexed`（68 slides）/ .pdf `partial`（mixed，329 页）；真实样本按隐私裁定不入库，§11.2 全真机 `E2E-REAL` 仍 BLOCKED。
+- **行号锚定（已校正，原 Parked 解除）**：本文行号锚定 7-Minor 修复提交 `d6a12c49fd` 与根名修复提交 `c4a78eda1c`（findCfbEntry 改动位于 `:241+`，不影响本文 ≤229 的 ole2-preflight 引用）。`legacy-doc.ts` 经 `e3c6c7436c`（PlcfHdd 末位 CP，旧 404 行处净增 4 行）后，本轮 A-M2 门槛收紧仅改 `:400` 同行尾注释、不增行；F3-7/F3-8/FIX-5/EXTRA-3 四行原 ≥404 引用已按 +4 校正到当前提交（`412→416`、`423-425→427-429`、`429→433`、`431-441→435-445`、`436-441→440-445`；区间起点 <404 者不变）。本文件无程序化消费者。

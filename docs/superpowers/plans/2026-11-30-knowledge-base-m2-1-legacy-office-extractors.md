@@ -365,7 +365,7 @@ Expected: FAIL（`ole2-preflight.ts` 尚未创建）。
    - 对每个 Stream（type=2）：
      - 若 `size < miniStreamCutoffSize`（通常 `4096`）且 `size > 0`：遍历 MiniFAT 链（`visitedMini` + `allocatedMiniSectors`），校验总字节覆盖 `size` 且不越出 MiniStream；
      - 若 `size >= miniStreamCutoffSize`：遍历常规 FAT 链（`visited` + 全局 `allocatedSectors`），校验不环链、不与任何其他流/FAT/DIFAT/Directory 重叠、链容量 `>= size`；
-7. 导出 `findCfbEntry`：将 `container.FullPaths` 与 `container.FileIndex` 一起扫描，去掉开头的 `Root Entry/` 并按小写精准匹配候选流名数组。
+7. 导出 `findCfbEntry`：将 `container.FullPaths` 与 `container.FileIndex` 一起扫描，去掉实际根存储前缀（`FullPaths[0]`；MS-CFB 根名实现自定义，如真实 PPT 的 `R/`，不得硬编码 `Root Entry/`）并按小写精准匹配候选流名数组。
 
 ```ts
 // 关键不变量：任何偏移读取前先做非负减法边界判断，绝不做 offset + len > buf.length 导致整数溢出的检查
