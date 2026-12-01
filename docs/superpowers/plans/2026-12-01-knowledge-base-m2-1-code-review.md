@@ -19,7 +19,7 @@
   - 前端 `KnowledgeBaseView.tsx` 保持零改动，13 个锁定 `statusReason` 的中文可读文案留待 M2-2 Task 6 统一接入 `docReasonLabel`；
   - 仓库既有基线 43 条 npm bulk advisory（721 对基线中 24 High / 16 Moderate / 3 Low）属存量治理项，M2-1 引入 0 新增、0 升级。
 - **当前判定（2026-12-01 复核更新）：** **Ready to merge: Yes（`I-1`–`I-3`、`M-1`–`M-5` 及二轮复核发现 `F-1`–`F-4` 已全部闭环，全仓门禁通过；原初审判定为 With fixes，闭环复核见 §六）。**
-- **当前判定（DeepSeek 二轮独立复核，2026-12-01）：** **With fixes（新增 Important `DS-I-1`：`.doc` `PlcfHdd` 逐 story 解码 O(stories×pieces) CPU 放大，尚未闭环；详见 §七。上一行 `Yes` 不覆盖本新发现）。**
+- **当前判定（DeepSeek 二轮独立复核，2026-12-01）：** **Ready to merge: Yes（`DS-I-1` 与全部 Minor 已于 `40d07b9b62` 闭环，全仓 check 5410/15 EXIT:0；闭环见 §7.7）。**
 
 严重度口径：
 
@@ -252,7 +252,7 @@
   - 位置：`legacy-doc.ts:353-372`（`decodeNormalizedCpSpan` 每次全量 `for (const piece of pieces)` 扫描）、`legacy-doc.ts:490-527`（story 循环逐 story 调用该函数）；`storyCount = lcbPlcfHdd/4 - 2` 仅受 `lcbPlcfHdd` 约束、无上限。
   - 影响：`88ed75b08f` 为修 `I-2` 内存 OOM 改流式解码后引入的 CPU 放大回归（旧实现切预建 `rawText` 无此开销）。独立探针构造 1.6 MB 样本（约 99k stories × 100k pieces）实测 **9.1 s 且返回 `indexed`（无截断信号）**；按 `MAX_DOC_PIECES` 与 lcb 上限外推约 36–40 s，可逼近 60 s Worker 超时，单文件长时间占用提取 worker。
   - 修法：story CP 升序，改用单调 piece 游标（摊销 O(span + pieces)）；或对 `storyCount` 设上限（超限置 `headersFootersUnsupported`，注意多节文档误降级），并补对抗回归。
-  - 状态：**未闭环（OPEN）**，待 Owner 授权修复后于最新提交刷新全仓 `corepack yarn check`。
+  - 状态：**已闭环（CLOSED，`40d07b9b62`）**：`MAX_DOC_HDD_STORIES = 512` 上限 + 对抗回归；全仓 check 刷新 EXIT:0（§7.7）。
 
 ### 7.4 Minor（ACCEPTABLE-DEFERRED，不阻断）
 
@@ -269,3 +269,10 @@
 
 - `E2E-REAL` 仍 `BLOCKED`、全平台 `PACKAGED-PENDING` 不变；本轮为增量三面独立评审 + 全量证据/计划闭环复核，未改动部分沿用上轮全量 `Yes`。
 - 修完 `DS-I-1` 后须在最新提交刷新全仓 `corepack yarn check`，并同步计划 Task 3/Task 4 与本审计锚点。
+
+### 7.7 闭环（DeepSeek 修复轮，提交 `40d07b9b62`）
+
+- `DS-I-1`：`legacy-doc.ts` 增 `MAX_DOC_HDD_STORIES = 512`，story 循环超限即置 `headersFootersUnsupported` 并 break（降级 partial、正文保留），消除 O(stories×pieces) CPU 放大；回归「993 story 构造样本降级」与「lcb=28 降级」。
+- Minor 闭环：D2-M1 字段可见性改 `hiddenCount` 计数器（O(1)/码点）；D2-M3 `.ppt` 单 atom 按 `MAX_DOC_TEXT_BYTES` 截断；D1-M1 `.xls` 行拼接去 slice；D1-M2 稀疏 DIMENSIONS 参数化 5000/65536/1e6；D1-M3 非重绑大小写重命名负向回归（Linux 大小写敏感卷跳过）；D3-M1..M6 评审稿数字/审计锚点/`caseSensitivePinned` 登记/`final-check.log` superseded/跟踪裁定引用修正；计划 Task 3 `>=32`、Task 4 稀疏枚举、32 勾选框与 Plan Series DONE 同步。
+- 门禁：聚焦 3 spec **173/173**、typecheck 0；`env -u ELECTRON_RUN_AS_NODE corepack yarn check` 于 `40d07b9b62` **EXIT:0**，`dsh-plugin-huaanwork` **5410 passed | 15 skipped (5425)**（见刷新后的 [final-check-postfix.log](../../evidence/knowledge-m2-1/final-check-postfix.log)）。
+- **闭环后判定：Ready to merge: Yes。** 诚实边界不变（`E2E-REAL` BLOCKED、全平台 `PACKAGED-PENDING`、真实样本不入库）。
