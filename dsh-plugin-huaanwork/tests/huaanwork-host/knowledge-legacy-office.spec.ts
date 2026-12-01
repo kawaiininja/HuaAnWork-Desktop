@@ -334,6 +334,19 @@ describe('legacy Office CFB entry lookup', () => {
     const truncated = { FullPaths: container.FullPaths, FileIndex: container.FileIndex.slice(0, 1) }
     expect(findCfbEntry(truncated, ['WordDocument'])).toBeUndefined()
   })
+
+  it('finds streams when the root storage is not named "Root Entry" (real .ppt root "R")', () => {
+    const container = CFB.read(fixture('d1-standard'), { type: 'buffer' })
+    // MS-CFB root storage name is implementation-defined; a real .ppt names it "R".
+    const renamed = {
+      ...container,
+      FullPaths: container.FullPaths.map(p => p.startsWith('Root Entry/') ? `R/${p.slice('Root Entry/'.length)}` : p),
+      FileIndex: container.FileIndex.map((e, i) => (i === 0 ? { ...e, name: 'R' } : e)),
+    }
+    expect(findCfbEntry(renamed, ['WordDocument'])?.name).toBe('WordDocument')
+    expect(findCfbEntry(renamed, ['1Table'])?.name).toBe('1Table')
+    expect(findCfbEntry(renamed, ['absent'])).toBeUndefined()
+  })
 })
 
 describe('OLE2 bounds helper', () => {

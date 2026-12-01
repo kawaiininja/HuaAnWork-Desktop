@@ -235,18 +235,22 @@ const ROOT_ENTRY_PREFIX = 'Root Entry/'
 
 /**
  * Finds a CFB stream entry by candidate stream name. FullPaths and FileIndex are
- * scanned together; a leading `Root Entry/` storage prefix is stripped and the
+ * scanned together; the leading root-storage prefix is stripped and the
  * candidate stream names are matched case-insensitively (lowercase equality).
  */
 export function findCfbEntry(container: CFB$Container, candidateNames: readonly string[]): CFB$Entry | undefined {
   const candidates = new Set<string>()
   for (const name of candidateNames) candidates.add(name.toLowerCase())
+  // MS-CFB root storage name is implementation-defined (a real .ppt names it "R"),
+  // so strip the actual root path rather than a hardcoded "Root Entry/".
+  const rootPath = container.FullPaths[0]
+  const rootPrefix = typeof rootPath === 'string' && rootPath.endsWith('/') ? rootPath : ROOT_ENTRY_PREFIX
   const entryCount = Math.min(container.FullPaths.length, container.FileIndex.length)
   for (let index = 0; index < entryCount; index += 1) {
     const path = container.FullPaths[index]
     const entry = container.FileIndex[index]
     if (path === undefined || entry === undefined) continue
-    const name = path.startsWith(ROOT_ENTRY_PREFIX) ? path.slice(ROOT_ENTRY_PREFIX.length) : path
+    const name = path.startsWith(rootPrefix) ? path.slice(rootPrefix.length) : path
     if (candidates.has(name.toLowerCase())) return entry
   }
   return undefined
