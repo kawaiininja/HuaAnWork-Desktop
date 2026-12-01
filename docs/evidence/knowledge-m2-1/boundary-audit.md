@@ -173,3 +173,4 @@
 - **SheetJS 惰性加载**：仓库未单设“模块加载顺序”断言；证据是模块顶部只登记 loader（`legacy-xls.ts:39-53`）+ `XLSX.read` spy 证明全部预检拒绝输入零读取（XLS-10）。新增的 XLS-11 用 `XLSX.read` 抛错直接覆盖“加载后任一阶段异常”的收敛路径。
 - **`legacy-doc-headers-footers-unsupported` 的文案**：M2-1 只钉住 13 个机器常量；中文可读映射与 `KnowledgeBaseView.tsx` 视觉原因统一留待 M2-2 Task 6（本计划零前端改动）。
 - **§6.3 不悄悄重跑**：普通/启动/防抖/周期/手动/恢复对账仍只以 `size + mtimeMs` 为门闩（`sync-engine.ts:899-900`；SYN-01/SYN-02 均先断言非重绑不重提）；配置漂移只在重绑（`:916-923`）、`rebuildIndex`（SYN-01(c)）或文件元数据变化后的 `hashProbe`（SYN-01(b)）路径重提。
+- **行号漂移登记（Parked，文档级、非承重）**：本文行号锚定 Task 6 提交 `3d88098edd`（父 `c41872d4a9`，两者 `legacy-doc.ts` 相同）。修复提交 `e3c6c7436c`（PlcfHdd 末位 CP）在 `legacy-doc.ts` 旧 404 行处净增 4 行，按 HEAD 阅读时 F3-7、F3-8、FIX-5、EXTRA-3 四行表格中 ≥404 的引用统一漂移 +4（如 `412→416`、`431-441→435-445`；区间起点 <404 者不变）。本文件无程序化消费者，漂移不影响任何门禁；裁定 Parked，下次触碰本文件时顺手校正并更新锚定提交。
