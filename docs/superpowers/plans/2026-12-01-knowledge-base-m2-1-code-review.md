@@ -19,6 +19,7 @@
   - 前端 `KnowledgeBaseView.tsx` 保持零改动，13 个锁定 `statusReason` 的中文可读文案留待 M2-2 Task 6 统一接入 `docReasonLabel`；
   - 仓库既有基线 43 条 npm bulk advisory（721 对基线中 24 High / 16 Moderate / 3 Low）属存量治理项，M2-1 引入 0 新增、0 升级。
 - **当前判定（2026-12-01 复核更新）：** **Ready to merge: Yes（`I-1`–`I-3`、`M-1`–`M-5` 及二轮复核发现 `F-1`–`F-4` 已全部闭环，全仓门禁通过；原初审判定为 With fixes，闭环复核见 §六）。**
+- **当前判定（DeepSeek 二轮独立复核，2026-12-01）：** **With fixes（新增 Important `DS-I-1`：`.doc` `PlcfHdd` 逐 story 解码 O(stories×pieces) CPU 放大，尚未闭环；详见 §七。上一行 `Yes` 不覆盖本新发现）。**
 
 严重度口径：
 
@@ -229,3 +230,42 @@
 - **Ready to merge?** **Yes**
 - **诚实边界维持不变：** `E2E-REAL`（规格 §11.2 隔离 Office VM 全真样本）仍为 **`BLOCKED`**；全 6 平台打包实测与体积门禁仍为 **`PACKAGED-PENDING`**；前端 `KnowledgeBaseView.tsx` 13 个 `statusReason` 的中文可读映射仍按计划保留至 M2-2 Task 6。
 - **结论说明：** 初审识别的全部 Important 与 Minor 问题以及二轮复核发现的 `F-1`–`F-4` 均已修复并被回归测试与全仓门禁闭环锁定，分支 `feat/knowledge-base-m2-1-legacy-office-extractors` 已达到可合并质量基准。
+
+---
+
+## 七、二轮独立复核（DeepSeek 审核，2026-12-01）
+
+> 本节由 **DeepSeek** 模型在追加轮次执行独立复核后写入，结论独立于本稿 §§五–六（不采信其 `Yes`），以下为当前 `HEAD` 的最新意见。
+
+### 7.1 范围与独立性
+
+- 复核 `HEAD` `0fe191b22bf4de3a7c62b00a319205c21d9016a5`（基线 `0aa38d88b5`），聚焦上轮全量评审锚点 `5125e0b3e3` 之后的增量，三面独立评审（D1 `.xls`/预检/sync-engine、D2 `.doc`/`.ppt`、D3 证据/提交/计划闭环），并对关键 Important 独立读码反证。
+- 协调者亲自在该 HEAD 重跑 `env -u ELECTRON_RUN_AS_NODE corepack yarn check`：**EXIT:0**，`dsh-plugin-huaanwork` **5407 passed | 15 skipped (5422)**，与本稿 §6.3 数字吻合（已独立复现，非采信日志）。
+
+### 7.2 判定
+
+- **Ready to merge：With fixes（1 项 Important 未闭环，其余 Minor 不阻断）。**
+
+### 7.3 Important（合并前必修；本轮新发现，本稿 §§五–六 未覆盖）
+
+- **DS-I-1【性能放大 / 重构回归】`.doc` `PlcfHdd` 逐 story 解码退化为 O(storyCount × pieceCount）**
+  - 位置：`legacy-doc.ts:353-372`（`decodeNormalizedCpSpan` 每次全量 `for (const piece of pieces)` 扫描）、`legacy-doc.ts:490-527`（story 循环逐 story 调用该函数）；`storyCount = lcbPlcfHdd/4 - 2` 仅受 `lcbPlcfHdd` 约束、无上限。
+  - 影响：`88ed75b08f` 为修 `I-2` 内存 OOM 改流式解码后引入的 CPU 放大回归（旧实现切预建 `rawText` 无此开销）。独立探针构造 1.6 MB 样本（约 99k stories × 100k pieces）实测 **9.1 s 且返回 `indexed`（无截断信号）**；按 `MAX_DOC_PIECES` 与 lcb 上限外推约 36–40 s，可逼近 60 s Worker 超时，单文件长时间占用提取 worker。
+  - 修法：story CP 升序，改用单调 piece 游标（摊销 O(span + pieces)）；或对 `storyCount` 设上限（超限置 `headersFootersUnsupported`，注意多节文档误降级），并补对抗回归。
+  - 状态：**未闭环（OPEN）**，待 Owner 授权修复后于最新提交刷新全仓 `corepack yarn check`。
+
+### 7.4 Minor（ACCEPTABLE-DEFERRED，不阻断）
+
+- D1：xls 稀疏行先建 `SparseCell[]` 再 slice 的有界瞬时堆（`legacy-xls.ts:184-196`）；对抗回归仅到 5000×256，未覆盖 65536×256 / 1e6×16384 与「首个非空行非第 1 行」语义（`knowledge-legacy-office.spec.ts:1129`）；重绑大小写重命名守卫缺负向回归（`sync-engine.ts:1138-1139`）。
+- D2：`displaySegments.every` 逐可见码点 O(depth)（`legacy-doc.ts:333`）；`PlcfHdd` 纯分隔 8-CP / 28B 退化 / 跨 piece 字段码与代理对缺内联回归；`.ppt` 单个 atom 先物化、`maxDocTextBytes` 非内存上限（`legacy-ppt.ts:289-306`）。
+- D3：本稿 §1.2 仍写日志运行于 `805c28c952`（现记录为 `88ed75b08f`）；§6.3 行数/字节数偏差（`3510` vs 实际约 `3513` 行；`106,365 B` 为字符数、实际约 `112,582` 字节）；`boundary-audit.md` 两处 1 行锚点（`FIB_BASE_HEADER_BYTES` 实际 `:41`、`MAX_CLX_BYTES` 在 `:45` 未含入 `46-52`）；`final-check.log` 未标 superseded；提交 `71166683e2` 连带跟踪 M2-2/M2-3 计划仅提交说明称 owner ruling；`sync-engine.ts:210,1562` 新增 `caseSensitivePinned` 测试 seam 未登记（生产默认 `false`，无影响）。
+- 计划与实现偏差（建议同步计划，避免按计划改回）：Task 4 Step 3 第 5 条仍写 `decode_range(ws['!ref'])` 稠密枚举（实现已改稀疏）；Task 3 Step 3 门槛仍写 `lcbPlcfHdd >= 12`（实现已收严 `>= 32`）；Plan Series 与 32 个勾选框未更新状态。
+
+### 7.5 独立验证到的正面
+
+- `.xls` 稀疏枚举确消除旧稠密 DoS：65536×256 / 1e6×16384 畸形 `DIMENSIONS` → ms 级、双表保留、locator 与既有断言一致；`Workbook`→`Book` 优先级与 `cfb.js` 根锚定等价（三种伪造容器无绕过）；`.doc` 字段码/代理对/CRLF 跨 piece 正确、`PlcfHdd` 收紧且纯分隔 story 不误降级；6 份真实样本（含根名 `R` 的 3.8 MB `.ppt`）零误杀；依赖/许可证/红线/诚实边界完整。
+
+### 7.6 诚实边界
+
+- `E2E-REAL` 仍 `BLOCKED`、全平台 `PACKAGED-PENDING` 不变；本轮为增量三面独立评审 + 全量证据/计划闭环复核，未改动部分沿用上轮全量 `Yes`。
+- 修完 `DS-I-1` 后须在最新提交刷新全仓 `corepack yarn check`，并同步计划 Task 3/Task 4 与本审计锚点。
