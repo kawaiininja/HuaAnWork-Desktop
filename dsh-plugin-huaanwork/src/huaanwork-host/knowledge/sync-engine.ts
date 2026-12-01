@@ -206,6 +206,8 @@ interface Runtime {
   phase: KnowledgePhase
   watchPaused: boolean
   caseSensitive: boolean
+  /** Test hook: rebind must not replace a case-sensitivity value pinned by tests. */
+  caseSensitivePinned: boolean
   watcher: SyncWatcherHandle | undefined
   watchFailed: boolean
   sourceUnavailable: boolean
@@ -1131,8 +1133,10 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
           detail: entry.doc.relPath,
           relPath: entry.file.relPath,
         })
-        // I-9 修复：大小写重命名的同时内容或时间发生变化时，不能跳过后续重索引。
-        if (entry.file.size !== entry.doc.size || entry.file.mtimeMs !== entry.doc.mtimeMs) {
+        // I-9：大小写重命名同时改了内容或时间，必须接着重索引。
+        // §6.4：重绑时提取指纹漂移也要重提，不能因为只改了大小写就留在旧指纹上。
+        if (entry.file.size !== entry.doc.size || entry.file.mtimeMs !== entry.doc.mtimeMs
+          || (opts.trigger === 'rebind' && entry.doc.extractConfigHash !== computeExtractConfigHash())) {
           plan.upserts.push({
             file: entry.file,
             existing: {
@@ -1321,6 +1325,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
       phase: 'watching',
       watchPaused: kb.watchPaused,
       caseSensitive,
+      caseSensitivePinned: false,
       watcher: undefined,
       watchFailed: false,
       sourceUnavailable: false,
@@ -1554,10 +1559,12 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
       runtime.record = { ...runtime.record, sourceDir: newSourceDir }
       runtime.sourceUnavailable = false
       runtime.watchFailed = false
-      try {
-        runtime.caseSensitive = await probeCaseSensitiveDir(realSourceDir)
-      } catch {
-        runtime.caseSensitive = process.platform !== 'win32'
+      if (!runtime.caseSensitivePinned) {
+        try {
+          runtime.caseSensitive = await probeCaseSensitiveDir(realSourceDir)
+        } catch {
+          runtime.caseSensitive = process.platform !== 'win32'
+        }
       }
       // 恢复阶段（wiki-reset-pending / index-error）不能被重绑静默抹除：
       // 保留该阶段直到显式重试/重建完成（规格 §6.4）。
@@ -1982,7 +1989,9 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
       }
     },
     setCaseSensitiveForTest(kbId: string, caseSensitive: boolean): void {
-      requireRuntime(kbId).caseSensitive = caseSensitive
+      const runtime = requireRuntime(kbId)
+      runtime.caseSensitive = caseSensitive
+      runtime.caseSensitivePinned = true
     },
     simulateWatchErrorForTest(kbId: string, err: Error): void {
       onWatcherError(requireRuntime(kbId), err)

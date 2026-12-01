@@ -1,4 +1,8 @@
+import { createRequire } from 'node:module'
+
 import type { CFB$Container, CFB$Entry } from 'cfb'
+
+const CFB = createRequire(import.meta.url)('cfb') as typeof import('cfb')
 
 /**
  * Locked legacy Office skip reasons shared by the DOC/XLS/PPT extractors.
@@ -83,6 +87,9 @@ export function preflightOle2Container(buffer: Buffer): Ole2PreflightResult {
   if (numFatSectors < 1 || numFatSectors > Math.min(maxSectors, maxFatSectors)) return CORRUPT
   const firstDirSector = buffer.readUInt32LE(48)
   const miniStreamCutoffSize = buffer.readUInt32LE(56)
+  // MS-CFB §2.2: this field MUST be 4096. cfb@1.2.2 rejects anything else,
+  // but only after this preflight; fail closed here so the two gates agree.
+  if (miniStreamCutoffSize !== 4096) return CORRUPT
   const firstMiniFatSector = buffer.readUInt32LE(60)
   const numMiniFatSectors = buffer.readUInt32LE(64)
   const firstDifatSector = buffer.readUInt32LE(68)
@@ -177,7 +184,10 @@ export function preflightOle2Container(buffer: Buffer): Ole2PreflightResult {
   // Root entry 0 (type 5) owns the MiniStream in regular sectors.
   if (directoryBytes.readUInt8(66) !== 5) return CORRUPT
   const rootSize = directoryBytes.readUInt32LE(120)
-  if (directoryBytes.readUInt32LE(124) !== 0) return CORRUPT
+  // v3 stream sizes are 32-bit. MS-CFB says readers should ignore a dirty
+  // high dword left by older writers. v4 sizes are 64-bit; a non-zero high
+  // dword is outside the FAT cap this preflight can prove, so it stays corrupt.
+  if (sectorShift === 12 && directoryBytes.readUInt32LE(124) !== 0) return CORRUPT
   let miniStreamExtent = 0
   if (rootSize > 0) {
     const rootSectors = walkFatChain(directoryBytes.readUInt32LE(116), Math.ceil(rootSize / sectorSize), maxSectors)
@@ -205,7 +215,7 @@ export function preflightOle2Container(buffer: Buffer): Ole2PreflightResult {
     const offset = entryIndex * DIRECTORY_ENTRY_SIZE
     if (directoryBytes.readUInt8(offset + 66) !== 2) continue
     const size = directoryBytes.readUInt32LE(offset + 120)
-    if (directoryBytes.readUInt32LE(offset + 124) !== 0) return CORRUPT
+    if (sectorShift === 12 && directoryBytes.readUInt32LE(offset + 124) !== 0) return CORRUPT
     if (size === 0) continue
     const start = directoryBytes.readUInt32LE(offset + 116)
     if (size < miniStreamCutoffSize) {
@@ -253,5 +263,55 @@ export function findCfbEntry(container: CFB$Container, candidateNames: readonly 
     const name = path.startsWith(rootPrefix) ? path.slice(rootPrefix.length) : path
     if (candidates.has(name.toLowerCase())) return entry
   }
+  return undefined
+}
+
+/**
+ * Reads an OLE2 container with CFB, returning `undefined` when container
+ * parsing fails so callers classify parse errors uniformly without throwing.
+ */
+export function readCfbContainer(buffer: Buffer): CFB$Container | undefined {
+  try {
+    return CFB.read(buffer, { type: 'buffer' })
+  } catch {
+    return undefined
+  }
+}
+
+/** Finds the first matching CFB entry preserving `candidateNames` priority order. */
+export function findCfbEntryInOrder(
+  container: CFB$Container,
+  candidateNames: readonly string[],
+): CFB$Entry | undefined {
+  for (const name of candidateNames) {
+    const entry = findCfbEntry(container, [name])
+    if (entry !== undefined) return entry
+  }
+  return undefined
+}
+
+/**
+ * True only when at least one candidate name resolves to a real CFB stream
+ * entry (`type === 2`), ignoring storages (`type === 1`) and the root (`type === 5`).
+ * Iterating candidates individually ensures a storage under an earlier candidate
+ * never hides a real stream under a later candidate.
+ */
+export function isCfbStream(container: CFB$Container, candidateNames: readonly string[]): boolean {
+  for (const name of candidateNames) {
+    if (findCfbEntry(container, [name])?.type === 2) return true
+  }
+  return false
+}
+
+/**
+ * Normalizes a CFB stream entry to a `Buffer`. `cfb` leaves `content` undefined
+ * for zero-size mini streams and `null` on storages, so a non-stream or empty
+ * entry is reported as absent instead of throwing from `Buffer.from`.
+ */
+export function cfbStreamBuffer(entry: CFB$Entry | undefined): Buffer | undefined {
+  if (entry === undefined || entry.type !== 2) return undefined
+  const content: unknown = entry.content
+  if (content instanceof Uint8Array) return Buffer.from(content)
+  if (Array.isArray(content)) return Buffer.from(content as number[])
   return undefined
 }

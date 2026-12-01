@@ -31,17 +31,18 @@
  * `import type`，相对导入保留 `.ts` 后缀。
  */
 
-import { createRequire } from 'node:module'
-
-import type { CFB$Container, CFB$Entry } from 'cfb'
-
 import type { ExtractedDocument, ExtractedSection } from '../types.ts'
 import type { LegacyOfficeStatusReason } from './ole2-preflight.ts'
 import type { LegacyOfficeExtractionInput } from './legacy-doc.ts'
-import { findCfbEntry, inBounds, preflightOle2Container } from './ole2-preflight.ts'
+import {
+  cfbStreamBuffer,
+  findCfbEntry,
+  inBounds,
+  isCfbStream,
+  preflightOle2Container,
+  readCfbContainer,
+} from './ole2-preflight.ts'
 import { applySectionTextBudget } from './text.ts'
-
-const CFB = createRequire(import.meta.url)('cfb') as typeof import('cfb')
 
 /** 整流记录头扫描与受控遍历的记录数硬上限（分配前 fail-closed）。 */
 const MAX_PPT_RECORDS = 100_000
@@ -129,26 +130,6 @@ function skippedPptDocument(extractConfigHash: string, statusReason: LegacyOffic
     statusReason,
     sections: [],
   }
-}
-
-/** True only for real CFB stream entries (type 2), never storages or the root. */
-function isCfbStream(container: CFB$Container, streamName: string): boolean {
-  const entry = findCfbEntry(container, [streamName])
-  return entry !== undefined && entry.type === 2
-}
-
-/**
- * Normalizes a CFB stream entry to a Buffer (mirrors the `.doc` / `.xls` guard):
- * `cfb` leaves `content` undefined for zero-size mini streams and null on
- * storages, so a non-stream or empty entry is reported as absent instead of
- * throwing from `Buffer.from`.
- */
-function cfbStreamBuffer(entry: CFB$Entry | undefined): Buffer | undefined {
-  if (entry === undefined || entry.type !== 2) return undefined
-  const content: unknown = entry.content
-  if (content instanceof Uint8Array) return Buffer.from(content)
-  if (Array.isArray(content)) return Buffer.from(content as number[])
-  return undefined
 }
 
 /**
@@ -285,11 +266,31 @@ function readPersistDirectory(ppt: Buffer, persistOffset: number): StageResult<M
  * Decodes one text atom. `TextCharsAtom` is UTF-16LE (an odd trailing byte is
  * dropped); `TextBytesAtom` bytes widen to UTF-16 with a zero high byte.
  */
+/** MS-PPT stores paragraph breaks as CR and soft breaks as vertical tab. */
+function normalizePptText(text: string): string {
+  let normalized = ''
+  for (let index = 0; index < text.length; index += 1) {
+    const current = text[index]
+    const next = text[index + 1]
+    if (current === '\r' && next === '\n') {
+      normalized += '\n'
+      index += 1
+      continue
+    }
+    if (current === '\r' || current === '\u000b') {
+      normalized += '\n'
+      continue
+    }
+    normalized += current ?? ''
+  }
+  return normalized
+}
+
 function decodePptTextAtom(ppt: Buffer, record: PptRecord): string {
   const byteLength = record.bodyEnd - record.bodyStart
   if (record.type === RECORD_TYPE_TEXT_CHARS_ATOM) {
     const evenLength = byteLength - (byteLength % 2)
-    return ppt.toString('utf16le', record.bodyStart, record.bodyStart + evenLength)
+    return normalizePptText(ppt.toString('utf16le', record.bodyStart, record.bodyStart + evenLength))
   }
   let text = ''
   let units: number[] = []
@@ -301,7 +302,7 @@ function decodePptTextAtom(ppt: Buffer, record: PptRecord): string {
     }
   }
   if (units.length > 0) text += String.fromCharCode(...units)
-  return text
+  return normalizePptText(text)
 }
 
 /**
@@ -340,13 +341,16 @@ function collectSlideTexts(
  *
  * Record reads inside this walk are bounded by `MAX_PPT_DEPTH` and
  * `MAX_PPT_RECORDS`; violations raise `LegacyPptError('legacy-ppt-unsupported')`
- * and never leak. Missing or mismatched persist objects fail closed as
- * `legacy-ppt-incremental-unsupported`.
+ * and never leak. Missing or mismatched persist objects, and a second
+ * `SlidePersistAtom` pointing at a slide offset already emitted, fail closed as
+ * `legacy-ppt-incremental-unsupported`. Once collected text reaches
+ * `maxDocTextBytes` the walk stops; the caller still applies the byte budget.
  */
 function readCurrentPersistSlides(
   ppt: Buffer,
   persistMap: ReadonlyMap<number, number>,
   docPersistIdRef: number,
+  maxDocTextBytes: number,
 ): PptSlideText[] {
   let recordCount = 0
   const readRecordTree = (offset: number, depth: number): PptRecord => {
@@ -364,7 +368,11 @@ function readCurrentPersistSlides(
   if (document.type !== RECORD_TYPE_DOCUMENT) throw new LegacyPptError('legacy-ppt-incremental-unsupported')
 
   const slides: PptSlideText[] = []
+  const seenSlideOffsets = new Set<number>()
   let slideNumber = 0
+  let usedBytes = 0
+  let stop = false
+  const budget = Number.isFinite(maxDocTextBytes) ? Math.max(0, Math.floor(maxDocTextBytes)) : 0
   let current: { readonly slide: number; readonly placeholder: string[]; readonly slideTexts: string[] } | undefined
 
   const finishSlide = (): void => {
@@ -375,27 +383,34 @@ function readCurrentPersistSlides(
     if (placeholderText !== '') blocks.push(placeholderText)
     if (slideBodyText !== '' && slideBodyText !== placeholderText) blocks.push(slideBodyText)
     const text = blocks.join('\n')
-    if (text.trim() !== '') slides.push({ slide: current.slide, text })
+    if (text.trim() !== '') {
+      slides.push({ slide: current.slide, text })
+      usedBytes += Buffer.byteLength(text, 'utf8')
+      if (usedBytes > budget) stop = true
+    }
     current = undefined
   }
 
   let cursor = document.bodyStart
-  while (cursor < document.bodyEnd) {
+  while (cursor < document.bodyEnd && !stop) {
     const child = readRecordTree(cursor, 1)
     if (child.bodyEnd > document.bodyEnd) throw new LegacyPptError('legacy-ppt-unsupported')
     if (child.type === RECORD_TYPE_SLIDE_LIST_WITH_TEXT && child.recInstance === 0) {
       let listCursor = child.bodyStart
-      while (listCursor < child.bodyEnd) {
+      while (listCursor < child.bodyEnd && !stop) {
         const item = readRecordTree(listCursor, 2)
         if (item.bodyEnd > child.bodyEnd) throw new LegacyPptError('legacy-ppt-unsupported')
         if (item.type === RECORD_TYPE_SLIDE_PERSIST_ATOM) {
           finishSlide()
+          if (stop) break
           if (item.bodyEnd - item.bodyStart < SLIDE_PERSIST_ATOM_MIN_PAYLOAD_BYTES) {
             throw new LegacyPptError('legacy-ppt-incremental-unsupported')
           }
           const slidePersistId = ppt.readUInt32LE(item.bodyStart)
           const slideOffset = persistMap.get(slidePersistId)
           if (slideOffset === undefined) throw new LegacyPptError('legacy-ppt-incremental-unsupported')
+          if (seenSlideOffsets.has(slideOffset)) throw new LegacyPptError('legacy-ppt-incremental-unsupported')
+          seenSlideOffsets.add(slideOffset)
           const slideRecord = readRecordTree(slideOffset, 2)
           if (slideRecord.type !== RECORD_TYPE_SLIDE) {
             throw new LegacyPptError('legacy-ppt-incremental-unsupported')
@@ -430,17 +445,13 @@ export function extractLegacyPptDocument(input: LegacyOfficeExtractionInput): Ex
   const preflight = preflightOle2Container(input.buffer)
   if (!preflight.ok) return skippedPptDocument(input.extractConfigHash, preflight.reason)
 
-  let container: CFB$Container
-  try {
-    container = CFB.read(input.buffer, { type: 'buffer' })
-  } catch {
-    return skippedPptDocument(input.extractConfigHash, 'corrupt-ole2')
-  }
+  const container = readCfbContainer(input.buffer)
+  if (container === undefined) return skippedPptDocument(input.extractConfigHash, 'corrupt-ole2')
 
   // Encryption markers must win over the missing-main-stream classification:
   // an encrypted package OLE2 has no PowerPoint Document stream at all.
-  for (const streamName of ENCRYPTION_STREAM_NAMES) {
-    if (isCfbStream(container, streamName)) return skippedPptDocument(input.extractConfigHash, 'encrypted')
+  if (isCfbStream(container, ENCRYPTION_STREAM_NAMES)) {
+    return skippedPptDocument(input.extractConfigHash, 'encrypted')
   }
 
   const pptStream = cfbStreamBuffer(findCfbEntry(container, ['PowerPoint Document']))
@@ -461,7 +472,12 @@ export function extractLegacyPptDocument(input: LegacyOfficeExtractionInput): Ex
   if (!persist.ok) return skippedPptDocument(input.extractConfigHash, persist.reason)
 
   try {
-    const slideTexts = readCurrentPersistSlides(pptStream, persist.value, userEdit.value.docPersistIdRef)
+    const slideTexts = readCurrentPersistSlides(
+      pptStream,
+      persist.value,
+      userEdit.value.docPersistIdRef,
+      input.maxDocTextBytes,
+    )
     const sections: ExtractedSection[] = slideTexts.map(slide => ({
       headingPath: '',
       locator: { kind: 'slide', slide: slide.slide },

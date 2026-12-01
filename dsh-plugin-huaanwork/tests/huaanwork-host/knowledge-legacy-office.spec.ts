@@ -19,9 +19,13 @@ import type { LegacyOfficeExtractionInput } from '../../src/huaanwork-host/knowl
 import { MAX_DOC_TEXT_BYTES } from '../../src/huaanwork-host/knowledge/types.ts'
 import {
   LEGACY_OFFICE_STATUS_REASONS,
+  cfbStreamBuffer,
   findCfbEntry,
+  findCfbEntryInOrder,
   inBounds,
+  isCfbStream,
   preflightOle2Container,
+  readCfbContainer,
 } from '../../src/huaanwork-host/knowledge/extractors/ole2-preflight.ts'
 import { extractLegacyDocDocument } from '../../src/huaanwork-host/knowledge/extractors/legacy-doc.ts'
 import { extractLegacyXlsDocument } from '../../src/huaanwork-host/knowledge/extractors/legacy-xls.ts'
@@ -236,6 +240,46 @@ describe('legacy Office OLE2 container preflight', () => {
     expect(preflightOle2Container(buffer)).toEqual(corruptResult)
   })
 
+  it('ignores dirty high 32 bits of a v3 stream size', () => {
+    const buffer = fixture('d1-standard')
+    const wordDocument = findDirectoryEntryOffset(buffer, 'WordDocument')
+    buffer.writeUInt32LE(0xdeadbeef, wordDocument + 124)
+    expect(preflightOle2Container(buffer)).toEqual({ ok: true })
+    expect(extractDoc(buffer).status).toBe('indexed')
+  })
+
+  it('rejects a non-zero high 32-bit stream size on an OLE2 v4 container', () => {
+    const buffer = buildMinimalV4Container()
+    const data = findDirectoryEntryOffset(buffer, 'Data')
+    buffer.writeUInt32LE(1, data + 124)
+    expect(preflightOle2Container(buffer)).toEqual(corruptResult)
+  })
+
+  it('rejects a mini stream cutoff other than 4096 before CFB parses it', () => {
+    // No user stream is below 8192, so the rest of the container stays consistent
+    // when the cutoff changes. Preflight must still reject the non-canonical value.
+    const buffer = Buffer.alloc(512 * 3)
+    CFB_MAGIC.copy(buffer, 0)
+    buffer.writeUInt16LE(0x003e, 24)
+    buffer.writeUInt16LE(3, 26)
+    buffer.writeUInt16LE(0xfffe, 28)
+    buffer.writeUInt16LE(9, 30)
+    buffer.writeUInt16LE(6, 32)
+    buffer.writeUInt32LE(1, 44)
+    buffer.writeUInt32LE(1, 48)
+    buffer.writeUInt32LE(8192, 56)
+    buffer.writeUInt32LE(END_OF_CHAIN, 60)
+    buffer.writeUInt32LE(0, 64)
+    buffer.writeUInt32LE(END_OF_CHAIN, 68)
+    buffer.writeUInt32LE(0, 72)
+    buffer.fill(0xff, 76, 512)
+    buffer.writeUInt32LE(0, 76)
+    buffer.fill(0xff, 512, 1024)
+    buffer.writeUInt32LE(END_OF_CHAIN, 512 + 4)
+    writeDirectoryEntry(buffer, 1024, { name: 'Root Entry', type: 5, start: END_OF_CHAIN, size: 0 })
+    expect(preflightOle2Container(buffer)).toEqual(corruptResult)
+  })
+
   it('accepts a minimal OLE2 v4 container with 4096-byte sectors', () => {
     expect(preflightOle2Container(buildMinimalV4Container())).toEqual({ ok: true })
   })
@@ -347,6 +391,30 @@ describe('legacy Office CFB entry lookup', () => {
     expect(findCfbEntry(renamed, ['1Table'])?.name).toBe('1Table')
     expect(findCfbEntry(renamed, ['absent'])).toBeUndefined()
   })
+
+  it('shares readCfbContainer, priority lookup, stream type guard and buffer normalization', () => {
+    expect(readCfbContainer(Buffer.from('not-ole2'))).toBeUndefined()
+    const container = readCfbContainer(fixture('d1-standard'))
+    expect(container).toBeDefined()
+    if (container === undefined) throw new Error('expected CFB container')
+
+    const custom = {
+      FullPaths: ['Root Entry/', 'Root Entry/Book', 'Root Entry/Workbook', 'Root Entry/StorageOnly'],
+      FileIndex: [
+        { name: 'Root Entry', type: 5, content: [] },
+        { name: 'Book', type: 2, content: Uint8Array.from([1, 2]) },
+        { name: 'Workbook', type: 2, content: [3, 4] },
+        { name: 'StorageOnly', type: 1, content: null },
+      ],
+    } as unknown as Parameters<typeof findCfbEntryInOrder>[0]
+
+    expect(findCfbEntryInOrder(custom, ['Workbook', 'Book'])?.name).toBe('Workbook')
+    expect(isCfbStream(custom, ['StorageOnly', 'Workbook'])).toBe(true)
+    expect(isCfbStream(custom, ['StorageOnly'])).toBe(false)
+    expect(cfbStreamBuffer(findCfbEntry(custom, ['Book']))).toEqual(Buffer.from([1, 2]))
+    expect(cfbStreamBuffer(findCfbEntry(custom, ['Workbook']))).toEqual(Buffer.from([3, 4]))
+    expect(cfbStreamBuffer(findCfbEntry(custom, ['StorageOnly']))).toBeUndefined()
+  })
 })
 
 describe('OLE2 bounds helper', () => {
@@ -431,6 +499,36 @@ function buildSinglePieceDoc(data: Buffer, compressed: boolean): Buffer {
   buffer.writeUInt16LE(0, tableOffset + 19) // PCD prm
   buffer.writeUInt32LE(21, wordOffset + 0x01a6) // lcbClx = 5 + 16
   return buffer
+}
+
+/**
+ * Word 97 container whose piece table points every piece at the same compressed
+ * byte range. `pieceCount * pieceBytes` is the decoded character count.
+ */
+function buildReusedPieceDoc(pieceCount: number, pieceBytes: number): Buffer {
+  const CFB = createRequire(import.meta.url)('cfb') as typeof import('cfb')
+  const word = Buffer.alloc(Math.max(4096, pieceBytes))
+  word.writeUInt16LE(0xa5ec, 0)
+  word.writeUInt16LE(0x00c1, 2)
+  word.writeUInt16LE(0x0200, 10)
+  word.writeUInt32LE(10, 0x004c)
+  const plcBytes = (pieceCount + 1) * 4 + pieceCount * 8
+  const table = Buffer.alloc(plcBytes + 5)
+  table.writeUInt8(0x02, 0)
+  table.writeUInt32LE(plcBytes, 1)
+  for (let index = 0; index <= pieceCount; index += 1) {
+    table.writeUInt32LE(index * pieceBytes, 5 + index * 4)
+  }
+  const pcdBase = 5 + (pieceCount + 1) * 4
+  for (let index = 0; index < pieceCount; index += 1) {
+    table.writeUInt32LE(0x4000_0000, pcdBase + index * 8 + 2)
+  }
+  word.writeUInt32LE(0, 0x01a2)
+  word.writeUInt32LE(table.length, 0x01a6)
+  const container = CFB.utils.cfb_new()
+  CFB.utils.cfb_add(container, 'WordDocument', word)
+  CFB.utils.cfb_add(container, '1Table', table)
+  return Buffer.from(CFB.write(container, { type: 'buffer' }))
 }
 
 interface MiniStreamSpec {
@@ -577,6 +675,44 @@ describe('legacy .doc extractor', () => {
     expect(text).not.toContain('D2_页眉')
   })
 
+  it('degrades when a PlcfHdd story ends past ccpHdd', () => {
+    const buffer = fixture('d2-body-table-headers')
+    const wordOffset = cfbStreamDataOffset(buffer, 'WordDocument')
+    buffer.writeUInt32LE(1, wordOffset + 0x0054) // ccpHdd
+    const doc = extractDoc(buffer)
+    expect(doc.status).toBe('partial')
+    expect(doc.statusReason).toBe('legacy-doc-headers-footers-unsupported')
+    const text = mergedSectionText(doc)
+    expect(text).toContain('D2_正文')
+    expect(text).toContain('D2_表格单元格甲')
+  })
+
+  it('degrades when PlcfHdd is too short to reach the header stories', () => {
+    const buffer = fixture('d2-body-table-headers')
+    const wordOffset = cfbStreamDataOffset(buffer, 'WordDocument')
+    buffer.writeUInt32LE(12, wordOffset + 0x00f6) // lcbPlcfHdd = 12 -> storyCount 1, loop never starts
+    const doc = extractDoc(buffer)
+    expect(doc.status).toBe('partial')
+    expect(doc.statusReason).toBe('legacy-doc-headers-footers-unsupported')
+    const text = mergedSectionText(doc)
+    expect(text).toContain('D2_正文')
+    expect(text).not.toContain('D2_页眉')
+    expect(text).not.toContain('D2_页脚')
+  })
+
+  it('degrades when PlcfHdd covers the header but not the declared ccpHdd footer', () => {
+    const buffer = fixture('d2-body-table-headers')
+    const wordOffset = cfbStreamDataOffset(buffer, 'WordDocument')
+    buffer.writeUInt32LE(40, wordOffset + 0x00f6)
+    const doc = extractDoc(buffer)
+    expect(doc.status).toBe('partial')
+    expect(doc.statusReason).toBe('legacy-doc-headers-footers-unsupported')
+    const text = mergedSectionText(doc)
+    expect(text).toContain('D2_正文')
+    expect(text).toContain('D2_页眉')
+    expect(text).not.toContain('D2_页脚')
+  })
+
   it('degrades to headers-footers-unsupported when ccpHdd > 0 but PlcfHdd describes zero stories', () => {
     const buffer = fixture('d2-body-table-headers')
     const wordOffset = cfbStreamDataOffset(buffer, 'WordDocument')
@@ -639,6 +775,46 @@ describe('legacy .doc extractor', () => {
       expect(text).toContain('D2_页眉')
       expect(text).toContain('D2_页脚')
     }
+  })
+
+  it('degrades when ccpHdd = 1 and lcbPlcfHdd = 12 cannot hold the 6 separator CPs', () => {
+    const buffer = fixture('d2-body-table-headers')
+    const wordOffset = cfbStreamDataOffset(buffer, 'WordDocument')
+    buffer.writeUInt32LE(1, wordOffset + 0x0054) // ccpHdd = 1 -> ccpHdd - 1 = 0
+    buffer.writeUInt32LE(12, wordOffset + 0x00f6) // lcbPlcfHdd = 12 (< 32 bytes)
+    const doc = extractDoc(buffer)
+    expect(doc.status).toBe('partial')
+    expect(doc.statusReason).toBe('legacy-doc-headers-footers-unsupported')
+    expect(mergedSectionText(doc)).toContain('D2_正文')
+  })
+
+  it('keeps indexed status when PlcfHdd separators cover ccpHdd and header/footer stories are empty', () => {
+    const buffer = fixture('d2-body-table-headers')
+    const wordOffset = cfbStreamDataOffset(buffer, 'WordDocument')
+    const tableOffset = cfbStreamDataOffset(buffer, '1Table')
+    const fcPlcfHdd = buffer.readUInt32LE(wordOffset + 0x00f2)
+    const lcbPlcfHdd = buffer.readUInt32LE(wordOffset + 0x00f6)
+    expect(lcbPlcfHdd).toBe(56) // 14 CPs -> stories 0..11 + lastStoryCp + undefined sentinel
+    // Stories 0..5 cover [0..14]; stories 6..11 are all empty [14..14]; lastStoryCp = 14 (ccpHdd - 1).
+    buffer.writeUInt32LE(0, tableOffset + fcPlcfHdd)
+    for (let cpIndex = 1; cpIndex <= 12; cpIndex += 1) {
+      buffer.writeUInt32LE(14, tableOffset + fcPlcfHdd + cpIndex * 4)
+    }
+    buffer.writeUInt32LE(15, tableOffset + fcPlcfHdd + 13 * 4)
+    const doc = extractDoc(buffer)
+    expect(doc.status).toBe('indexed')
+    expect(doc.statusReason).toBe('legacy-doc-file-coordinates')
+    expect(mergedSectionText(doc)).toContain('D2_正文')
+  })
+
+  it('rejects piece tables that reuse one byte range beyond the expansion cap', () => {
+    const pieceBytes = 4096
+    const pieceCount = Math.floor((10 * 1024 * 1024 * 2) / pieceBytes) + 1
+    const buffer = buildReusedPieceDoc(pieceCount, pieceBytes)
+    const doc = extractDoc(buffer)
+    expect(doc.status).toBe('skipped')
+    expect(doc.statusReason).toBe('legacy-doc-unsupported')
+    expect(doc.sections).toEqual([])
   })
 
   it('skips when ccpText exceeds the decoded piece text instead of short-reading', () => {
@@ -790,6 +966,26 @@ describe('legacy .doc extractor', () => {
     expect(Buffer.from(text, 'utf8').toString('utf8')).toBe(text)
     expect(text).not.toContain('\uFFFD')
   })
+
+  it('counts maxDocTextBytes after filtering field instructions and preserves surrogate pairs and CRLF', () => {
+    const raw = '\x13 HYPERLINK "https://example.com/very-long-url-1234567890" \x14短链接\x15\r'
+    const linkDoc = extractDoc(buildSinglePieceDoc(Buffer.from(raw, 'utf16le'), false), 24)
+    expect(linkDoc.status).toBe('indexed')
+    expect(linkDoc.statusReason).toBe('legacy-doc-file-coordinates')
+    expect(mergedSectionText(linkDoc).trim()).toBe('短链接')
+
+    const astralBuffer = buildSinglePieceDoc(Buffer.from('A\r\n😀B', 'utf16le'), false)
+    const exactPairDoc = extractDoc(astralBuffer, 6)
+    expect(exactPairDoc.status).toBe('partial')
+    expect(exactPairDoc.statusReason).toBe('text-truncated')
+    expect(mergedSectionText(exactPairDoc)).toBe('A\n😀')
+
+    const splitPairDoc = extractDoc(astralBuffer, 5)
+    expect(splitPairDoc.status).toBe('partial')
+    expect(splitPairDoc.statusReason).toBe('text-truncated')
+    expect(mergedSectionText(splitPairDoc)).toBe('A\n')
+    expect(Buffer.from(mergedSectionText(splitPairDoc), 'utf8').toString('utf8')).toBe('A\n')
+  })
 })
 
 /* -------------------------------------------------------------------------- */
@@ -928,6 +1124,30 @@ describe('legacy .xls extractor', () => {
       expect(section.text).not.toContain('\uFFFD')
       expect(Object.keys(section.locator).sort()).toEqual(['kind', 'rowEnd', 'rowStart', 'sheet'])
     }
+  })
+
+  it('keeps real cells when DIMENSIONS claims a huge empty grid', () => {
+    const buffer = fixture('x1-biff8')
+    const pattern = Buffer.from([
+      0x00, 0x02, 0x0e, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00,
+      0x00, 0x00, 0x03, 0x00, 0x00, 0x00,
+    ])
+    const at = buffer.indexOf(pattern)
+    expect(at).toBeGreaterThanOrEqual(0)
+    buffer.writeUInt32LE(5000, at + 8)
+    buffer.writeUInt16LE(256, at + 14)
+    const doc = extractXls(buffer, 25_000)
+    expect(doc.status).toBe('indexed')
+    expect(Object.hasOwn(doc, 'statusReason')).toBe(false)
+    expect(doc.sections.map(section => section.locator)).toEqual([
+      { kind: 'sheet', sheet: '中文表', rowStart: 1, rowEnd: 3 },
+      { kind: 'sheet', sheet: '跨段表', rowStart: 1, rowEnd: 2 },
+    ])
+    expect(doc.sections[0]?.text).toBe('姓名\t数值\t公式缓存\n甲\t2\t4\n乙\t3\t6')
+    expect(doc.sections[0]?.headerRow).toBe('姓名\t数值\t公式缓存')
+    expect(doc.sections[1]?.text).toBe('跨段文本\nX1_SST_CONTINUE_中文_完整')
+    expect(doc.sections[0]?.text.includes('\t\t')).toBe(false)
   })
 
   it('X2: extracts the locked BIFF5 codepage 936 workbook without mojibake', () => {
@@ -1092,6 +1312,51 @@ describe('legacy .xls extractor', () => {
     expect(doc.sections.length).toBe(1)
     expect(doc.sections[0]?.headerRow?.startsWith('X3_TEXT_LIMIT_')).toBe(true)
     expect(doc.sections[0]?.locator).toMatchObject({ kind: 'sheet', rowStart: 1 })
+  })
+
+  it('streams wide sparse rows without tab-padding col gaps or exceeding budget in headerRow', () => {
+    const CFB = createRequire(import.meta.url)('cfb') as typeof import('cfb')
+    const globalsBof = Buffer.alloc(16)
+    globalsBof.writeUInt16LE(0x0600, 0)
+    globalsBof.writeUInt16LE(0x0005, 2)
+    const globalsBofRecord = biffRecord(0x0809, globalsBof)
+    const boundsheetPayload = Buffer.alloc(10)
+    const lbPlyPos = globalsBofRecord.byteLength + 4 + boundsheetPayload.byteLength + 4
+    boundsheetPayload.writeUInt32LE(lbPlyPos, 0)
+    boundsheetPayload.writeUInt16LE(0, 4) // visible worksheet
+    boundsheetPayload.writeUInt8(2, 6) // cch = 2 ('S1')
+    boundsheetPayload.writeUInt8(0, 7) // fHighByte = 0
+    boundsheetPayload.write('S1', 8, 'ascii')
+    const globals = [globalsBofRecord, biffRecord(0x0085, boundsheetPayload), biffRecord(0x000a)]
+
+    const sheetBof = Buffer.alloc(16)
+    sheetBof.writeUInt16LE(0x0600, 0)
+    sheetBof.writeUInt16LE(0x0010, 2)
+    const rkRecord = (row: number, col: number, intValue: number): Buffer => {
+      const payload = Buffer.alloc(10)
+      payload.writeUInt16LE(row, 0)
+      payload.writeUInt16LE(col, 2)
+      payload.writeUInt16LE(0, 4)
+      payload.writeUInt32LE(((intValue << 2) | 0x02) >>> 0, 6)
+      return biffRecord(0x027e, payload)
+    }
+    const sheetRecords: Buffer[] = [biffRecord(0x0809, sheetBof)]
+    for (let row = 0; row < 200; row += 1) {
+      sheetRecords.push(rkRecord(row, 0, row * 2 + 1), rkRecord(row, 16_383, row * 2 + 2))
+    }
+    sheetRecords.push(biffRecord(0x000a))
+    const workbookStream = Buffer.concat([...globals, ...sheetRecords])
+    const container = CFB.utils.cfb_new()
+    CFB.utils.cfb_add(container, 'Workbook', workbookStream)
+    const buffer = Buffer.from(CFB.write(container, { type: 'buffer' }))
+
+    const doc = extractXls(buffer, 100)
+    expect(doc.status).toBe('partial')
+    expect(doc.statusReason).toBe('text-truncated')
+    expect(doc.sections).toHaveLength(1)
+    expect(doc.sections[0]?.headerRow).toBe('1\t2')
+    expect(Buffer.byteLength(doc.sections[0]?.text ?? '', 'utf8')).toBeLessThanOrEqual(100)
+    expect(doc.sections[0]?.text.includes('\t\t')).toBe(false)
   })
 
   for (const id of ['m1-rtf', 'm1-html', 'm1-ooxml'] as const) {
@@ -1397,6 +1662,33 @@ describe('legacy .ppt extractor', () => {
     expect(merged.match(/P1_第二页_当前文本/gu)).toHaveLength(1)
   })
 
+  it('rejects a SlideListWithText that repeats one slide offset', () => {
+    const slidePersistId = 2
+    const slideList = pptContainer(PPT_SLIDE_LIST_WITH_TEXT, [
+      pptSlidePersistAtom(slidePersistId),
+      pptTextChars('只应出现一次'),
+      pptSlidePersistAtom(slidePersistId),
+    ])
+    const document = pptContainer(PPT_DOCUMENT, [slideList])
+    const slide = pptContainer(PPT_SLIDE, [pptTextChars('只应出现一次')])
+    const layout = buildPptInlineLayout({
+      objects: [
+        { persistId: 1, record: document },
+        { persistId: slidePersistId, record: slide },
+      ],
+      docPersistId: 1,
+    })
+    const buffer = buildPptContainer([
+      { name: 'Current User', data: pptCurrentUserStream(layout.userEditOffset) },
+      { name: 'PowerPoint Document', data: layout.bytes },
+    ])
+    expect(preflightOle2Container(buffer)).toEqual({ ok: true })
+    const doc = extractPpt(buffer)
+    expect(doc.status).toBe('skipped')
+    expect(doc.statusReason).toBe('legacy-ppt-incremental-unsupported')
+    expect(doc.sections).toEqual([])
+  })
+
   it('extracts SlideListWithText placeholder atoms when the Slide subtree carries no text', () => {
     const buffer = buildSingleSlidePpt({ placeholderTexts: ['占位标题', '占位正文'] })
     expect(preflightOle2Container(buffer)).toEqual({ ok: true })
@@ -1549,6 +1841,14 @@ describe('legacy .ppt extractor', () => {
     ])
   })
 
+  it('normalizes paragraph and vertical-tab breaks inside a text atom', () => {
+    const buffer = buildSingleSlidePpt({ slideAtoms: [pptTextChars('第一段\r第二段\u000b第三段')] })
+    expect(preflightOle2Container(buffer)).toEqual({ ok: true })
+    const doc = extractPpt(buffer)
+    expect(doc.status).toBe('indexed')
+    expect(doc.sections[0]?.text).toBe('第一段\n第二段\n第三段')
+  })
+
   it('widens TextBytesAtom bytes to UTF-16 with a zero high byte', () => {
     const buffer = buildSingleSlidePpt({ slideAtoms: [pptTextBytes([0x50, 0x54, 0xe9])] })
     expect(preflightOle2Container(buffer)).toEqual({ ok: true })
@@ -1675,6 +1975,17 @@ describe('legacy .ppt extractor', () => {
     const totalBytes = doc.sections.reduce((sum, section) => sum + Buffer.byteLength(section.text, 'utf8'), 0)
     expect(totalBytes).toBeLessThanOrEqual(24)
     expect(totalBytes).toBeGreaterThan(20)
+  })
+
+  it('reports text-truncated when slide 1 hits exact byte budget and slide 2 follows', () => {
+    const exactSlide1Bytes = Buffer.byteLength('P1_第一页_中文', 'utf8')
+    expect(exactSlide1Bytes).toBe(19)
+    const doc = extractPpt(fixture('p1-current-slides'), exactSlide1Bytes)
+    expect(doc.status).toBe('partial')
+    expect(doc.statusReason).toBe('text-truncated')
+    expect(doc.sections).toHaveLength(1)
+    expect(doc.sections[0]?.locator).toEqual({ kind: 'slide', slide: 1 })
+    expect(doc.sections[0]?.text).toBe('P1_第一页_中文')
   })
 })
 

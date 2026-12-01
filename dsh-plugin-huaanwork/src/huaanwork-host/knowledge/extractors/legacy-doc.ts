@@ -3,32 +3,36 @@
  *
  * 校验与读取顺序是安全契约（M2-0 报告 §F 第 3 条 / 必改项 #3/#4/#5/#8）：
  * 1. `preflightOle2Container` 先行，容器级失败不进入 `cfb`；
- * 2. `CFB.read` 包在局部 `try/catch` 中，失败一律 `skipped: 'corrupt-ole2'`；
+ * 2. 共享 `readCfbContainer` 包住 `CFB.read`，失败一律 `skipped: 'corrupt-ole2'`；
  * 3. 加密包流 `EncryptionInfo` / `EncryptedPackage` 先于 `WordDocument` 判定；
  * 4. FIB 基础头 `>= 32` 字节后按 `wIdent` 分流（Word 2.0/6/95 与未知魔数）；
  * 5. Word 97+ 严格先查加密、再查 `nFib`、最后查 FastSave，全部先于
  *    `0x01AA` 变长头校验与 Clx 解析（FastSave 必须稳定返回
  *    `legacy-doc-fastsave-unsupported`，即使 Clx 同时受损）；
  * 6. Clx/Pcd 完全只读遍历，记录数 / 片数 / Clx 字节数均有硬上限；
- * 7. 8 位压缩片段按 MS-DOC 映射解码，先得到**保持 CP 坐标的原始文本**；
- * 8. 按 CP 切出正文与 `PlcfHdd` 页眉页脚 story 后才执行字段码状态机与
- *    `\x07` / `\r` 规范化，避免删除字段码平移后续 story 坐标；
- * 9. 文本总量受 `maxDocTextBytes` 约束，截断绝不劈裂 UTF-8 字符。
+ * 7. 8 位压缩片段按 MS-DOC 映射解码；正文与 `PlcfHdd` 各 story 按各自 CP
+ *    区间流式执行字段码状态机与 `\x07` / `\r\n` 规范化，避免字段码指令与
+ *    后续 story 坐标互相干扰，并按规范化可见 UTF-8 输出计量 `maxDocTextBytes`；
+ * 8. 片字节总和超过 `min(max(WordDocument 长度 * 2, MAX_DOC_TEXT_BYTES * 2), 64 MiB)`
+ *    时直接 `legacy-doc-unsupported`，避免同一段字节被重复引用打穿 Worker 堆；
+ *    文本总量受 `maxDocTextBytes` 约束，截断绝不劈裂 UTF-8 字符或 UTF-16 代理对。
  *
  * 本文件会被 Worker / 测试以 `.ts` 源码直接加载（Node type-stripping），
  * 因此不得使用 `enum`、构造器参数属性或 `namespace`；纯类型导入必须写
  * `import type`，相对导入保留 `.ts` 后缀。
  */
 
-import { createRequire } from 'node:module'
-
-import type { CFB$Container, CFB$Entry } from 'cfb'
-
 import type { ExtractedDocument, ExtractedSection } from '../types.ts'
-import { findCfbEntry, inBounds, preflightOle2Container } from './ole2-preflight.ts'
+import { MAX_DOC_TEXT_BYTES } from '../types.ts'
+import {
+  cfbStreamBuffer,
+  findCfbEntry,
+  inBounds,
+  isCfbStream,
+  preflightOle2Container,
+  readCfbContainer,
+} from './ole2-preflight.ts'
 import { applySectionTextBudget } from './text.ts'
-
-const CFB = createRequire(import.meta.url)('cfb') as typeof import('cfb')
 
 /** 单 section 的目标字符数；locator 仍是文件级，故仅用于切块。 */
 const DOC_SECTION_TARGET_CHARS = 2_000
@@ -43,6 +47,12 @@ const MAX_CLX_BYTES = 16 * 1024 * 1024
 const MAX_GRPPRL_COUNT = 10_000
 /** 单个 Pcdt 的 piece 数硬上限。 */
 const MAX_DOC_PIECES = 200_000
+/** 片表总展开字节数硬上限，防止重叠片乘出远超流大小与预算的大文本。 */
+const MAX_DOC_RAW_BYTES = 64 * 1024 * 1024
+/** 流式解码输出字符批刷新阈值。 */
+const DOC_DECODE_CHUNK_CPS = 4_096
+/** 单个页眉/页脚 story 解码前对换行/去重的额外余量（字节）。 */
+const DOC_HEADER_STORY_SLACK_BYTES = 4_096
 
 const WORD_IDENT_WORD_97 = 0xa5ec
 const WORD_IDENT_WORD_2 = 0xa5db
@@ -106,25 +116,6 @@ function skippedDocument(extractConfigHash: string, statusReason: string): Extra
     statusReason,
     sections: [],
   }
-}
-
-/** True only for real CFB stream entries (type 2), never storages or the root. */
-function isCfbStream(container: CFB$Container, candidateNames: readonly string[]): boolean {
-  const entry = findCfbEntry(container, candidateNames)
-  return entry !== undefined && entry.type === 2
-}
-
-/**
- * Normalizes a CFB stream entry to a Buffer. `cfb` leaves `content` undefined for
- * zero-size mini streams and null on storages, so a non-stream or empty entry is
- * reported as absent instead of throwing from `Buffer.from`.
- */
-function cfbStreamBuffer(entry: CFB$Entry | undefined): Buffer | undefined {
-  if (entry === undefined || entry.type !== 2) return undefined
-  const content: unknown = entry.content
-  if (content instanceof Uint8Array) return Buffer.from(content)
-  if (Array.isArray(content)) return Buffer.from(content as number[])
-  return undefined
 }
 
 /**
@@ -222,81 +213,163 @@ function parseDocPieces(
   return undefined
 }
 
-/** Decodes every piece into raw CP-coordinate text, keeping field codes intact. */
-function decodeDocPieceText(wordStream: Buffer, pieces: readonly DocPiece[]): string {
-  let text = ''
+interface NormalizedDocSpanResult {
+  readonly text: string
+  readonly usedBytes: number
+  readonly truncated: boolean
+}
+
+function pieceTableRawBytes(pieces: readonly DocPiece[]): number {
+  let total = 0
   for (const piece of pieces) {
-    if (piece.compressed) {
-      const byteLength = piece.cpEnd - piece.cpStart
-      let units: number[] = []
-      for (let offset = 0; offset < byteLength; offset += 1) {
-        const byte = wordStream.readUInt8(piece.byteOffset + offset)
-        units.push(
-          byte >= 0x80 && byte <= 0x9f
-            ? MS_DOC_8BIT_HIGH[byte - 0x80] ?? byte
-            : byte,
-        )
-        if (units.length === 8_192) {
-          text += String.fromCharCode(...units)
-          units = []
-        }
-      }
-      if (units.length > 0) text += String.fromCharCode(...units)
-    } else {
-      const byteLength = (piece.cpEnd - piece.cpStart) * 2
-      text += wordStream.toString('utf16le', piece.byteOffset, piece.byteOffset + byteLength)
-    }
+    const chars = piece.cpEnd - piece.cpStart
+    total += piece.compressed ? chars : chars * 2
   }
-  return text
+  return total
 }
 
 /**
- * Field-code state machine: `\x13` opens an instruction field, `\x14` enters the
- * display segment at the current depth, `\x15` closes the innermost field.
- * Characters are emitted only while every open field is in its display segment,
- * so nested instruction text (`\x13 IF \x13 PAGE \x15 ...`) never leaks.
+ * Decodes `[cpStart, cpEnd)` with streaming field-code filtering and line-break
+ * normalization, counting UTF-8 bytes of the visible output rather than raw CP
+ * bytes. Stops immediately once emitted UTF-8 bytes would exceed `budgetBytes`,
+ * carrying `\r\n` and UTF-16 surrogate pairs cleanly across piece boundaries.
  */
-function filterDocFieldCodes(raw: string): string {
-  const parts: string[] = []
+function decodeNormalizedCpSpan(
+  wordStream: Buffer,
+  pieces: readonly DocPiece[],
+  cpStart: number,
+  cpEnd: number,
+  budgetBytes: number,
+): NormalizedDocSpanResult {
+  const budget = Number.isFinite(budgetBytes) ? Math.max(0, Math.floor(budgetBytes)) : 0
+  const chunks: string[] = []
+  let outCodes: number[] = []
+  let usedBytes = 0
+  let truncated = false
+
   const displaySegments: boolean[] = []
-  let start = 0
+  let pendingCr = false
+  let pendingHighSurrogate: number | undefined
 
-  const flush = (end: number): void => {
-    if (end <= start) return
-    if (displaySegments.every(segment => segment)) parts.push(raw.slice(start, end))
+  const pushOutputCode = (code: number, utf8Bytes: number): boolean => {
+    if (usedBytes + utf8Bytes > budget) {
+      truncated = true
+      return false
+    }
+    usedBytes += utf8Bytes
+    outCodes.push(code)
+    if (outCodes.length >= DOC_DECODE_CHUNK_CPS) {
+      chunks.push(String.fromCharCode(...outCodes))
+      outCodes = []
+    }
+    return true
   }
 
-  for (let index = 0; index < raw.length; index += 1) {
-    const code = raw.charCodeAt(index)
+  const pushOutputPair = (hi: number, lo: number): boolean => {
+    if (usedBytes + 4 > budget) {
+      truncated = true
+      return false
+    }
+    usedBytes += 4
+    outCodes.push(hi, lo)
+    if (outCodes.length >= DOC_DECODE_CHUNK_CPS) {
+      chunks.push(String.fromCharCode(...outCodes))
+      outCodes = []
+    }
+    return true
+  }
+
+  const emitVisibleCode = (rawCode: number): boolean => {
+    if (pendingHighSurrogate !== undefined) {
+      const hi = pendingHighSurrogate
+      if (rawCode >= 0xdc00 && rawCode <= 0xdfff) {
+        pendingHighSurrogate = undefined
+        return pushOutputPair(hi, rawCode)
+      }
+      pendingHighSurrogate = undefined
+      if (!pushOutputCode(hi, 3)) return false
+    }
+
+    if (rawCode === 0x0a) {
+      pendingCr = false
+      return pushOutputCode(0x0a, 1)
+    }
+    if (pendingCr) {
+      pendingCr = false
+      if (!pushOutputCode(0x0a, 1)) return false
+    }
+    if (rawCode === 0x0d) {
+      pendingCr = true
+      return true
+    }
+    if (rawCode === 0x07 || rawCode === 0x0b || rawCode === 0x0c) {
+      return pushOutputCode(0x0a, 1)
+    }
+    if (rawCode <= 0x08 || (rawCode >= 0x0e && rawCode <= 0x1f)) {
+      return true
+    }
+    if (rawCode >= 0xd800 && rawCode <= 0xdbff) {
+      pendingHighSurrogate = rawCode
+      return true
+    }
+
+    const utf8Bytes = rawCode <= 0x7f ? 1 : rawCode <= 0x7ff ? 2 : 3
+    return pushOutputCode(rawCode, utf8Bytes)
+  }
+
+  const consumeCodeUnit = (code: number): boolean => {
     if (code === FIELD_BEGIN) {
-      flush(index)
       displaySegments.push(false)
-      start = index + 1
-    } else if (code === FIELD_SEPARATOR) {
-      flush(index)
+      return true
+    }
+    if (code === FIELD_SEPARATOR) {
       if (displaySegments.length > 0) displaySegments[displaySegments.length - 1] = true
-      start = index + 1
-    } else if (code === FIELD_END) {
-      flush(index)
+      return true
+    }
+    if (code === FIELD_END) {
       if (displaySegments.length > 0) displaySegments.pop()
-      start = index + 1
+      return true
+    }
+    if (displaySegments.every(segment => segment)) {
+      return emitVisibleCode(code)
+    }
+    return true
+  }
+
+  const finalize = (): NormalizedDocSpanResult => {
+    if (!truncated && pendingHighSurrogate !== undefined) {
+      const hi = pendingHighSurrogate
+      pendingHighSurrogate = undefined
+      pushOutputCode(hi, 3)
+    }
+    if (!truncated && pendingCr) {
+      pendingCr = false
+      pushOutputCode(0x0a, 1)
+    }
+    if (outCodes.length > 0) chunks.push(String.fromCharCode(...outCodes))
+    return { text: chunks.join(''), usedBytes, truncated }
+  }
+
+  for (const piece of pieces) {
+    if (piece.cpEnd <= cpStart || piece.cpStart >= cpEnd) continue
+    const from = Math.max(piece.cpStart, cpStart)
+    const to = Math.min(piece.cpEnd, cpEnd)
+    const localFrom = from - piece.cpStart
+    const localTo = to - piece.cpStart
+    if (piece.compressed) {
+      for (let offset = localFrom; offset < localTo; offset += 1) {
+        const byte = wordStream.readUInt8(piece.byteOffset + offset)
+        const code = byte >= 0x80 && byte <= 0x9f ? MS_DOC_8BIT_HIGH[byte - 0x80] ?? byte : byte
+        if (!consumeCodeUnit(code)) return finalize()
+      }
+    } else {
+      for (let offset = localFrom; offset < localTo; offset += 1) {
+        const code = wordStream.readUInt16LE(piece.byteOffset + offset * 2)
+        if (!consumeCodeUnit(code)) return finalize()
+      }
     }
   }
-  flush(raw.length)
-  return parts.join('')
-}
-
-/**
- * Applies field-code filtering and line-break normalization to one already
- * CP-sliced story. `\x07` (cell/row mark) and `\r` become `\n`; remaining C0
- * controls are dropped while C1 code points (`U+0081`, `U+008D`, `U+008F`,
- * `U+0090`, `U+009D`) survive because they are part of the MS-DOC mapping.
- */
-function normalizeDocStoryText(raw: string): string {
-  return filterDocFieldCodes(raw)
-    .replace(/\r\n/gu, '\n')
-    .replace(/[\r\u0007\u000b\u000c]/gu, '\n')
-    .replace(/[\u0000-\u0006\u0008\u000e-\u001f]/gu, '')
+  return finalize()
 }
 
 /** Splits one story into `DOC_SECTION_TARGET_CHARS`-ish chunks without splitting surrogate pairs. */
@@ -329,16 +402,12 @@ export function extractLegacyDocDocument(input: LegacyOfficeExtractionInput): Ex
   const preflight = preflightOle2Container(input.buffer)
   if (!preflight.ok) return skippedDocument(input.extractConfigHash, preflight.reason)
 
-  let container: CFB$Container
-  try {
-    container = CFB.read(input.buffer, { type: 'buffer' })
-  } catch {
-    return skippedDocument(input.extractConfigHash, 'corrupt-ole2')
-  }
+  const container = readCfbContainer(input.buffer)
+  if (container === undefined) return skippedDocument(input.extractConfigHash, 'corrupt-ole2')
 
   // Encrypted OOXML-in-OLE2 containers expose no WordDocument stream; the
   // encryption markers must win over the container-mismatch classification.
-  if (isCfbStream(container, ['EncryptionInfo']) || isCfbStream(container, ['EncryptedPackage'])) {
+  if (isCfbStream(container, ['EncryptionInfo', 'EncryptedPackage'])) {
     return skippedDocument(input.extractConfigHash, 'encrypted')
   }
 
@@ -382,47 +451,82 @@ export function extractLegacyDocDocument(input: LegacyOfficeExtractionInput): Ex
 
   const pieces = parseDocPieces(tableStream, { fcClx: fields.fcClx, lcbClx: fields.lcbClx }, wordStream.byteLength)
   if (pieces === undefined) return skippedDocument(input.extractConfigHash, 'legacy-doc-unsupported')
-  const rawText = decodeDocPieceText(wordStream, pieces)
+  const lastPiece = pieces[pieces.length - 1]
+  const lastCpEnd = lastPiece === undefined ? 0 : lastPiece.cpEnd
+  // Never let a short piece table satisfy a larger ccpText.
+  if (fields.ccpText > lastCpEnd) return skippedDocument(input.extractConfigHash, 'legacy-doc-unsupported')
+  // Overlapping pieces can multiply one byte range into far more characters
+  // than the Word stream or the text budget can justify.
+  const expansionCap = Math.min(Math.max(wordStream.byteLength * 2, MAX_DOC_TEXT_BYTES * 2), MAX_DOC_RAW_BYTES)
+  if (pieceTableRawBytes(pieces) > expansionCap) {
+    return skippedDocument(input.extractConfigHash, 'legacy-doc-unsupported')
+  }
 
-  // Never let `slice(0, ccpText)` silently short-read and still report success.
-  if (fields.ccpText > rawText.length) return skippedDocument(input.extractConfigHash, 'legacy-doc-unsupported')
-
-  const bodyText = normalizeDocStoryText(rawText.slice(0, fields.ccpText))
+  const budget = Number.isFinite(input.maxDocTextBytes) ? Math.max(0, Math.floor(input.maxDocTextBytes)) : 0
+  const bodyDecoded = decodeNormalizedCpSpan(wordStream, pieces, 0, fields.ccpText, budget)
+  const bodySections = buildFileSections(bodyDecoded.text)
+  let bodySectionBytes = 0
+  for (const section of bodySections) bodySectionBytes += Buffer.byteLength(section.text, 'utf8')
 
   const headerFooterLines: string[] = []
   const seenLines = new Set<string>()
+  let headerLinesBytes = 0
   let headersFootersUnsupported = false
-  if (fields.ccpHdd > 0) {
+  let headerTruncated = false
+  if (!bodyDecoded.truncated && fields.ccpHdd > 0) {
     const storyBase = fields.ccpText + fields.ccpFtn
-    if (storyBase + fields.ccpHdd > rawText.length) {
+    if (storyBase + fields.ccpHdd > lastCpEnd) {
       headersFootersUnsupported = true
     } else if (
-      fields.lcbPlcfHdd >= 12 // >= 3 CPs (>= 1 story); a 2-CP/0-story PlcfHdd cannot describe ccpHdd > 0 text
+      fields.lcbPlcfHdd >= 32 // >= 8 CPs: 6 separator CPs + >= 0 h/f CPs + terminating lastStoryCp + undefined sentinel CP
       && fields.lcbPlcfHdd % 4 === 0
       && inBounds(tableStream.byteLength, fields.fcPlcfHdd, fields.lcbPlcfHdd)
     ) {
       // Per [MS-DOC] Plcfhdd, each CP except the last two begins a story: the
-      // second-to-last CP only ends the last story and MUST equal ccpHdd - 1,
-      // while the last CP is undefined and MUST be ignored. With n CPs only
-      // stories 0..n-3 are real, so the phantom final story is excluded here.
+      // second-to-last CP only ends the last story and MUST equal ccpHdd - 1
+      // (or ccpHdd), while the last CP is undefined and MUST be ignored.
       const storyCount = fields.lcbPlcfHdd / 4 - 2
-      // Stories 0..5 are the MS-DOC separator CPs; every later story is a real
-      // header/footer variant and is extracted in PlcfHdd order without trying
-      // to classify odd/even/first-page slots.
-      for (let story = 6; story < storyCount; story += 1) {
+      let previousEnd = 0
+      for (let story = 0; story < storyCount; story += 1) {
         const start = tableStream.readUInt32LE(fields.fcPlcfHdd + story * 4)
         const end = tableStream.readUInt32LE(fields.fcPlcfHdd + (story + 1) * 4)
-        if (end === start) continue
-        if (end < start || storyBase + end > rawText.length) {
+        if (
+          start < previousEnd
+          || end < start
+          || end > fields.ccpHdd
+          || storyBase + end > lastCpEnd
+        ) {
           headersFootersUnsupported = true
-          continue
+          break
         }
-        const storyText = normalizeDocStoryText(rawText.slice(storyBase + start, storyBase + end))
-        for (const line of storyText.split('\n')) {
+        previousEnd = end
+        // Stories 0..5 are the MS-DOC footnote/endnote separator CPs; real
+        // header/footer variants start at 6 and are extracted in PlcfHdd order.
+        if (story < 6 || end === start || headerTruncated) continue
+        const remainingForHeaders = Math.max(0, budget - bodySectionBytes - headerLinesBytes)
+        const storyLimit = remainingForHeaders + DOC_HEADER_STORY_SLACK_BYTES
+        const storyDecoded = decodeNormalizedCpSpan(
+          wordStream,
+          pieces,
+          storyBase + start,
+          storyBase + end,
+          storyLimit,
+        )
+        if (storyDecoded.truncated) headerTruncated = true
+        for (const line of storyDecoded.text.split('\n')) {
           if (line.trim() === '' || seenLines.has(line)) continue
           seenLines.add(line)
+          const lineBytes = Buffer.byteLength(line, 'utf8')
+          headerLinesBytes += headerFooterLines.length === 0 ? lineBytes : lineBytes + 1
           headerFooterLines.push(line)
+          if (bodySectionBytes + headerLinesBytes > budget) {
+            headerTruncated = true
+            break
+          }
         }
+      }
+      if (!headersFootersUnsupported && (previousEnd < fields.ccpHdd - 1 || previousEnd > fields.ccpHdd)) {
+        headersFootersUnsupported = true
       }
     } else {
       headersFootersUnsupported = true
@@ -433,12 +537,13 @@ export function extractLegacyDocDocument(input: LegacyOfficeExtractionInput): Ex
   if (fields.ccpTxbx > 0 || fields.ccpHdrTxbx > 0) headersFootersUnsupported = true
 
   const sections = [
-    ...buildFileSections(bodyText),
+    ...bodySections,
     ...buildFileSections(headerFooterLines.join('\n')),
   ]
   const budgeted = applySectionTextBudget(sections, input.maxDocTextBytes)
-  const status = budgeted.truncated ? 'partial' : headersFootersUnsupported ? 'partial' : 'indexed'
-  const statusReason = budgeted.truncated
+  const truncated = budgeted.truncated || bodyDecoded.truncated || headerTruncated
+  const status = truncated ? 'partial' : headersFootersUnsupported ? 'partial' : 'indexed'
+  const statusReason = truncated
     ? 'text-truncated'
     : headersFootersUnsupported
       ? 'legacy-doc-headers-footers-unsupported'

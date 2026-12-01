@@ -1416,4 +1416,71 @@ describe('knowledge Extraction Worker pool, cloud probe, and sync engine', () =>
       await storage.dispose(900)
     }
   }, 60_000)
+
+  it('re-extracts a case-only rename on rebind when the extract config hash drifted', async () => {
+    const root = makeSyncTempDir('kb-legacy-case-rebind-')
+    const profileDir = join(root, 'profile')
+    const sourceA = join(root, 'src-a')
+    const sourceB = join(root, 'src-b')
+    mkdirSync(profileDir, { recursive: true })
+    mkdirSync(sourceA, { recursive: true })
+    mkdirSync(sourceB, { recursive: true })
+    const stampedAt = new Date('2026-11-30T09:00:00.000Z')
+    const bytes = generateLegacyOfficeFixture('d1-standard')
+    const seeded = writeLegacySeedFile(sourceA, 'drift.doc', bytes, stampedAt)
+    const renamed = writeLegacySeedFile(sourceB, 'Drift.doc', bytes, stampedAt)
+    expect(renamed.sha256).toBe(seeded.sha256)
+    expect(renamed.size).toBe(seeded.size)
+    expect(renamed.mtimeMs).toBe(seeded.mtimeMs)
+
+    const kbId = 'kb-legacy-case-rebind'
+    const kb = {
+      id: kbId,
+      name: '大小写重绑',
+      sourceDir: sourceA,
+      autoOrganize: false,
+      watchPaused: true,
+      createdAt: '2026-11-30T00:00:00.000Z',
+    } as const
+    const previousFingerprint = computeExtractConfigHash({ pipelineVersion: 'm1-v1' })
+    const storage = createKnowledgeStorageClient()
+    const pool = createExtractionPool({ maxWorkers: 1 })
+    const engine = createKnowledgeSyncEngine({
+      profileDir,
+      storage,
+      pool,
+      debounceMs: 20,
+      writeStableMs: 10,
+      reconcileIntervalMs: 300_000,
+      detectCloudPlaceholder: () => 'local',
+    })
+    try {
+      const opened = await storage.openKb(kbId, neutralKnowledgeRootPath(profileDir, kbId))
+      expect(opened.ok).toBe(true)
+      await seedLegacyM1Row(storage, kbId, seeded, 'doc')
+      const seededDocId = (await storage.listDocs(kbId)).docs.find(doc => doc.relPath === 'drift.doc')?.docId
+      expect(seededDocId).toBeTruthy()
+      await engine.startKb(kb)
+      engine.setCaseSensitiveForTest(kbId, false)
+
+      await engine.rebindSourceDir(kbId, sourceB, sourceB, () =>
+        writeKnowledgeBases(profileDir, [{ ...kb, sourceDir: sourceB }]))
+
+      expect(engine.getMetricsForTest(kbId).fullRechunkCount).toBe(1)
+      const docs = (await storage.listDocs(kbId)).docs
+      expect(docs.find(doc => doc.relPath === 'drift.doc')).toBeUndefined()
+      expect(docs.find(doc => doc.relPath === 'Drift.doc')).toMatchObject({
+        docId: seededDocId,
+        status: 'indexed',
+        statusReason: 'legacy-doc-file-coordinates',
+        extractConfigHash: computeExtractConfigHash(),
+      })
+      expect(docs.find(doc => doc.relPath === 'Drift.doc')?.extractConfigHash).not.toBe(previousFingerprint)
+      expect(await mergedChunkText(storage, kbId, seededDocId!)).toContain('D1_当前正文_UTF16LE')
+    } finally {
+      await engine.dispose()
+      await pool.dispose()
+      await storage.dispose(900)
+    }
+  }, 60_000)
 })

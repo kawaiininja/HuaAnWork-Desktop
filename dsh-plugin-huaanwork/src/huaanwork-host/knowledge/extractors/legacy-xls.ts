@@ -14,7 +14,8 @@
  *    锁定的 codepage `936`（其余代码页绝不猜译）；
  * 5. SheetJS 必须真正惰性加载：模块顶部只创建 `createRequire` 与缓存 loader，
  *    预检全部通过后才 `require('xlsx')`；
- * 6. 按格流式遍历（禁用 `sheet_to_json`），每 200 行成批产出
+ * 6. 按真实单元格遍历（禁用 `sheet_to_json`，也不按 `!ref` / `DIMENSIONS`
+ *    稠密扫空格）。每 200 个非空行成批产出
  *    `{ kind: 'sheet', sheet, rowStart, rowEnd }` section（1 基行号 + `headerRow`，
  *    对齐 `ooxml.ts` 的 xlsx 契约）；每拼一行即累计 UTF-8 字节，达到
  *    `maxDocTextBytes` 立即用 `truncateToUtf8Bytes` 封口当前 section 并停止所有
@@ -27,17 +28,22 @@
 
 import { createRequire } from 'node:module'
 
-import type { CFB$Container, CFB$Entry } from 'cfb'
-import type { Range, WorkBook, WorkSheet } from 'xlsx'
+import type { WorkBook, WorkSheet } from 'xlsx'
 
 import type { ExtractedDocument, ExtractedSection } from '../types.ts'
 import type { LegacyOfficeStatusReason } from './ole2-preflight.ts'
 import type { LegacyOfficeExtractionInput } from './legacy-doc.ts'
-import { findCfbEntry, inBounds, preflightOle2Container } from './ole2-preflight.ts'
+import {
+  cfbStreamBuffer,
+  findCfbEntryInOrder,
+  inBounds,
+  isCfbStream,
+  preflightOle2Container,
+  readCfbContainer,
+} from './ole2-preflight.ts'
 import { truncateToUtf8Bytes } from './text.ts'
 
 const require = createRequire(import.meta.url)
-const CFB = require('cfb') as typeof import('cfb')
 
 type XlsxModule = typeof import('xlsx')
 
@@ -94,43 +100,6 @@ function skippedXlsDocument(extractConfigHash: string, statusReason: LegacyOffic
     statusReason,
     sections: [],
   }
-}
-
-/**
- * Preference-ordered CFB entry lookup: every candidate name is resolved on its
- * own and the first existing entry wins. This mirrors SheetJS stream selection,
- * `CFB.find(cfb, '/Workbook') || CFB.find(cfb, '/Book')`
- * (`node_modules/xlsx/xlsx.js:20399`). A single combined
- * `findCfbEntry(container, ['Workbook', 'Book'])` call would instead depend on
- * container order: MS-CFB sorts `Book` before `Workbook`, so a crafted
- * dual-stream container could pass preflight on `Book` while SheetJS parses the
- * unchecked `Workbook` (e.g. hiding `FILEPASS` or a non-936 BIFF5 codepage).
- */
-function findCfbEntryInOrder(container: CFB$Container, candidateNames: readonly string[]): CFB$Entry | undefined {
-  for (const name of candidateNames) {
-    const entry = findCfbEntry(container, [name])
-    if (entry !== undefined) return entry
-  }
-  return undefined
-}
-
-/** True only for real CFB stream entries (type 2), never storages or the root. */
-function isCfbStream(container: CFB$Container, candidateNames: readonly string[]): boolean {
-  return findCfbEntryInOrder(container, candidateNames)?.type === 2
-}
-
-/**
- * Normalizes a CFB stream entry to a Buffer (mirrors Task 3's `.doc` guard):
- * `cfb` leaves `content` undefined for zero-size mini streams and null on
- * storages, so a non-stream or empty entry is reported as absent instead of
- * throwing from `Buffer.from`.
- */
-function cfbStreamBuffer(entry: CFB$Entry | undefined): Buffer | undefined {
-  if (entry === undefined || entry.type !== 2) return undefined
-  const content: unknown = entry.content
-  if (content instanceof Uint8Array) return Buffer.from(content)
-  if (Array.isArray(content)) return Buffer.from(content as number[])
-  return undefined
 }
 
 /**
@@ -202,16 +171,33 @@ function preflightBiffStream(stream: Buffer, maxRecords = MAX_BIFF_RECORDS): Bif
   return BIFF_VALID
 }
 
-/** Reads one row cell-by-cell (`encode_cell` + `ws[addr]?.v`), keeping column positions. */
-function buildRowLine(xlsx: XlsxModule, worksheet: WorkSheet, row: number, range: Range): string {
-  const values: string[] = []
-  for (let column = range.s.c; column <= range.e.c; column += 1) {
-    const address = xlsx.utils.encode_cell({ r: row, c: column })
-    const cell = worksheet[address] as { readonly v?: unknown } | undefined
-    const value = cell?.v
-    values.push(value === undefined || value === null ? '' : String(value))
+interface SparseCell {
+  readonly row: number
+  readonly column: number
+  readonly value: string
+}
+
+/**
+ * Collects cells SheetJS actually stored. `!ref` is ignored: BIFF `DIMENSIONS`
+ * can claim a 65536×256 grid while only a handful of keys exist.
+ */
+function collectSparseCells(xlsx: XlsxModule, worksheet: WorkSheet): SparseCell[] {
+  const cells: SparseCell[] = []
+  for (const key of Object.keys(worksheet)) {
+    if (key.startsWith('!')) continue
+    const raw = worksheet[key] as { readonly v?: unknown } | undefined
+    const value = raw?.v
+    if (value === undefined || value === null || value === '') continue
+    const address = xlsx.utils.decode_cell(key)
+    cells.push({ row: address.r, column: address.c, value: String(value) })
   }
-  return values.join('\t')
+  cells.sort((left, right) => (left.row - right.row) || (left.column - right.column))
+  return cells
+}
+
+/** Joins a row's non-empty stored cells by `\t` without padding sparse column gaps (matches `ooxml.ts`). */
+function lineForRow(rowCells: readonly SparseCell[]): string {
+  return rowCells.map(cell => cell.value).join('\t')
 }
 
 interface WorkbookTextResult {
@@ -220,11 +206,13 @@ interface WorkbookTextResult {
 }
 
 /**
- * Streaming per-cell workbook walk (never `sheet_to_json`): rows are grouped into
- * `XLSX_SECTION_ROWS`-row sections with the sheet's first row as `headerRow`, and
- * the cumulative UTF-8 byte count is re-checked after every appended line. Once
- * `maxDocTextBytes` would be exceeded the current section is closed with
- * `truncateToUtf8Bytes` and every further row / sheet read stops.
+ * Streaming walk over stored cells (never `sheet_to_json`, never the `!ref`
+ * rectangle). Non-empty rows are grouped into `XLSX_SECTION_ROWS` sections.
+ * `headerRow` is the sheet's first non-empty row bounded to remaining budget,
+ * and locators use that row's real 1-based number. UTF-8 bytes are tracked row
+ * by row without materializing all rows up front; once `maxDocTextBytes` would
+ * be exceeded the current section is closed with `truncateToUtf8Bytes` and
+ * every further row / sheet read stops.
  *
  * Truncation is a normal return value: no exception is used, so the SheetJS
  * fallback `catch` can never rewrite it.
@@ -241,15 +229,14 @@ function readWorkbookText(
   for (const sheetName of workbook.SheetNames) {
     const worksheet: WorkSheet | undefined = workbook.Sheets[sheetName]
     if (worksheet === undefined) continue
-    const ref = worksheet['!ref']
-    if (typeof ref !== 'string' || ref === '') continue
-    const range = xlsx.utils.decode_range(ref)
+    const cells = collectSparseCells(xlsx, worksheet)
+    if (cells.length === 0) continue
 
-    let headerRow = ''
     let lines: string[] = []
     let sectionBytes = 0
     let rowStart = 1
     let rowEnd = 0
+    let headerRow: string | undefined
 
     const flush = (): void => {
       if (lines.length === 0) return
@@ -265,13 +252,22 @@ function readWorkbookText(
         headingPath: sheetName,
         locator: { kind: 'sheet', sheet: sheetName, rowStart: start, rowEnd: end },
         text,
-        ...(headerRow === '' ? {} : { headerRow }),
+        ...(headerRow === undefined || headerRow === '' ? {} : { headerRow }),
       })
     }
 
-    for (let row = range.s.r; row <= range.e.r; row += 1) {
-      const line = buildRowLine(xlsx, worksheet, row, range)
-      if (row === range.s.r) headerRow = line
+    let cursor = 0
+    while (cursor < cells.length) {
+      const row = cells[cursor]?.row
+      if (row === undefined) break
+      let next = cursor + 1
+      while (next < cells.length && cells[next]?.row === row) next += 1
+      const line = lineForRow(cells.slice(cursor, next))
+      cursor = next
+
+      if (headerRow === undefined) {
+        headerRow = truncateToUtf8Bytes(line, Math.max(0, budget - usedBytes))
+      }
       if (lines.length === 0) rowStart = row + 1
       const lineBytes = Buffer.byteLength(line, 'utf8')
       sectionBytes += lines.length === 0 ? lineBytes : lineBytes + 1
@@ -285,7 +281,7 @@ function readWorkbookText(
             headingPath: sheetName,
             locator: { kind: 'sheet', sheet: sheetName, rowStart, rowEnd },
             text: tail,
-            ...(headerRow === '' ? {} : { headerRow }),
+            ...(headerRow === undefined || headerRow === '' ? {} : { headerRow }),
           })
         }
         return { sections, truncated: true }
@@ -305,16 +301,12 @@ export function extractLegacyXlsDocument(input: LegacyOfficeExtractionInput): Ex
   const preflight = preflightOle2Container(input.buffer)
   if (!preflight.ok) return skippedXlsDocument(input.extractConfigHash, preflight.reason)
 
-  let container: CFB$Container
-  try {
-    container = CFB.read(input.buffer, { type: 'buffer' })
-  } catch {
-    return skippedXlsDocument(input.extractConfigHash, 'corrupt-ole2')
-  }
+  const container = readCfbContainer(input.buffer)
+  if (container === undefined) return skippedXlsDocument(input.extractConfigHash, 'corrupt-ole2')
 
   // Encrypted OOXML-in-OLE2 containers expose no Workbook/Book stream; the
   // encryption markers must win over the container-mismatch classification.
-  if (isCfbStream(container, ['EncryptionInfo']) || isCfbStream(container, ['EncryptedPackage'])) {
+  if (isCfbStream(container, ['EncryptionInfo', 'EncryptedPackage'])) {
     return skippedXlsDocument(input.extractConfigHash, 'encrypted')
   }
 
@@ -329,8 +321,8 @@ export function extractLegacyXlsDocument(input: LegacyOfficeExtractionInput): Ex
   if (!biff.ok) return skippedXlsDocument(input.extractConfigHash, biff.reason)
 
   // One local try/catch over the whole SheetJS phase (lazy load, read,
-  // decode_range, encode_cell, cell traversal): any unknown load/parse/read
-  // error degrades to `legacy-xls-unsupported` instead of `extract-failed`.
+  // cell traversal): any unknown load/parse/read error degrades to
+  // `legacy-xls-unsupported` instead of `extract-failed`.
   // The `CFB.read` classification above stays separate.
   try {
     const xlsx = loadXlsx()
