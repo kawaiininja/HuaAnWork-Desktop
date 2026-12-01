@@ -3,7 +3,7 @@
 > 交付物依据：[`docs/superpowers/plans/2026-11-25-knowledge-base-m2-0-legacy-office-report.md`](../../superpowers/plans/2026-11-25-knowledge-base-m2-0-legacy-office-report.md) §F 第 3 条；
 > 必改项清单依据：[M2-1 计划 Global Constraints](../../superpowers/plans/2026-11-30-knowledge-base-m2-1-legacy-office-extractors.md)（7 处 spike 缺陷 + 1 项加密流顺序加固）。
 >
-> 审计对象：本任务提交（父提交 `c41872d4a9`）。文中行号均为该提交上的精确位置；
+> 审计对象：M2-1 实现并经 7-Minor 修复提交 `d6a12c49fd` 校正。文中行号均为该提交上的精确位置；
 > 测试 ID 索引见 §4，执行入口为
 > `corepack yarn workspace dsh-plugin-huaanwork test tests/huaanwork-host/knowledge-legacy-office.spec.ts tests/huaanwork-host/knowledge-extractors.spec.ts tests/huaanwork-host/knowledge-sync-engine.spec.ts`。
 
@@ -17,8 +17,8 @@
 | F3-4 | 递归深度上限 | `MAX_PPT_DEPTH = 32` 在 `readRecordTree` 入口校验：`legacy-ppt.ts:352-358`；`collectSlideTexts` 不进入嵌套 `Slide`：`:313-332` | PPT-18 |
 | F3-5 | `.doc` 校验链顺序：`encrypted` → `nFib` → `fastSave`，全部先于 `0x01AA` 变长头与 Clx 解析 | `legacy-doc.ts:369-384`（加密 `369-371`、`nFib` `372`、FastSave `373`、变长头 `374`、`readFibFields` `376`、表流 `379-381`、`parseDocPieces` `383-384`） | DOC-09（D3 fail-closed）、DOC-10（FastSave 先于受损 `fcClx/lcbClx`）、DOC-11（FastSave 先于 `0x01AA`） |
 | F3-6 | Word 字段码 `\x13 … \x14 … \x15` 过滤 | `filterDocFieldCodes`（嵌套深度栈、仅显示段输出）：`legacy-doc.ts:259-287`；CP 切片后再规范化：`:295-300,390` | DOC-21 |
-| F3-7 | 全格式统一 `maxDocTextBytes` 截断（显式含 `.ppt`） | `.doc`：`legacy-doc.ts:431-441`；`.xls` 流式早停 + UTF-8 安全截断：`legacy-xls.ts:232-298`（预算判定 `281-291`，`truncateToUtf8Bytes` `282`）；`.ppt`：`legacy-ppt.ts:465-477` | DOC-22、XLS-12、PPT-19、MAT-02、MAT-03 |
-| F3-8 | `PlcfHdd` 页眉页脚边界与 `partial: legacy-doc-headers-footers-unsupported` 触发 | `legacy-doc.ts:392-426`（`storyBase + ccpHdd` 上界 `397`、单 story 端点 `412`、缺 `PlcfHdd` `423-425`、文本框 `429`）、状态/原因合成 `436-441` | DOC-04、DOC-05、DOC-06、DOC-07 |
+| F3-7 | 全格式统一 `maxDocTextBytes` 截断（显式含 `.ppt`） | `.doc`：`legacy-doc.ts:435-445`；`.xls` 流式早停 + UTF-8 安全截断：`legacy-xls.ts:232-298`（预算判定 `281-291`，`truncateToUtf8Bytes` `282`）；`.ppt`：`legacy-ppt.ts:465-477` | DOC-22、XLS-12、PPT-19、MAT-02、MAT-03 |
+| F3-8 | `PlcfHdd` 页眉页脚边界与 `partial: legacy-doc-headers-footers-unsupported` 触发 | `legacy-doc.ts:392-430`（`storyBase + ccpHdd` 上界 `397`、`lcb >= 12` 即 storyCount >= 1 门槛 `400`、单 story 端点 `416`、缺/退化 `PlcfHdd` `427-429`、文本框 `433`）、状态/原因合成 `440-445` | DOC-04、DOC-05、DOC-06、DOC-07、DOC-23 |
 | F3-9 | `.xls` 保留有界 OLE2 + BIFF 记录长度 + `FILEPASS` 预检，畸形流绝不进 `XLSX.read` | 容器预检 `legacy-xls.ts:305-306`；`FILEPASS`/`BOF`/记录越界/`MAX_BIFF_RECORDS`/BIFF5 codepage：`legacy-xls.ts:145-203`；预检通过后才 `loadXlsx()`：`:328-336` | XLS-05、XLS-07、XLS-09、XLS-10 |
 
 ## 2. Global Constraints 8 项必改项（7 处 spike 缺陷 + 1 项加密流顺序加固）
@@ -29,7 +29,7 @@
 | FIX-2 | FAT 扇区数必须有显式 `MAX_FAT_ENTRIES` 硬上限，而非仅按文件体积隐式受限 | `MAX_FAT_ENTRIES = 500_000`：`ole2-preflight.ts:46`；`maxFatSectors` 与声明值比较：`:80-83`；扁平 FAT 特殊值校验：`:143-146` | PRE-10（500k 条目硬上限）、PRE-08 |
 | FIX-3 | 短 FIB 的真实 Word 2.0/6.0/95（`wIdent` `0xa5db`/`0xa5dc`）不得被误判 `corrupt-ole2`；基础头只需 32 字节 | `FIB_BASE_HEADER_BYTES = 32`：`legacy-doc.ts:37,350-352`；`wIdent` 分流（预 97 分支先于 `0x01AA`）：`:354-364` | DOC-15（两个 `wIdent`）、DOC-16（预 97 加密）、DOC-12（<32 字节仍 `corrupt-ole2`） |
 | FIX-4 | 必须先检查 `fastSave` 再调 `parseClx`（紧随 `encrypted` 与 `nFib` 之后） | `legacy-doc.ts:369-384` | DOC-09、DOC-10、DOC-11 |
-| FIX-5 | 缺失 Word 字段码过滤与 `partial: legacy-doc-headers-footers-unsupported` 降级 | `filterDocFieldCodes` `legacy-doc.ts:259-287`；页眉页脚/文本框降级与原因 `:392-441` | DOC-21、DOC-05、DOC-06、DOC-07 |
+| FIX-5 | 缺失 Word 字段码过滤与 `partial: legacy-doc-headers-footers-unsupported` 降级 | `filterDocFieldCodes` `legacy-doc.ts:259-287`；页眉页脚/文本框/退化 PlcfHdd 降级与原因 `:392-445` | DOC-21、DOC-05、DOC-06、DOC-07、DOC-23 |
 | FIX-6 | `.xls` 超过 `MAX_RECORDS` 必须 fail-closed（不得 `malformed: false` 静默停扫），且校验 BIFF5 codepage 白名单 | `records > maxRecords → BIFF_MALFORMED`：`legacy-xls.ts:159-162`；`SUPPORTED_BIFF5_CODEPAGES = {936}` 与 globals EOF 后复核：`:73,170-181,196-201` | XLS-09（500_001 条显式失败）、XLS-03（437/950/1200/1252/65001/9999）、XLS-04（无 CODEPAGE） |
 | FIX-7 | `.ppt` 必须统一 `maxDocTextBytes` 截断、读取 `SlideListWithText`（`recInstance === 0`）占位符并校验 `encryptSessionPersistIdRef` | 占位符与 `Slide` 子树合并去重：`legacy-ppt.ts:370-380,386-417`；`encryptSessionPersistIdRef !== 0 → encrypted`：`:235-240`；预算截断：`:465-477` | PPT-01、PPT-02、PPT-03、PPT-13、PPT-19 |
 | FIX-8 | 加密流顺序加固：打开 CFB 后先查 `EncryptionInfo` / `EncryptedPackage`（`.ppt` 另含 `EncryptedSummary`），再判主文档流缺失，防止加密 OOXML-in-OLE2 误报 `legacy-office-container-mismatch` | `.doc`：`legacy-doc.ts:341-343`；`.xls`：`legacy-xls.ts:317-319`；`.ppt`：`legacy-ppt.ts:89,442-444` | DOC-18、XLS-06、PPT-11、PPT-10（`EncryptedSummary`）、PPT-12（headerToken `0xf3d1c4df`）、PPT-13（`encryptSessionPersistIdRef`） |
@@ -40,7 +40,7 @@
 | --- | --- | --- | --- |
 | EXTRA-1 | **FAT/DIFAT 精确数量**：声明 FAT 扇区数必须与 header 109 项 + DIFAT 链收集到的 id 数完全一致，且每个 FAT/DIFAT 扇区只被认领一次 | `ole2-preflight.ts:104-130`（header DIFAT `104-110`、DIFAT 链 `111-129`、精确相等 `130`）；扇区重复认领 `:93-99` | PRE-08、PRE-11 |
 | EXTRA-2 | **miniFAT/MiniStream 正负路径**：正路径接受 128 字节 mini 流；负路径拒绝 miniFAT 自环、MiniStream 根链短于声明、mini 链短于流声明、miniFAT 链短于声明扇区数、mini 扇区越出 MiniStream 范围 | `ole2-preflight.ts:177-186`（root MiniStream 扩展）、`188-199`（miniFAT 载入）、`201-229`（mini 扇区所有权与链长） | PRE-12（正）、PRE-13、PRE-14、PRE-15、PRE-16、PRE-17 |
-| EXTRA-3 | **`.doc` `ccpText`/story 上界**：`ccpText` 超过解码片文本必须跳过而非短读；`storyBase + ccpHdd` 与单 story 端点均受解码文本长度约束，越界降级 `partial` 且不丢正文 | `legacy-doc.ts:388`（`ccpText > rawText.length`）、`397`（`storyBase + ccpHdd > rawText.length`）、`412`（`end < start || storyBase + end > rawText.length`） | DOC-08、DOC-05、DOC-07 |
+| EXTRA-3 | **`.doc` `ccpText`/story 上界**：`ccpText` 超过解码片文本必须跳过而非短读；`storyBase + ccpHdd` 与单 story 端点均受解码文本长度约束，越界降级 `partial` 且不丢正文；`ccpHdd > 0` 但 PlcfHdd 退化为 0 story（`lcb < 12`）同样降级 | `legacy-doc.ts:388`（`ccpText > rawText.length`）、`397`（`storyBase + ccpHdd > rawText.length`）、`400`（`lcb >= 12` 门槛）、`416`（`end < start || storyBase + end > rawText.length`） | DOC-08、DOC-05、DOC-07、DOC-23 |
 | EXTRA-4 | **`.ppt` 整流记录头扫描**：进入 `CurrentUserAtom`/persist 子树之前，从 `PowerPoint Document` offset 0 起只校验记录边界（覆盖 persist 子树外的畸形记录），不读任何文本原子、不跟随历史 persist 引用 | `scanPptRecordHeaders`：`legacy-ppt.ts:181-194`；调用点先于 `readCurrentUserAtom`：`:452-455` | PPT-15（offset 0 超大记录）、PPT-06（历史顶层原子文本不得复活） |
 | EXTRA-5 | **SheetJS 惰性加载**：模块顶部只创建 `createRequire` 与缓存 loader，OLE2/BIFF/`FILEPASS`/codepage 预检全部通过后才 `require('xlsx')` | `legacy-xls.ts:39-53`（顶部 `xlsxModule` 未初始化）、`:328-336`（预检后才 `loadXlsx()`） | XLS-10（readSpy：全部预检拒绝输入零 `XLSX.read`，预检干净样本恰 1 次；加载顺序为结构性保证，本仓库未单设模块加载顺序断言） |
 | EXTRA-6 | **SheetJS 全阶段异常分类**：惰性加载、`read`、`decode_range`、`encode_cell`、单元格遍历任一阶段抛错都收敛为 `skipped: legacy-xls-unsupported`，绝不被分派层兜底改写为 `extract-failed` | 单一局部 `try/catch`：`legacy-xls.ts:335-356`；`CFB.read` 分类独立于 `:308-313` | XLS-11（`XLSX.read` 抛错 → `legacy-xls-unsupported`）、XLS-10 |
@@ -97,6 +97,7 @@
 | DOC-20 | L | `.doc` > `maps preflight failures before any CFB parse` |
 | DOC-21 | L | `.doc` > `filters nested Word field codes after CP slicing` |
 | DOC-22 | L | `.doc` > `truncates to maxDocTextBytes without splitting UTF-8 characters` |
+| DOC-23 | L | `.doc` > `degrades to headers-footers-unsupported when ccpHdd > 0 but PlcfHdd describes zero stories` |
 | XLS-01 | L | `.xls` > `X1: extracts BIFF8 sheets with sheet locators, header rows, cached formula values and SST CONTINUE text` |
 | XLS-02 | L | `.xls` > `X2: extracts the locked BIFF5 codepage 936 workbook without mojibake` |
 | XLS-03 | L | `.xls` > `rejects BIFF5 codepage <n> fail-closed instead of guessing a transcoding`（437 / 950 / 1200 / 1252 / 65001 / 9999） |
@@ -173,4 +174,5 @@
 - **SheetJS 惰性加载**：仓库未单设“模块加载顺序”断言；证据是模块顶部只登记 loader（`legacy-xls.ts:39-53`）+ `XLSX.read` spy 证明全部预检拒绝输入零读取（XLS-10）。新增的 XLS-11 用 `XLSX.read` 抛错直接覆盖“加载后任一阶段异常”的收敛路径。
 - **`legacy-doc-headers-footers-unsupported` 的文案**：M2-1 只钉住 13 个机器常量；中文可读映射与 `KnowledgeBaseView.tsx` 视觉原因统一留待 M2-2 Task 6（本计划零前端改动）。
 - **§6.3 不悄悄重跑**：普通/启动/防抖/周期/手动/恢复对账仍只以 `size + mtimeMs` 为门闩（`sync-engine.ts:899-900`；SYN-01/SYN-02 均先断言非重绑不重提）；配置漂移只在重绑（`:916-923`）、`rebuildIndex`（SYN-01(c)）或文件元数据变化后的 `hashProbe`（SYN-01(b)）路径重提。
-- **行号漂移登记（Parked，文档级、非承重）**：本文行号锚定 Task 6 提交 `3d88098edd`（父 `c41872d4a9`，两者 `legacy-doc.ts` 相同）。修复提交 `e3c6c7436c`（PlcfHdd 末位 CP）在 `legacy-doc.ts` 旧 404 行处净增 4 行，按 HEAD 阅读时 F3-7、F3-8、FIX-5、EXTRA-3 四行表格中 ≥404 的引用统一漂移 +4（如 `412→416`、`431-441→435-445`；区间起点 <404 者不变）。本文件无程序化消费者，漂移不影响任何门禁；裁定 Parked，下次触碰本文件时顺手校正并更新锚定提交。
+- **BIFF 尾部零填充容忍（有意放宽，已回填计划）**：`preflightBiffStream` 对尾部不足 4 字节且全为零的 CFB 扇区垫齐容忍退出（`legacy-xls.ts:153-192`），非零残留或零记录仍 fail-closed；与计划字面「任一越界即 unsupported」的偏差为安全等价的鲁棒性放宽，已在计划 Task 4 Step 3 注明（A-M1）。
+- **行号锚定（已校正，原 Parked 解除）**：本文行号锚定 7-Minor 修复提交 `d6a12c49fd`。`legacy-doc.ts` 经 `e3c6c7436c`（PlcfHdd 末位 CP，旧 404 行处净增 4 行）后，本轮 A-M2 门槛收紧仅改 `:400` 同行尾注释、不增行；F3-7/F3-8/FIX-5/EXTRA-3 四行原 ≥404 引用已按 +4 校正到当前提交（`412→416`、`423-425→427-429`、`429→433`、`431-441→435-445`、`436-441→440-445`；区间起点 <404 者不变）。本文件无程序化消费者。
