@@ -361,7 +361,11 @@ describe('knowledge Extraction Worker pool, cloud probe, and sync engine', () =>
       expect(watchers.length).toBeGreaterThan(watchersBeforeResume)
       expect(watchers.at(-2)?.closed).toBe(true)
       expect(watchers.at(-1)?.closed).toBe(false)
-      expect(engine.getState('kb-a')?.phase).toBe('watching')
+      // 120ms 周期对账可能在恢复对账落定后立刻开跑（相位合法地短暂回到 syncing），
+      // 等待稳态 watching，避免瞬时断言与后台对账竞态。
+      await vi.waitFor(() => {
+        expect(engine.getState('kb-a')?.phase).toBe('watching')
+      }, { timeout: 2_000 })
       expect((await storage.listDocs('kb-a')).docs.some(d => d.relPath === 'after-resume.md')).toBe(true)
 
       // 4. pauseWatch stops periodic & resume reconcile; resumeWatch rebuilds watcher & triggers immediate reconcile
