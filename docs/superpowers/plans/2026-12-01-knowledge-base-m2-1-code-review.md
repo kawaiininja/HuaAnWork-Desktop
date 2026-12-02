@@ -22,6 +22,7 @@
 - **当前判定（DeepSeek 二轮独立复核，2026-12-01）：** **Ready to merge: Yes（`DS-I-1` 与全部 Minor 已于 `40d07b9b62` 闭环，全仓 check 5410/15 EXIT:0；闭环见 §7.7）。**
 
 - **当前判定（Sonnet 三轮独立复核，2026-12-01）：** **Ready to merge: Yes（原评为 With fixes；`SN-I-1`、`SN-I-2`、校准升级的 `SN-M-1` 及 `SN-M-9` 已于工作树校准闭环并补齐 6 条回归测试，最新全仓 `corepack yarn check` 5416/15 EXIT:0；其余 `SN-M-2`–`SN-M-8` 校准结论与诚实边界见 §8.8）。**
+- **当前判定（Grok 四轮独立复核，2026-12-02）：** **Ready to merge: Yes（原评为 With fixes；`GK-I-1` 含校准识别的 `type === 0` 兄弟环、线性尾子节点环与非流非零 `size` 触发 `SIGABRT` 扩展，以及 `GK-M-1` 采用 `END_OF_CHAIN || FREE_SECTOR` 兼容口径，均已在工作树闭环并补齐 5 条回归测试 `PRE-27`–`PRE-31`，最新全仓 `corepack yarn check` 5421/15 EXIT:0；校准结论与诚实边界见 §9.8）。**
 
 严重度口径：
 
@@ -425,4 +426,111 @@
      - 其余工作区 Vitest：`13/13 (303)`、`14/14 (244)`、`5/5 (88)`、`7/7 (112)`；全部 15 项 TAP 校验套件 **`# fail 0`**、`verify:licenses` 检查 `705 packages checked (10 bundled); 2 use notice-required licenses (LGPL-3.0-or-later)`。
    - 构建产物 `dsh-plugin-huaanwork/lib/huaanwork-host/knowledge/extraction-worker.js`（`116,700` 字节）：`disableAsarArchiveView(import.meta.url)`（`:3048`）保持先于 `blockOptionalCanvasAddon()`（`:3049`）；`loadXlsx()`（`:1736`）保持惰性加载。
    - `git submodule status` 确认 `deepseek-harness/` 未修改（`1600d8a1e1`）。
+- **闭环后判定：Ready to merge: Yes。** 诚实边界维持不变（`E2E-REAL` BLOCKED、全平台 `PACKAGED-PENDING`、真实样本不入库）。
+
+---
+
+## 九、四轮独立复核（Grok 审核，2026-12-02）
+
+> 本节由 **Grok** 模型独立复核后写入，结论独立于 §§五–八（不采信其 `Yes`），以下为对 `HEAD` `aeacad52e3f415cc2e8a3a4597e73fdf833e8814` 的意见。本轮为只读评审：未修改任何源码、测试或证据文件，未创建提交。
+
+### 9.1 范围与现场验证
+
+- 对象：`master`（= merge-base `0aa38d88b5b4da70e54a347ea917ad5186113b69`）..`HEAD` `aeacad52e3f4`，27 个提交、25 个文件、`18497 insertions(+), 9 deletions(-)`。工作树干净。`deepseek-harness/` 与 `src/client-huaanwork/` 零改动。
+- 范围：通读 `ole2-preflight.ts`、`legacy-doc.ts`，并核对 `legacy-xls.ts`、`legacy-ppt.ts`、`extractors/index.ts` 的分派与失败分类、`sync-engine.ts` 的 `trigger === 'rebind'` 两处守卫，以及 `package.json` 的精确 tarball。对照 `cfb@1.2.2` 的 `dist/cfb.js` `build_full_paths`（约 502–538 行）与 `sleuth_fat`（约 556–568 行）。
+- 现场实跑（macOS arm64，Node `v22.23.2`）：自写 1536 字节 OLE2 v3 容器（1 个 FAT 扇区 + 1 个目录扇区，FAT 链合法），经 `preflightOle2Container` 后把同一缓冲交给 `CFB.read`，Worker `resourceLimits.maxOldGenerationSizeMb = 256`。探针未入库。
+- **未重跑**完整 `env -u ELECTRON_RUN_AS_NODE corepack yarn check`，也未重跑 knowledge 专项 spec。本轮阻断项是现有样本未覆盖的目录成环，不是已有门禁的回退。
+
+### 9.2 判定
+
+- **Ready to merge：With fixes。** 无 Critical。1 项 Important 为本轮新发现，§§五–八均未覆盖。Worker 隔离仍然有效（宿主进程不被打死，失败可落 `error` 行），但按本分支既有口径（敌意容器必须在 `CFB.read` 之前收敛为 `corrupt-ole2`，而不是 `worker-crashed`）应在合并前处理。
+
+### 9.3 Important（合并前修复）
+
+#### GK-I-1【内存 DoS】目录红黑树兄弟指针成环穿过 OLE2 预检，`CFB.read` 不抛异常，256 MB Worker OOM
+
+- **位置：**
+  - [`preflightOle2Container` 目录流扫描](../../../dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/ole2-preflight.ts#L214-L238)：只读对象类型（偏移 66）、流大小（偏移 120）和起始扇区（偏移 116）。类型不是 `2`，或流大小为 `0`，直接 `continue`。左兄弟、右兄弟、子节点（目录项偏移 68 / 72 / 76）完全不读。
+  - [`readCfbContainer`](../../../dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/ole2-preflight.ts#L273-L278)：只接住 `CFB.read` 抛出的异常。
+  - 调用点在找主流之前：[`.doc`](../../../dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/legacy-doc.ts#L427-L431)、[`.xls`](../../../dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/legacy-xls.ts#L390-L394)、[`.ppt`](../../../dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/legacy-ppt.ts#L447-L450)。一个只有成环目录、没有 `WordDocument` / `Workbook` / `PowerPoint Document` 的文件也会进入 `CFB.read`。
+  - `cfb@1.2.2` `dist/cfb.js` `build_full_paths`（约 508–518 行）：已解析出父节点的条目，若左/右兄弟的 `lastIndexOf` 落在当前游标之前，会把该下标再次 `push` 进队列。两个条目互指时队列每次加一，循环本身不抛错。
+- **问题分析：** 预检把「FAT / DIFAT / MiniFAT 成环与跨流重叠」挡在 `CFB.read` 之前，但目录红黑树的边不在这张清单里。兄弟互指的容器 FAT 完全合法，预检返回 `{ ok: true }`。`build_full_paths` 的队列增长不抛异常，`readCfbContainer` 的 `try/catch` 接不住；堆涨到 Worker 上限后，由父进程看到 `worker-crashed`，而不是 `corrupt-ole2`。
+- **现场实测**（1536 字节 v3 容器；根条目 child = 1；未使用的第 4 个目录槽显式写成 `NOSTREAM`，避免零填充链接干扰）：
+
+| 构造 | `preflightOle2Container` | `CFB.read`（256 MB Worker） |
+| :--- | :--- | :--- |
+| 条目 1 与条目 2 的 **left 互指**（type `2`，size `0`） | `{ ok: true }` | **530 ms** 后 Worker 死亡：`JS heap out of memory` |
+| 条目 1 与条目 2 的 **child 互指**（type `1`，size `0`） | `{ ok: true }` | 13 ms 内抛出 `Invalid string length`，能被 `try/catch` 收成 `corrupt-ole2` |
+| 条目 1 的 left = `1000000` | `{ ok: true }` | 13 ms 内抛出 `Cannot read properties of undefined (reading 'L')`，同样能被 catch |
+
+  子节点成环和越界下标不是这条缺口：它们已经靠 `cfb` 抛异常被收成 `corrupt-ole2`。必须复现的是**兄弟互指**。右兄弟互指与更长的左右兄弟环走同一入队路径。
+- **影响面（已核对 [`classifyFailure`](../../../dsh-plugin-huaanwork/src/huaanwork-host/knowledge/sync-engine.ts#L747-L754)）：** `worker-crashed` 归入 `record-error`，落 `error` 行并保留 `(size, mtimeMs)`，5 分钟周期对账不会反复打崩 Worker，宿主不受影响。提取槽会在这次 OOM 中死掉并重启。用户看到的是 `worker-crashed`，不是锁定原因码 `corrupt-ole2`。这与本分支已经按 Important 修掉的 piece 放大、单元格物化是同一类问题。
+- **修复建议：** 在 `preflightOle2Container` 返回成功前，检查每个目录槽的 left / right / child：必须是 `0xFFFFFFFF`（`NOSTREAM`），或落在 `0 .. directoryEntryCount - 1`。沿这三条边做访问次数不超过条目数的遍历，成环即返回 `corrupt-ole2`。回归要用上面这个 left 互指样本，断言预检与 `extractLegacyDocDocument` 都在短时间内返回 `corrupt-ole2`。只测 child 成环会假绿。
+
+### 9.4 Minor（不阻塞合并）
+
+#### GK-M-1【预检与 `cfb` 的 DIFAT 终止哨兵不一致】
+
+- **位置：** [`preflightOle2Container` DIFAT 收集](../../../dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/ole2-preflight.ts#L118-L136)。`numDifatSectors === 0` 时不检查 `firstDifatSector`；计数非零时，最后一扇的下一指针读出后被丢掉。
+- **问题分析：** `cfb@1.2.2` `sleuth_fat` 在剩余计数为 0、且下一扇区不是 `ENDOFCHAIN` / `FREESECT` 时，仍会再读一个 DIFAT 扇区并把其中的 FAT 扇区号追加到 `fat_addrs`。已通过声明 FAT 校验的低位流不使用这些额外高位槽，本轮没有复现出第二条无界循环。这是两个解析器的边界分裂，不是 `GK-I-1` 那种 Worker OOM。
+- **修复建议：** `numDifatSectors === 0` 时要求 `firstDifatSector === 0xFFFFFFFE`；非零链走完后，要求最后的下一指针也是 `0xFFFFFFFE`。
+
+### 9.5 独立验证到的正面
+
+- OLE2 扇区公式是 `(sector + 1) * sectorSize`，v3 / v4 共用；扇区号严格小于 `maxSectors`；`MAX_FAT_ENTRIES = 500_000`。减法式 `inBounds` 仍在。
+- 加密流先于缺主流：`.doc` / `.xls` 查 `EncryptionInfo` / `EncryptedPackage`；`.ppt` 另查 `EncryptedSummary`、`CurrentUserAtom` 令牌 `0xF3D1C4DF` 与 `encryptSessionPersistIdRef`。缺 `PowerPoint Document` 是 `legacy-ppt-unsupported`。
+- `.doc`：32 字节 FIB 之后按 `wIdent` 分流，Word 2.0 / 6 / 95 返回 `legacy-doc-version-unsupported`；FastSave 在 `0x01AA` 与 `parseDocPieces` 之前；`ccpText > lastCpEnd` 为 `legacy-doc-unsupported`；字段码在各 CP 区间内过滤；文本框复用 `legacy-doc-headers-footers-unsupported`，没有第 14 个原因码。
+- `.xls`：`FILEPASS`、非白名单 BIFF5 codepage、记录数超限在 `loadXlsx()` 之前返回；`xlsx` 只在 `loadXlsx()` 内 `require`；`package.json` 为精确 tarball。读表走 `worksheet['!data']`，不走 `!ref`。
+- `.ppt`：`offsetLastEdit !== 0` 返回 `legacy-ppt-incremental-unsupported` 且 `sections` 为空。
+- `findCfbEntry` 去掉的是 `FullPaths[0]`，不是写死的 `Root Entry/`。
+- 配置指纹重提只在 `trigger === 'rebind'`：同路径分支 [`sync-engine.ts:918`](../../../dsh-plugin-huaanwork/src/huaanwork-host/knowledge/sync-engine.ts#L918) 与大小写重命名分支 [`sync-engine.ts:1138`](../../../dsh-plugin-huaanwork/src/huaanwork-host/knowledge/sync-engine.ts#L1138)。启动、周期、手动对账不使用该触发器。
+
+### 9.6 合入出口
+
+1. 在预检中拒绝目录 left / right / child 越界与成环，使 `GK-I-1` 的兄弟互指样本在进入 `CFB.read` 之前返回 `corrupt-ole2`。
+2. 为该样本补回归：预检原因与 `extractLegacyDocDocument` 的 `skipped` / `corrupt-ole2` 都要断言，并且调用必须在短时间内返回。不要只用 child 成环样本。
+3. `GK-M-1` 可随手补上 DIFAT 终止哨兵，不作为本轮合入条件。
+4. 修完后在最新提交上重跑一次完整 `env -u ELECTRON_RUN_AS_NODE corepack yarn check`。本轮没有新的全仓日志。
+
+### 9.7 诚实边界
+
+- `E2E-REAL` 仍 `BLOCKED`，全平台 `PACKAGED-PENDING` 不变。本轮没有用真实 Office 文件验证目录成环，样本是手写的最小 OLE2 头。
+- OOM 计时取自 macOS arm64 + Node `v22.23.2` + `cfb@1.2.2`，256 MB 老生代上限。530 ms 是这次探针的观测值，不是门限。
+- 子节点成环与越界下标在这次探针里已被异常接住。把它们写成与兄弟成环相同的无界循环，会和实测不符。
+- 探针脚本在当次会话中执行，未入库。
+
+### 9.8 校准复核与闭环修复（2026-12-02）
+
+> 本节记录按 `/receiving-code-review` 对 §9.1–§9.7 每条结论进行源码对照、`cfb@1.2.2` / `xlsx@0.20.3` 源码核查、全量 16 份有效合成 OLE2 夹具 + 3 份本地真实样本不变量扫描及 256 MB Worker / 子进程现场探针反证后的校准结果、已落地修复与闭环门禁验证（保留 §9.1–§9.7 原文零修改，当前工作树基于 `aeacad52e3f415cc2e8a3a4597e73fdf833e8814` 未提交）。
+
+#### 校准复核结论表
+
+| 编号 | 复核结论 | 校准后定级 | 证据与处理 |
+| :--- | :--- | :--- | :--- |
+| `§9.1` / `§9.5` | **全部属实** | 基线确认 | 核实 `0aa38d88b5..aeacad52e3` 恰为 27 个提交、25 个文件、`18497 insertions(+), 9 deletions(-)`，`deepseek-harness/` 与 `src/client-huaanwork/` 零改动；`cfb@1.2.2` `build_full_paths`（`cfb.js:502-538`，与 `dist/cfb.js` 及 `xlsx.js:1731-1767` 一致）与 `sleuth_fat`（`cfb.js:556-569` / `xlsx.js:1785-1798`）源码相符；[sync-engine.ts:747-754](../../../dsh-plugin-huaanwork/src/huaanwork-host/knowledge/sync-engine.ts#L747-L754) `classifyFailure` 将 `worker-crashed` 归为 `record-error` 属实。 |
+| `GK-I-1` | **核心结论成立，含 1 处局部不准确泛化与 3 处关键校准扩展** | Important（**已修复**） | 1. **核心 OOM 复现：** 自构造 1,536 B v3 左兄弟互指样本（`1.L=2, 2.L=1`，`type=2, size=0`，slot 3 `NOSTREAM`）通过旧版 `preflightOle2Container`（`{ ok: true }`），在 256 MB Worker 中 **540 ms** `JS heap out of memory`（与 Grok 530 ms 一致）；`1.L=1_000_000` 13 ms 抛 `Cannot read properties of undefined (reading 'L')`。<br>2. **纠正 Grok §9.3 / §9.7「子节点成环总被 `Invalid string length` 接住」的泛化：** 2 节点互指（`1.C=2, 2.C=1`）14 ms 抛 `Invalid string length` 仅因 `i=1` 位于环上导致 `FP[1]` 指数倍增；当低索引条目（slot 1，`dad[1]=5` via `6.L=1`）汇入高索引 `child` 环（`5.C=6, 6.C=5`）时，`build_full_paths`（`cfb.js:527-530`）线性拼接 ConsString `"b/a/b/a/..."`，**481 ms 即打爆 256 MB Worker `JS heap out of memory` 而不抛出异常**，子节点成环同样是真实 OOM 向量。<br>3. **校准扩展 A（`type === 0` 空槽指针兼容性与绕过）：** MS-CFB §2.6.1 允许未分配槽位全零填充，全部 16 份有效 OLE2 合成夹具（`generators.ts:114`）及 `buildMinimalV4Container`/`buildMiniStreamContainer` 尾部空槽均为 `L=0, R=0, C=0`（Office 与 SheetJS 写 `NOSTREAM`）。但 `build_full_paths`（`cfb.js:508-518`）仍遍历 `type === 0` 槽位，实测 `0.C=3, 1(type=0).L=2, 1.R=3, 2(type=0).L=1` 在 **568 ms** 打崩 256 MB Worker OOM。修法要求根 `0` 无兄弟（`L=R=NOSTREAM`），并要求 `type === 0` 槽仅允许 `L, R, C ∈ {0, NOSTREAM}`。<br>4. **校准扩展 B（全局图不变量）：** 在 [ole2-preflight.ts:224-325](../../../dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/ole2-preflight.ts#L224-L325) 拒绝非 `{0, 1, 2}` 类型、重复根、流带非 `NOSTREAM` 子指针、越界目标及 `inDegree > 1` 共享节点，并以 `inDegree === 0` 全部活跃条目为起点做迭代 DFS 验证 `visitedDirectoryCount === activeDirectoryEntries`，同时封死可达环与孤立非根环。<br>5. **校准扩展 C（同循环衍生非流非零 `size` 触发宿主 `SIGABRT`）：** 旧代码 `ole2-preflight.ts:216` 直接跳过 `type !== 2`，而 `cfb.js:647-662` 仅排除 `type === 5`，任何 `type === 1/0` 且 `size >= 4096` 仍会进入无防环检测的 `get_sector_list`（`cfb.js:572-587`）。实测 2,560 B v3 样本（`type=1, size=4096, start=3`，`fat[2]=3, fat[3]=3`）在 **504 ms** 直接触发 V8 `FatalProcessOutOfMemory` → **`SIGABRT` 杀掉父进程**。已按 MS-CFB §2.6.1/§2.6.3 强制 `type === 0/1` 的 `size === 0`（保持 v3 忽略高 32 位兼容，仅 `sectorShift === 12` 校验高 32 位）。<br>扫描 3 份本地真实样本（84 项 `.doc` 最大深度 6、`.xls`、根名 `R` 的 `.ppt`）、全部 16 份有效 OLE2 夹具与 SheetJS BIFF8 产出，上述不变量均 **0 异常**。 |
+| `GK-M-1` | **分析属实，终止哨兵放宽兼容 `FREE_SECTOR`** | Minor（**已修复**） | 核对 `cfb@1.2.2` `sleuth_fat`（`cfb.js:556-569`）：`idx !== ENDOFCHAIN && idx !== FREESECT` 时即使剩余计数为 0 仍会多读一扇 DIFAT；但 `sleuth_fat`（`:558-560`）与本预检 `walkFatChain`（`ole2-preflight.ts:168`）均视 `END_OF_CHAIN`（`0xFFFFFFFE`）与 `FREE_SECTOR`（`0xFFFFFFFF`）为干净空链终止符。拒绝 Grok「仅允许 `0xFFFFFFFE`」的过严建议，在 [ole2-preflight.ts:124-147](../../../dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/ole2-preflight.ts#L124-L147) 统一校验 `difatTerminator`（`numDifatSectors === 0` 查 `firstDifatSector`，`> 0` 查末扇下一指针）必须为 `END_OF_CHAIN` 或 `FREE_SECTOR`。 |
+
+#### 新增回归测试与证据同步
+
+- **源码改动：** [ole2-preflight.ts](../../../dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/ole2-preflight.ts)（DIFAT 终止哨兵 `END_OF_CHAIN || FREE_SECTOR` 校验、根/流/存储/`type === 0` 指针与非流 `size === 0` 校验、`inDegree <= 1` 与全活跃森林迭代 DFS 无环校验）。
+- **新增 5 条回归（[knowledge-legacy-office.spec.ts](../../../dsh-plugin-huaanwork/tests/huaanwork-host/knowledge-legacy-office.spec.ts#L484-L661)）：**
+  - `PRE-27`（1,536 B 左兄弟互指 `.doc`/`.xls`/`.ppt` 均 `< 500 ms` 返回 `skipped: corrupt-ole2`，覆盖右兄弟互指与 `type === 0` 兄弟互指）；
+  - `PRE-28`（2 节点子节点环、低索引汇入高索引线性尾 `child` 环、越界下标 `1_000_000`、共享节点 `inDegree > 1`、孤立环、流带子指针、根带兄弟与重复根均 fail-closed）；
+  - `PRE-29`（2,560 B `type === 1/0` 非零 `size` 指向 FAT 死循环收敛为 `corrupt-ole2`，同时验证 v3 存储脏高 32 位兼容放行与 v4 存储非零高 32 位拒绝）；
+  - `PRE-30`（`numDifatSectors = 0` 非哨兵 `firstDifatSector = 2` 拒绝、`FREE_SECTOR` 放行，以及 110 FAT / 1 DIFAT 扇区链尾指针 `0` 拒绝 vs `END_OF_CHAIN` / `FREE_SECTOR` 放行）；
+  - `PRE-31`（1,536 B 兄弟互指与 2,560 B 存储 FAT 死循环样本经真实 256 MB `ExtractionPool` 均干净返回 `ok: true, status: 'skipped', statusReason: 'corrupt-ole2'`，不崩溃不中止进程）。
+- **逐行审计同步：** [boundary-audit.md](../../evidence/knowledge-m2-1/boundary-audit.md) 重锚全部 `ole2-preflight.ts` 引用（138 处 `file:line` 校验 0 越界、0 失效相对链接），更新 `EXTRA-1`/`EXTRA-2` 并新增 `EXTRA-7` 与 `PRE-27`–`PRE-31`。
+
+#### 闭环后实测验证
+
+1. **真实样本无头回归与定向验证：**
+   - 本地 3 份非入库真实样本实跑：`一切的现在都孕育着未来.doc`（`3,106,816 B`）→ `preflight: { ok: true }`、`partial / legacy-doc-headers-footers-unsupported`（18 sections）；`勾稽关系规则_补充.xls`（`253,952 B`）→ `preflight: { ok: true }`、`indexed`（6 sections）；`Trade Service-Presentation.ppt`（`3,805,696 B`）→ `preflight: { ok: true }`、`indexed`（68 slides）。
+   - 定向 3 个 knowledge spec（`knowledge-legacy-office` 143 + `knowledge-extractors` 21 + `knowledge-sync-engine` 20）→ **3 files / 184 passed**；`typecheck`（6 个工程）→ **EXIT:0**。
+2. **全仓无头门禁（独跑，无并发 AA 门禁）：**
+   - `env -u ELECTRON_RUN_AS_NODE corepack yarn check` → **EXIT:0**（完整日志见刷新后的 [final-check-postfix.log](../../evidence/knowledge-m2-1/final-check-postfix.log)，`3520` 行；按既有约定清理 tsdown 行 `522, 562` 处行尾空格并在日志头说明）：
+     - `dsh-plugin-huaanwork` Vitest：`355 passed | 4 skipped (359)` files / **`5421 passed | 15 skipped (5436)`** tests；
+     - 其余工作区 Vitest：`13/13 (303)`、`14/14 (244)`、`5/5 (88)`、`7/7 (112)`；全部 15 项 TAP 校验套件 **`# fail 0`**、`contract-types: 4 generated type files written`、`verify-licenses` 检查 `705 packages checked (10 bundled); 2 use notice-required licenses (LGPL-3.0-or-later)`。
+   - 构建产物 `dsh-plugin-huaanwork/lib/huaanwork-host/knowledge/extraction-worker.js`（`119,710` 字节）：`disableAsarArchiveView(import.meta.url)`（`:3107`）紧邻先于 `blockOptionalCanvasAddon()`（`:3108`）；`loadXlsx()`（`:1795`）保持惰性 `require$1("xlsx")`（`:1796`）。
+   - `git submodule status` 确认 `deepseek-harness/` 未修改（`1600d8a1e1`）；`git diff --check` 与 `corepack yarn check:whitespace` 均返回 `0`。
 - **闭环后判定：Ready to merge: Yes。** 诚实边界维持不变（`E2E-REAL` BLOCKED、全平台 `PACKAGED-PENDING`、真实样本不入库）。

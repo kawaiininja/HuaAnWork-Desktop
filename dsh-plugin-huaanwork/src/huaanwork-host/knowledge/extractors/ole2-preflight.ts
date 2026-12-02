@@ -45,12 +45,17 @@ const CFB_HEADER_BYTES = 512
 const FREE_SECTOR = 0xffff_ffff
 const END_OF_CHAIN = 0xffff_fffe
 const SPECIAL_SECTOR_MIN = 0xffff_fffc
+const NO_STREAM = 0xffff_ffff
 const MINI_SECTOR_SHIFT = 6
 const MINI_SECTOR_SIZE = 64
 const MAX_FAT_ENTRIES = 500_000
 const MAX_DIR_ENTRIES = 16_384
 const HEADER_DIFAT_ENTRIES = 109
 const DIRECTORY_ENTRY_SIZE = 128
+const DIR_TYPE_UNKNOWN = 0
+const DIR_TYPE_STORAGE = 1
+const DIR_TYPE_STREAM = 2
+const DIR_TYPE_ROOT = 5
 
 const CONTAINER_MISMATCH: Ole2PreflightResult = { ok: false, reason: 'legacy-office-container-mismatch' }
 const CORRUPT: Ole2PreflightResult = { ok: false, reason: 'corrupt-ole2' }
@@ -60,9 +65,10 @@ const VALID: Ole2PreflightResult = { ok: true }
  * Bounded MS-CFB container preflight shared by the legacy DOC/XLS/PPT extractors.
  *
  * Validates the header, sector geometry, DIFAT/FAT/directory/MiniFAT/MiniStream
- * chains and cross-ownership overlaps before any extractor allocates memory for
- * stream data. A non-matching 8-byte OLE2 signature is the only outcome mapped
- * to `legacy-office-container-mismatch`; every structural violation is
+ * chains, DIFAT terminating sentinel, directory entry types/sizes/tree acyclicity
+ * and cross-ownership overlaps before any extractor allocates memory for stream
+ * data. A non-matching 8-byte OLE2 signature is the only outcome mapped to
+ * `legacy-office-container-mismatch`; every structural violation is
  * `corrupt-ole2`. The container is not exposed here: extractors re-read it with
  * `CFB.read` after this fail-closed gate passes.
  */
@@ -115,6 +121,7 @@ export function preflightOle2Container(buffer: Buffer): Ole2PreflightResult {
       if (fatSectorIds.length > numFatSectors) return CORRUPT
     }
   }
+  let difatTerminator = firstDifatSector
   if (numDifatSectors > 0) {
     const visitedDifat = new Set<number>()
     let difatSector = firstDifatSector
@@ -133,7 +140,11 @@ export function preflightOle2Container(buffer: Buffer): Ole2PreflightResult {
       }
       difatSector = buffer.readUInt32LE(base + sectorSize - 4)
     }
+    difatTerminator = difatSector
   }
+  // cfb@1.2.2 `sleuth_fat` reads one more DIFAT sector when remaining count
+  // hits 0 unless the terminating pointer is ENDOFCHAIN or FREESECT.
+  if (difatTerminator !== END_OF_CHAIN && difatTerminator !== FREE_SECTOR) return CORRUPT
   if (fatSectorIds.length !== numFatSectors) return CORRUPT
 
   // Flat FAT. Allocation is safe: numFatSectors was capped by MAX_FAT_ENTRIES
@@ -182,12 +193,14 @@ export function preflightOle2Container(buffer: Buffer): Ole2PreflightResult {
   )
 
   // Root entry 0 (type 5) owns the MiniStream in regular sectors.
-  if (directoryBytes.readUInt8(66) !== 5) return CORRUPT
+  if (directoryBytes.readUInt8(66) !== DIR_TYPE_ROOT) return CORRUPT
   const rootSize = directoryBytes.readUInt32LE(120)
   // v3 stream sizes are 32-bit. MS-CFB says readers should ignore a dirty
   // high dword left by older writers. v4 sizes are 64-bit; a non-zero high
   // dword is outside the FAT cap this preflight can prove, so it stays corrupt.
-  if (sectorShift === 12 && directoryBytes.readUInt32LE(124) !== 0) return CORRUPT
+  const hasUnexpectedHighSize = (offset: number): boolean =>
+    sectorShift === 12 && directoryBytes.readUInt32LE(offset + 124) !== 0
+  if (hasUnexpectedHighSize(0)) return CORRUPT
   let miniStreamExtent = 0
   if (rootSize > 0) {
     const rootSectors = walkFatChain(directoryBytes.readUInt32LE(116), Math.ceil(rootSize / sectorSize), maxSectors)
@@ -208,15 +221,60 @@ export function preflightOle2Container(buffer: Buffer): Ole2PreflightResult {
     }
   }
 
-  // Stream entries: small streams live in the MiniFAT/MiniStream, larger ones in
-  // regular sectors. No sector/mini sector may be shared with any other allocation.
+  // Directory entries: validate types, non-stream sizes (cfb's read_directory
+  // invokes get_sector_list whenever size >= 4096 and type !== 5), red-black
+  // tree / child invariants, and stream sector chains before CFB.read walks
+  // build_full_paths (which enters an unbounded push loop on sibling cycles
+  // or ConsString OOM on child cycles).
+  if (directoryBytes.readUInt32LE(68) !== NO_STREAM || directoryBytes.readUInt32LE(72) !== NO_STREAM) {
+    return CORRUPT
+  }
+  const inDegree = new Uint8Array(directoryEntryCount)
+  const recordDirectoryEdge = (target: number): boolean => {
+    if (target === NO_STREAM) return true
+    if (target === 0 || target >= directoryEntryCount) return false
+    const targetType = directoryBytes.readUInt8(target * DIRECTORY_ENTRY_SIZE + 66)
+    if (targetType !== DIR_TYPE_STORAGE && targetType !== DIR_TYPE_STREAM) return false
+    if (inDegree[target]! !== 0) return false
+    inDegree[target] = 1
+    return true
+  }
+  if (!recordDirectoryEdge(directoryBytes.readUInt32LE(76))) return CORRUPT
+  let activeDirectoryEntries = 1
+
   const allocatedMiniSectors = new Set<number>()
   for (let entryIndex = 1; entryIndex < directoryEntryCount; entryIndex += 1) {
     const offset = entryIndex * DIRECTORY_ENTRY_SIZE
-    if (directoryBytes.readUInt8(offset + 66) !== 2) continue
+    const type = directoryBytes.readUInt8(offset + 66)
+    const left = directoryBytes.readUInt32LE(offset + 68)
+    const right = directoryBytes.readUInt32LE(offset + 72)
+    const child = directoryBytes.readUInt32LE(offset + 76)
     const size = directoryBytes.readUInt32LE(offset + 120)
-    if (sectorShift === 12 && directoryBytes.readUInt32LE(offset + 124) !== 0) return CORRUPT
+
+    if (type === DIR_TYPE_UNKNOWN) {
+      // MS-CFB §2.6.1 zero-fills unallocated slots, while some writers fill
+      // pointers with NOSTREAM; disallow any other target because build_full_paths
+      // still iterates type === 0 entries.
+      const validEmptyLink = (link: number): boolean => link === NO_STREAM || link === 0
+      if (!validEmptyLink(left) || !validEmptyLink(right) || !validEmptyLink(child)) return CORRUPT
+      if (size !== 0 || hasUnexpectedHighSize(offset)) return CORRUPT
+      continue
+    }
+
+    if (type !== DIR_TYPE_STORAGE && type !== DIR_TYPE_STREAM) return CORRUPT
+    if (hasUnexpectedHighSize(offset)) return CORRUPT
+    activeDirectoryEntries += 1
+
+    if (type === DIR_TYPE_STORAGE) {
+      if (size !== 0) return CORRUPT
+      if (!recordDirectoryEdge(left) || !recordDirectoryEdge(right) || !recordDirectoryEdge(child)) return CORRUPT
+      continue
+    }
+
+    if (child !== NO_STREAM) return CORRUPT
+    if (!recordDirectoryEdge(left) || !recordDirectoryEdge(right)) return CORRUPT
     if (size === 0) continue
+
     const start = directoryBytes.readUInt32LE(offset + 116)
     if (size < miniStreamCutoffSize) {
       if (miniFat === undefined || miniStreamExtent === 0) return CORRUPT
@@ -237,6 +295,33 @@ export function preflightOle2Container(buffer: Buffer): Ole2PreflightResult {
       if (walkFatChain(start, Math.ceil(size / sectorSize), maxSectors) === undefined) return CORRUPT
     }
   }
+
+  // Since every active entry has in-degree <= 1, an iterative DFS starting from
+  // all in-degree 0 active entries visits every active entry iff the directory
+  // contains no reachable or disconnected sibling/child cycles.
+  const visitedDirectory = new Uint8Array(directoryEntryCount)
+  const directoryStack: number[] = []
+  for (let entryIndex = 0; entryIndex < directoryEntryCount; entryIndex += 1) {
+    const type = directoryBytes.readUInt8(entryIndex * DIRECTORY_ENTRY_SIZE + 66)
+    if (type !== DIR_TYPE_UNKNOWN && inDegree[entryIndex] === 0) {
+      directoryStack.push(entryIndex)
+    }
+  }
+  let visitedDirectoryCount = 0
+  while (directoryStack.length > 0) {
+    const current = directoryStack.pop()!
+    if (visitedDirectory[current] !== 0) return CORRUPT
+    visitedDirectory[current] = 1
+    visitedDirectoryCount += 1
+    const offset = current * DIRECTORY_ENTRY_SIZE
+    const left = directoryBytes.readUInt32LE(offset + 68)
+    const right = directoryBytes.readUInt32LE(offset + 72)
+    const child = directoryBytes.readUInt32LE(offset + 76)
+    if (left !== NO_STREAM) directoryStack.push(left)
+    if (right !== NO_STREAM) directoryStack.push(right)
+    if (child !== NO_STREAM) directoryStack.push(child)
+  }
+  if (visitedDirectoryCount !== activeDirectoryEntries) return CORRUPT
 
   return VALID
 }

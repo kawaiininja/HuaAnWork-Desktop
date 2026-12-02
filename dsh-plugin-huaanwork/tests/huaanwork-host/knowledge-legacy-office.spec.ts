@@ -36,6 +36,7 @@ const CFB_MAGIC = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])
 const FREE_SECTOR = 0xffff_ffff
 const END_OF_CHAIN = 0xffff_fffe
 const FAT_SECTOR = 0xffff_fffd
+const DIFAT_SECTOR = 0xffff_fffc
 const MINI_SECTOR_SIZE = 64
 const MINI_FAT_OFFSET = 2 * 512
 const MAX_FAT_ENTRIES = 500_000
@@ -362,6 +363,302 @@ describe('legacy Office OLE2 container preflight', () => {
     buffer.writeUInt32LE(MINI_SECTOR_SIZE, root + 120)
     expect(preflightOle2Container(buffer)).toEqual(corruptResult)
   })
+
+  /** Minimal v3 OLE2 container for directory-graph, storage-size and FAT-loop tests. */
+  const buildV3DirectoryContainer = (
+    entries: readonly Partial<TestDirectoryEntry>[],
+    options: { readonly extraSectors?: number } = {},
+  ): Buffer => {
+    const sectorSize = 512
+    const entriesPerSector = 4
+    const dirSectors = Math.max(1, Math.ceil(entries.length / entriesPerSector))
+    const totalSectors = 1 + dirSectors + (options.extraSectors ?? 0)
+    const buffer = Buffer.alloc(sectorSize * (1 + totalSectors))
+    CFB_MAGIC.copy(buffer, 0)
+    buffer.writeUInt16LE(0x003e, 24)
+    buffer.writeUInt16LE(3, 26)
+    buffer.writeUInt16LE(0xfffe, 28)
+    buffer.writeUInt16LE(9, 30)
+    buffer.writeUInt16LE(6, 32)
+    buffer.writeUInt32LE(1, 44)
+    buffer.writeUInt32LE(1, 48)
+    buffer.writeUInt32LE(4096, 56)
+    buffer.writeUInt32LE(END_OF_CHAIN, 60)
+    buffer.writeUInt32LE(0, 64)
+    buffer.writeUInt32LE(END_OF_CHAIN, 68)
+    buffer.writeUInt32LE(0, 72)
+    buffer.fill(0xff, 76, 512)
+    buffer.writeUInt32LE(0, 76)
+
+    const fatOffset = sectorSize
+    buffer.fill(0xff, fatOffset, fatOffset + sectorSize)
+    buffer.writeUInt32LE(FAT_SECTOR, fatOffset)
+    for (let index = 0; index < dirSectors; index += 1) {
+      const sector = 1 + index
+      buffer.writeUInt32LE(index + 1 === dirSectors ? END_OF_CHAIN : sector + 1, fatOffset + sector * 4)
+    }
+
+    const totalSlots = dirSectors * entriesPerSector
+    for (let slot = 0; slot < totalSlots; slot += 1) {
+      const spec = entries[slot]
+      const entryOffset = (2 + Math.floor(slot / entriesPerSector)) * sectorSize + (slot % entriesPerSector) * 128
+      writeDirectoryEntry(buffer, entryOffset, {
+        name: spec?.name ?? '',
+        type: spec?.type ?? 0,
+        start: spec?.start ?? END_OF_CHAIN,
+        size: spec?.size ?? 0,
+        ...(spec?.left !== undefined ? { left: spec.left } : {}),
+        ...(spec?.right !== undefined ? { right: spec.right } : {}),
+        ...(spec?.child !== undefined ? { child: spec.child } : {}),
+      })
+    }
+    return buffer
+  }
+
+  /** Storage/unallocated entry with size >= 4096 pointing to an unreferenced FAT loop (sectors 2 <-> 3). */
+  const buildLoopingStorageContainer = (entryType: 0 | 1): Buffer => {
+    const container = buildV3DirectoryContainer(
+      [
+        { name: 'Root Entry', type: 5, child: 1 },
+        { name: entryType === 1 ? 'Storage' : '', type: entryType, start: 3, size: 4096 },
+      ],
+      { extraSectors: 2 },
+    )
+    container.writeUInt32LE(3, 512 + 2 * 4)
+    container.writeUInt32LE(3, 512 + 3 * 4)
+    return container
+  }
+
+  /** Minimal v3 OLE2 container with 110 FAT sectors and 1 DIFAT sector (109 header + 1 DIFAT). */
+  const buildMultiDifatContainer = (difatNextPointer: number): Buffer => {
+    const sectorSize = 512
+    const numFatSectors = 110
+    const difatSector = 110
+    const dirSector = 111
+    const totalSectors = 112
+    const buffer = Buffer.alloc(sectorSize * (1 + totalSectors))
+    CFB_MAGIC.copy(buffer, 0)
+    buffer.writeUInt16LE(0x003e, 24)
+    buffer.writeUInt16LE(3, 26)
+    buffer.writeUInt16LE(0xfffe, 28)
+    buffer.writeUInt16LE(9, 30)
+    buffer.writeUInt16LE(6, 32)
+    buffer.writeUInt32LE(numFatSectors, 44)
+    buffer.writeUInt32LE(dirSector, 48)
+    buffer.writeUInt32LE(4096, 56)
+    buffer.writeUInt32LE(END_OF_CHAIN, 60)
+    buffer.writeUInt32LE(0, 64)
+    buffer.writeUInt32LE(difatSector, 68)
+    buffer.writeUInt32LE(1, 72)
+    buffer.fill(0xff, 76, 512)
+    for (let index = 0; index < 109; index += 1) {
+      buffer.writeUInt32LE(index, 76 + index * 4)
+    }
+
+    for (let fatIdx = 0; fatIdx < numFatSectors; fatIdx += 1) {
+      const fatOffset = (fatIdx + 1) * sectorSize
+      buffer.fill(0xff, fatOffset, fatOffset + sectorSize)
+    }
+    const writeFat = (sector: number, value: number): void => {
+      const fatIdx = Math.floor(sector / 128)
+      const within = (sector % 128) * 4
+      buffer.writeUInt32LE(value >>> 0, (fatIdx + 1) * sectorSize + within)
+    }
+    for (let fatIdx = 0; fatIdx < numFatSectors; fatIdx += 1) writeFat(fatIdx, FAT_SECTOR)
+    writeFat(difatSector, DIFAT_SECTOR)
+    writeFat(dirSector, END_OF_CHAIN)
+
+    const difatOffset = (difatSector + 1) * sectorSize
+    buffer.fill(0xff, difatOffset, difatOffset + sectorSize)
+    buffer.writeUInt32LE(109, difatOffset)
+    buffer.writeUInt32LE(difatNextPointer >>> 0, difatOffset + sectorSize - 4)
+
+    const dirOffset = (dirSector + 1) * sectorSize
+    writeDirectoryEntry(buffer, dirOffset, { name: 'Root Entry', type: 5, start: END_OF_CHAIN, size: 0 })
+    for (let slot = 1; slot < 4; slot += 1) {
+      writeDirectoryEntry(buffer, dirOffset + slot * 128, { name: '', type: 0, start: END_OF_CHAIN, size: 0 })
+    }
+    return buffer
+  }
+
+  it('rejects directory sibling cycles (GK-I-1 left/right/type-0) before CFB.read OOMs', () => {
+    const leftCycle = buildV3DirectoryContainer([
+      { name: 'Root Entry', type: 5, child: 1 },
+      { name: 'A', type: 2, left: 2, size: 0 },
+      { name: 'B', type: 2, left: 1, size: 0 },
+    ])
+    expect(leftCycle.byteLength).toBe(1536)
+    expect(preflightOle2Container(leftCycle)).toEqual(corruptResult)
+    const start = performance.now()
+    for (const extracted of [extractDoc(leftCycle), extractXls(leftCycle), extractPpt(leftCycle)]) {
+      expect(extracted.status).toBe('skipped')
+      expect(extracted.statusReason).toBe('corrupt-ole2')
+    }
+    expect(performance.now() - start).toBeLessThan(500)
+
+    const rightCycle = buildV3DirectoryContainer([
+      { name: 'Root Entry', type: 5, child: 1 },
+      { name: 'A', type: 2, right: 2, size: 0 },
+      { name: 'B', type: 2, right: 1, size: 0 },
+    ])
+    expect(preflightOle2Container(rightCycle)).toEqual(corruptResult)
+    expect(extractDoc(rightCycle)).toMatchObject({ status: 'skipped', statusReason: 'corrupt-ole2' })
+
+    const unallocatedSiblingCycle = buildV3DirectoryContainer([
+      { name: 'Root Entry', type: 5, child: 3 },
+      { type: 0, left: 2, right: 3 },
+      { type: 0, left: 1 },
+      { name: 'A', type: 2, size: 0 },
+    ])
+    expect(preflightOle2Container(unallocatedSiblingCycle)).toEqual(corruptResult)
+    expect(extractDoc(unallocatedSiblingCycle)).toMatchObject({ status: 'skipped', statusReason: 'corrupt-ole2' })
+  })
+
+  it('rejects directory child cycles (including linear-tail OOM), OOB links, shared nodes and invalid types', () => {
+    const twoNodeChildCycle = buildV3DirectoryContainer([
+      { name: 'Root Entry', type: 5, child: 1 },
+      { name: 'A', type: 1, child: 2 },
+      { name: 'B', type: 1, child: 1 },
+    ])
+    expect(preflightOle2Container(twoNodeChildCycle)).toEqual(corruptResult)
+
+    // Lower-index stream (slot 1) chained into a higher-index child cycle (5 <-> 6)
+    // causes linear ConsString OOM in cfb@1.2.2 build_full_paths without throwing.
+    const linearTailChildCycle = buildV3DirectoryContainer([
+      { name: 'Root Entry', type: 5, child: 5 },
+      { name: 'x', type: 2 },
+      { type: 0 },
+      { type: 0 },
+      { type: 0 },
+      { name: 'a', type: 1, child: 6 },
+      { name: 'b', type: 1, child: 5, left: 1 },
+    ])
+    expect(preflightOle2Container(linearTailChildCycle)).toEqual(corruptResult)
+    expect(extractDoc(linearTailChildCycle)).toMatchObject({ status: 'skipped', statusReason: 'corrupt-ole2' })
+
+    const oobSibling = buildV3DirectoryContainer([
+      { name: 'Root Entry', type: 5, child: 1 },
+      { name: 'A', type: 2, left: 1_000_000 },
+    ])
+    expect(preflightOle2Container(oobSibling)).toEqual(corruptResult)
+
+    const sharedNode = buildV3DirectoryContainer([
+      { name: 'Root Entry', type: 5, child: 1 },
+      { name: 'A', type: 2, left: 2, right: 2 },
+      { name: 'B', type: 2 },
+    ])
+    expect(preflightOle2Container(sharedNode)).toEqual(corruptResult)
+
+    const disconnectedCycle = buildV3DirectoryContainer([
+      { name: 'Root Entry', type: 5, child: 1 },
+      { name: 'A', type: 2 },
+      { name: 'B', type: 2, left: 3 },
+      { name: 'C', type: 2, left: 2 },
+    ])
+    expect(preflightOle2Container(disconnectedCycle)).toEqual(corruptResult)
+
+    const streamWithChild = buildV3DirectoryContainer([
+      { name: 'Root Entry', type: 5, child: 1 },
+      { name: 'A', type: 2, child: 2 },
+      { name: 'B', type: 2 },
+    ])
+    expect(preflightOle2Container(streamWithChild)).toEqual(corruptResult)
+
+    const rootWithSibling = buildV3DirectoryContainer([
+      { name: 'Root Entry', type: 5, left: 1, child: 1 },
+      { name: 'A', type: 2 },
+    ])
+    expect(preflightOle2Container(rootWithSibling)).toEqual(corruptResult)
+
+    const duplicateRoot = buildV3DirectoryContainer([
+      { name: 'Root Entry', type: 5, child: 1 },
+      { name: 'Root2', type: 5 },
+    ])
+    expect(preflightOle2Container(duplicateRoot)).toEqual(corruptResult)
+  })
+
+  it('rejects non-stream directory entries with non-zero stream sizes and preserves v3/v4 storage sizeHigh rules', () => {
+    const storageLoop = buildLoopingStorageContainer(1)
+    expect(storageLoop.byteLength).toBe(2560)
+    expect(preflightOle2Container(storageLoop)).toEqual(corruptResult)
+    expect(extractDoc(storageLoop)).toMatchObject({ status: 'skipped', statusReason: 'corrupt-ole2' })
+
+    const unallocatedLoop = buildLoopingStorageContainer(0)
+    expect(preflightOle2Container(unallocatedLoop)).toEqual(corruptResult)
+    expect(extractDoc(unallocatedLoop)).toMatchObject({ status: 'skipped', statusReason: 'corrupt-ole2' })
+
+    // v3 storage ignores dirty high 32-bit size; v4 storage rejects non-zero high 32-bit size.
+    const v3StorageDirtyHigh = buildV3DirectoryContainer([
+      { name: 'Root Entry', type: 5, child: 1 },
+      { name: 'Folder', type: 1, size: 0 },
+    ])
+    const folderOffset = findDirectoryEntryOffset(v3StorageDirtyHigh, 'Folder')
+    v3StorageDirtyHigh.writeUInt32LE(0xdeadbeef, folderOffset + 124)
+    expect(preflightOle2Container(v3StorageDirtyHigh)).toEqual({ ok: true })
+
+    const v4StorageDirtyHigh = buildMinimalV4Container()
+    const v4DataOffset = findDirectoryEntryOffset(v4StorageDirtyHigh, 'Data')
+    v4StorageDirtyHigh.writeUInt8(1, v4DataOffset + 66)
+    v4StorageDirtyHigh.writeUInt32LE(END_OF_CHAIN, v4DataOffset + 116)
+    v4StorageDirtyHigh.writeUInt32LE(0, v4DataOffset + 120)
+    expect(preflightOle2Container(v4StorageDirtyHigh)).toEqual({ ok: true })
+    v4StorageDirtyHigh.writeUInt32LE(1, v4DataOffset + 124)
+    expect(preflightOle2Container(v4StorageDirtyHigh)).toEqual(corruptResult)
+  })
+
+  it('validates DIFAT terminating sentinels (GK-M-1) while accepting both ENDOFCHAIN and FREESECT', () => {
+    const rogueFirstDifat = buildV3DirectoryContainer(
+      [
+        { name: 'Root Entry', type: 5, child: 1 },
+        { name: 'A', type: 2, size: 0 },
+      ],
+      { extraSectors: 1 },
+    )
+    rogueFirstDifat.writeUInt32LE(2, 68)
+    expect(preflightOle2Container(rogueFirstDifat)).toEqual(corruptResult)
+
+    const freeFirstDifat = buildV3DirectoryContainer([
+      { name: 'Root Entry', type: 5, child: 1 },
+      { name: 'A', type: 2, size: 0 },
+    ])
+    freeFirstDifat.writeUInt32LE(FREE_SECTOR, 68)
+    expect(preflightOle2Container(freeFirstDifat)).toEqual({ ok: true })
+
+    expect(preflightOle2Container(buildMultiDifatContainer(0))).toEqual(corruptResult)
+    expect(preflightOle2Container(buildMultiDifatContainer(END_OF_CHAIN))).toEqual({ ok: true })
+    expect(preflightOle2Container(buildMultiDifatContainer(FREE_SECTOR))).toEqual({ ok: true })
+  })
+
+  it('rejects directory sibling cycles and storage FAT loops in the 256 MB ExtractionPool without crashing', async () => {
+    const leftCycle = buildV3DirectoryContainer([
+      { name: 'Root Entry', type: 5, child: 1 },
+      { name: 'A', type: 2, left: 2, size: 0 },
+      { name: 'B', type: 2, left: 1, size: 0 },
+    ])
+    const storageLoop = buildLoopingStorageContainer(1)
+
+    const dir = mkdtempSync(join(tmpdir(), 'kb-ole2-preflight-'))
+    const cyclePath = join(dir, 'sibling-cycle.doc')
+    const loopPath = join(dir, 'storage-fat-loop.doc')
+    writeFileSync(cyclePath, leftCycle)
+    writeFileSync(loopPath, storageLoop)
+    const pool = createExtractionPool({ maxWorkers: 1 })
+    try {
+      for (const [id, filePath, relPath] of [
+        ['cycle', cyclePath, 'sibling-cycle.doc'],
+        ['loop', loopPath, 'storage-fat-loop.doc'],
+      ] as const) {
+        const extracted = await pool.extractFile(id, { sourceRoot: dir, filePath, relPath })
+        expect(extracted.ok).toBe(true)
+        if (!extracted.ok || extracted.hashOnly === true) throw new Error('expected extracted document')
+        expect(extracted.doc.status).toBe('skipped')
+        expect(extracted.doc.statusReason).toBe('corrupt-ole2')
+      }
+    } finally {
+      await pool.dispose()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 30_000)
 })
 
 describe('legacy Office CFB entry lookup', () => {
