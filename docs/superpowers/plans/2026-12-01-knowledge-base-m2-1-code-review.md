@@ -21,6 +21,8 @@
 - **当前判定（2026-12-01 复核更新）：** **Ready to merge: Yes（`I-1`–`I-3`、`M-1`–`M-5` 及二轮复核发现 `F-1`–`F-4` 已全部闭环，全仓门禁通过；原初审判定为 With fixes，闭环复核见 §六）。**
 - **当前判定（DeepSeek 二轮独立复核，2026-12-01）：** **Ready to merge: Yes（`DS-I-1` 与全部 Minor 已于 `40d07b9b62` 闭环，全仓 check 5410/15 EXIT:0；闭环见 §7.7）。**
 
+- **当前判定（Sonnet 三轮独立复核，2026-12-01）：** **Ready to merge: Yes（原评为 With fixes；`SN-I-1`、`SN-I-2`、校准升级的 `SN-M-1` 及 `SN-M-9` 已于工作树校准闭环并补齐 6 条回归测试，最新全仓 `corepack yarn check` 5416/15 EXIT:0；其余 `SN-M-2`–`SN-M-8` 校准结论与诚实边界见 §8.8）。**
+
 严重度口径：
 
 - **Critical：** 安全边界 fail-open、数据丢失、核心功能不可用、违反子模块/路由契约或严重并发破坏。
@@ -276,3 +278,151 @@
 - Minor 闭环：D2-M1 字段可见性改 `hiddenCount` 计数器（O(1)/码点）；D2-M3 `.ppt` 单 atom 按 `MAX_DOC_TEXT_BYTES` 截断；D1-M1 `.xls` 行拼接去 slice；D1-M2 稀疏 DIMENSIONS 参数化 5000/65536/1e6；D1-M3 非重绑大小写重命名负向回归（Linux 大小写敏感卷跳过）；D3-M1..M6 评审稿数字/审计锚点/`caseSensitivePinned` 登记/`final-check.log` superseded/跟踪裁定引用修正；计划 Task 3 `>=32`、Task 4 稀疏枚举、32 勾选框与 Plan Series DONE 同步。
 - 门禁：聚焦 3 spec **173/173**、typecheck 0；`env -u ELECTRON_RUN_AS_NODE corepack yarn check` 于 `40d07b9b62` **EXIT:0**，`dsh-plugin-huaanwork` **5410 passed | 15 skipped (5425)**（见刷新后的 [final-check-postfix.log](../../evidence/knowledge-m2-1/final-check-postfix.log)）。
 - **闭环后判定：Ready to merge: Yes。** 诚实边界不变（`E2E-REAL` BLOCKED、全平台 `PACKAGED-PENDING`、真实样本不入库）。
+
+---
+
+## 八、三轮独立复核（Sonnet 审核，2026-12-01）
+
+> 本节由 **Sonnet** 模型独立复核后写入，结论独立于 §§五–七（不采信其 `Yes`），以下为对 `HEAD` `8640b483bf` 的意见。本轮为只读评审：未修改任何源码、测试或证据文件，未创建提交。
+
+### 8.1 范围与现场验证
+
+- 对象：`master`（= merge-base `0aa38d88b5`）..`HEAD` `8640b483bf`，25 个提交、25 个文件、`17980 insertions(+), 9 deletions(-)`；`master` 即 merge-base，可快进合并；`deepseek-harness/` 子模块零改动。
+- 范围：逐行读码 `ole2-preflight.ts`、`legacy-doc.ts`、`legacy-xls.ts`、`legacy-ppt.ts`、`extractors/index.ts`、`sync-engine.ts` 增量、`packaged-runtime-smoke.ts` 增量、`package.json` / `yarn.lock` / `THIRD_PARTY_NOTICES.md`，并抽读测试与夹具。
+- 现场实跑：
+
+| 检查项 | 结果 |
+| :--- | :--- |
+| `corepack yarn install --immutable` | EXIT 0，`yarn.lock` 与工作区无变化 |
+| `corepack yarn typecheck`（`dsh-plugin-huaanwork`，6 个 tsconfig） | EXIT 0 |
+| 3 个 knowledge 专项 spec（`knowledge-legacy-office` / `knowledge-extractors` / `knowledge-sync-engine`） | **173/173** 通过 |
+| 全量 `vitest run`（沙箱内） | 23 条失败，6 个文件：`knowledge-lifecycle`、`guardrails/{bridge,git.cordis,policy.cordis}`、`expert-team-composition`、`host-process-integration`；均为沙箱限制（git 写入、watcher、host 进程）所致 |
+| 上述 6 个文件关闭沙箱重跑 | **107/107** 通过；合计与 §7.7 自述 `5410 passed \| 15 skipped` 一致 |
+| `verify:licenses` / `check:whitespace` / `git diff --check` | 均通过 |
+| 自写对抗性探针（见 8.2） | `SN-I-1`、`SN-I-2` 复现 |
+
+- **未重跑**完整 `env -u ELECTRON_RUN_AS_NODE corepack yarn check`（build 与 `verify:*` 系列），沿用 §7.7 与 [final-check-postfix.log](../../evidence/knowledge-m2-1/final-check-postfix.log) 的证据。
+
+### 8.2 判定
+
+- **Ready to merge：With fixes。** 无 Critical；2 项 Important 为本轮新发现，§§五–七均未覆盖。两者都不破坏安全边界（Worker 隔离有效、失败落 `error` 行、宿主不受影响），但按本分支既有口径（`DS-I-1`：逼近 60 s 超时的 CPU 放大记为 Important）应在合并前处理。
+
+### 8.3 Important（合并前修复，或经 Owner 书面接受）
+
+#### SN-I-1【性能 DoS】`.doc` `buildFileSections` 的 `lastIndexOf('\n')` 在无换行正文上为二次方复杂度
+
+- **位置：** [`buildFileSections`](../../../dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/legacy-doc.ts#L383-L402)，具体为 `legacy-doc.ts:391` 的 `text.lastIndexOf('\n', end - 1)`。
+- **问题分析：** 正文不含 `\n` 时，每切一块（`DOC_SECTION_TARGET_CHARS = 2_000`）`lastIndexOf` 都向前扫到字符串开头，总代价随正文长度平方增长。块数受 `maxDocTextBytes = 10 MiB` 约束，但每块扫描长度随位置递增，不受该预算保护。
+- **现场实测**（合成 `.doc`，`WordDocument` 全为 `0x41`、单 piece、压缩片，`maxDocTextBytes = 10 MiB`，探针 `/tmp/review-probe-doc.mts`）：
+
+| 正文长度 | 耗时 | 状态 |
+| ---: | ---: | :--- |
+| 1,000,000 | 142 ms | `indexed` |
+| 2,500,000 | 799 ms | `indexed` |
+| 5,000,000 | 3,147 ms | `indexed` |
+| 9,000,000 | 10,107 ms | `indexed` |
+| 20,000,000（文件 20 MB，输出截断至 10 MiB） | **14,087 ms** | `partial: text-truncated`，5243 sections |
+
+  规模每放大 2× 耗时约放大 4×，与二次方吻合。慢机器（如 Windows 笔记本）上将逼近 60 s 的 `extract-timeout`，期间占住并发仅 1–2 的提取 Worker。真实文档每段以 `\r` 结尾（规范化为 `\n`），通常不触发；单段超长或无段落标记的文档会触发。
+- **修复建议：** 把换行回溯限制在 `[start + DOC_SECTION_TARGET_CHARS / 2, end)` 窗口内（手写向前循环，或先 `slice` 再 `lastIndexOf`），行为不变；补一条「≥ 5 MB 无换行正文耗时有界」回归用例。
+
+#### SN-I-2【内存上限 / 覆盖悬崖】`.xls` 缺少行/单元格上限，较大真实表格会打爆 256 MB Extraction Worker
+
+- **位置：** [`extractLegacyXlsDocument`](../../../dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/legacy-xls.ts#L303-L353) 中 `xlsx.read(...)` 之后的 [`collectSparseCells`](../../../dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/legacy-xls.ts#L184-L196)。
+- **问题分析：** BIFF 预检只限制记录数（`MAX_BIFF_RECORDS = 500_000`）与记录边界；`xlsx.read` 未传 `sheetRows`，SheetJS 会把整张表全部物化为工作表对象，随后 `collectSparseCells` 再对全部键建 `SparseCell[]` 并排序。`maxDocTextBytes` 仅在 `readWorkbookText` 之后才生效，无法约束物化阶段的堆占用。
+- **现场实测**（SheetJS `bookType: 'biff8'` 生成，20 列，数据为文本与数字交替；经真实 `ExtractionPool`，`EXTRACTION_WORKER_MAX_OLD_GEN_MB = 256`；探针 `/tmp/review-pool.mts`）：
+
+| 行 × 列 | 文件大小 | 结果 |
+| :--- | ---: | :--- |
+| 3,000 × 20 | 1.5 MB | 正常 |
+| 8,000 × 20 | 4.0 MB | 正常 |
+| 12,000 × 20 | 6.1 MB | 正常 |
+| 20,000 × 20（约 40 万格） | **10.3 MB** | **`ok: false`，`worker-crashed: Worker terminated due to reaching memory limit: JS heap out of memory`** |
+
+  同一 10.3 MB 文件在直接调用（`--max-old-space-size=256`）下同样 OOM，放宽到 512 MB 或默认堆则通过（约 450–470 MB RSS），说明是堆上限而非逻辑错误。
+- **影响面（已核对 `sync-engine.ts:742-757` 的 `classifyFailure`）：** `worker-crashed` 归入 `record-error`，落 `error` 行并保留 `(size, mtimeMs)`，不会被 5 分钟周期对账反复打崩 Worker，宿主不受影响，故不涉及安全边界；但 10 MB 量级的企业报表属常见文件，用户只会看到「错误原因：worker-crashed」，既无法理解也不会被索引。
+- **修复建议：** 二选一：
+  1. 给 `xlsx.read` 传 `sheetRows`（按行数上限），或在预检阶段统计 `DIMENSIONS` / 单元格记录上限，超限时降级 `partial: text-truncated` 或 `legacy-xls-unsupported`，并补「≥ 40 万格不 OOM」回归；
+  2. 不修则须在 `CLAUDE.md` / `AGENTS.md` 的 Known tech debt 表登记该覆盖悬崖（约 40 万格 / 10 MB 量级）并取得 Owner 书面接受。
+
+### 8.4 Minor（不阻塞合并）
+
+| 编号 | 位置 | 说明 |
+| :--- | :--- | :--- |
+| SN-M-1 | `legacy-doc.ts:323-343` | **未闭合字段起始符使正文静默消失仍报 `indexed`。** 孤立的 `\x13` 使 `hiddenCount` 永不归零，其后全部正文被隐藏。探针 `fieldbegin`：20,000,000 个 `0x13` → `indexed`、`legacy-doc-file-coordinates`、**0 个 section**，且 `displaySegments` 随之增长（RSS 约 445 MB，未触发 256 MB 限制下的崩溃，但已逼近）。建议字段栈在末尾仍未清空时降级 `partial`，并为 `displaySegments` 设深度上限。 |
+| SN-M-2 | 测试夹具 | **自造夹具互相印证。** 30 个样本全部由 `tests/fixtures/knowledge/legacy-office/generators.ts` 生成，与提取器出自同一实现假设；`office-produced/` 仅含 `provenance.json`。真实 Office 样本的兼容性只能依赖 §7.5 所述的本地验证，CI 不守护。`E2E-REAL` 仍为 `BLOCKED`，已如实登记，本项仅提示风险。 |
+| SN-M-3 | `packaged-runtime-smoke.ts:509-516` | **打包冒烟中的 `.ppt` 没有真正跑 PPT 提取。** 其输入为 8 字节 `NOT_OLE2`，只覆盖 `legacy-office-container-mismatch` 分支，不证明打包态 `.ppt` current-persist 路径可用（`cfb` 由 `.doc` 样本间接证明已加载）。该文件另含约 300 行 Base64 常量。 |
+| SN-M-4 | `sync-engine.ts` `caseSensitivePinned` | 为测试新增的生产字段，与 M2-1 主题无关，已由 §7.4 D3 登记，仍属 diff 噪声。 |
+| SN-M-5 | `sync-engine.ts` §6.4 分支 | **M1 遗留行不会自动重提。** 按 Owner 对规格 §6.4 的裁定，只有重绑目录才会对指纹漂移的 `.doc/.xls/.ppt` 旧行重提。本轮未核实「重建索引」是否也覆盖这些文件，建议在发版说明中写明升级后的预期行为。 |
+| SN-M-6 | `package.json` / `yarn.lock` | `xlsx` 锁定自 `https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz`（有 checksum）。内网或离线 CI / 镜像需能访问该域名，或预置缓存；建议写入 `docs/release-checklist.md`。 |
+| SN-M-7 | 分支卫生 | 18k 行中约 13k 为文档与证据，含两份约 3.5k 行的 check 日志（其中 `final-check.log` 已标 superseded 仍在库）、M2-2 / M2-3 计划文档与大量 `docs: refresh evidence` 提交。建议 squash 合并，或至少移除过期日志。 |
+| SN-M-8 | `KnowledgeBaseView.tsx:187-192` | 前端直接显示原始状态码（如「跳过原因：legacy-doc-fastsave-unsupported」）。M1 的 `unsupported-format` 同样如此，故非回退；中文映射按计划留待 M2-2 Task 6。 |
+| SN-M-9 | `legacy-ppt.ts:268-277` | `decodePptTextAtom` 的 docblock 被后一段 `normalizePptText` 注释顶替，函数本身无说明。 |
+
+### 8.5 独立验证到的正面
+
+- **fail-closed 一致：** `preflightOle2Container` 在任何分配前校验，减法式 `inBounds` 防溢出，加密判定先于缺流判定。
+- **提取器不抛出：** 三个提取器都收敛到锁定的 13 个 `statusReason`；`.xls` 成功路径不写 `statusReason`，满足 `exactOptionalPropertyTypes`。
+- **懒加载与依赖：** `xlsx` 仅在 BIFF 预检通过后才 `require`；新增 `cfb` / `xlsx` 及其传递依赖许可证声明与 `verify:licenses` 输出一致。
+- **重绑指纹分支：** 仅 `trigger === 'rebind'` 时对指纹漂移行重提，普通对账仍保持 `size + mtimeMs` 门闩，无副作用。
+- **类型与测试：** `typecheck` 全绿；对抗性用例覆盖 piece 复用、`PlcfHdd` 边界、`DIMENSIONS` 稀疏膨胀与 `SlidePersistAtom` 重复引用。
+
+### 8.6 合入出口
+
+1. 修 `SN-I-1`（约 5 行）并补回归用例。
+2. 对 `SN-I-2` 二选一：加 `sheetRows` / 单元格上限并补回归，或登记 tech-debt 并取得 Owner 书面接受。
+3. 在最终提交上重跑一次完整 `env -u ELECTRON_RUN_AS_NODE corepack yarn check` 并刷新 [final-check-postfix.log](../../evidence/knowledge-m2-1/final-check-postfix.log)，随后建议 squash 合并。
+
+### 8.7 诚实边界
+
+- `E2E-REAL` 仍 `BLOCKED`、全平台 `PACKAGED-PENDING`，本轮未改变；真实样本兼容性、打包态 `.ppt` 提取、Windows 慢机上的 `SN-I-1` 实际耗时均未现场验证。
+- `SN-I-2` 的 OOM 阈值取自 macOS arm64 + Node 22.23.2 + SheetJS 自生成样本，真实 Excel 生成的 `.xls`（样式、共享字符串比例不同）阈值会有出入，不应当作精确门限。
+- 本轮探针脚本位于 `/tmp/review-*.mts`，未入库。
+
+### 8.8 校准复核与闭环修复（2026-12-01）
+
+> 本节记录按 `/receiving-code-review` 对 §8.1–§8.7 每条结论进行源码对照与现场探针反证后的校准结果、已落地修复与闭环门禁验证（保留 §8.1–§8.7 原文零修改，当前工作树基于 `8640b483bf` 未提交）。
+
+#### 校准复核结论表
+
+| 编号 | 复核结论 | 校准后定级 | 证据与处理 |
+| :--- | :--- | :--- | :--- |
+| `SN-I-1` | **完全成立** | Important（**已修复**） | 实测 `buildFileSections` 对无换行 1M / 2.5M / 5M `.doc` 耗时 128.8 / 742.4 / 2,927.1 ms，确为 O(N²)；[chunker.ts](../../../dsh-plugin-huaanwork/src/huaanwork-host/knowledge/chunker.ts#L78-L84) 已有界。已改用仅扫 `[start + 1000, end)` 的有界向前循环（`legacy-doc.ts:404-410`）。 |
+| `SN-I-2` | **完全成立，且需避开固定 `sheetRows` 陷阱** | Important（**已修复**） | 实测 20k×20（400k 格，10.2 MB）在 256 MB `ExtractionPool` 崩溃 `worker-crashed: JS heap out of memory`。单设固定 `sheetRows` 对多表或宽表仍 OOM，且不可信任 `DIMENSIONS`（否则破坏 `XLS-16`）；单开 `dense: true` 在 800k–1.2M 格仍 OOM。已改由 `preflightBiffStream` 按 `substreamDepth <= 1` 统计逐行真实单元格数与 SST 去重串数（`MAX_XLS_SST_STRINGS = 500_000`），超 `MAX_XLS_MATERIALIZED_CELLS = 120_000` 时计算累计跨表 `sheetRows` 传入 `xlsx.read(..., { dense: true, cellText: false })` 并置 `text-truncated`（首行即超限直接 fail-closed）；`readWorkbookText` 改为直读 `worksheet['!data']` 稀疏下标，移除 `SparseCell[]` 与 `.sort()`。 |
+| `SN-M-1` | **OOM 风险成立并升级；`partial` 修法驳回** | **Important**（**已修复**） | 实测 `35,000,000` 字节 `0x13`（33.7 MB `< MAX_FILE_BYTES`）在 256 MB `ExtractionPool` 500.3 ms 即报 `worker-crashed: JS heap out of memory`。驳回 Sonnet 建议的「正文未闭合字段降级 `partial`」：13 个 `LEGACY_OFFICE_STATUS_REASONS` 为锁定契约，`text-truncated` 仅用于字节/分片截断，`legacy-doc-headers-footers-unsupported` 专指页眉页脚/文本框，禁止新增第 14 个原因码。已增 `MAX_DOC_FIELD_DEPTH = 64` 并在 `decodeNormalizedCpSpan` 返回 `malformedField = fieldDepthExceeded || (!truncated && hiddenCount > 0)`：正文命中返回 `skipped: 'legacy-doc-unsupported'`，页眉页脚 story 命中降级 `partial: 'legacy-doc-headers-footers-unsupported'`，正常预算截断仍为 `partial: 'text-truncated'`。 |
+| `SN-M-2` | **属实（已诚实边界）** | 已知边界 | `E2E-REAL` 仍为 `BLOCKED`，已在报告/计划/审计文档如实标注；合成矩阵保留不变。 |
+| `SN-M-3` | **属实（按计划设计）** | 不修改 | `packaged-runtime-smoke.ts:452,509-515` 的 8 字节 `NOT_OLE2` 系按计划评审 §3 `I-3` / §7 `I-3` 故意设计，用于验证容器失败边界并避免额外膨胀源码 Base64；[boundary-audit.md](../../evidence/knowledge-m2-1/boundary-audit.md#L191) 已明示该边界。 |
+| `SN-M-4` | **属实（测试必要缝）** | 不修改 | `sync-engine.ts:210,1562,1994` 的 `caseSensitivePinned` 在生产恒为 `false`，用于阻止 `rebindSourceDir` 覆盖 `SYN-04` 的 `setCaseSensitiveForTest(kbId, false)` 以保证 Linux CI 确定性；已在 `boundary-audit.md:203` 登记。 |
+| `SN-M-5` | **前半属实，后半已核实覆盖** | 文档澄清 | 依 Owner 对规格 §6.4 裁定，普通同步不重提指纹漂移行、仅重绑重提；对 Sonnet「未核实重建是否覆盖」的疑问，已核实 `sync-engine.ts:1711-1716` `rebuildIndex` 直接走 `pool.extractFile` 绕过 `size/mtimeMs` 与 `hashOnly`，并由 `SYN-01` 回归锁定。 |
+| `SN-M-6` | **属实（保留清单范围）** | 记录提示 | `package.json:422` 从 `https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz` 锁定依赖（含 `yarn.lock` 校验和）；离线 CI/内网构建环境需预置 Yarn 缓存或代理放行该 URL。因 [release-checklist.md](../../release-checklist.md) 含发布门禁结构守卫且不属于 M2-1 范围，不在本分支修改。 |
+| `SN-M-7` | **属实** | 合并阶段处置 | `final-check.log` 第 4 行已标 `# Superseded:`，M2-2/M2-3 计划按 Owner 裁定 `71166683e2` 同枝跟踪；按不擅改历史原则保留，合并时可由 Owner 决定是否 squash。 |
+| `SN-M-8` | **属实（按计划留待 M2-2）** | 不修改 | M2-1 硬红线要求零前端改动，13 个锁定状态码的中文 `docReasonLabel` 映射按计划由 M2-2 Task 6 承接。 |
+| `SN-M-9` | **属实** | Minor（**已修复**） | 已将 `decodePptTextAtom` 的 JSDoc 从 `normalizePptText` 上方移回 `legacy-ppt.ts:286-290` 函数紧邻处。 |
+
+#### 新增回归测试与证据同步
+
+- **源码改动：** [legacy-doc.ts](../../../dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/legacy-doc.ts)（有界换行回扫 + `MAX_DOC_FIELD_DEPTH = 64` + `malformedField` 判定）、[legacy-xls.ts](../../../dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/legacy-xls.ts)（`MAX_XLS_SST_STRINGS = 500_000` + `MAX_XLS_MATERIALIZED_CELLS = 120_000` 动态 `sheetRows` + `dense: true, cellText: false` 直读 `!data`）、[legacy-ppt.ts](../../../dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/legacy-ppt.ts)（`decodePptTextAtom` JSDoc 归位）。
+- **新增 6 条回归（[knowledge-legacy-office.spec.ts](../../../dsh-plugin-huaanwork/tests/huaanwork-host/knowledge-legacy-office.spec.ts)）：**
+  - `DOC-31`（5 MB 无换行 `.doc` 耗时 `< 1,500 ms`、2,500 sections 完整保留）；
+  - `DOC-32`（65 个与 1,000,000 个 `\x13` 在 `< 500 ms` 内收敛为 `legacy-doc-unsupported`，10 层合法嵌套字段仍正常 `indexed`）；
+  - `DOC-33`（正文未闭合 `\x13` 返回 `legacy-doc-unsupported`，页眉 story 未闭合 `\x13` 保留正文与页脚并降级 `legacy-doc-headers-footers-unsupported`，字段显示文本触及字节上限保持 `text-truncated`）；
+  - `XLS-18`（20,000×20 / 40 万格 `.xls` 经真实 256 MB `ExtractionPool` 成功截断为 `partial: 'text-truncated'`，不崩溃）；
+  - `XLS-19`（5 表 × 1,500×20 `MulRk` 工作簿验证跨表累计 `sheetRows` 约束下保留全部 5 张表且 `rowEnd <= 1,200`）；
+  - `XLS-20`（`SST > 500,000` 去重串与第 0 行单行超 `120,000` 格均在 `XLSX.read` 前 fail-closed）。
+- **逐行审计同步：** [boundary-audit.md](../../evidence/knowledge-m2-1/boundary-audit.md) 全量重锚 `49` 处 `file:line` 引用（0 越界）并补充 `DOC-31`–`DOC-33`、`XLS-18`–`XLS-20`。
+
+#### 闭环后实测验证
+
+1. **修复后独立探针复测：**
+   - `SN-I-1`（无换行合成 `.doc`）：1M / 2.5M / 5M / 9M / 20M 耗时分别为 **16.4 / 35.8 / 56.2 / 102.2 / 120.1 ms**（原 9M 为 10,107 ms，100× 加速，恢复线性 O(N)）。
+   - `SN-M-1`（35M `0x13` `.doc` 经真实 256 MB `ExtractionPool`）：**112.4 ms** 返回 `ok: true, status: 'skipped', statusReason: 'legacy-doc-unsupported'`（不再 `worker-crashed`）。
+   - `SN-I-2`（20,000×20 / 10.17 MB `.xls` 经真实 256 MB `ExtractionPool`）：**356.6 ms** 返回 `ok: true, status: 'partial', statusReason: 'text-truncated', chunks: 500`（不再 `worker-crashed`）。
+2. **定向回归 + 类型检查：**
+   - 3 个 knowledge spec（`knowledge-legacy-office` 138 + `knowledge-extractors` 21 + `knowledge-sync-engine` 20）→ **3 files / 179 passed**；`typecheck`（6 个工程）→ **EXIT:0**。
+3. **全仓无头门禁（独跑，无并发 AA 门禁）：**
+   - `env -u ELECTRON_RUN_AS_NODE corepack yarn check` → **EXIT:0**（完整日志见刷新后的 [final-check-postfix.log](../../evidence/knowledge-m2-1/final-check-postfix.log)，`3517` 行；按既有约定清理 tsdown 行 2 处行尾空格并在日志头说明）：
+     - `dsh-plugin-huaanwork` Vitest：`355 passed | 4 skipped (359)` files / **`5416 passed | 15 skipped (5431)`** tests；
+     - 其余工作区 Vitest：`13/13 (303)`、`14/14 (244)`、`5/5 (88)`、`7/7 (112)`；全部 15 项 TAP 校验套件 **`# fail 0`**、`verify:licenses` 检查 `705 packages checked (10 bundled); 2 use notice-required licenses (LGPL-3.0-or-later)`。
+   - 构建产物 `dsh-plugin-huaanwork/lib/huaanwork-host/knowledge/extraction-worker.js`（`116,700` 字节）：`disableAsarArchiveView(import.meta.url)`（`:3048`）保持先于 `blockOptionalCanvasAddon()`（`:3049`）；`loadXlsx()`（`:1736`）保持惰性加载。
+   - `git submodule status` 确认 `deepseek-harness/` 未修改（`1600d8a1e1`）。
+- **闭环后判定：Ready to merge: Yes。** 诚实边界维持不变（`E2E-REAL` BLOCKED、全平台 `PACKAGED-PENDING`、真实样本不入库）。
