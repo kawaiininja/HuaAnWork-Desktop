@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { performance } from 'node:perf_hooks'
 import { isDeepStrictEqual } from 'node:util'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { generateLegacyOfficeFixture } from '../fixtures/knowledge/legacy-office/generators.ts'
@@ -499,6 +500,33 @@ function buildSinglePieceDoc(data: Buffer, compressed: boolean): Buffer {
   buffer.writeUInt16LE(0, tableOffset + 19) // PCD prm
   buffer.writeUInt32LE(21, wordOffset + 0x01a6) // lcbClx = 5 + 16
   return buffer
+}
+
+/**
+ * Word 97 container holding one large compressed piece filled with `byteFill`.
+ * Used to test O(N) section splitting and O(1) deep field nesting rejection.
+ */
+function buildLargeCompressedDoc(byteFill: number, charCount: number): Buffer {
+  const CFB = createRequire(import.meta.url)('cfb') as typeof import('cfb')
+  const textStart = 0x200
+  const word = Buffer.alloc(textStart + charCount)
+  word.writeUInt16LE(0xa5ec, 0)
+  word.writeUInt16LE(0x00c1, 2)
+  word.writeUInt16LE(0x0200, 10)
+  word.writeUInt32LE(charCount, 0x004c)
+  word.fill(byteFill, textStart, textStart + charCount)
+  const table = Buffer.alloc(4096)
+  table.writeUInt8(0x02, 0)
+  table.writeUInt32LE(16, 1)
+  table.writeUInt32LE(0, 5)
+  table.writeUInt32LE(charCount, 9)
+  table.writeUInt32LE(((textStart * 2) | 0x4000_0000) >>> 0, 15)
+  word.writeUInt32LE(0, 0x01a2)
+  word.writeUInt32LE(21, 0x01a6)
+  const container = CFB.utils.cfb_new()
+  CFB.utils.cfb_add(container, 'WordDocument', word)
+  CFB.utils.cfb_add(container, '1Table', table)
+  return Buffer.from(CFB.write(container, { type: 'buffer' }))
 }
 
 /**
@@ -1008,6 +1036,67 @@ describe('legacy .doc extractor', () => {
     expect(mergedSectionText(splitPairDoc)).toBe('A\n')
     expect(Buffer.from(mergedSectionText(splitPairDoc), 'utf8').toString('utf8')).toBe('A\n')
   })
+
+  it('splits a 5 MB no-newline .doc in bounded linear time', () => {
+    const buffer = buildLargeCompressedDoc(0x41, 5_000_000)
+    const start = performance.now()
+    const doc = extractDoc(buffer, MAX_DOC_TEXT_BYTES)
+    const elapsedMs = performance.now() - start
+    expect(doc.status).toBe('indexed')
+    expect(doc.statusReason).toBe('legacy-doc-file-coordinates')
+    expect(doc.sections).toHaveLength(2_500)
+    expect(doc.sections.reduce((sum, section) => sum + section.text.length, 0)).toBe(5_000_000)
+    expect(elapsedMs).toBeLessThan(1_500)
+  })
+
+  it('rejects deeply nested Word field codes fail-closed without exhausting Worker heap', () => {
+    const overCap = extractDoc(buildSinglePieceDoc(Buffer.alloc(65, 0x13), true))
+    expect(overCap.status).toBe('skipped')
+    expect(overCap.statusReason).toBe('legacy-doc-unsupported')
+    expect(overCap.sections).toEqual([])
+
+    const start = performance.now()
+    const huge = extractDoc(buildLargeCompressedDoc(0x13, 1_000_000))
+    const elapsedMs = performance.now() - start
+    expect(huge.status).toBe('skipped')
+    expect(huge.statusReason).toBe('legacy-doc-unsupported')
+    expect(huge.sections).toEqual([])
+    expect(elapsedMs).toBeLessThan(500)
+
+    const nestedTen = `${'\x13 F \x14'.repeat(10)}可见${'\x15'.repeat(10)}`
+    const okDoc = extractDoc(buildSinglePieceDoc(Buffer.from(nestedTen, 'utf16le'), false))
+    expect(okDoc.status).toBe('indexed')
+    expect(okDoc.statusReason).toBe('legacy-doc-file-coordinates')
+    expect(mergedSectionText(okDoc)).toBe('可见')
+  })
+
+  it('rejects unclosed hidden body fields while preserving header-story downgrade and budget truncation', () => {
+    const bodyUnclosed = extractDoc(buildSinglePieceDoc(Buffer.from('前文\x13被吞正文', 'utf16le'), false))
+    expect(bodyUnclosed.status).toBe('skipped')
+    expect(bodyUnclosed.statusReason).toBe('legacy-doc-unsupported')
+    expect(bodyUnclosed.sections).toEqual([])
+
+    const headerBuffer = fixture('d2-body-table-headers')
+    const headerNeedle = Buffer.from('D2_页眉', 'utf16le')
+    const headerAt = headerBuffer.indexOf(headerNeedle)
+    expect(headerAt).toBeGreaterThanOrEqual(0)
+    Buffer.from('\x13页眉隐藏 ', 'utf16le').copy(headerBuffer, headerAt)
+    const headerDoc = extractDoc(headerBuffer)
+    expect(headerDoc.status).toBe('partial')
+    expect(headerDoc.statusReason).toBe('legacy-doc-headers-footers-unsupported')
+    const headerText = mergedSectionText(headerDoc)
+    expect(headerText).toContain('D2_正文')
+    expect(headerText).toContain('D2_页脚')
+    expect(headerText).not.toContain('页眉隐藏')
+
+    const midFieldTruncated = extractDoc(
+      buildSinglePieceDoc(Buffer.from('\x13 HYPERLINK "https://example.com" \x14超长显示文本\x15', 'utf16le'), false),
+      6,
+    )
+    expect(midFieldTruncated.status).toBe('partial')
+    expect(midFieldTruncated.statusReason).toBe('text-truncated')
+    expect(mergedSectionText(midFieldTruncated)).toBe('超长')
+  })
 })
 
 /* -------------------------------------------------------------------------- */
@@ -1381,6 +1470,169 @@ describe('legacy .xls extractor', () => {
     expect(doc.sections[0]?.headerRow).toBe('1\t2')
     expect(Buffer.byteLength(doc.sections[0]?.text ?? '', 'utf8')).toBeLessThanOrEqual(100)
     expect(doc.sections[0]?.text.includes('\t\t')).toBe(false)
+  })
+
+  it('extracts a 20,000 x 20 (400k-cell) .xls inside the 256 MB ExtractionPool without OOM', async () => {
+    const XLSX = createRequire(import.meta.url)('xlsx') as typeof import('xlsx')
+    const rows = 20_000
+    const cols = 20
+    const aoa: Array<Array<string | number>> = []
+    for (let row = 0; row < rows; row += 1) {
+      const cells: Array<string | number> = []
+      for (let col = 0; col < cols; col += 1) {
+        cells.push(col % 2 === 0 ? `val_${row}_${col}` : row * 100 + col)
+      }
+      aoa.push(cells)
+    }
+    const ws = XLSX.utils.aoa_to_sheet(aoa, { dense: true })
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, ws, 'Data')
+    const buffer = Buffer.from(XLSX.write(wb, { bookType: 'biff8', type: 'buffer' }))
+
+    const direct = extractXls(buffer, MAX_DOC_TEXT_BYTES)
+    expect(direct.status).toBe('partial')
+    expect(direct.statusReason).toBe('text-truncated')
+    expect(direct.sections.length).toBeGreaterThan(0)
+    expect(direct.sections[0]?.headerRow).toContain('val_0_0')
+    for (const section of direct.sections) {
+      expect(section.locator.kind).toBe('sheet')
+      if (section.locator.kind === 'sheet') expect(section.locator.rowEnd).toBeLessThanOrEqual(6_000)
+    }
+
+    const dir = mkdtempSync(join(tmpdir(), 'kb-xls-20k-'))
+    const filePath = join(dir, 'large-400k.xls')
+    writeFileSync(filePath, buffer)
+    const pool = createExtractionPool({ maxWorkers: 1 })
+    try {
+      const extracted = await pool.extractFile('xls-20k', {
+        sourceRoot: dir,
+        filePath,
+        relPath: 'large-400k.xls',
+      })
+      expect(extracted.ok).toBe(true)
+      if (!extracted.ok || extracted.hashOnly === true) throw new Error('expected extracted document')
+      expect(extracted.doc.status).toBe('partial')
+      expect(extracted.doc.statusReason).toBe('text-truncated')
+      expect(extracted.chunks.length).toBeGreaterThan(0)
+    } finally {
+      await pool.dispose()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 30_000)
+
+  it('bounds multi-sheet BIFF8 workbooks via dynamic cumulative sheetRows', () => {
+    const CFB = createRequire(import.meta.url)('cfb') as typeof import('cfb')
+    const mulRkRecord = (row: number, cols: number): Buffer => {
+      const payload = Buffer.alloc(6 + cols * 6)
+      payload.writeUInt16LE(row, 0)
+      payload.writeUInt16LE(0, 2)
+      for (let col = 0; col < cols; col += 1) {
+        const rkVal = row * cols + col
+        payload.writeUInt16LE(0, 4 + col * 6)
+        payload.writeUInt32LE(((rkVal << 2) | 0x02) >>> 0, 6 + col * 6)
+      }
+      payload.writeUInt16LE(cols - 1, 4 + cols * 6)
+      return biffRecord(0x00bd, payload)
+    }
+    const globalsBofPayload = Buffer.alloc(16)
+    globalsBofPayload.writeUInt16LE(0x0600, 0)
+    globalsBofPayload.writeUInt16LE(0x0005, 2)
+    const sheetBofPayload = Buffer.alloc(16)
+    sheetBofPayload.writeUInt16LE(0x0600, 0)
+    sheetBofPayload.writeUInt16LE(0x0010, 2)
+    const sheetChunks: Buffer[] = [biffRecord(0x0809, sheetBofPayload)]
+    for (let row = 0; row < 1_500; row += 1) sheetChunks.push(mulRkRecord(row, 20))
+    sheetChunks.push(biffRecord(0x000a))
+    const singleSheet = Buffer.concat(sheetChunks)
+
+    const sheetCount = 5
+    const boundSheetSize = 4 + 10
+    const globalsHeaderSize = 4 + globalsBofPayload.byteLength
+    const globalsEndSize = 4
+    const globalsTotal = globalsHeaderSize + sheetCount * boundSheetSize + globalsEndSize
+    const globalsParts: Buffer[] = [biffRecord(0x0809, globalsBofPayload)]
+    for (let sheet = 0; sheet < sheetCount; sheet += 1) {
+      const bsPayload = Buffer.alloc(10)
+      bsPayload.writeUInt32LE(globalsTotal + sheet * singleSheet.byteLength, 0)
+      bsPayload.writeUInt16LE(0, 4)
+      bsPayload.writeUInt8(2, 6)
+      bsPayload.writeUInt8(0, 7)
+      bsPayload.write(`S${sheet + 1}`, 8, 'ascii')
+      globalsParts.push(biffRecord(0x0085, bsPayload))
+    }
+    globalsParts.push(biffRecord(0x000a))
+    const stream = Buffer.concat([
+      ...globalsParts,
+      ...Array.from({ length: sheetCount }, () => singleSheet),
+    ])
+    const container = CFB.utils.cfb_new()
+    CFB.utils.cfb_add(container, 'Workbook', stream)
+    const doc = extractXls(Buffer.from(CFB.write(container, { type: 'buffer' })), MAX_DOC_TEXT_BYTES)
+    expect(doc.status).toBe('partial')
+    expect(doc.statusReason).toBe('text-truncated')
+    const sheetNames = new Set<string>()
+    for (const section of doc.sections) {
+      expect(section.locator.kind).toBe('sheet')
+      if (section.locator.kind === 'sheet') {
+        sheetNames.add(section.locator.sheet)
+        expect(section.locator.rowEnd).toBeLessThanOrEqual(1_200)
+      }
+    }
+    expect([...sheetNames]).toEqual(['S1', 'S2', 'S3', 'S4', 'S5'])
+  })
+
+  it('fails closed before XLSX.read when SST strings exceed cap or row 0 exceeds cell budget', () => {
+    const CFB = createRequire(import.meta.url)('cfb') as typeof import('cfb')
+    const XLSX = createRequire(import.meta.url)('xlsx') as typeof import('xlsx')
+    const readSpy = vi.spyOn(XLSX, 'read')
+    try {
+      const globalsBof = Buffer.alloc(16)
+      globalsBof.writeUInt16LE(0x0600, 0)
+      globalsBof.writeUInt16LE(0x0005, 2)
+      const sstFirst = Buffer.alloc(8 + 7_992)
+      sstFirst.writeUInt32LE(500_001, 0)
+      sstFirst.writeUInt32LE(500_001, 4)
+      const continueChunks = Array.from({ length: 188 }, () => biffRecord(0x003c, Buffer.alloc(8_000)))
+      const sstStream = Buffer.concat([
+        biffRecord(0x0809, globalsBof),
+        biffRecord(0x00fc, sstFirst),
+        ...continueChunks,
+        biffRecord(0x000a),
+      ])
+      const sstCfb = CFB.utils.cfb_new()
+      CFB.utils.cfb_add(sstCfb, 'Workbook', sstStream)
+      const sstDoc = extractXls(Buffer.from(CFB.write(sstCfb, { type: 'buffer' })))
+      expect(sstDoc.status).toBe('skipped')
+      expect(sstDoc.statusReason).toBe('legacy-xls-unsupported')
+
+      const sheetBof = Buffer.alloc(16)
+      sheetBof.writeUInt16LE(0x0600, 0)
+      sheetBof.writeUInt16LE(0x0010, 2)
+      const bsPayload = Buffer.alloc(10)
+      bsPayload.writeUInt32LE(4 + 16 + 4 + 10 + 4, 0)
+      bsPayload.writeUInt8(2, 6)
+      bsPayload.write('S1', 8, 'ascii')
+      const widePayload = Buffer.alloc(6 + 250 * 6)
+      widePayload.writeUInt16LE(249, 4 + 250 * 6)
+      const wideMulRk = biffRecord(0x00bd, widePayload)
+      const row0Stream = Buffer.concat([
+        biffRecord(0x0809, globalsBof),
+        biffRecord(0x0085, bsPayload),
+        biffRecord(0x000a),
+        biffRecord(0x0809, sheetBof),
+        ...Array.from({ length: 500 }, () => wideMulRk),
+        biffRecord(0x000a),
+      ])
+      const row0Cfb = CFB.utils.cfb_new()
+      CFB.utils.cfb_add(row0Cfb, 'Workbook', row0Stream)
+      const row0Doc = extractXls(Buffer.from(CFB.write(row0Cfb, { type: 'buffer' })))
+      expect(row0Doc.status).toBe('skipped')
+      expect(row0Doc.statusReason).toBe('legacy-xls-unsupported')
+
+      expect(readSpy).not.toHaveBeenCalled()
+    } finally {
+      readSpy.mockRestore()
+    }
   })
 
   for (const id of ['m1-rtf', 'm1-html', 'm1-ooxml'] as const) {

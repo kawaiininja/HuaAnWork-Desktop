@@ -263,10 +263,6 @@ function readPersistDirectory(ppt: Buffer, persistOffset: number): StageResult<M
   return { ok: true, value: persistMap }
 }
 
-/**
- * Decodes one text atom. `TextCharsAtom` is UTF-16LE (an odd trailing byte is
- * dropped); `TextBytesAtom` bytes widen to UTF-16 with a zero high byte.
- */
 /** MS-PPT stores paragraph breaks as CR and soft breaks as vertical tab. */
 function normalizePptText(text: string): string {
   let normalized = ''
@@ -287,6 +283,10 @@ function normalizePptText(text: string): string {
   return normalized
 }
 
+/**
+ * Decodes one text atom. `TextCharsAtom` is UTF-16LE (an odd trailing byte is
+ * dropped); `TextBytesAtom` bytes widen to UTF-16 with a zero high byte.
+ */
 function decodePptTextAtom(ppt: Buffer, record: PptRecord): string {
   const byteLength = record.bodyEnd - record.bodyStart
   if (record.type === RECORD_TYPE_TEXT_CHARS_ATOM) {

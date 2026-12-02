@@ -11,11 +11,16 @@
  *    `inBounds`（任何越界 → `legacy-xls-unsupported`），记录数超过
  *    `MAX_BIFF_RECORDS` 显式 fail-closed（绝不静默停止扫描后继续读表），首条必须
  *    是 BIFF8/BIFF5 的 `BOF`，任意 `FILEPASS` → `encrypted`，BIFF5 只接受已实测
- *    锁定的 codepage `936`（其余代码页绝不猜译）；
+ *    锁定的 codepage `936`（其余代码页绝不猜译）；同时统计 SST 去重字符串数
+ *    （超过 `MAX_XLS_SST_STRINGS` fail-closed）与各行实际单元格计数，若全表
+ *    超过 `MAX_XLS_MATERIALIZED_CELLS` 则按行预算计算精确 `sheetRows` 传入
+ *    `XLSX.read` 并标为截断（单行首行即超限则 fail-closed），防止 256 MB Worker
+ *    在物化阶段 OOM；
  * 5. SheetJS 必须真正惰性加载：模块顶部只创建 `createRequire` 与缓存 loader，
  *    预检全部通过后才 `require('xlsx')`；
- * 6. 按真实单元格遍历（禁用 `sheet_to_json`，也不按 `!ref` / `DIMENSIONS`
- *    稠密扫空格）。每 200 个非空行成批产出
+ * 6. 以 `dense: true, cellText: false` 解析并直接遍历 `worksheet['!data']`
+ *    稀疏数组下标（禁用 `sheet_to_json`，也不按 `!ref` / `DIMENSIONS` 稠密扫
+ *    空格，不额外构建/排序 `SparseCell[]`）。每 200 个非空行成批产出
  *    `{ kind: 'sheet', sheet, rowStart, rowEnd }` section（1 基行号 + `headerRow`，
  *    对齐 `ooxml.ts` 的 xlsx 契约）；每拼一行即累计 UTF-8 字节，达到
  *    `maxDocTextBytes` 立即用 `truncateToUtf8Bytes` 封口当前 section 并停止所有
@@ -28,7 +33,7 @@
 
 import { createRequire } from 'node:module'
 
-import type { WorkBook, WorkSheet } from 'xlsx'
+import type { CellObject, WorkBook, WorkSheet } from 'xlsx'
 
 import type { ExtractedDocument, ExtractedSection } from '../types.ts'
 import type { LegacyOfficeStatusReason } from './ole2-preflight.ts'
@@ -63,14 +68,43 @@ const XLSX_SECTION_ROWS = 200
 
 /** BIFF 记录数硬上限；超限显式 fail-closed，严禁静默停止扫描后继续读表。 */
 const MAX_BIFF_RECORDS = 500_000
+/** SheetJS dense 物化单元格预算：在 256 MB Worker 堆内安全完成解析并触发截断。 */
+const MAX_XLS_MATERIALIZED_CELLS = 120_000
+/** BIFF8 SST 去重字符串数硬上限，防止超大共享字符串表在 SheetJS 解析时打穿堆。 */
+const MAX_XLS_SST_STRINGS = 500_000
+/** MS-XLS 行号为 16 位无符号整数（0..65535）。 */
+const MAX_BIFF_ROWS = 65_536
 
 const BIFF_RECORD_HEADER_BYTES = 4
+const BIFF_BOF_BIFF2 = 0x0009
+const BIFF_BOF_BIFF3 = 0x0209
+const BIFF_BOF_BIFF4 = 0x0409
 const BIFF_BOF = 0x0809
 const BIFF_EOF = 0x000a
 const BIFF_FILEPASS = 0x002f
+const BIFF_CONTINUE = 0x003c
 const BIFF_CODEPAGE = 0x0042
+const BIFF_MULRK = 0x00bd
+const BIFF_SST = 0x00fc
 const BIFF8_VERSION = 0x0600
 const BIFF5_VERSION = 0x0500
+
+/** MS-XLS 携带可物化单元格的记录类型（不含仅样式占位的 BLANK/MULBLANK）。 */
+const BIFF_SINGLE_CELL_RECORDS: ReadonlySet<number> = new Set([
+  0x0002, // BIFF2INT
+  0x0003, // BIFF2NUM
+  0x0004, // BIFF2STR
+  0x0005, // BIFF2BOOLERR
+  0x0006, // BIFF2FORMULA
+  0x00d6, // RString
+  0x00fd, // LabelSst
+  0x0203, // Number
+  0x0204, // Label
+  0x0205, // BoolErr
+  0x0206, // BIFF3/4 Formula
+  0x027e, // RK
+  0x0406, // Formula
+])
 
 /**
  * M2-1 只锁定 D1/X2 已实测的 codepage `936`；`437` / `950` / `1200` / `1252` /
@@ -79,13 +113,17 @@ const BIFF5_VERSION = 0x0500
 const SUPPORTED_BIFF5_CODEPAGES: ReadonlySet<number> = new Set([936])
 
 type BiffPreflightResult =
-  | { readonly ok: true }
+  | {
+    readonly ok: true
+    readonly sheetRows?: number
+    readonly rowTruncated: boolean
+  }
   | {
     readonly ok: false
     readonly reason: 'encrypted' | 'legacy-xls-biff5-unsupported' | 'legacy-xls-unsupported'
   }
 
-const BIFF_VALID: BiffPreflightResult = { ok: true }
+const BIFF_VALID: BiffPreflightResult = { ok: true, rowTruncated: false }
 /** 显式 `malformed: true` 的等价结果：结构未知 / 越界 / 超限都 fail-closed。 */
 const BIFF_MALFORMED: BiffPreflightResult = { ok: false, reason: 'legacy-xls-unsupported' }
 const BIFF_ENCRYPTED: BiffPreflightResult = { ok: false, reason: 'encrypted' }
@@ -111,13 +149,23 @@ function skippedXlsDocument(extractConfigHash: string, statusReason: LegacyOffic
  * explicit fail-closed result (the spike's `malformed: true`), never a silent
  * scan stop that would let the damaged workbook through to SheetJS.
  */
-function preflightBiffStream(stream: Buffer, maxRecords = MAX_BIFF_RECORDS): BiffPreflightResult {
+function preflightBiffStream(
+  stream: Buffer,
+  maxRecords = MAX_BIFF_RECORDS,
+  maxMaterializedCells = MAX_XLS_MATERIALIZED_CELLS,
+): BiffPreflightResult {
   const length = stream.byteLength
   let offset = 0
   let records = 0
   let biffVersion = 0
   let biff5Codepage: number | undefined
   let globalsEnded = false
+  let substreamDepth = 0
+  let inSst = false
+  let sstUnique = 0
+  let sstPayloadBytes = 0
+  let cellsPerRow: Uint32Array | undefined
+  let totalCells = 0
 
   while (offset < length) {
     // Fewer than 4 remaining bytes cannot hold a record header: only zero
@@ -136,10 +184,27 @@ function preflightBiffStream(stream: Buffer, maxRecords = MAX_BIFF_RECORDS): Bif
     }
     if (recId === BIFF_FILEPASS) return BIFF_ENCRYPTED
 
-    if (!globalsEnded) {
-      if (recId === BIFF_CODEPAGE && biffVersion === BIFF5_VERSION && recLen >= 2 && biff5Codepage === undefined) {
-        biff5Codepage = stream.readUInt16LE(offset + 4)
-      } else if (recId === BIFF_EOF) {
+    if (recId === BIFF_SST && recLen >= 8) {
+      inSst = true
+      sstUnique = stream.readUInt32LE(offset + 8)
+      sstPayloadBytes = recLen - 8
+      if (Math.min(sstUnique, Math.floor(sstPayloadBytes / 3)) > MAX_XLS_SST_STRINGS) {
+        return BIFF_MALFORMED
+      }
+    } else if (inSst && recId === BIFF_CONTINUE) {
+      sstPayloadBytes += recLen
+      if (Math.min(sstUnique, Math.floor(sstPayloadBytes / 3)) > MAX_XLS_SST_STRINGS) {
+        return BIFF_MALFORMED
+      }
+    } else {
+      inSst = false
+    }
+
+    if (recId === BIFF_BOF || recId === BIFF_BOF_BIFF4 || recId === BIFF_BOF_BIFF3 || recId === BIFF_BOF_BIFF2) {
+      substreamDepth += 1
+    } else if (recId === BIFF_EOF) {
+      if (substreamDepth > 0) substreamDepth -= 1
+      if (!globalsEnded && substreamDepth === 0) {
         globalsEnded = true
         if (
           biffVersion === BIFF5_VERSION
@@ -147,6 +212,27 @@ function preflightBiffStream(stream: Buffer, maxRecords = MAX_BIFF_RECORDS): Bif
         ) {
           return BIFF5_CODEPAGE_UNSUPPORTED
         }
+      }
+    } else if (
+      !globalsEnded
+      && recId === BIFF_CODEPAGE
+      && biffVersion === BIFF5_VERSION
+      && recLen >= 2
+      && biff5Codepage === undefined
+    ) {
+      biff5Codepage = stream.readUInt16LE(offset + 4)
+    } else if (substreamDepth <= 1) {
+      let cellAdd = 0
+      if (recId === BIFF_MULRK) {
+        cellAdd = recLen >= 12 ? Math.floor((recLen - 6) / 6) : 0
+      } else if (BIFF_SINGLE_CELL_RECORDS.has(recId) && recLen >= 2) {
+        cellAdd = 1
+      }
+      if (cellAdd > 0) {
+        const row = stream.readUInt16LE(offset + 4)
+        cellsPerRow ??= new Uint32Array(MAX_BIFF_ROWS)
+        cellsPerRow[row] = (cellsPerRow[row] ?? 0) + cellAdd
+        totalCells += cellAdd
       }
     }
     offset += 4 + recLen
@@ -168,40 +254,40 @@ function preflightBiffStream(stream: Buffer, maxRecords = MAX_BIFF_RECORDS): Bif
   ) {
     return BIFF5_CODEPAGE_UNSUPPORTED
   }
-  return BIFF_VALID
-}
-
-interface SparseCell {
-  readonly row: number
-  readonly column: number
-  readonly value: string
-}
-
-/**
- * Collects cells SheetJS actually stored. `!ref` is ignored: BIFF `DIMENSIONS`
- * can claim a 65536×256 grid while only a handful of keys exist.
- */
-function collectSparseCells(xlsx: XlsxModule, worksheet: WorkSheet): SparseCell[] {
-  const cells: SparseCell[] = []
-  for (const key of Object.keys(worksheet)) {
-    if (key.startsWith('!')) continue
-    const raw = worksheet[key] as { readonly v?: unknown } | undefined
-    const value = raw?.v
-    if (value === undefined || value === null || value === '') continue
-    const address = xlsx.utils.decode_cell(key)
-    cells.push({ row: address.r, column: address.c, value: String(value) })
+  if (totalCells <= maxMaterializedCells || cellsPerRow === undefined) {
+    return BIFF_VALID
   }
-  cells.sort((left, right) => (left.row - right.row) || (left.column - right.column))
-  return cells
+  let accumulated = 0
+  let limitRow = 0
+  for (let row = 0; row < MAX_BIFF_ROWS; row += 1) {
+    const rowCells = cellsPerRow[row] ?? 0
+    if (accumulated + rowCells > maxMaterializedCells) break
+    accumulated += rowCells
+    limitRow = row + 1
+  }
+  if (accumulated === 0) return BIFF_MALFORMED
+  return { ok: true, sheetRows: limitRow, rowTruncated: true }
 }
 
-/** Joins a row's non-empty stored cells by `\t` without padding sparse column gaps (matches `ooxml.ts`). */
-function lineForRow(cells: readonly SparseCell[], from: number, to: number): string {
+function parseArrayIndex(key: string): number {
+  const index = Number(key)
+  if (!Number.isInteger(index) || index < 0 || String(index) !== key) return -1
+  return index
+}
+
+/** Joins one dense row's non-empty cells by `\t` without padding sparse column gaps (matches `ooxml.ts`). */
+function readDenseRowLine(row: readonly (CellObject | undefined)[]): string | undefined {
   let line = ''
-  for (let index = from; index < to; index += 1) {
-    line += (index > from ? '\t' : '') + (cells[index]?.value ?? '')
+  let hasCell = false
+  for (const colKey of Object.keys(row)) {
+    const column = parseArrayIndex(colKey)
+    if (column < 0) continue
+    const value: unknown = row[column]?.v
+    if (value === undefined || value === null || value === '') continue
+    line += (hasCell ? '\t' : '') + String(value)
+    hasCell = true
   }
-  return line
+  return hasCell ? line : undefined
 }
 
 interface WorkbookTextResult {
@@ -210,19 +296,19 @@ interface WorkbookTextResult {
 }
 
 /**
- * Streaming walk over stored cells (never `sheet_to_json`, never the `!ref`
- * rectangle). Non-empty rows are grouped into `XLSX_SECTION_ROWS` sections.
- * `headerRow` is the sheet's first non-empty row bounded to remaining budget,
- * and locators use that row's real 1-based number. UTF-8 bytes are tracked row
- * by row without materializing all rows up front; once `maxDocTextBytes` would
- * be exceeded the current section is closed with `truncateToUtf8Bytes` and
- * every further row / sheet read stops.
+ * Streaming walk over `dense` worksheet rows (`worksheet['!data']`, never
+ * `sheet_to_json` and never the `!ref` rectangle). Non-empty rows are grouped
+ * into `XLSX_SECTION_ROWS` sections. `headerRow` is the sheet's first
+ * non-empty row bounded to remaining budget, and locators use that row's real
+ * 1-based number. UTF-8 bytes are tracked row by row without building an
+ * intermediate `SparseCell[]` array; once `maxDocTextBytes` would be exceeded
+ * the current section is closed with `truncateToUtf8Bytes` and every further
+ * row / sheet read stops.
  *
  * Truncation is a normal return value: no exception is used, so the SheetJS
  * fallback `catch` can never rewrite it.
  */
 function readWorkbookText(
-  xlsx: XlsxModule,
   workbook: WorkBook,
   maxDocTextBytes: number,
 ): WorkbookTextResult {
@@ -233,8 +319,8 @@ function readWorkbookText(
   for (const sheetName of workbook.SheetNames) {
     const worksheet: WorkSheet | undefined = workbook.Sheets[sheetName]
     if (worksheet === undefined) continue
-    const cells = collectSparseCells(xlsx, worksheet)
-    if (cells.length === 0) continue
+    const denseRows = worksheet['!data']
+    if (!Array.isArray(denseRows)) continue
 
     let lines: string[] = []
     let sectionBytes = 0
@@ -260,14 +346,13 @@ function readWorkbookText(
       })
     }
 
-    let cursor = 0
-    while (cursor < cells.length) {
-      const row = cells[cursor]?.row
-      if (row === undefined) break
-      let next = cursor + 1
-      while (next < cells.length && cells[next]?.row === row) next += 1
-      const line = lineForRow(cells, cursor, next)
-      cursor = next
+    for (const rowKey of Object.keys(denseRows)) {
+      const row = parseArrayIndex(rowKey)
+      if (row < 0) continue
+      const rowCells = denseRows[row]
+      if (!Array.isArray(rowCells)) continue
+      const line = readDenseRowLine(rowCells)
+      if (line === undefined) continue
 
       if (headerRow === undefined) {
         headerRow = truncateToUtf8Bytes(line, Math.max(0, budget - usedBytes))
@@ -332,19 +417,23 @@ export function extractLegacyXlsDocument(input: LegacyOfficeExtractionInput): Ex
     const xlsx = loadXlsx()
     const workbook = xlsx.read(input.buffer, {
       type: 'buffer',
+      dense: true,
       cellFormula: false,
       cellHTML: false,
       cellStyles: false,
       cellNF: false,
+      cellText: false,
       WTF: false,
+      ...(biff.sheetRows === undefined ? {} : { sheetRows: biff.sheetRows }),
     })
-    const text = readWorkbookText(xlsx, workbook, input.maxDocTextBytes)
+    const text = readWorkbookText(workbook, input.maxDocTextBytes)
+    const truncated = text.truncated || biff.rowTruncated
     return {
       format: 'xls',
       extractMode: 'text',
       extractConfigHash: input.extractConfigHash,
-      status: text.truncated ? 'partial' : 'indexed',
-      ...(text.truncated ? { statusReason: 'text-truncated' } : {}),
+      status: truncated ? 'partial' : 'indexed',
+      ...(truncated ? { statusReason: 'text-truncated' } : {}),
       sections: text.sections,
     }
   } catch {

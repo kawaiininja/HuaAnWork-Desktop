@@ -13,9 +13,13 @@
  * 7. 8 位压缩片段按 MS-DOC 映射解码；正文与 `PlcfHdd` 各 story 按各自 CP
  *    区间流式执行字段码状态机与 `\x07` / `\r\n` 规范化，避免字段码指令与
  *    后续 story 坐标互相干扰，并按规范化可见 UTF-8 输出计量 `maxDocTextBytes`；
+ *    字段嵌套超 `MAX_DOC_FIELD_DEPTH` 或未闭合隐藏字段触发 fail-closed
+ *    （正文返回 `legacy-doc-unsupported`，页眉页脚 story 降级为
+ *    `legacy-doc-headers-footers-unsupported`）；
  * 8. 片字节总和超过 `min(max(WordDocument 长度 * 2, MAX_DOC_TEXT_BYTES * 2), 64 MiB)`
  *    时直接 `legacy-doc-unsupported`，避免同一段字节被重复引用打穿 Worker 堆；
- *    文本总量受 `maxDocTextBytes` 约束，截断绝不劈裂 UTF-8 字符或 UTF-16 代理对。
+ *    文本总量受 `maxDocTextBytes` 约束，`buildFileSections` 仅在有界窗口内
+ *    回找换行，截断绝不劈裂 UTF-8 字符或 UTF-16 代理对。
  *
  * 本文件会被 Worker / 测试以 `.ts` 源码直接加载（Node type-stripping），
  * 因此不得使用 `enum`、构造器参数属性或 `namespace`；纯类型导入必须写
@@ -49,6 +53,8 @@ const MAX_GRPPRL_COUNT = 10_000
 const MAX_DOC_PIECES = 200_000
 /** PlcfHdd story 数硬上限：逐 story 解码全量扫 piece，无界时 O(stories×pieces) 可撞 60s 超时。 */
 const MAX_DOC_HDD_STORIES = 512
+/** Word 字段嵌套深度硬上限（Word 自身上限 20 层）；防止重复 `\x13` 打爆 Worker 256 MB 堆。 */
+const MAX_DOC_FIELD_DEPTH = 64
 /** 片表总展开字节数硬上限，防止重叠片乘出远超流大小与预算的大文本。 */
 const MAX_DOC_RAW_BYTES = 64 * 1024 * 1024
 /** 流式解码输出字符批刷新阈值。 */
@@ -219,6 +225,7 @@ interface NormalizedDocSpanResult {
   readonly text: string
   readonly usedBytes: number
   readonly truncated: boolean
+  readonly malformedField: boolean
 }
 
 function pieceTableRawBytes(pieces: readonly DocPiece[]): number {
@@ -248,6 +255,7 @@ function decodeNormalizedCpSpan(
   let outCodes: number[] = []
   let usedBytes = 0
   let truncated = false
+  let fieldDepthExceeded = false
 
   const displaySegments: boolean[] = []
   let hiddenCount = 0
@@ -322,6 +330,10 @@ function decodeNormalizedCpSpan(
 
   const consumeCodeUnit = (code: number): boolean => {
     if (code === FIELD_BEGIN) {
+      if (displaySegments.length >= MAX_DOC_FIELD_DEPTH) {
+        fieldDepthExceeded = true
+        return false
+      }
       displaySegments.push(false)
       hiddenCount += 1
       return true
@@ -344,17 +356,18 @@ function decodeNormalizedCpSpan(
   }
 
   const finalize = (): NormalizedDocSpanResult => {
-    if (!truncated && pendingHighSurrogate !== undefined) {
+    const malformedField = fieldDepthExceeded || (!truncated && hiddenCount > 0)
+    if (!truncated && !fieldDepthExceeded && pendingHighSurrogate !== undefined) {
       const hi = pendingHighSurrogate
       pendingHighSurrogate = undefined
       pushOutputCode(hi, 3)
     }
-    if (!truncated && pendingCr) {
+    if (!truncated && !fieldDepthExceeded && pendingCr) {
       pendingCr = false
       pushOutputCode(0x0a, 1)
     }
     if (outCodes.length > 0) chunks.push(String.fromCharCode(...outCodes))
-    return { text: chunks.join(''), usedBytes, truncated }
+    return { text: chunks.join(''), usedBytes, truncated, malformedField }
   }
 
   for (const piece of pieces) {
@@ -388,8 +401,13 @@ function buildFileSections(text: string): ExtractedSection[] {
     if (end < text.length) {
       const last = text.charCodeAt(end - 1)
       if (last >= 0xd800 && last <= 0xdbff) end -= 1
-      const lineBreak = text.lastIndexOf('\n', end - 1)
-      if (lineBreak >= start + Math.floor(DOC_SECTION_TARGET_CHARS / 2)) end = lineBreak + 1
+      const minBreak = start + Math.floor(DOC_SECTION_TARGET_CHARS / 2)
+      for (let index = end - 1; index >= minBreak; index -= 1) {
+        if (text.charCodeAt(index) === 0x0a) {
+          end = index + 1
+          break
+        }
+      }
     }
     if (end <= start) end = Math.min(text.length, start + DOC_SECTION_TARGET_CHARS)
     const chunk = text.slice(start, end)
@@ -471,6 +489,9 @@ export function extractLegacyDocDocument(input: LegacyOfficeExtractionInput): Ex
 
   const budget = Number.isFinite(input.maxDocTextBytes) ? Math.max(0, Math.floor(input.maxDocTextBytes)) : 0
   const bodyDecoded = decodeNormalizedCpSpan(wordStream, pieces, 0, fields.ccpText, budget)
+  if (bodyDecoded.malformedField) {
+    return skippedDocument(input.extractConfigHash, 'legacy-doc-unsupported')
+  }
   const bodySections = buildFileSections(bodyDecoded.text)
   let bodySectionBytes = 0
   for (const section of bodySections) bodySectionBytes += Buffer.byteLength(section.text, 'utf8')
@@ -523,6 +544,10 @@ export function extractLegacyDocDocument(input: LegacyOfficeExtractionInput): Ex
           storyBase + end,
           storyLimit,
         )
+        if (storyDecoded.malformedField) {
+          headersFootersUnsupported = true
+          continue
+        }
         if (storyDecoded.truncated) headerTruncated = true
         for (const line of storyDecoded.text.split('\n')) {
           if (line.trim() === '' || seenLines.has(line)) continue
