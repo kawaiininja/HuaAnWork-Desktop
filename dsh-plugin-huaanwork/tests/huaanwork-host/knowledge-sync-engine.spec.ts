@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { EventEmitter } from 'node:events'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -11,11 +12,13 @@ import {
   WIN32_FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
 } from '../../src/huaanwork-host/knowledge/cloud-placeholder.ts'
 import { createExtractionPool } from '../../src/huaanwork-host/knowledge/extraction-pool.ts'
+import { computeExtractConfigHash } from '../../src/huaanwork-host/knowledge/extractors/extract-config.ts'
 import { createKnowledgeStorageClient } from '../../src/huaanwork-host/knowledge/storage-client.ts'
 import { createKnowledgeSyncEngine, type SyncWatcherHandle } from '../../src/huaanwork-host/knowledge/sync-engine.ts'
 import { readKnowledgeEvents } from '../../src/huaanwork-host/knowledge/events.ts'
 import { readKnowledgeBases, writeKnowledgeBases } from '../../src/huaanwork-host/knowledge/registry.ts'
 import { neutralKnowledgeRootPath, neutralKnowledgeWikiRootPath } from '../../src/huaanwork-host/workspace-state.ts'
+import { generateLegacyOfficeFixture } from '../fixtures/knowledge/legacy-office/generators.ts'
 
 function createFakeWatcher(): SyncWatcherHandle & { emitChange: (name: string) => void; emitError: (err: Error) => void; closed: boolean } {
   const ee = new EventEmitter()
@@ -34,6 +37,62 @@ function makeSyncTempDir(prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix))
   syncTempDirs.push(dir)
   return dir
+}
+
+interface LegacySeedRow {
+  readonly relPath: string
+  readonly sha256: string
+  readonly size: number
+  readonly mtimeMs: number
+}
+
+/**
+ * 写入带确定性 mtime 的旧版 Office 种子文件，并按 `walkSourceDirectory` 的同一口径
+ * （`lstat({ bigint: true })` 的整数毫秒）返回真实 `size` / `mtimeMs`，保证「未改动」
+ * 与对账门闩严格一致。
+ */
+function writeLegacySeedFile(dir: string, relPath: string, bytes: Buffer, mtime: Date): LegacySeedRow {
+  const filePath = join(dir, relPath)
+  writeFileSync(filePath, bytes)
+  utimesSync(filePath, mtime, mtime)
+  const stat = statSync(filePath, { bigint: true })
+  return {
+    relPath,
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+    size: Number(stat.size),
+    mtimeMs: Number(stat.mtimeMs),
+  }
+}
+
+/** 播种 M1 时代的历史行：旧指纹 + `unsupported-format` + 正确 sha256 与真实元数据。 */
+async function seedLegacyM1Row(
+  storage: ReturnType<typeof createKnowledgeStorageClient>,
+  kbId: string,
+  row: LegacySeedRow,
+  format: string,
+): Promise<void> {
+  await storage.upsertDocument(kbId, {
+    relPath: row.relPath,
+    normPath: row.relPath,
+    sha256: row.sha256,
+    size: row.size,
+    mtimeMs: row.mtimeMs,
+    format,
+    extractMode: 'none',
+    extractConfigHash: computeExtractConfigHash({ pipelineVersion: 'm1-v1' }),
+    status: 'skipped',
+    statusReason: 'unsupported-format',
+    chunks: [],
+  })
+}
+
+async function mergedChunkText(
+  storage: ReturnType<typeof createKnowledgeStorageClient>,
+  kbId: string,
+  docId: string,
+): Promise<string> {
+  const chunks = await storage.getDocChunks(kbId, docId, 0, 200)
+  return chunks.map(chunk => chunk.content).join('\n')
 }
 
 describe('knowledge Extraction Worker pool, cloud probe, and sync engine', () => {
@@ -302,7 +361,11 @@ describe('knowledge Extraction Worker pool, cloud probe, and sync engine', () =>
       expect(watchers.length).toBeGreaterThan(watchersBeforeResume)
       expect(watchers.at(-2)?.closed).toBe(true)
       expect(watchers.at(-1)?.closed).toBe(false)
-      expect(engine.getState('kb-a')?.phase).toBe('watching')
+      // 120ms 周期对账可能在恢复对账落定后立刻开跑（相位合法地短暂回到 syncing），
+      // 等待稳态 watching，避免瞬时断言与后台对账竞态。
+      await vi.waitFor(() => {
+        expect(engine.getState('kb-a')?.phase).toBe('watching')
+      }, { timeout: 2_000 })
       expect((await storage.listDocs('kb-a')).docs.some(d => d.relPath === 'after-resume.md')).toBe(true)
 
       // 4. pauseWatch stops periodic & resume reconcile; resumeWatch rebuilds watcher & triggers immediate reconcile
@@ -1148,4 +1211,329 @@ describe('knowledge Extraction Worker pool, cloud probe, and sync engine', () =>
       await storage.dispose(900)
     }
   })
+
+  it('re-extracts M1-era legacy Office rows only through hashProbe or rebuildIndex (spec §6.3)', async () => {
+    const root = makeSyncTempDir('kb-legacy-upgrade-')
+    const profileDir = join(root, 'profile')
+    const sourceDir = join(root, 'src')
+    mkdirSync(profileDir, { recursive: true })
+    mkdirSync(sourceDir, { recursive: true })
+    const seededAt = new Date('2026-11-30T08:00:00.000Z')
+    const d1Row = writeLegacySeedFile(sourceDir, 'D1.doc', generateLegacyOfficeFixture('d1-standard'), seededAt)
+    const x1Row = writeLegacySeedFile(sourceDir, 'X1.xls', generateLegacyOfficeFixture('x1-biff8'), seededAt)
+    const previousFingerprint = computeExtractConfigHash({ pipelineVersion: 'm1-v1' })
+    expect(computeExtractConfigHash()).not.toBe(previousFingerprint)
+
+    const kbId = 'kb-legacy-upgrade'
+    const kbDir = neutralKnowledgeRootPath(profileDir, kbId)
+    const storage = createKnowledgeStorageClient()
+    const pool = createExtractionPool({ maxWorkers: 1 })
+    const engine = createKnowledgeSyncEngine({
+      profileDir,
+      storage,
+      pool,
+      debounceMs: 20,
+      writeStableMs: 10,
+      reconcileIntervalMs: 300_000,
+      detectCloudPlaceholder: () => 'local',
+    })
+    try {
+      // Storage Worker 的 `requireEntry` 会拒绝未打开库，必须先 openKb 再播种。
+      const opened = await storage.openKb(kbId, kbDir)
+      expect(opened.ok).toBe(true)
+      await seedLegacyM1Row(storage, kbId, d1Row, 'doc')
+      await seedLegacyM1Row(storage, kbId, x1Row, 'xls')
+      const seeded = (await storage.listDocs(kbId)).docs
+      expect(seeded).toHaveLength(2)
+      const d1DocId = seeded.find(doc => doc.relPath === 'D1.doc')?.docId
+      const x1DocId = seeded.find(doc => doc.relPath === 'X1.xls')?.docId
+      expect(d1DocId).toBeTruthy()
+      expect(x1DocId).toBeTruthy()
+
+      await engine.startKb({ id: kbId, name: '升级重提库', sourceDir, autoOrganize: false, watchPaused: true, createdAt: '2026-11-30T00:00:00.000Z' })
+
+      // (a) 常规同步：size + mtimeMs 未变，不因 m2-v1 指纹变化重提，旧行原样保留。
+      const baseline = engine.getMetricsForTest(kbId).fullRechunkCount
+      expect(baseline).toBe(0)
+      await engine.syncNow(kbId)
+      expect(engine.getMetricsForTest(kbId).fullRechunkCount).toBe(baseline)
+      let docs = (await storage.listDocs(kbId)).docs
+      for (const relPath of ['D1.doc', 'X1.xls']) {
+        expect(docs.find(doc => doc.relPath === relPath)).toMatchObject({
+          status: 'skipped',
+          statusReason: 'unsupported-format',
+          extractConfigHash: previousFingerprint,
+        })
+      }
+
+      // (b) 仅 D1 的 mtimeMs 变化：hashProbe 发现同 sha256、不同配置指纹而完整重提。
+      const bumpedMtime = new Date(seededAt.getTime() + 60_000)
+      utimesSync(join(sourceDir, 'D1.doc'), bumpedMtime, bumpedMtime)
+      await engine.syncNow(kbId)
+      expect(engine.getMetricsForTest(kbId).fullRechunkCount).toBe(baseline + 1)
+      docs = (await storage.listDocs(kbId)).docs
+      expect(docs.find(doc => doc.relPath === 'D1.doc')).toMatchObject({
+        docId: d1DocId,
+        status: 'indexed',
+        statusReason: 'legacy-doc-file-coordinates',
+        extractConfigHash: computeExtractConfigHash(),
+      })
+      expect(await mergedChunkText(storage, kbId, d1DocId!)).toContain('D1_当前正文_UTF16LE')
+      // 未动的 X1.xls 仍保留旧行（普通同步门闩不变）。
+      expect(docs.find(doc => doc.relPath === 'X1.xls')).toMatchObject({
+        status: 'skipped',
+        statusReason: 'unsupported-format',
+        extractConfigHash: previousFingerprint,
+      })
+
+      // (c) rebuildIndex 忽略元数据缓存完整重提，并保留重建前的 doc_id。
+      await engine.rebuildIndex(kbId)
+      docs = (await storage.listDocs(kbId)).docs
+      const rebuiltX1 = docs.find(doc => doc.relPath === 'X1.xls')
+      expect(rebuiltX1).toMatchObject({
+        docId: x1DocId,
+        status: 'indexed',
+        extractConfigHash: computeExtractConfigHash(),
+      })
+      expect(rebuiltX1?.statusReason).toBeNull()
+      expect(await mergedChunkText(storage, kbId, x1DocId!)).toContain('X1_SST_CONTINUE_中文_完整')
+      expect(docs.find(doc => doc.relPath === 'D1.doc')?.docId).toBe(d1DocId)
+    } finally {
+      await engine.dispose()
+      await pool.dispose()
+      await storage.dispose(900)
+    }
+  }, 60_000)
+
+  it('re-extracts config-fingerprint drift rows only on rebind, never on a normal sync (owner ruling §6.4)', async () => {
+    const root = makeSyncTempDir('kb-legacy-rebind-')
+    const profileDir = join(root, 'profile')
+    const sourceA = join(root, 'src-a')
+    const sourceB = join(root, 'src-b')
+    mkdirSync(profileDir, { recursive: true })
+    mkdirSync(sourceA, { recursive: true })
+    mkdirSync(sourceB, { recursive: true })
+    const stampedAt = new Date('2026-11-30T09:00:00.000Z')
+    const driftSource = generateLegacyOfficeFixture('d1-standard')
+    const matchedSource = generateLegacyOfficeFixture('x1-biff8')
+    const driftRow = writeLegacySeedFile(sourceA, 'drift.doc', driftSource, stampedAt)
+    const matchedRow = writeLegacySeedFile(sourceA, 'matched.xls', matchedSource, stampedAt)
+    const driftCopy = writeLegacySeedFile(sourceB, 'drift.doc', driftSource, stampedAt)
+    const matchedCopy = writeLegacySeedFile(sourceB, 'matched.xls', matchedSource, stampedAt)
+    // 重绑目标是字节与元数据完全相同的目录副本。
+    expect(driftCopy.sha256).toBe(driftRow.sha256)
+    expect(driftCopy.size).toBe(driftRow.size)
+    expect(driftCopy.mtimeMs).toBe(driftRow.mtimeMs)
+    expect(matchedCopy.sha256).toBe(matchedRow.sha256)
+    expect(matchedCopy.size).toBe(matchedRow.size)
+    expect(matchedCopy.mtimeMs).toBe(matchedRow.mtimeMs)
+
+    const kbId = 'kb-legacy-rebind'
+    const kb = {
+      id: kbId,
+      name: '重绑指纹库',
+      sourceDir: sourceA,
+      autoOrganize: false,
+      watchPaused: true,
+      createdAt: '2026-11-30T00:00:00.000Z',
+    } as const
+    const kbDir = neutralKnowledgeRootPath(profileDir, kbId)
+    const previousFingerprint = computeExtractConfigHash({ pipelineVersion: 'm1-v1' })
+    const storage = createKnowledgeStorageClient()
+    const pool = createExtractionPool({ maxWorkers: 1 })
+    const engine = createKnowledgeSyncEngine({
+      profileDir,
+      storage,
+      pool,
+      debounceMs: 20,
+      writeStableMs: 10,
+      reconcileIntervalMs: 300_000,
+      detectCloudPlaceholder: () => 'local',
+    })
+    const extractSpy = vi.spyOn(pool, 'extractFile')
+    try {
+      const opened = await storage.openKb(kbId, kbDir)
+      expect(opened.ok).toBe(true)
+      await seedLegacyM1Row(storage, kbId, driftRow, 'doc')
+      // 已匹配当前指纹的行：重绑时必须在 planReconcile 即被排除。
+      await storage.upsertDocument(kbId, {
+        relPath: matchedRow.relPath,
+        normPath: matchedRow.relPath,
+        sha256: matchedRow.sha256,
+        size: matchedRow.size,
+        mtimeMs: matchedRow.mtimeMs,
+        format: 'xls',
+        extractMode: 'none',
+        extractConfigHash: computeExtractConfigHash(),
+        status: 'skipped',
+        statusReason: 'legacy-xls-unsupported',
+        chunks: [],
+      })
+      const seeded = (await storage.listDocs(kbId)).docs
+      const driftDocId = seeded.find(doc => doc.relPath === 'drift.doc')?.docId
+      const matchedDocId = seeded.find(doc => doc.relPath === 'matched.xls')?.docId
+      expect(driftDocId).toBeTruthy()
+      expect(matchedDocId).toBeTruthy()
+
+      await engine.startKb(kb)
+
+      // 先证明普通（非重绑）同步不重提漂移行；放在重绑之前，避免断言空转。
+      const baseline = engine.getMetricsForTest(kbId).fullRechunkCount
+      await engine.syncNow(kbId)
+      expect(engine.getMetricsForTest(kbId).fullRechunkCount).toBe(baseline)
+      let docs = (await storage.listDocs(kbId)).docs
+      expect(docs.find(doc => doc.relPath === 'drift.doc')).toMatchObject({
+        docId: driftDocId,
+        status: 'skipped',
+        statusReason: 'unsupported-format',
+        extractConfigHash: previousFingerprint,
+      })
+
+      // 再重绑到字节与元数据完全相同的副本：仅配置漂移行 +1 次完整重提。
+      extractSpy.mockClear()
+      await engine.rebindSourceDir(kbId, sourceB, sourceB, () =>
+        writeKnowledgeBases(profileDir, [{ ...kb, sourceDir: sourceB }]))
+      expect(engine.getMetricsForTest(kbId).fullRechunkCount).toBe(baseline + 1)
+      // 正向对照：漂移行确经 extractFile 记录（hashProbe + 完整重提共 2 次），匹配行零调用断言才非空转。
+      expect(extractSpy.mock.calls.some(([, request]) => request.relPath === 'drift.doc'), 'drift.doc re-extracted via extractFile').toBe(true)
+      docs = (await storage.listDocs(kbId)).docs
+      expect(docs.find(doc => doc.relPath === 'drift.doc')).toMatchObject({
+        docId: driftDocId,
+        status: 'indexed',
+        statusReason: 'legacy-doc-file-coordinates',
+        extractConfigHash: computeExtractConfigHash(),
+      })
+      expect(await mergedChunkText(storage, kbId, driftDocId!)).toContain('D1_当前正文_UTF16LE')
+      // 指纹已匹配的行未进入 prepareFile / hashProbe，计数不增、原始行不变。
+      expect(extractSpy.mock.calls.filter(([, request]) => request.relPath === 'matched.xls')).toHaveLength(0)
+      expect(docs.find(doc => doc.relPath === 'matched.xls')).toMatchObject({
+        docId: matchedDocId,
+        status: 'skipped',
+        statusReason: 'legacy-xls-unsupported',
+        extractConfigHash: computeExtractConfigHash(),
+      })
+      expect((await readKnowledgeBases(profileDir))[0]?.sourceDir).toBe(sourceB)
+    } finally {
+      extractSpy.mockRestore()
+      await engine.dispose()
+      await pool.dispose()
+      await storage.dispose(900)
+    }
+  }, 60_000)
+
+  it('re-extracts a case-only rename on rebind when the extract config hash drifted', async () => {
+    const root = makeSyncTempDir('kb-legacy-case-rebind-')
+    const profileDir = join(root, 'profile')
+    const sourceA = join(root, 'src-a')
+    const sourceB = join(root, 'src-b')
+    mkdirSync(profileDir, { recursive: true })
+    mkdirSync(sourceA, { recursive: true })
+    mkdirSync(sourceB, { recursive: true })
+    const stampedAt = new Date('2026-11-30T09:00:00.000Z')
+    const bytes = generateLegacyOfficeFixture('d1-standard')
+    const seeded = writeLegacySeedFile(sourceA, 'drift.doc', bytes, stampedAt)
+    const renamed = writeLegacySeedFile(sourceB, 'Drift.doc', bytes, stampedAt)
+    expect(renamed.sha256).toBe(seeded.sha256)
+    expect(renamed.size).toBe(seeded.size)
+    expect(renamed.mtimeMs).toBe(seeded.mtimeMs)
+
+    const kbId = 'kb-legacy-case-rebind'
+    const kb = {
+      id: kbId,
+      name: '大小写重绑',
+      sourceDir: sourceA,
+      autoOrganize: false,
+      watchPaused: true,
+      createdAt: '2026-11-30T00:00:00.000Z',
+    } as const
+    const previousFingerprint = computeExtractConfigHash({ pipelineVersion: 'm1-v1' })
+    const storage = createKnowledgeStorageClient()
+    const pool = createExtractionPool({ maxWorkers: 1 })
+    const engine = createKnowledgeSyncEngine({
+      profileDir,
+      storage,
+      pool,
+      debounceMs: 20,
+      writeStableMs: 10,
+      reconcileIntervalMs: 300_000,
+      detectCloudPlaceholder: () => 'local',
+    })
+    try {
+      const opened = await storage.openKb(kbId, neutralKnowledgeRootPath(profileDir, kbId))
+      expect(opened.ok).toBe(true)
+      await seedLegacyM1Row(storage, kbId, seeded, 'doc')
+      const seededDocId = (await storage.listDocs(kbId)).docs.find(doc => doc.relPath === 'drift.doc')?.docId
+      expect(seededDocId).toBeTruthy()
+      await engine.startKb(kb)
+      engine.setCaseSensitiveForTest(kbId, false)
+
+      await engine.rebindSourceDir(kbId, sourceB, sourceB, () =>
+        writeKnowledgeBases(profileDir, [{ ...kb, sourceDir: sourceB }]))
+
+      expect(engine.getMetricsForTest(kbId).fullRechunkCount).toBe(1)
+      const docs = (await storage.listDocs(kbId)).docs
+      expect(docs.find(doc => doc.relPath === 'drift.doc')).toBeUndefined()
+      expect(docs.find(doc => doc.relPath === 'Drift.doc')).toMatchObject({
+        docId: seededDocId,
+        status: 'indexed',
+        statusReason: 'legacy-doc-file-coordinates',
+        extractConfigHash: computeExtractConfigHash(),
+      })
+      expect(docs.find(doc => doc.relPath === 'Drift.doc')?.extractConfigHash).not.toBe(previousFingerprint)
+      expect(await mergedChunkText(storage, kbId, seededDocId!)).toContain('D1_当前正文_UTF16LE')
+    } finally {
+      await engine.dispose()
+      await pool.dispose()
+      await storage.dispose(900)
+    }
+  }, 60_000)
+
+  // 负向回归：非重绑的纯大小写重命名不得触发配置指纹重提（caseRenames 分支 continue）。
+  // 仅在大小写不敏感卷有意义；Linux 默认大小写敏感会走删除+新增，故跳过。
+  it.skipIf(process.platform === 'linux')('does not re-extract a fingerprint-drift row on a case-only rename during normal sync', async () => {
+    const root = makeSyncTempDir('kb-legacy-case-')
+    const profileDir = join(root, 'profile')
+    const sourceDir = join(root, 'src')
+    mkdirSync(profileDir, { recursive: true })
+    mkdirSync(sourceDir, { recursive: true })
+    const stampedAt = new Date('2026-11-30T09:00:00.000Z')
+    const row = writeLegacySeedFile(sourceDir, 'drift.doc', generateLegacyOfficeFixture('d1-standard'), stampedAt)
+    const kbId = 'kb-legacy-case'
+    const kb = {
+      id: kbId,
+      name: '大小写负向',
+      sourceDir,
+      autoOrganize: false,
+      watchPaused: true,
+      createdAt: '2026-11-30T00:00:00.000Z',
+    } as const
+    const kbDir = neutralKnowledgeRootPath(profileDir, kbId)
+    const storage = createKnowledgeStorageClient()
+    const pool = createExtractionPool({ maxWorkers: 1 })
+    const engine = createKnowledgeSyncEngine({
+      profileDir,
+      storage,
+      pool,
+      debounceMs: 20,
+      writeStableMs: 10,
+      reconcileIntervalMs: 300_000,
+      detectCloudPlaceholder: () => 'local',
+    })
+    try {
+      expect((await storage.openKb(kbId, kbDir)).ok).toBe(true)
+      await seedLegacyM1Row(storage, kbId, row, 'doc')
+      await engine.startKb(kb)
+      const baseline = engine.getMetricsForTest(kbId).fullRechunkCount
+      renameSync(join(sourceDir, 'drift.doc'), join(sourceDir, 'DRIFT.doc'))
+      await engine.syncNow(kbId)
+      expect(engine.getMetricsForTest(kbId).fullRechunkCount).toBe(baseline)
+      const docs = (await storage.listDocs(kbId)).docs
+      expect(docs.find(d => d.relPath.toLowerCase() === 'drift.doc')?.extractConfigHash)
+        .toBe(computeExtractConfigHash({ pipelineVersion: 'm1-v1' }))
+    } finally {
+      await engine.dispose()
+      await pool.dispose()
+      await storage.dispose(900)
+    }
+  }, 60_000)
 })

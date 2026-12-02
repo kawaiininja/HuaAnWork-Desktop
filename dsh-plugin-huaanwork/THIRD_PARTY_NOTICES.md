@@ -426,6 +426,7 @@ This list records package names, versions, licenses, and how each package ships.
 | @vscode/ripgrep-darwin-x64 | 1.18.0 | MIT | installed |
 | @xterm/addon-serialize | 0.14.0 | MIT | installed |
 | @xterm/headless | 6.0.0 | MIT | installed |
+| adler-32 | 1.3.1 | Apache-2.0 | installed |
 | adm-zip | 0.6.0 | MIT | installed |
 | agent-base | 9.0.0 | MIT | installed |
 | ajv | 8.20.0 | MIT | installed |
@@ -447,6 +448,7 @@ This list records package names, versions, licenses, and how each package ships.
 | cacheable-request | 13.0.19 | MIT | installed |
 | camelcase | 5.3.1 | MIT | installed |
 | ccount | 2.0.1 | MIT | installed |
+| cfb | 1.2.2 | Apache-2.0 | installed |
 | character-entities | 2.0.2 | MIT | installed |
 | chokidar | 5.0.0 | MIT | installed |
 | chownr | 3.0.0 | BlueOak-1.0.0 | bundled |
@@ -459,6 +461,7 @@ This list records package names, versions, licenses, and how each package ships.
 | compressible | 2.0.18 | MIT | installed |
 | compression | 1.8.1 | MIT | installed |
 | content-type | 2.1.0 | MIT | installed |
+| crc-32 | 1.2.2 | Apache-2.0 | installed |
 | cross-spawn | 7.0.6 | MIT | installed |
 | data-uri-to-buffer | 4.0.1 | MIT | installed |
 | debug | 2.6.9 | MIT | installed |
@@ -698,6 +701,7 @@ This list records package names, versions, licenses, and how each package ships.
 | wrap-ansi | 6.2.0 | MIT | installed |
 | ws | 8.21.3 | MIT | installed |
 | wsl-utils | 1.0.0 | MIT | installed |
+| xlsx | 0.20.3 | Apache-2.0 | installed |
 | xmlchars | 2.2.0 | MIT | installed |
 | y18n | 4.0.3 | ISC | installed |
 | yallist | 5.0.0 | BlueOak-1.0.0 | bundled |

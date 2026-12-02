@@ -14,6 +14,9 @@
 import { MAX_DOC_TEXT_BYTES } from '../types.ts'
 import type { ExtractedDocument } from '../types.ts'
 import { computeExtractConfigHash } from './extract-config.ts'
+import { extractLegacyDocDocument } from './legacy-doc.ts'
+import { extractLegacyPptDocument } from './legacy-ppt.ts'
+import { extractLegacyXlsDocument } from './legacy-xls.ts'
 import { extractOoxmlDocument } from './ooxml.ts'
 import { extractPdfTextDocument } from './pdf-text.ts'
 import { extractTextDocument, TEXT_EXTENSIONS } from './text.ts'
@@ -100,6 +103,15 @@ export async function extractFromBuffer(input: ExtractFromBufferInput): Promise<
     if (ext === '.pdf') {
       return await extractPdfTextDocument({ buffer: input.buffer, extractConfigHash, maxDocTextBytes })
     }
+    if (ext === '.doc') {
+      return extractLegacyDocDocument({ buffer: input.buffer, extractConfigHash, maxDocTextBytes })
+    }
+    if (ext === '.xls') {
+      return extractLegacyXlsDocument({ buffer: input.buffer, extractConfigHash, maxDocTextBytes })
+    }
+    if (ext === '.ppt') {
+      return extractLegacyPptDocument({ buffer: input.buffer, extractConfigHash, maxDocTextBytes })
+    }
   } catch {
     return {
       ...base,
@@ -137,6 +149,10 @@ export async function extractFromBuffer(input: ExtractFromBufferInput): Promise<
 }
 
 export { extractTextDocument, extractOoxmlDocument, extractPdfTextDocument }
+export { extractLegacyDocDocument, extractLegacyXlsDocument, extractLegacyPptDocument }
+export { LEGACY_OFFICE_STATUS_REASONS } from './ole2-preflight.ts'
+export type { LegacyOfficeStatusReason } from './ole2-preflight.ts'
+export type { LegacyOfficeExtractionInput } from './legacy-doc.ts'
 export type { TextExtractionInput } from './text.ts'
 export type { OoxmlExtractionInput } from './ooxml.ts'
 export type { PdfTextExtractionInput } from './pdf-text.ts'

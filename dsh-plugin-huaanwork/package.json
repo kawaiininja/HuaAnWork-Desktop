@@ -400,6 +400,7 @@
     "@deepseek-ai/dsh-workspace": "0.2.1-rc.1",
     "@deepseek-ai/schemastery": "^3.18.5-alpha.1",
     "adm-zip": "^0.6.0",
+    "cfb": "https://registry.npmjs.org/cfb/-/cfb-1.2.2.tgz",
     "dsh-community-market": "0.1.0-dev.0",
     "dshmarket": "1.73.7",
     "fs-ext": "2.1.1",
@@ -418,6 +419,7 @@
     "semver": "^7.8.5",
     "sonner": "^2.0.8",
     "ws": "^8.21.0",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
     "yaml": "^2.9.0"
   },
   "peerDependencies": {

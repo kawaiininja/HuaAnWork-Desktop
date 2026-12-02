@@ -10,6 +10,7 @@ import { resolveKnowledgeWorkerUrl } from '../../src/huaanwork-host/knowledge/wo
 import { hashHandle, openVerifiedSourceFile, readAndHashHandle, walkSourceDirectory } from '../../src/huaanwork-host/knowledge/safe-read.ts'
 import { computeExtractConfigHash, extractFromBuffer, TEXT_EXTENSIONS } from '../../src/huaanwork-host/knowledge/extractors/index.ts'
 import { decodeHtmlEntities } from '../../src/huaanwork-host/knowledge/extractors/text.ts'
+import { generateLegacyOfficeFixture } from '../fixtures/knowledge/legacy-office/generators.ts'
 import {
   buildDocxWithTabsAndBreaks,
   buildEncryptedZipBuffer,
@@ -227,6 +228,37 @@ describe('knowledge safe-read chain and document extractors', () => {
       expect(doc.status, ext).toBe('indexed')
       expect(doc.sections[0]?.locator.kind, ext).toBe('line')
     }
+  })
+
+  it('dispatches .doc/.xls/.ppt to the M2-1 legacy extractors instead of unsupported-format', async () => {
+    const doc = await extractFromBuffer({ buffer: generateLegacyOfficeFixture('d1-standard'), ext: '.doc' })
+    expect(doc.format).toBe('doc')
+    expect(doc.status).toBe('indexed')
+    expect(doc.statusReason).toBe('legacy-doc-file-coordinates')
+    expect(doc.sections.map(section => section.text).join('\n')).toContain('D1_当前正文_UTF16LE')
+
+    const xls = await extractFromBuffer({ buffer: generateLegacyOfficeFixture('x1-biff8'), ext: '.xls' })
+    expect(xls.format).toBe('xls')
+    expect(xls.status).toBe('indexed')
+    expect(Object.hasOwn(xls, 'statusReason')).toBe(false)
+    expect(xls.sections.map(section => section.text).join('\n')).toContain('X1_SST_CONTINUE_中文_完整')
+
+    const ppt = await extractFromBuffer({ buffer: generateLegacyOfficeFixture('p1-current-slides'), ext: '.ppt' })
+    expect(ppt.format).toBe('ppt')
+    expect(ppt.status).toBe('indexed')
+    expect(ppt.sections.map(section => section.locator)).toEqual([
+      { kind: 'slide', slide: 1 },
+      { kind: 'slide', slide: 2 },
+    ])
+
+    // 扩展名归一化（大写 / 无点）后仍进入同一旧版 Office 分支。
+    const uppercase = await extractFromBuffer({ buffer: generateLegacyOfficeFixture('d1-standard'), ext: 'DOC' })
+    expect(uppercase.format).toBe('doc')
+    expect(uppercase.statusReason).toBe('legacy-doc-file-coordinates')
+
+    // 未知后缀仍保持 unsupported-format，新增分支不吞掉其它格式的既有结论。
+    expect(await extractFromBuffer({ buffer: Buffer.from('x'), ext: '.bin' }))
+      .toMatchObject({ status: 'skipped', statusReason: 'unsupported-format' })
   })
 
   it('caps text at maxDocTextBytes with a partial status and never splits UTF-8 characters', async () => {
