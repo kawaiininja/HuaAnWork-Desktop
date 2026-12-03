@@ -1,0 +1,253 @@
+/**
+ * 知识库视觉离屏渲染的纯逻辑契约:窗口参数、零出网守卫与入参校验。
+ *
+ * 本模块不加载 Electron;真实 Electron 对 `about:blank` / `data:` / `blob:` 的
+ * 拦截表现与 partition 对抗探针在 Task 3 用真实 Electron 实测。
+ */
+import { describe, expect, it, vi } from 'vitest'
+import {
+  computeScaledDimensions,
+  createKnowledgeOffscreenPartition,
+  installKnowledgeOffscreenGuards,
+  KNOWLEDGE_OFFSCREEN_MAX_PAGES_PER_BATCH,
+  KNOWLEDGE_OFFSCREEN_MAX_PDF_BYTES,
+  KNOWLEDGE_OFFSCREEN_TIMEOUT_MS,
+  knowledgeOffscreenWindowOptions,
+  KNOWLEDGE_VISION_MAX_EDGE_PX,
+  validateRenderPdfPagesInput,
+  validateScaleImageInput,
+  type KnowledgeOffscreenSessionLike,
+  type KnowledgeOffscreenWebContentsLike,
+} from '../src/knowledge-offscreen.ts'
+
+const PARTITION = 'huaanwork-kb-vision-test'
+
+function fakeSession(): {
+  session: KnowledgeOffscreenSessionLike
+  onBeforeRequest: ReturnType<typeof vi.fn>
+  setPermissionCheckHandler: ReturnType<typeof vi.fn>
+  setPermissionRequestHandler: ReturnType<typeof vi.fn>
+} {
+  const onBeforeRequest = vi.fn()
+  const setPermissionCheckHandler = vi.fn()
+  const setPermissionRequestHandler = vi.fn()
+  const session: KnowledgeOffscreenSessionLike = {
+    webRequest: { onBeforeRequest },
+    setPermissionCheckHandler,
+    setPermissionRequestHandler,
+  }
+  return { session, onBeforeRequest, setPermissionCheckHandler, setPermissionRequestHandler }
+}
+
+type NavigationListener = (event: { preventDefault(): void }) => void
+
+function fakeContents(): {
+  contents: KnowledgeOffscreenWebContentsLike
+  listeners: Map<string, NavigationListener>
+  on: ReturnType<typeof vi.fn>
+  off: ReturnType<typeof vi.fn>
+  setWindowOpenHandler: ReturnType<typeof vi.fn>
+} {
+  const listeners = new Map<string, NavigationListener>()
+  const on = vi.fn((event: string, listener: NavigationListener) => { listeners.set(event, listener) })
+  const off = vi.fn((event: string) => { listeners.delete(event) })
+  const setWindowOpenHandler = vi.fn()
+  const contents: KnowledgeOffscreenWebContentsLike = { on, off, setWindowOpenHandler }
+  return { contents, listeners, on, off, setWindowOpenHandler }
+}
+
+describe('knowledge offscreen constants', () => {
+  it('pins the shared vision limits from the plan', () => {
+    expect(KNOWLEDGE_VISION_MAX_EDGE_PX).toBe(1_568)
+    expect(KNOWLEDGE_OFFSCREEN_MAX_PAGES_PER_BATCH).toBe(3)
+    expect(KNOWLEDGE_OFFSCREEN_TIMEOUT_MS).toBe(30_000)
+    expect(KNOWLEDGE_OFFSCREEN_MAX_PDF_BYTES).toBe(50 * 1024 * 1024)
+  })
+})
+
+describe('createKnowledgeOffscreenPartition', () => {
+  it('names the isolated non-persistent partition from a single segment id', () => {
+    expect(createKnowledgeOffscreenPartition('runtime-1')).toBe('huaanwork-kb-vision-runtime-1')
+  })
+
+  it('rejects ids that are not a single path segment', () => {
+    expect(() => createKnowledgeOffscreenPartition('')).toThrow(/single segment/)
+    expect(() => createKnowledgeOffscreenPartition('a:b')).toThrow(/single segment/)
+    expect(() => createKnowledgeOffscreenPartition('../escape')).toThrow(/single segment/)
+  })
+})
+
+describe('knowledgeOffscreenWindowOptions', () => {
+  it('builds an invisible sandboxed window pinned to the given non-persistent partition', () => {
+    const options = knowledgeOffscreenWindowOptions(PARTITION)
+    expect(options.show).toBe(false)
+    expect(options.webPreferences).toMatchObject({
+      offscreen: true,
+      sandbox: true,
+      nodeIntegration: false,
+      contextIsolation: true,
+      webSecurity: true,
+      plugins: false,
+    })
+    // hy4-2-I-2:窗口参数必须与守卫 session 同源绑定同一个非持久 partition。
+    expect(options.webPreferences.partition).toBe(PARTITION)
+    expect(options.webPreferences).not.toHaveProperty('preload')
+  })
+
+  it('rejects persistent partitions and empty names', () => {
+    expect(() => knowledgeOffscreenWindowOptions(`persist:${PARTITION}`)).toThrow(/non-persistent/)
+    expect(() => knowledgeOffscreenWindowOptions('')).toThrow(/non-persistent/)
+  })
+})
+
+describe('installKnowledgeOffscreenGuards', () => {
+  it('cancels every request on the partition without any urls filter', () => {
+    const { session, onBeforeRequest } = fakeSession()
+    const { contents } = fakeContents()
+    const dispose = installKnowledgeOffscreenGuards(session, contents)
+    try {
+      // 零出网绝对红线:只传监听器,绝不带 urls filter / scheme 白名单。
+      expect(onBeforeRequest).toHaveBeenCalledTimes(1)
+      const registration = onBeforeRequest.mock.calls[0]!
+      expect(registration).toHaveLength(1)
+      const listener = registration[0] as (
+        details: { url: string },
+        callback: (response: { cancel: boolean }) => void,
+      ) => void
+      const urls = [
+        'http://127.0.0.1:1234/',
+        'https://api.example.com/v1',
+        'ws://127.0.0.1:1234/socket',
+        'wss://api.example.com/socket',
+        'file:///tmp/secret.pdf',
+        'ftp://example.com/file',
+        'data:text/plain,hello',
+        'blob:null/00000000-0000-4000-8000-000000000000',
+        'custom://opaque-scheme',
+      ]
+      for (const url of urls) {
+        const callback = vi.fn()
+        listener({ url }, callback)
+        expect(callback, url).toHaveBeenCalledTimes(1)
+        expect(callback, url).toHaveBeenCalledWith({ cancel: true })
+      }
+    } finally { dispose() }
+  })
+
+  it('denies permissions, popups and navigation on the offscreen window', () => {
+    const { session, setPermissionCheckHandler, setPermissionRequestHandler } = fakeSession()
+    const { contents, listeners, on, setWindowOpenHandler } = fakeContents()
+    const dispose = installKnowledgeOffscreenGuards(session, contents)
+    try {
+      const check = setPermissionCheckHandler.mock.calls[0]![0] as (...args: unknown[]) => boolean
+      expect(check()).toBe(false)
+      const request = setPermissionRequestHandler.mock.calls[0]![0] as (
+        contents: unknown,
+        permission: string,
+        callback: (granted: boolean) => void,
+      ) => void
+      const granted = vi.fn()
+      request(null, 'media', granted)
+      expect(granted).toHaveBeenCalledWith(false)
+      const open = setWindowOpenHandler.mock.calls[0]![0] as () => { action: 'deny' }
+      expect(open()).toEqual({ action: 'deny' })
+      expect(on.mock.calls.map(call => call[0] as string)).toEqual(['will-navigate', 'will-redirect'])
+      for (const event of ['will-navigate', 'will-redirect'] as const) {
+        const preventDefault = vi.fn()
+        listeners.get(event)!({ preventDefault })
+        expect(preventDefault, event).toHaveBeenCalledOnce()
+      }
+    } finally { dispose() }
+  })
+
+  it('disposes navigation listeners idempotently while the partition stays fail-closed', () => {
+    const { session, onBeforeRequest } = fakeSession()
+    const { contents, listeners, off } = fakeContents()
+    const dispose = installKnowledgeOffscreenGuards(session, contents)
+    dispose()
+    dispose()
+    expect(off).toHaveBeenCalledTimes(2)
+    expect(listeners.size).toBe(0)
+    // 清理不得把 partition 恢复成放行:Electron 的 onBeforeRequest 无注销 API,
+    // session 级全取消守卫保持安装是 fail-closed 方向。
+    expect(onBeforeRequest).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('computeScaledDimensions', () => {
+  it('scales the longest edge to the max edge without changing the aspect ratio', () => {
+    expect(computeScaledDimensions(3136, 1568, 1568)).toEqual({ width: 1568, height: 784 })
+    expect(computeScaledDimensions(1000, 2500, 1568)).toEqual({ width: 627, height: 1568 })
+  })
+
+  it('never upscales images already within the max edge', () => {
+    expect(computeScaledDimensions(800, 600, 1568)).toEqual({ width: 800, height: 600 })
+  })
+})
+
+describe('validateScaleImageInput', () => {
+  it('normalizes a minimal scale request without inventing maxEdgePx', () => {
+    const input = validateScaleImageInput({ imageBase64: 'aGVsbG8=', mimeType: 'image/png' })
+    expect(input).toEqual({ imageBase64: 'aGVsbG8=', mimeType: 'image/png' })
+    expect('maxEdgePx' in input).toBe(false)
+    expect(validateScaleImageInput({ imageBase64: 'aGVsbG8=', mimeType: 'image/jpeg', maxEdgePx: 1568 }))
+      .toEqual({ imageBase64: 'aGVsbG8=', mimeType: 'image/jpeg', maxEdgePx: 1568 })
+    expect(validateScaleImageInput({ imageBase64: 'aGVsbG8=', mimeType: 'image/webp', maxEdgePx: 64 }))
+      .toEqual({ imageBase64: 'aGVsbG8=', mimeType: 'image/webp', maxEdgePx: 64 })
+  })
+
+  it('rejects non-base64 bytes, foreign mime types and out-of-range edges', () => {
+    expect(() => validateScaleImageInput({ imageBase64: '', mimeType: 'image/png' })).toThrow(/base64/)
+    expect(() => validateScaleImageInput({ imageBase64: 'aGVsbG8', mimeType: 'image/png' })).toThrow(/base64/)
+    expect(() => validateScaleImageInput({ imageBase64: 'a$VsbG8=', mimeType: 'image/png' })).toThrow(/base64/)
+    expect(() => validateScaleImageInput({ imageBase64: 'aGVsbG8=', mimeType: 'image/gif' })).toThrow(/mimeType/)
+    expect(() => validateScaleImageInput({ imageBase64: 'aGVsbG8=', mimeType: 'image/png', maxEdgePx: 63 }))
+      .toThrow(/maxEdgePx/)
+    expect(() => validateScaleImageInput({ imageBase64: 'aGVsbG8=', mimeType: 'image/png', maxEdgePx: 1569 }))
+      .toThrow(/maxEdgePx/)
+    expect(() => validateScaleImageInput({ imageBase64: 'aGVsbG8=', mimeType: 'image/png', maxEdgePx: 64.5 }))
+      .toThrow(/maxEdgePx/)
+    expect(() => validateScaleImageInput(null)).toThrow(/input object/)
+  })
+})
+
+describe('validateRenderPdfPagesInput', () => {
+  const valid = { pdfBase64: 'JVBERi0xLjQK', pages: [1, 2, 3] } as const
+
+  it('normalizes a valid batch and preserves ascending pages', () => {
+    expect(validateRenderPdfPagesInput(valid)).toEqual({ pdfBase64: valid.pdfBase64, pages: [1, 2, 3] })
+    expect(validateRenderPdfPagesInput({ ...valid, pages: [7], maxEdgePx: 1568, timeoutMs: 30_000 }))
+      .toEqual({ pdfBase64: valid.pdfBase64, pages: [7], maxEdgePx: 1568, timeoutMs: 30_000 })
+  })
+
+  it('rejects empty or oversized page batches', () => {
+    expect(() => validateRenderPdfPagesInput({ ...valid, pages: [] })).toThrow(/1 to 3/)
+    expect(() => validateRenderPdfPagesInput({ ...valid, pages: [1, 2, 3, 4] })).toThrow(/1 to 3/)
+    expect(() => validateRenderPdfPagesInput({ ...valid, pages: '1' })).toThrow(/1 to 3/)
+  })
+
+  it('rejects non-positive, fractional, duplicate or descending page numbers', () => {
+    expect(() => validateRenderPdfPagesInput({ ...valid, pages: [0] })).toThrow(/ascending positive integer/)
+    expect(() => validateRenderPdfPagesInput({ ...valid, pages: [-1] })).toThrow(/ascending positive integer/)
+    expect(() => validateRenderPdfPagesInput({ ...valid, pages: [1.5] })).toThrow(/ascending positive integer/)
+    expect(() => validateRenderPdfPagesInput({ ...valid, pages: [1, 1] })).toThrow(/ascending positive integer/)
+    expect(() => validateRenderPdfPagesInput({ ...valid, pages: [2, 1] })).toThrow(/ascending positive integer/)
+  })
+
+  it('rejects invalid or oversized pdf base64', () => {
+    expect(() => validateRenderPdfPagesInput({ ...valid, pdfBase64: '' })).toThrow(/base64/)
+    expect(() => validateRenderPdfPagesInput({ ...valid, pdfBase64: 'JVBERi0xLjQ' })).toThrow(/base64/)
+    expect(() => validateRenderPdfPagesInput({ ...valid, pdfBase64: 'JVBE$i0=' })).toThrow(/base64/)
+    // 50 MB 源文件上限的 base64 上界之外一律拒绝,避免跨进程整包失控。
+    const oversized = 'A'.repeat(Math.ceil(KNOWLEDGE_OFFSCREEN_MAX_PDF_BYTES / 3) * 4 + 4)
+    expect(() => validateRenderPdfPagesInput({ ...valid, pdfBase64: oversized })).toThrow(/50 MB/)
+  })
+
+  it('rejects out-of-range render clamps', () => {
+    expect(() => validateRenderPdfPagesInput({ ...valid, maxEdgePx: 63 })).toThrow(/maxEdgePx/)
+    expect(() => validateRenderPdfPagesInput({ ...valid, maxEdgePx: 1569 })).toThrow(/maxEdgePx/)
+    expect(() => validateRenderPdfPagesInput({ ...valid, timeoutMs: 999 })).toThrow(/timeoutMs/)
+    expect(() => validateRenderPdfPagesInput({ ...valid, timeoutMs: 30_001 })).toThrow(/timeoutMs/)
+    expect(() => validateRenderPdfPagesInput({ ...valid, timeoutMs: 1.5 })).toThrow(/timeoutMs/)
+  })
+})

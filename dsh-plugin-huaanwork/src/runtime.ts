@@ -155,15 +155,54 @@ export interface ArtifactNativeCapability {
   prepareArtifactFrame(input: { surface: 'main' | 'artifact'; frameName: string }): Promise<void>
 }
 
+/** 视觉缩放输入:主进程用 nativeImage 或零出网离屏画布缩放到长边 ≤ 1,568 px。 */
+export interface KnowledgeVisionScaleInput {
+  readonly imageBase64: string
+  readonly mimeType: 'image/png' | 'image/jpeg' | 'image/webp'
+  readonly maxEdgePx?: number
+}
+
+/** 视觉缩放输出:JPEG/PNG base64 与最终像素尺寸。 */
+export interface KnowledgeVisionImageOutput {
+  readonly imageBase64: string
+  readonly mimeType: 'image/jpeg' | 'image/png'
+  readonly width: number
+  readonly height: number
+}
+
+/** 离屏渲染输入:Host 按 1–3 页/批调用。 */
+export interface KnowledgePdfRenderInput {
+  /** Host→主进程一次整包。50 MB 文件上限的 base64 上界约 67 MB;不为此新增分块 RPC。 */
+  readonly pdfBase64: string
+  /** 1-based 页码,升序不重复,1–3 页。 */
+  readonly pages: readonly number[]
+  readonly maxEdgePx?: number
+  readonly timeoutMs?: number
+}
+
+/** 离屏渲染输出的一页:固定 JPEG base64 与缩放后像素尺寸。 */
+export interface KnowledgePdfRenderedPage {
+  readonly page: number
+  readonly imageBase64: string
+  readonly mimeType: 'image/jpeg'
+  readonly width: number
+  readonly height: number
+}
+
 /**
- * 知识库「在文件夹中显示」的窄原生能力（Host 经 RPC 声明式调用）。
+ * 知识库窄原生能力:文件管理器定位与视觉缩放/PDF 离屏渲染（Host 经 RPC 声明式调用）。
  *
  * 与 Artifact 能力同构：既有测试桩无需实现，由 huaanwork-host 检查后注入
  * RouteContext；无头装配返回明确错误，绝不回落打开文件或浏览器。
+ * 视觉方法可选：主进程未装配时 RPC 报 `knowledge-native-unavailable`。
  */
 export interface KnowledgeNativeCapability {
   /** 只在系统文件管理器中定位该文件；绝不打开文件内容。 */
   revealInFolder(path: string): Promise<void>
+  /** 缩放到长边 ≤ 1,568 px,供视觉模型直接消费。 */
+  scaleImageForVision?(input: KnowledgeVisionScaleInput, signal?: AbortSignal): Promise<KnowledgeVisionImageOutput>
+  /** 以零出网离屏窗口渲染 PDF 页(1–3 页/批),长边 ≤ 1,568 px。 */
+  renderPdfPages?(input: KnowledgePdfRenderInput, signal?: AbortSignal): Promise<readonly KnowledgePdfRenderedPage[]>
 }
 
 /** Profile identity needed to open the packaged DSH command environment. */

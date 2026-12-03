@@ -2,7 +2,7 @@ import { MessageChannel } from 'node:worker_threads'
 import { expect, it, vi } from 'vitest'
 import { HostRpc } from '../src/host-rpc.ts'
 import { bindNativeRuntime, createHostRuntime, KeepAwakeUnavailableError, narrowKnowledgeNativeCapability, runtimeSnapshot, type ConfirmedRestartRuntime, type KeepAwakeRuntime, type SystemResumeRuntime } from '../src/host-runtime-bridge.ts'
-import type { ArtifactNativeCapability, DesktopLocale, DesktopRuntime, DesktopShellSpec, DesktopTrayItem, KnowledgeNativeCapability } from '../src/runtime.ts'
+import type { ArtifactNativeCapability, DesktopLocale, DesktopRuntime, DesktopShellSpec, DesktopTrayItem, KnowledgeNativeCapability, KnowledgePdfRenderInput, KnowledgeVisionScaleInput } from '../src/runtime.ts'
 
 it('preserves the Web URL and authentication while projecting shell and tray callbacks', async () => {
   const { port1, port2 } = new MessageChannel()
@@ -544,4 +544,109 @@ it('pins the knowledge reveal seam: the default Host runtime proxies over native
     expect(revealed).toEqual(['/kb/alpha.md'])
     expect(() => handler!([], signal)).toThrow('native:revealKnowledgePath requires a path')
   } finally { await binding.release() }
+})
+
+it('pins the knowledge vision native seam: 35 s RPC budget, strict validation, and headless failure', async () => {
+  // Host 侧:两个视觉能力恒转发,但 RPC 超时必须放宽到 35 s(先让主进程 30 s
+  // 渲染预算完成窗口/缓存清理),signal 原样转发,绝不触碰 HostRpc 的 30 s 默认值。
+  const calls: { method: string; args: unknown[]; signal: AbortSignal | undefined; timeout: number | undefined }[] = []
+  const child = {
+    call: <T = unknown>(method: string, args: unknown[] = [], signal?: AbortSignal, timeout?: number) => {
+      calls.push({ method, args, signal, timeout })
+      return Promise.resolve(undefined as T)
+    },
+    handle: () => () => {},
+  } as unknown as HostRpc
+  const runtime = createHostRuntime(child, {
+    platform: 'win32', locale: 'en',
+    updates: { isPackaged: true, canDownload: true, currentVersion: '2.0.0', statePath: '/tmp/update' },
+  })
+  const scale = { imageBase64: 'aGVsbG8=', mimeType: 'image/png', maxEdgePx: 1_568 } as const
+  const render = { pdfBase64: 'JVBERi0xLjQK', pages: [1, 2, 3], maxEdgePx: 1_568, timeoutMs: 30_000 } as const
+  const controller = new AbortController()
+  await runtime.scaleImageForVision!(scale, controller.signal)
+  await runtime.renderPdfPages!(render, controller.signal)
+  expect(calls.map(call => call.method)).toEqual(['native:scaleKnowledgeImage', 'native:renderKnowledgePdfPages'])
+  expect(calls.map(call => call.args)).toEqual([[scale], [render]])
+  for (const call of calls) {
+    expect(call.signal, call.method).toBe(controller.signal)
+    expect(call.timeout, call.method).toBeGreaterThanOrEqual(35_000)
+  }
+
+  // main 侧:handler 总是注册;有方法时先严格校验入参,再把校验后的输入与
+  // AbortSignal 精确透传给 capability。
+  const handlers = new Map<string, (args: any[], signal: AbortSignal) => unknown>()
+  const parent = {
+    call: () => Promise.resolve(undefined),
+    handle: (name: string, handler: (args: any[], signal: AbortSignal) => unknown) => {
+      handlers.set(name, handler)
+      return () => { handlers.delete(name) }
+    },
+  } as unknown as HostRpc
+  const scaled: { input: KnowledgeVisionScaleInput; signal: AbortSignal | undefined }[] = []
+  const rendered: { input: KnowledgePdfRenderInput; signal: AbortSignal | undefined }[] = []
+  const native = {
+    platform: 'darwin', locale: 'zh',
+    updates: { isPackaged: true, canDownload: false, currentVersion: '2.0.0', statePath: '/tmp/update' },
+    schedule: () => async () => {},
+    registerTrayItem: () => ({ refresh() {}, dispose() {} }),
+    revealInFolder: async () => {},
+    scaleImageForVision: async (input: KnowledgeVisionScaleInput, signal?: AbortSignal) => {
+      scaled.push({ input, signal })
+      return { imageBase64: 'eA==', mimeType: 'image/jpeg' as const, width: 8, height: 8 }
+    },
+    renderPdfPages: async (input: KnowledgePdfRenderInput, signal?: AbortSignal) => {
+      rendered.push({ input, signal })
+      return [{ page: 1, imageBase64: 'eA==', mimeType: 'image/jpeg' as const, width: 8, height: 8 }]
+    },
+  } as unknown as DesktopRuntime & KnowledgeNativeCapability
+  const binding = bindNativeRuntime(parent, native)
+  try {
+    const signal = new AbortController().signal
+    await expect(handlers.get('native:scaleKnowledgeImage')!([scale], signal))
+      .resolves.toEqual({ imageBase64: 'eA==', mimeType: 'image/jpeg', width: 8, height: 8 })
+    await expect(handlers.get('native:renderKnowledgePdfPages')!([render], signal))
+      .resolves.toEqual([{ page: 1, imageBase64: 'eA==', mimeType: 'image/jpeg', width: 8, height: 8 }])
+    expect(scaled).toHaveLength(1)
+    expect(scaled[0]!.input).toEqual(scale)
+    expect(scaled[0]!.signal).toBe(signal)
+    expect(rendered).toHaveLength(1)
+    expect(rendered[0]!.input).toEqual(render)
+    expect(rendered[0]!.signal).toBe(signal)
+    // 校验先于能力调用:非法输入绝不到达原生实现。
+    expect(() => handlers.get('native:scaleKnowledgeImage')!([{ imageBase64: '', mimeType: 'image/png' }], signal))
+      .toThrow(/base64/)
+    expect(() => handlers.get('native:renderKnowledgePdfPages')!([{ ...render, pages: [1, 2, 3, 4] }], signal))
+      .toThrow(/1 to 3/)
+    expect(scaled).toHaveLength(1)
+    expect(rendered).toHaveLength(1)
+  } finally { await binding.release() }
+
+  // 只有 revealInFolder 的既有桩仍通过窄化;两个视觉 RPC 在无头装配下明确报
+  // knowledge-native-unavailable,绝不裸 TypeError。
+  const bareHandlers = new Map<string, (args: any[], signal: AbortSignal) => unknown>()
+  const bareParent = {
+    call: () => Promise.resolve(undefined),
+    handle: (name: string, handler: (args: any[], signal: AbortSignal) => unknown) => {
+      bareHandlers.set(name, handler)
+      return () => { bareHandlers.delete(name) }
+    },
+  } as unknown as HostRpc
+  const revealOnly = { revealInFolder: async () => {} } as unknown as DesktopRuntime
+  expect(narrowKnowledgeNativeCapability(revealOnly)).toBe(revealOnly)
+  const bare = {
+    platform: 'linux', locale: 'en',
+    updates: { isPackaged: false, canDownload: false, currentVersion: '2.0.0', statePath: '/tmp/update' },
+    schedule: () => async () => {},
+    registerTrayItem: () => ({ refresh() {}, dispose() {} }),
+    revealInFolder: async () => {},
+  } as unknown as DesktopRuntime
+  const bindingBare = bindNativeRuntime(bareParent, bare)
+  try {
+    const signal = new AbortController().signal
+    expect(() => bareHandlers.get('native:scaleKnowledgeImage')!([scale], signal))
+      .toThrow('knowledge-native-unavailable')
+    expect(() => bareHandlers.get('native:renderKnowledgePdfPages')!([render], signal))
+      .toThrow('knowledge-native-unavailable')
+  } finally { await bindingBare.release() }
 })
