@@ -536,7 +536,7 @@ git commit -m "feat(knowledge): wire 95% coverage RRF hybrid search and knowledg
    - 模型编辑表单增加勾选框 `支持图片/PDF 视觉理解（supports_vision）`；已勾选视觉的已保存模型行展示紧凑徽标（如 `视觉`），随既有 `settings.set` 保存 `models`。
 2. **「知识库增强」分区（位于 `section === 'model'` 下方，紧跟既有模型/任务配置卡片）：**
    - **视觉转写子区（消费并展示 M2-2 设置）：**
-     - 下拉框列出 `停用（仅文本提取）`（`""`）与所有 `supports_vision === true` 的已保存模型（若已保存的 `knowledge_vision_model_id` 因模型删除或取消勾选失效，显示失效提示并标记为未启用）；
+     - 下拉框列出 `自动（跟随当前激活模型）`（`""`）与所有 `supports_vision === true` 的已保存模型；生效状态严格按 M2-2 `resolveVisionModel(settings)` 展示（选 `""` 且当前激活模型支持视觉时显示「已生效：跟随当前激活模型」，激活模型不支持视觉时显示「未启用（当前激活模型不支持视觉）」；若已保存的 `knowledge_vision_model_id` 因模型删除或取消勾选失效，显示失效提示并标记为未启用）；
      - 展示当前状态与只读上限说明：`扫描 PDF / 图片最多转写前 50 页`——**绝不渲染可编辑页数输入框**；
    - **语义向量检索（Embedding）子区：**
      - 三项独立输入，必须带中文 + 括号英文字段名标签：
@@ -550,7 +550,7 @@ git commit -m "feat(knowledge): wire 95% coverage RRF hybrid search and knowledg
 
 1. 查看 `dsh-plugin-huaanwork/tests/client-huaanwork/settings.spec.ts` 既有 jsdom 挂载与 `rpcCall` mock 用法；
 2. 补齐如下测试断言：
-   - 勾选某模型 `supports_vision` 后，该模型出现在「知识库增强」视觉转写下拉列表中，未勾选模型不出现；下拉含 `停用` 选项；
+   - 勾选某模型 `supports_vision` 后，该模型出现在「知识库增强」视觉转写下拉列表中，未勾选模型不出现；下拉含 `自动（跟随当前激活模型）`（`""`）选项，且能分别覆盖选 `""` 时当前激活模型支持/不支持视觉的生效状态展示，以及已保存 `knowledge_vision_model_id` 因目标模型删除或取消勾选失效时的失效提示；
    - 页面包含 `最多转写前 50 页` 只读提示，且**不存在**任何可编辑数字页数输入框；
    - Embedding 区域严格渲染 `接口地址（base_url）`、`模型名称（model）`、`接口密钥（api_key，可空）` 三个标签；
    - `allow_network: false` 下输入 `https://api.openai.com/v1` 展示联网告警，点击 `前往「权限」开启联网` 调用 `onSectionChange('permissions')`；改为 `http://127.0.0.1:11434/v1` 或 `http://gpu-box.local:11434/v1` 时不显示该告警；
