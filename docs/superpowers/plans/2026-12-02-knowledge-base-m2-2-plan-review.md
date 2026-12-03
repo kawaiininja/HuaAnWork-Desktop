@@ -13,7 +13,9 @@
 - **待 Owner 拍板**：**1** 项（`R-1` / `I-13`）→ **已裁定：选 B**（Owner，2026-12-02，见 §5/§7.4）。
 - **当时准入（2026-12-02 聚焦复审后；§9 一度改判 ITERATE，§11 复核后恢复 GO）**：**`GO`**。Gemini 修订稿经独立核实关闭 I-1～I-12 与全部 N 项（§7），R-1 经 Owner 裁定选 B、I-13 实现自洽。可按 Task 1→7 执行；执行期仍受 `AGENTS.md` 门禁与真机逐项取证约束（计划 GO ≠ 门禁 PASS）。
 - **当前准入（2026-12-02 DeepSeek 复核 Grok 修订后，见 §11）**：~~`GO`（0 B / 0 I）~~ **已被 §12 hy4 复核推翻**。
-- **最新准入（2026-12-03 qwen4 写回与复核，见 §15–§17）**：~~`ITERATE`（§15/§16）~~ **已解除**。**`GO`**。`hy4-2-B-1`（IIFE 产物名 + `test -f` 存在性断言）、`hy4-2-I-1`（页数字段透传）、`hy4-2-I-2`（partition 同源绑定）三项已由 qwen4 写回计划正文（695→700 行，`a875fdccc4`），经最小 tsdown 实测与独立复核关闭；`hy4-2-N-1`～`N-5` 同步写回。计划 GO ≠ 门禁 PASS；执行期仍受 `AGENTS.md` 门禁与 §11.2 真机逐项取证约束。
+- **最新准入（2026-12-03 qwen4 修订复核，见 §21）**：**`ITERATE`**。`S5-I-2` / `S5-I-3` 已关闭；`S5-I-1` 的截断提升规则与优先级互相矛盾，`S5-I-4` 的整批失败 `runtime.lastError` 可见性无写接入线，仍残留 2 项 Important。§20 的 `GO` 被本轮复核推翻。
+- **Step 5 审核准入（2026-12-03，见 §18）**：**`ITERATE`**。§17 的 `GO` 已被 Step 5 全量复核推翻：新增 4 项 Important（`S5-I-1`～`S5-I-4`），其中纯扫描截断、整理通知丢失、重建指纹误继承均已用最小探针/真实临时 SQLite 复现。§17 已关闭项不重开。
+- **前一轮准入（2026-12-03 qwen4 写回与复核，见 §15–§17）**：~~`ITERATE`（§15/§16）~~ **已解除**。**`GO`**。`hy4-2-B-1`（IIFE 产物名 + `test -f` 存在性断言）、`hy4-2-I-1`（页数字段透传）、`hy4-2-I-2`（partition 同源绑定）三项已由 qwen4 写回计划正文（695→700 行，`a875fdccc4`），经最小 tsdown 实测与独立复核关闭；`hy4-2-N-1`～`N-5` 同步写回。该准入现已被 §18 取代。
 
 严重度口径（沿用 M1-1 / M1-2 / M1-3 / M2-0 / M2-1 先例）：
 
@@ -624,3 +626,219 @@
   - 产物 **2,249,509 B**，IIFE 头 `(function() {` 零外部全局。**B-1 三断言 PASS**。
   - I-1/I-2/N 项为契约与断言钉死项，经文本一致性复核（关键短语 grep 全中、`git diff --check` 干净、qcms 仅存于「非必需」条款）；端到端页数、partition 绑定与 fetch/ws 对抗探针的运行时行为属实施期测试证据，本轮不预 claim PASS。
 - **准入**：**`GO`**（`hy4-2-B-1`/`I-1`/`I-2` 关闭，`N-1`～`N-5` 已写回；§15/§16 的 `ITERATE` 解除）。计划 GO ≠ 门禁 PASS；执行期仍受 `AGENTS.md` 门禁（`env -u ELECTRON_RUN_AS_NODE corepack yarn check`，不与其它 `verify:aa` 并发）与 §11.2 真机逐项取证约束；最坏路径 17× 累计 IPC/解析代价仍为已登记限制。
+
+---
+
+## 18. Step 5 审核：全量复核与四项 Important（2026-12-03）
+
+- **审核对象**：当前 M2-2 计划正文（700 行，`HEAD = 331f8b09bc7a`）与设计规格 v2.5；§17 的写回成果不重复评审。
+- **方法**：先对上一轮两项候选做反证，再分规格覆盖、原生渲染、同步状态机、接口/UI/测试四个面全量复查；对可实证项运行最小 Node/真实临时 SQLite 探针。探针未改仓库文件，临时目录已清理，`git status --short` 为空。
+- **判定**：**`ITERATE`**。新增 **4 项 Important**（`S5-I-1`～`S5-I-4`），0 项新增 Blocker；§17 的 `GO` 取代。三项数据/状态问题已实证，一项为明确的计划缺口。
+
+### 18.1 上一轮候选的校准（避免误报）
+
+1. **pdfjs `RenderParameters.canvas` 必填**：类型事实成立（`pdfjs-dist/types/src/display/api.d.ts:405`），计划 L292 的 `page.render({ canvasContext, viewport })` 会触发严格 `typecheck`；但运行时可从 `canvasContext.canvas` 推导，修正为 `{ canvas: null, canvasContext, viewport }` 即可。**降为 Minor，不作为本轮 Important。**
+2. **普通同步/重建缺少视觉任务取消接线**：原 Important 撤回。`runtime.epoch` 阻止旧结果写库，`stopSequence()` 等待 `runtime.chain` 收尾，Host 退场由并行 `visionTranscriber.dispose()` 受 950 ms 预算保护；规格未要求暂停监听立即取消视觉 HTTP/渲染。准确描述是“维护响应可能等待当前视觉任务完成”，属响应性改进项。
+3. **pdfjs detach `pdfBytes` 怀疑**：实测排除。当前 `pdf-text.ts` 使用内存 fake worker；最小探针中 `getDocument()` 完成后输入 `data.buffer.byteLength` 仍为 `8192`，未 detach。`sendWithPromise(..., [data.buffer])` 只有在真实可转移 MessagePort 上才产生 detach，不能据源码静态推断当前路径必现。
+
+### 18.2 `S5-I-1`：纯扫描 PDF 转写成功后漏报文本截断
+
+- **计划位置**：L543–546。
+- **规格位置**：§2.3（L75）单文档 10 MB / 500 片硬上限；§9.4（L539）截断状态汇总。
+- **复现证据**：以 `status: 'indexed'`、`extractMode: 'vision'` 的纯扫描文档调用现有 `chunkExtractedDocument()`，注入 `maxTextBytes: 1000`，实际输出：
+
+```json
+{"inputStatus":"indexed","truncated":true,"chunks":1,"outputBytes":999,"statusIfPlanMappingUnchanged":"indexed","requiredStatus":"partial","requiredReason":"text-truncated"}
+```
+
+- **失败路径**：L543 规定“全部视觉页成功 → `indexed`”；L546 虽调用切片器，但未像混合 PDF 一样把 `truncated: true` 提升为 `partial: 'text-truncated'`。50 页纯扫描 PDF 全部转写成功但超 10 MB / 500 片时，界面显示完整索引、截断汇总漏计；按 D19 又不能经 `retrySkipped` 补跑。
+- **最小修法**：Task 5 明确纯扫描路径在切片截断时同样返回 `partial: 'text-truncated'`，并补“视觉全部成功 + 500/10 MB 截断”判别测试。
+
+### 18.3 `S5-I-2`：补跑成功后的整理通知被维护锁吞掉
+
+- **计划位置**：L625、L630。
+- **源码锚点**：`host.ts:1382-1384`（通知同步进入 `scheduleEvaluate`）、`organizer.ts:962-973`（同步筛候选且空候选不重试）、`host.ts:1034-1042`（`maintainingIds` 直接跳过）。
+- **复现证据**：真实 `createKnowledgeOrganizer().scheduleEvaluate()` 探针得到：
+
+```json
+[{"maintaining":true,"admitted":false},{"maintaining":false,"admitted":true}]
+```
+
+单独执行维护期间一次评估并等待后，调用次数仍为 `1`，无自行重试。
+
+- **失败路径**：计划在后台序列中、`maintainingIds` 解锁前调用 `onIndexCommitted`；整理评估同步过滤掉该库。暂停监听的库补跑成功后 `organized_sha256` 已清空，但之后没有周期对账兜底，新增视觉内容长期不进入 Wiki。
+- **最小修法**：在解锁后重新通知整理，或显式排队一次解锁后的评估；补“暂停监听 + 补跑成功 + 解锁后实际进入整理”的端到端测试。
+
+### 18.4 `S5-I-3`：重建误继承旧 `organized_sha256`
+
+- **计划位置**：L615、L620。
+- **源码锚点**：`storage-db.ts:1508-1519`。
+- **复现证据**：真实临时 SQLite 库先写入 2 页 `indexed` 文档并标记整理；重建时以同 sha、同配置指纹、`partial: 'vision-failed'`、`parsedPages: 1` 提交，实际结果：
+
+```json
+{"commit":true,"inputStatus":"partial","inputReason":"vision-failed","inputParsedPages":1,"storedStatus":"partial","storedReason":"vision-failed","storedParsedPages":1,"organizedSha256":"same-sha","expectedOrganizedSha256":null}
+```
+
+- **失败路径**：计划只加固普通路径 `planForExistingDocument.sameContent`，重建 staging 仍只比较 sha、配置指纹和 Wiki 卡片有效性，不比较本次提取的 `status` / `statusReason` / `extractMode` / `parsedPages`。内容减少却保留旧整理指纹，阶段 2 跳过重整理，Wiki 保留过期结论。
+- **最小修法**：staging 继承采用与普通路径一致的内容有效性判断；补“同指纹但视觉部分失败/页数减少时不得继承”的重建回归。
+
+### 18.5 `S5-I-4`：`retrySkipped` 缺单文件失败隔离与后台拒绝收口
+
+- **计划位置**：L625、L632。
+- **源码锚点**：`sync-engine.ts:823-838`（普通路径区分 `aborted` / `retryable` / `record-error`，失败写错误行后继续）、`knowledge-routes.ts:333-335`（手动整理后台任务 `.catch()` 先例）。
+- **失败路径**：计划只写“否则按提取结果写库”，未定义 `pool.extractFile()` 返回 `!ok` 的错误落库/继续策略，也未消费后台 `done` 的 rejection。批次首份文件提取或写库失败时，后续候选不再处理；路由已返回 `accepted: true`，用户看不到失败，且可能产生未处理拒绝。
+- **最小修法**：复用普通路径 `classifyFailure` 口径，区分取消、可重试与确定性错误；后台 `done` 增加脱敏错误日志及状态/事件收口；补“首份失败、后续继续”和“后台 rejection 被消费”测试。
+
+### 18.6 Step 5 出口
+
+- `S5-I-1`～`S5-I-4` 全部写入计划正文并完成针对性复审后，才恢复 `GO`。
+- 本轮无需 Owner 裁定；均为工程状态机/失败闭环修正，不推翻双通道隔离与零出网方向。
+- 计划 GO ≠ 门禁 PASS；执行期仍受 `AGENTS.md` 门禁与 §11.2 真机逐项取证约束。
+
+---
+
+## 19. 主会话对 §18 的独立反证与校准（2026-12-03）
+
+- **执行方**：Qoder 主会话。不采信 §18 结论，按其锚点重读一手源码，并自建三类探针独立复现（真实临时 SQLite 走 `openKnowledgeDb` / `markOrganizedAtomic` / `beginRebuildStaging`；真实 `chunkExtractedDocument`；真实 `createKnowledgeOrganizer().scheduleEvaluate()` 配假 host 候选筛）。探针建在 `/tmp` 外部目录、跑完即删，未改任何仓库源码；`git status --short` 仅剩本评审稿自身。
+- **总判定**：**四项 Important 全部成立，零误报**。源码锚点逐一核对吻合（`host.ts:1382`/`1037`、`organizer.ts:962`/`973`、`storage-db.ts:1513-1518`、`sync-engine.ts:823-838`、`knowledge-routes.ts:333-335`、`api.d.ts:405`）。**三处措辞/影响面需校准，一处需补强先例**；严重度维持 4 Important / 0 Blocker。
+
+### 19.1 `S5-I-1`（成立，Important 恰当；两处措辞校准）
+
+- **机制确证**：`chunkExtractedDocument`（`chunker.ts:138-186`）只返回 `{ chunks, truncated }`，**从不改 `status`**；提升 `partial: 'text-truncated'` 是调用方职责，现码唯一先例在 `extraction-worker.ts:97-99`。计划 L544 为混合 PDF 明写该提升，L543 纯扫描路径只写「全部视觉页成功 → `indexed`」，L546 只说「再经切片器切片」——**不对称是客观文本事实**，实现者照抄即漏报。
+- **校准 1（探针证明力）**：§18.2 注入 `maxTextBytes: 1000` 的探针只证明「切片器不改 status」（这是设计如此，非缺陷），**不构成计划缺陷的实证**。缺陷凭据是 L543/L544 的文本不对称 + D19 排除后果，不是该 JSON。
+- **校准 2（可达性，实测）**：`MAX_VISION_PDF_PAGES = 50` 是硬常量、无设置项、仅允许注入更小值（计划 L27）。实测 50 页纯扫描文档：
+  - 8,000 字/页 → **500 片、`truncated: true`、1,138,329 B**；
+  - 6,000 字/页 → 450 片、`truncated: false`；4,500 字/页 → 350 片。
+  即 **500 片上限可达，但需 ≈≥7,000 字/页持续 50 页**（密集扫描件/表格版式），属低概率真实场景。
+- **校准 3（10 MB 分支不可达）**：`CHUNK_MAX_CHARS = 800`（`chunker.ts:26`）× 500 片 ⇒ 视觉路径切片输出上界 ≈1.6 MB（即便 4 B/字），**永远先触 500 片、10 MB 分支在视觉路径不可达**。§18.2「超 10 MB / 500 片」应收紧为「500 片」。
+- **后果确证**：规格 D19（L633）明写 `text-truncated` **不纳入** `retrySkipped`，故漏报文档既显示完整索引、又不进截断汇总（§9.4）、又不能补跑。三重后果成立，Important 恰当。
+
+### 19.2 `S5-I-2`（成立，Important 恰当；一处补强、一处影响面校准）
+
+- **独立复现**：假 host 在 `maintaining` 时返回空候选，真实 `scheduleEvaluate()` 结果 `[{"maintaining":true,"candidates":0,"listCalls":1},{"afterWaitMs":300,"listCalls":1,"selfRetried":false},{"maintaining":false,"listCalls":2}]`——**空候选不自行重试**确证。`maintaining` 过滤本身由 `host.ts:1037` 一手读码确证（`deletingIds.has || maintainingIds.has → continue`）。 organizer 仅两处自排期（`organizer.ts:621` 零进展退避、`954` 批后 `scheduleNext`），候选被过滤即无 claim、无自排期。
+- **补强（现码已有正确先例，计划是偏离）**：`engine.rebuildIndex`（`sync-engine.ts:1596-1864`）**全程不调 `onIndexCommitted`**；`host.rebuildIndex` 在 `finally` 里 `maintainingIds.delete(kbId)`（`host.ts:902`）**之后**才 `notifyOrganizerPending(kbId)`（`host.ts:913`，且排除 `wiki-reset-pending` / `index-error`）。计划把通知放在解锁前，是对既有正确模式的偏离，修法即照抄该模式。
+- **校准（影响面）**：`notifyPending` 是**全局**排期（`index.ts:380` 忽略 `kbId`、扫整个注册表），所以任一其它库提交、手动整理或用户队列排空都会顺带救回本库；未暂停监听的库还会在下次周期对账自愈（`canRunBackgroundSync` 排除 `watchPaused`，`sync-engine.ts:444-449`）。故「长期不进入 Wiki」只在**单库 + 暂停监听（或源不可用）+ 无其它整理活动**时成立，不是普遍永久丢失。措辞应加此边界。
+
+### 19.3 `S5-I-3`（成立，实证逐字复现）
+
+- **独立复现**（真实临时 SQLite，2 页 `indexed` + 已 mark 整理 → 同 sha / 同配置指纹 / `partial: 'vision-failed'` / `parsedPages: 1` 提交 staging）：
+  `{"marked":true,"storedStatus":"partial","storedReason":"vision-failed","storedParsedPages":1,"organizedSha256":"same-sha","expectedOrganizedSha256":null}`——与 §18.4 逐字一致。
+- **精确落点补充**（§18.4 只给了继承判定，修法需要三处）：`RebuildSnapshotDoc`（`storage-db.ts:250-255`）只带 `docId`/`wikiNotePath`/`organizedSha256`/`extractConfigHash`，**缺 4 个内容有效性字段**；`readSnapshotFromDb` 的 SELECT（`storage-db.ts:1332`）未取这 4 列；继承判定在 `storage-db.ts:1513-1518`。普通路径口径在 `planForExistingDocument`（`storage-db.ts:698`，`sameContent` 在 `715`）。
+- 内容减少却保留旧整理指纹 ⇒ 阶段 2 跳过重整理、Wiki 留过期结论。Important 恰当。
+
+### 19.4 `S5-I-4`（成立，计划缺口确证；一处措辞校准）
+
+- **缺口确证**：全计划 grep `classifyFailure` / `record-error` / `失败隔离` / `catch` / `rejection` **零命中**。普通路径 `sync-engine.ts:823-838` 与后台 `.catch()` 先例 `knowledge-routes.ts:333-335` 均存在且规格 §2.3 明写「单文件失败隔离」，计划确实未落到 `retrySkipped`。
+- **校准（后果是条件式，不是已实证）**：「首份失败后续不再处理」是**实现者采用最直白 `await` 串行写法时**的后果，不是已运行观测；应写成条件式缺口而非既定行为。
+- **补充（收口位置）**：`host` 侧若用 `void done.finally(() => maintainingIds.delete(...))` 摘门闩，`finally` 会**继续传播拒绝**，同样产生未处理拒绝；收口必须 `.catch()` 在 `.then()` 之前。另：Desktop 自带 uncaught-exception handler 保留 `unhandledRejection`（`desktop-logger.ts:138-143`），故后果是日志/潜在崩溃而非静默丢失，§18.5 的「可能」措辞恰当。
+
+### 19.5 §18.1 三项自校准复核（全部成立，无需翻案）
+
+1. **`canvas` 必填降 Minor——成立**。`api.d.ts:405` 为必填 `canvas: HTMLCanvasElement | null`；运行时 `pdf.mjs:23050` 的 `canvas = canvasContext.canvas` 是**解构默认值，仅 `undefined` 时生效**，显式 `canvas: null` 走 `pdf.mjs:24260` 的 `_canvasContext` 分支（类型注释明确祝福该用法），故处方 `{ canvas: null, canvasContext, viewport }` 正确。Task 3 Step 4 的 `typecheck` 必然拦住，降 Minor 恰当。
+2. **取消接线撤回——成立**。`sync-engine` 无 per-runtime `AbortController`（只有 `pool.abortAndDrainKb`），`stopSequence:1536` `await runtime.chain`；退场由并行 `visionTranscriber.dispose()` 在 950 ms 预算内保护。要做到暂停即时取消视觉需新增 per-runtime controller，属响应性改进而非本轮钉死项。
+3. **`pdfBytes` detach 排除——成立**。实测 Node 下 `typeof Worker === 'undefined'`，pdfjs 走 fake worker（`pdf.mjs:23535`/`23583`），无真实 MessagePort 结构化克隆转移，不会 detach。静态读 `sendWithPromise(..., [data.buffer])` 推断必现是误报，撤回正确。
+
+### 19.6 出口与复审准入
+
+- **出口：维持 `ITERATE`**。写回要求（校准后）：
+  1. **`S5-I-1`**：Task 5 纯扫描路径补「切片截断 → `partial: 'text-truncated'`」，并把提升规则写成**全路径统一**（照 `extraction-worker.ts:97-99`），优先级与混合路径一致（`text-truncated` 先于 `vision-page-limit`）；补「视觉全成功 + 切片截断」判别测试（经 `maxDocTextBytes` 测试缝注入，不假装 10 MB 可达）。
+  2. **`S5-I-2`**：`retrySkipped` 的整理通知移到**引擎 `finally` 释放维护锁 + host `maintainingIds.delete` 之后**，照 `host.rebuildIndex:902/913` 模式并排除两种恢复相位；补「暂停监听 + 补跑成功 + 解锁后实际进入整理」端到端测试。
+  3. **`S5-I-3`**：`RebuildSnapshotDoc` 与 `readSnapshotFromDb` SELECT 补 4 字段，staging 继承采用与 `planForExistingDocument.sameContent` 一致的内容有效性判断；补「同指纹但视觉部分失败/页数减少时不得继承」重建回归。
+  4. **`S5-I-4`**：`retrySkipped` 复用 `classifyFailure` 口径做单文件失败隔离，后台 `done` 先 `.catch` 脱敏日志再 `.then` 收口；补「首份失败、后续继续」与「后台 rejection 被消费」测试。
+  5. **Minor 顺手**：Task 3 渲染调用改 `{ canvas: null, canvasContext, viewport }`。
+- 本轮无需 Owner 裁定；四项均为工程状态机/失败闭环修正，不推翻双通道物理隔离与零出网方向。
+- 四项关闭后转 `GO`。计划 GO ≠ 门禁 PASS；执行期仍受 `AGENTS.md` 门禁与 §11.2 真机逐项取证约束。
+
+---
+
+## 20. §19.6 写回与针对性复核（2026-12-03）
+
+- **执行方**：Qoder 主会话。按 §19.6 将四项 Important 与 `canvas` Minor 写回计划正文（**700 → 731 行**），随后逐处读回落点做针对性复核。未改任何源码；`git diff --check` 退出码 `0`；`git status --short` 仅本评审稿与 M2-2 计划两份文档。
+- **写回落点**（写回后行号）：
+  1. **`S5-I-1`**：Task 5 Step 3.4 纯扫描分支（**L544**）补「未报错但先触字符/切片上限 → `partial: 'text-truncated'`」；新增 Step 3.6（**L548-550**）把提升写成**全路径统一规则**并钉死优先级 `失败原因 > text-truncated > vision-page-limit`（沿用 L545 混合路径既有口径，未新增裁定），附 §19.1 实测可达性与「10 MB 不可达」告诫；Task 5 Step 1 新增第 8 条判别测试（**L528**），经 `maxDocTextBytes` 测试缝注入，覆盖三条路径 + 两组优先级。
+  2. **`S5-I-2`**：Task 6 Step 3.2 后台序列（**L634**）删去维护期内的 `onIndexCommitted`，汇总改用**既有** `sync_completed` 事件；新增「整理通知必须在解锁之后」bullet（**L636-637**）钉死 `host.rebuildIndex:902/913` 先例与影响面边界；Step 3.3 新增 `.catch().then()` 收口代码块（**L643-659**），顺序为 `catch → maintainingIds.delete → refreshStats → 相位守卫 → notifyOrganizerPending → notifyChanged`；Step 1 新增「解锁后实际进入整理」端到端测试（**L601**，`watchPaused: true` 排除自愈，并要求反向回归变红）。
+  3. **`S5-I-3`**：Task 6 Step 3.1 新增 staging 三处同改 bullet（**L624**）——`RebuildSnapshotDoc:250-255` 补四字段、`readSnapshotFromDb` SELECT `1332` 补四列、继承判定 `1513-1518` 与 `sameContent` 逐条同口径；Step 1 新增重建回归（**L589**），四字段各造一组变化 + 四项全同仍继承的保守回归。
+  4. **`S5-I-4`**：Task 6 Step 3.2 新增单文件失败隔离 bullet（**L635**），五类 `classifyFailure` 分支逐一钉死并要求写库抛错同样隔离；Step 3.3 收口块消费 `done` 拒绝；Step 1 新增「首份失败、后续继续」（**L602**）与「后台 rejection 被消费 + `unhandledRejection` 计数 0」（**L603**）两条测试。
+  5. **Minor**：Task 3 渲染调用（**L292**）改 `page.render({ canvas: null, canvasContext, viewport })`，并写明必填类型事实与 `pdf.mjs:23050/24260` 运行时依据。
+- **针对性复核（本轮实做，非文本 grep 充数）**：
+  - **自洽性**：读回 L543-550 发现初稿「三条路径都必须落 `text-truncated`」与同段「失败原因保留」自相矛盾，已改为「映射结果仍为 `indexed` 时才提升」，与 `extraction-worker.ts:97-99` 先例逐字对齐；优先级与 L545 混合路径一致，无双重口径。
+  - **不越界**：初稿曾发明 `retry_failed` 事件种类与 `routeCtx.logger` / `describeError` 调用。核查后全部撤回——`KnowledgeEventKind`（`types.ts:72-91`）是**封闭联合**，新增会牵动客户端标签与契约测试；`host.ts` 无 logger 注入（既有约定是 `console.warn`，`458`/`1386`），`describeError` 是各模块**私有未导出**助手。改用既有 `sync_completed` / `file_error` / `file_skipped` + `runtime.lastError` 状态帧收口，`maskSecrets` 按 `events.ts:22` 先例从 `'../../mask-secrets.ts'` 导入。
+  - **引用真实性**：收口块引用的 `disposed`（`host.ts:309`）、`notifyChanged`（`464`）、`refreshStats`（`500`）、`maintainingIds`、`notifyOrganizerPending`（`1382`）与 `appendRuntimeEvent` 均已核实存在；`classifyFailure` 五分支与 `sync-engine.ts:823-838` 现码逐条对齐。
+  - **并发/退场不回归**：`maintainingIds` 改由 `.then` 摘除后，`done` 落定到微任务之间并发调用仍见门闩 → 继续返回 `knowledge-base-busy`（fail-closed，与 I-10/I-11 既有测试不冲突）；退场路径 `notifyOrganizerPending` 落到已 dispose 的 organizer 时 `scheduleEvaluate` 首行即返回，无副作用。
+  - **关键短语落盘**：`S5-I-1`×3 / `S5-I-2`×3 / `S5-I-3`×2 / `S5-I-4`×4 / `canvas: null` / `classifyFailure` / `readSnapshotFromDb` / `1513-1518` / `unhandledRejection` / 「不新增 `KnowledgeEventKind`」全部命中。
+- **证据边界（不预 claim）**：§19 的三类探针证明的是**修复前缺陷真实存在**；四项修复的运行时行为（端到端截断状态、解锁后实际开批、staging 不继承、首份失败后续继续、零未处理拒绝）属**实施期测试证据**，本轮只做契约与落点钉死，不声称已 PASS。
+- **准入**：**`GO`**（`S5-I-1`～`S5-I-4` 与 `canvas` Minor 已写回并经针对性复核；§18 的 `ITERATE` 解除）。计划 GO ≠ 门禁 PASS；执行期仍受 `AGENTS.md` 门禁（`env -u ELECTRON_RUN_AS_NODE corepack yarn check`，不与其它 `verify:aa` 并发）与 §11.2 真机逐项取证约束；最坏路径 17× 累计 IPC/解析代价仍为已登记限制。
+
+---
+
+## 21. qwen4 修订复核：两项关闭、两项残留（2026-12-03）
+
+- **复核对象**：qwen4 写回后的 M2-2 计划（700 → 731 行）及 §20 的 `GO` 结论。
+- **方法**：只读检查计划 diff、逐项对照现码和新增测试；对规则冲突运行最小状态探针。未修改计划或源码，未运行完整构建/测试。
+- **判定**：**`ITERATE`**。`S5-I-2` / `S5-I-3` 关闭，`canvas` Minor 关闭；`S5-I-1` / `S5-I-4` 仍有 Important 残留。§20 的 `GO` 撤回，其余已关闭评审不重开。
+
+### 21.1 已关闭项
+
+1. **`S5-I-2`（解锁后通知整理）关闭**：计划 L634-637 已移除维护期内的 `onIndexCommitted`；L643-655 的 `.catch().then()` 顺序正确——先消费拒绝，再摘 `maintainingIds`，随后刷新统计并通知整理。暂停监听 + 解锁后实际开批的端到端测试已补齐。
+2. **`S5-I-3`（重建误继承整理指纹）关闭**：计划 L624 完整覆盖 `RebuildSnapshotDoc` 补四字段、`readSnapshotFromDb` SELECT 补四列、staging 继承判定与 `sameContent` 同口径三处；四字段分别变化及全同仍继承的回归测试完整。
+3. **`canvas` Minor 关闭**：计划 L292 已改为 `page.render({ canvas: null, canvasContext, viewport })`，与 pdfjs v6 必填类型及 context 运行时分支一致。
+
+### 21.2 残留 `S5-I-1`：截断提升规则与优先级矛盾
+
+- **计划位置**：L548-550；相关测试 L528。
+- **冲突**：L548 规定只有映射结果仍为 `indexed` 时才提升为 `partial: 'text-truncated'`；同段优先级又要求「页数上限 + 切片截断」时 `text-truncated` 优先于 `vision-page-limit`。同时触顶时原状态已是 `partial: 'vision-page-limit'`，不满足「仍为 indexed」，按提升规则不会覆盖。
+- **最小状态探针**：
+
+```json
+{
+  "indexed": "partial/text-truncated",
+  "pageLimit": "partial/vision-page-limit",
+  "expectedPageLimit": "partial/text-truncated"
+}
+```
+
+- **影响**：L528 测试期望 `text-truncated`，实现者却无法同时满足 L548 规则与优先级；二者会改变 `retrySkipped` 资格和界面截断原因。
+- **最小修法**：提升条件改为——`indexed + truncated` → `partial: 'text-truncated'`；`partial: 'vision-page-limit' + truncated` → `partial: 'text-truncated'`；已是失败原因则保留失败原因。
+
+### 21.3 残留 `S5-I-4`：整批失败的用户可见性没有写接入线
+
+- **计划位置**：L643-660；相关测试 L603。
+- **现状**：host 收口块的 `.catch()` 只写脱敏 `console.warn`，随后摘锁、刷新统计、通知整理；L660 声称整批失败经 `runtime.lastError + 状态帧收口`，但没有任何步骤写入 `runtime.lastError`。
+- **源码事实**：`runtime` 是 `sync-engine.ts` 的私有状态，`getState()` 在 `sync-engine.ts:1979` 仅透传已有 `lastError`；host 收口代码没有对应接口或权限。L603 测试也只断言日志、锁释放和 `unhandledRejection === 0`，未断言状态帧含错误。
+- **失败场景**：后台整批抛错后，拒绝被消费、维护锁释放，但界面状态没有错误，用户仍看不到补跑失败。
+- **最小修法**：在引擎 `done` 的 catch 中设置脱敏后的 `runtime.lastError` 并触发 `onStateChanged`，再 rethrow 给 host 收口；或新增明确的引擎错误状态接口。测试需断言 `knowledge/changed` 摘要包含 `lastError`。
+
+### 21.4 出口
+
+- 仅剩上述两项规则/接线修正；完成后可恢复 `GO`，无需重开其它评审或 Owner 裁定。
+- 计划 GO ≠ 门禁 PASS；执行期仍受 `AGENTS.md` 门禁与 §11.2 真机逐项取证约束。
+
+---
+
+## 22. 主会话对 §21 的复核、校准与写回（2026-12-03）
+
+- **执行方**：Qoder 主会话。两项残留逐一独立核实后写回（计划 **731 → 739 行**）。未改任何源码；`git diff --check` 退出码 `0`；`git status --short` 仅本评审稿与 M2-2 计划两份文档。
+- **判定**：两项残留**全部成立，零误报**。其中 `S5-I-1` 是 §20 自修时新引入的矛盾（我在 §20 修掉一处矛盾又造出另一处，如实记账）；`S5-I-4` 的缺口成立，但 **§21.3 的最小修法不足以达成它自己声明的目标**，需补一处才闭环。
+
+### 22.1 `S5-I-1` 残留（成立，Important 恰当）
+
+- 逐字复核 §20 写回的 L548：提升门是「映射结果**仍为 `indexed`**」，同段优先级却要求「页数上限 + 切片截断 → `text-truncated` 优先」。同时触顶时状态已是 `partial: 'vision-page-limit'`，过不了提升门 ⇒ **规则与优先级互相抵消**，L528 测试无法被任何实现同时满足。§21.2 的状态探针结论正确。
+- **写回**：提升条件改为**三档**（L548-552）——`indexed + truncated` → `text-truncated`；`partial: 'vision-page-limit' + truncated` → **改写**为 `text-truncated`；已落失败原因 → 保留失败原因。并把 L544/L545 两条 PDF 路径的「先触…否则…」歧义措辞改成「切片截断 → `text-truncated`（同时触页数上限仍以此为准）；仅触页数上限 → `vision-page-limit`」。L528 测试补第二档的显式注入（`maxVisionPdfPages = 2` + 小 `maxDocTextBytes` 同时触顶）与「仅页数上限仍落 `vision-page-limit`」的保守回归。
+
+### 22.2 `S5-I-4` 残留（成立；处方需补强）
+
+- **缺口确证**：`runtime` 是 `sync-engine.ts` 私有状态，`lastError` 的 14 处写入全在引擎内（`533`/`547`/`648`/`659`/`1013`/`1053`/`1255`/`1279`/`1359`/`1376`/`1579`/`1846`），`getState` 只在 `1979` 透传；host 收口块确实无接口可写。§20 的 L660「经 `runtime.lastError` + 状态帧收口」是**无落点的空话**，§21.3 抓得对。
+- **校准（§21.3 处方不足）**：只写 `lastError` + `onStateChanged` **仍看不到失败**——`lastError` 虽在 `KnowledgeBaseStateWire`（`rpc-types.ts:777`）上，但 `src/client-huaanwork/` **零消费者**（全目录 grep 只命中该类型声明与 `api.ts` 里一个同名局部变量，无任何组件读它）。真实可见面是整理事件页：渲染 `record.summary` + 级别徽标（`KnowledgeBaseView.tsx:1305-1312`），`relPath` 可选。
+- **再校准（不能用 `sync_completed` 顶替）**：`EVENT_FILTERS`（`events.ts:55-74`）按**种类**而非级别分胶囊，`sync_completed: ['sync']`，即便 `level: 'error'` 也进不了「告警与错误」。既有 19 种里 `file_error: ['alerts']` 且 `relPath` 可选，是唯一非操作专属的告警位。
+- **写回**（L640-643）：引擎 `catch` 四步钉死——① 写脱敏 `runtime.lastError`（`describeError` 用本模块私有助手 `sync-engine.ts:238`，`maskSecrets` 按 `events.ts:22` 先例新增导入）；② 追加既有 `file_error` 事件（`level: 'error'`、无 `relPath`、`summary` 写「补全扫描件失败：<脱敏原因>」）；③ `notifyStateChanged(runtime)`（`sync-engine.ts:335`）；④ rethrow 交 host `.catch()`。L668 改为明确 **host 只消费拒绝 + 摘门闩 + 通知，不负责错误落盘**。L607 测试从 3 条断言扩到 6 条，新增 `state.lastError` 非空且脱敏、`filter: 'alerts'` 能读到该事件，并写明「⑤⑥ 缺一即判红」。
+- **不新增种类**：`retry_failed` 需同改 `types.ts:72-91` 封闭联合、`EVENT_FILTERS` 编译期全覆盖锁、`rpc-types.ts` 线上联合与契约测试，超出最小修法，明确**不做**。`lastError` 全仓无清空点，本任务不新增清空逻辑。
+
+### 22.3 §21.1 三项关闭复核
+
+- `S5-I-2` / `S5-I-3` / `canvas` Minor 的关闭判定与落点行号复核吻合，不重开。本轮编辑曾误把 `S5-I-2` bullet 的抬头并入 `lastError` 注记，读回时发现并已拆回原状（L643/644），`S5-I-2` 正文未丢失。
+
+### 22.4 出口与准入
+
+- **准入**：**`GO`**（`S5-I-1` / `S5-I-4` 残留已按校准后处方写回；§21 的 `ITERATE` 解除，§20 的 `GO` 恢复）。四项 Important 与 `canvas` Minor 全部关闭，无需 Owner 裁定。
+- **证据边界**：本轮是契约与落点钉死 + 一手源码核实；三档提升、引擎错误落盘与告警可见性的运行时行为属**实施期测试证据**，不预 claim PASS。
+- 计划 GO ≠ 门禁 PASS；执行期仍受 `AGENTS.md` 门禁（`env -u ELECTRON_RUN_AS_NODE corepack yarn check`，不与其它 `verify:aa` 并发）与 §11.2 真机逐项取证约束；最坏路径 17× 累计 IPC/解析代价仍为已登记限制。
