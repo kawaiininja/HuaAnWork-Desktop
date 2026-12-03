@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync,
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { Worker } from 'node:worker_threads'
 import { inflateSync } from 'node:zlib'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -10,7 +11,7 @@ import type { ExtractionWorkerReadyMessage, ExtractionWorkerResponse } from '../
 import { resolveKnowledgeWorkerUrl } from '../../src/huaanwork-host/knowledge/worker-paths.ts'
 import { hashHandle, openVerifiedSourceFile, readAndHashHandle, walkSourceDirectory } from '../../src/huaanwork-host/knowledge/safe-read.ts'
 import { computeExtractConfigHash, extractFromBuffer, TEXT_EXTENSIONS } from '../../src/huaanwork-host/knowledge/extractors/index.ts'
-import { readPdfObjectWithTimeout } from '../../src/huaanwork-host/knowledge/extractors/pdf-text.ts'
+import { blockOptionalCanvasAddon, detectVisualPage, readPdfObjectWithTimeout } from '../../src/huaanwork-host/knowledge/extractors/pdf-text.ts'
 import { decodeHtmlEntities } from '../../src/huaanwork-host/knowledge/extractors/text.ts'
 import { generateLegacyOfficeFixture } from '../fixtures/knowledge/legacy-office/generators.ts'
 import {
@@ -878,6 +879,69 @@ describe('knowledge vision extraction handoff (M2-2 Task 4)', () => {
     for (const relativePath of ['extraction-worker.ts', 'extraction-pool.ts', 'extractors/pdf-text.ts', 'extractors/index.ts']) {
       const source = readFileSync(new URL(`../../src/huaanwork-host/knowledge/${relativePath}`, import.meta.url), 'utf8')
       expect(source, relativePath).not.toMatch(/\bfrom\s+['"](?:electron|sharp)['"]|require\(\s*['"](?:electron|sharp)['"]\s*\)/u)
+    }
+  })
+
+  it('treats a low-text page as visual when its operator list cannot be parsed (fail-closed seam)', async () => {
+    blockOptionalCanvasAddon()
+    const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs')
+    const damagedPage: Parameters<typeof detectVisualPage>[1] = {
+      getOperatorList: () => Promise.reject(new Error('simulated damaged operator stream')),
+    }
+    const detection = await detectVisualPage(
+      pdfjs as unknown as Parameters<typeof detectVisualPage>[0],
+      damagedPage,
+    )
+    // 真实 pdfjs 6.5.438 默认 ignoreErrors=true，内容流损坏通常被吞掉；此处分词面注入
+    // getOperatorList() 拒绝，钉住「无法证明无图像/绘图即按视觉页处理」的 fail-closed 语义。
+    expect(detection).toEqual({ visual: true, imageObjects: [], hasOtherImageOps: false })
+  })
+
+  it('never drops a low-text page whose getOperatorList() rejects: needs-vision aggregation and visionPages', async () => {
+    blockOptionalCanvasAddon()
+    const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs')
+    pdfjs.GlobalWorkerOptions.workerSrc = pathToFileURL(
+      createRequire(import.meta.url).resolve('pdfjs-dist/legacy/build/pdf.worker.mjs'),
+    ).href
+    // 借一份真实 pdfjs 页面拿到 `PDFPageProxy` 原型，再让所有页的 `getOperatorList()`
+    // 统一拒绝；随后 `finally` 还原，避免影响同文件其它用例。
+    const scratchTask = pdfjs.getDocument({ data: Uint8Array.from(buildMultiPageAsciiPdf([''])) })
+    const scratchPdf = await scratchTask.promise
+    const scratchPage = await scratchPdf.getPage(1)
+    const pagePrototype = Object.getPrototypeOf(scratchPage) as { getOperatorList: () => Promise<unknown> }
+    const originalGetOperatorList = pagePrototype.getOperatorList
+    pagePrototype.getOperatorList = () => Promise.reject(new Error('simulated operator-list parse failure'))
+    try {
+      // 同样是「单页零文字」样本：正常解析时是 indexed 空页；操作符流解析失败后
+      // fail-open 会把它静默丢弃并误报 indexed，fail-closed 必须聚合成 needs-vision。
+      const blankPdf = buildMultiPageAsciiPdf([''])
+      const disabled = await extractFromBuffer({ buffer: Buffer.from(blankPdf), ext: '.pdf', visionEnabled: false })
+      expect(disabled).toMatchObject({
+        status: 'skipped',
+        statusReason: 'needs-vision',
+        extractMode: 'vision',
+        totalPages: 1,
+        parsedPages: 0,
+      })
+      expect(disabled.visionWork).toBeUndefined()
+
+      const enabled = await extractFromBuffer({ buffer: Buffer.from(blankPdf), ext: '.pdf', visionEnabled: true })
+      expect(enabled).toMatchObject({
+        status: 'skipped',
+        statusReason: 'needs-vision',
+        extractMode: 'vision',
+        totalPages: 1,
+        parsedPages: 0,
+      })
+      const work = enabled.visionWork
+      if (work === undefined || work.kind !== 'pdf') throw new Error('expected pdf vision work')
+      // 该页必须进入 visionPages 并由主进程离屏渲染兜底（无嵌图可直取 → 随 pdfBytes 回传）。
+      expect(work.visionPages).toEqual([{ page: 1 }])
+      expect(work.pdfBytes).toBeDefined()
+      expect(Array.from(work.pdfBytes ?? [])).toEqual(Array.from(blankPdf))
+    } finally {
+      pagePrototype.getOperatorList = originalGetOperatorList
+      await scratchTask.destroy().catch(() => undefined)
     }
   })
 })

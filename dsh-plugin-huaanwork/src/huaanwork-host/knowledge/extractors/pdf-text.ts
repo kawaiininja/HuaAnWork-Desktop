@@ -14,7 +14,8 @@
  * 页级策略（M2-2）：视觉页是**合取**（规格 §6.3）——先数非空白字符，
  * `>= MIN_TEXT_PAGE_CHARS` 的页一律当文字页（不再取操作符）；只有少字页
  * 才取 `getOperatorList()`，命中图像或绘图操作符才是视觉页；少字且无
- * 图像/绘图（含纯空白）当普通空页，不记 `needs-vision`。
+ * 图像/绘图（含纯空白）当普通空页，不记 `needs-vision`。少字页的操作符流
+ * 解析失败时按视觉页 fail-closed，绝不静默丢弃可能需要视觉转写的内容。
  *
  * 视觉页在 `visionEnabled === true` 时把页坐标放进 `visionWork.visionPages`，
  * 并优先从 `page.objs` / `page.commonObjs`（`g_*`）直取整页主嵌图转成 PNG；
@@ -383,15 +384,21 @@ interface PdfVisualDetection {
 }
 
 /**
- * 操作符级视觉页判定。操作符流损坏不是文本提取的失败条件：按普通页处理，
- * 保持既有可索引行为（扫描页由 `pdfBytes` 之外的路径兜底）。
+ * 操作符级视觉页判定。少字页的操作符流解析失败时无法证明「无图像/绘图」，
+ * 必须 fail-closed 按视觉页处理：否则该页既不入库也不记 `needs-vision`，
+ * 文档还可能被误报 `indexed`（绝不静默丢内容）。调用方会把它汇总进
+ * `needs-vision` / `partial-needs-vision`；视觉开启时无嵌图可直取，
+ * 由离屏渲染兜底。
  */
-async function detectVisualPage(pdfjs: PdfJsModule, page: PdfPageProxy): Promise<PdfVisualDetection> {
+export async function detectVisualPage(
+  pdfjs: PdfJsModule,
+  page: Pick<PdfPageProxy, 'getOperatorList'>,
+): Promise<PdfVisualDetection> {
   let operatorList: PdfOperatorList
   try {
     operatorList = await page.getOperatorList()
   } catch {
-    return { visual: false, imageObjects: [], hasOtherImageOps: false }
+    return { visual: true, imageObjects: [], hasOtherImageOps: false }
   }
   const imageCodes = resolveOperatorCodes(pdfjs.OPS, IMAGE_OPERATOR_NAMES)
   const drawingCodes = resolveOperatorCodes(pdfjs.OPS, DRAWING_OPERATOR_NAMES)
