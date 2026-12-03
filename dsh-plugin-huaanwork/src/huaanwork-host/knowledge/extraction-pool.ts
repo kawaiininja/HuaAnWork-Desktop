@@ -18,8 +18,13 @@
 
 import { Worker } from 'node:worker_threads'
 
-import type { ChunkDraft, ExtractedDocument } from './types.ts'
+import type { ChunkDraft, ExtractedDocument, ExtractionVisionWork } from './types.ts'
 import { resolveKnowledgeWorkerUrl } from './worker-paths.ts'
+
+// M2-2 Task 4：视觉工作载荷的类型与嵌图字节上限由提取器侧（`types.ts` 叶子模块）定义，
+// 这里只做公开再导出，避免提取器反向依赖本模块形成环。
+export { MAX_VISION_WORK_EMBEDDED_BYTES } from './types.ts'
+export type { ExtractionVisionWork, PdfVisionCandidate, PdfVisionEmbeddedImage } from './types.ts'
 
 export const DEFAULT_EXTRACTION_WORKERS = 1
 export const MAX_EXTRACTION_WORKERS = 2
@@ -43,6 +48,15 @@ export interface ExtractionFileRequest {
   readonly caseSensitive?: boolean
   readonly maxBytes?: number
   readonly maxDocTextBytes?: number
+  /** 调用方已算好的提取配置指纹；缺省由提取器按当前默认配置计算。 */
+  readonly extractConfigHash?: string
+  /** 视觉转写开关：`true` 时图片/视觉 PDF 才在结果上附带 `visionWork`。 */
+  readonly visionEnabled?: boolean
+  /**
+   * 单份 PDF 视觉页上限：只交给 Host / `vision.ts` 做页数截断，
+   * **绝不**传进提取器，避免 Worker 与 Host 各截一次页。
+   */
+  readonly maxVisionPdfPages?: number
   /**
    * 只算 `sha256` / `size` / `mtimeMs`，不解析正文、不切片（控制器裁决 M-9）。
    * 重绑对 `rel_path` 匹配且 `mtime_ms` 变化的文件先走本通道比对内容。
@@ -77,6 +91,8 @@ export type ExtractionFileResult =
       readonly doc: ExtractedDocument
       readonly chunks: readonly ChunkDraft[]
       readonly truncated: boolean
+      /** 视觉转写原始素材；仅在 `visionEnabled === true` 且存在视觉页（或视觉图片）时出现。 */
+      readonly visionWork?: ExtractionVisionWork
     }
   | { readonly ok: false; readonly reason: ExtractionFailureReason; readonly error?: string }
 

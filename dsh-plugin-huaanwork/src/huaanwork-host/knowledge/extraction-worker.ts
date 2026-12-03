@@ -2,8 +2,9 @@
  * Extraction Worker 入口（规格 §5.3(1) / §6.2 / 计划 Task 6）。
  *
  * 只做两件事：按安全只读链打开/校验源文件并计算 `sha256`（`hashOnly` 通道），
- * 或在内存里解析 + 切片后把结果回传 Host。不打开 SQLite、不碰 Electron
- * `nativeImage`，也不写任何文件。
+ * 或在内存里解析 + 切片后把结果回传 Host。视觉模式下 `visionWork` 的独立
+ * 字节缓冲经 `postMessage` 的 transferList 转移，零额外拷贝。不打开 SQLite、
+ * 不碰 Electron `nativeImage`，也不写任何文件。
  *
  * 首条执行语句必须是 `disableAsarArchiveView(import.meta.url)`：Worker 会读用户
  * 目录，Electron 的 `.asar` 透明视图必须在这里关闭（与 Storage Worker 对齐）。
@@ -21,7 +22,8 @@ import { chunkExtractedDocument } from './chunker.ts'
 import { extractFromBuffer } from './extractors/index.ts'
 import { blockOptionalCanvasAddon } from './extractors/pdf-text.ts'
 import { hashHandle, openVerifiedSourceFile, readAndHashHandle } from './safe-read.ts'
-import { MAX_FILE_BYTES } from './types.ts'
+import { MAX_FILE_BYTES, toIndependentUint8Array } from './types.ts'
+import type { ExtractionVisionWork } from './types.ts'
 import type {
   ExtractionFileRequest,
   ExtractionFileResult,
@@ -85,11 +87,18 @@ async function extractOne(request: ExtractionFileRequest): Promise<ExtractionFil
     const read = await readAndHashHandle(opened.handle, maxBytes ?? MAX_FILE_BYTES)
     if (!read.ok) return { ok: false, reason: 'file-too-large', error: 'file exceeds the byte budget' }
     const maxDocTextBytes = request.maxDocTextBytes
-    const doc = await extractFromBuffer({
+    const extractConfigHash = request.extractConfigHash
+    const visionEnabled = request.visionEnabled
+    // `maxVisionPdfPages` 故意不传进提取器：页数截断只由 Host / vision.ts 执行。
+    const extracted = await extractFromBuffer({
       buffer: read.buffer,
       ext: extname(request.filePath),
       ...(maxDocTextBytes === undefined ? {} : { maxDocTextBytes }),
+      ...(extractConfigHash === undefined ? {} : { extractConfigHash }),
+      ...(visionEnabled === undefined ? {} : { visionEnabled }),
     })
+    // `visionWork` 只从提取结果抄到 `ExtractionFileResult` 顶层，文档字段保持原样。
+    const { visionWork, ...doc } = extracted
     const chunked = chunkExtractedDocument(
       doc,
       maxDocTextBytes === undefined ? {} : { maxTextBytes: maxDocTextBytes },
@@ -106,12 +115,54 @@ async function extractOne(request: ExtractionFileRequest): Promise<ExtractionFil
       doc: finalDoc,
       chunks: chunked.chunks,
       truncated: chunked.truncated,
+      ...(visionWork === undefined ? {} : { visionWork }),
     }
   } catch (error) {
     return { ok: false, reason: 'read-error', error: describeError(error) }
   } finally {
     await opened.handle.close().catch(() => undefined)
   }
+}
+
+/**
+ * 把 `visionWork` 中的字节视图换成独立切片的 `Uint8Array`，并收集要转移的
+ * `ArrayBuffer`（按引用去重）：Worker 外部内存不经 `maxOldGenerationSizeMb`
+ * 约束，复制/误 detach 都可能让 256 MB Worker 翻倍占内存（I-12）。
+ */
+function prepareVisionWorkForTransfer(
+  work: ExtractionVisionWork,
+): { readonly visionWork: ExtractionVisionWork; readonly transfers: ArrayBuffer[] } {
+  const transfers = new Set<ArrayBuffer>()
+  const detach = (bytes: Uint8Array): Uint8Array => {
+    const independent = toIndependentUint8Array(bytes)
+    // `Uint8Array#buffer` 在类型上是 `ArrayBufferLike`；只有真正的 ArrayBuffer 可转移。
+    if (independent.buffer instanceof ArrayBuffer) transfers.add(independent.buffer)
+    return independent
+  }
+  const visionWork: ExtractionVisionWork = work.kind === 'image'
+    ? { ...work, imageBytes: detach(work.imageBytes) }
+    : {
+        ...work,
+        visionPages: work.visionPages.map((candidate) => {
+          if (candidate.embeddedImage === undefined) return candidate
+          return {
+            ...candidate,
+            embeddedImage: { ...candidate.embeddedImage, bytes: detach(candidate.embeddedImage.bytes) },
+          }
+        }),
+        ...(work.pdfBytes === undefined ? {} : { pdfBytes: detach(work.pdfBytes) }),
+      }
+  return { visionWork, transfers: [...transfers] }
+}
+
+function prepareResultForTransfer(
+  result: ExtractionFileResult,
+): { readonly result: ExtractionFileResult; readonly transfers: ArrayBuffer[] } {
+  if (!result.ok || result.hashOnly === true || result.visionWork === undefined) {
+    return { result, transfers: [] }
+  }
+  const prepared = prepareVisionWorkForTransfer(result.visionWork)
+  return { result: { ...result, visionWork: prepared.visionWork }, transfers: prepared.transfers }
 }
 
 async function handle(message: ExtractionWorkerRequest): Promise<void> {
@@ -121,9 +172,10 @@ async function handle(message: ExtractionWorkerRequest): Promise<void> {
   } catch (error) {
     result = { ok: false, reason: 'read-error', error: describeError(error) }
   }
-  const response: ExtractionWorkerResponse = { id: message.id, ok: true, result }
+  const prepared = prepareResultForTransfer(result)
+  const response: ExtractionWorkerResponse = { id: message.id, ok: true, result: prepared.result }
   try {
-    parentPort?.postMessage(response)
+    parentPort?.postMessage(response, prepared.transfers)
   } catch (error) {
     const fallback: ExtractionWorkerResponse = { id: message.id, ok: false, error: describeError(error) }
     parentPort?.postMessage(fallback)

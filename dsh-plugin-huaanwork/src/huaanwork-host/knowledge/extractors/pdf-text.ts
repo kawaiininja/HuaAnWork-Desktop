@@ -11,10 +11,17 @@
  * - `isEvalSupported: false`、`useSystemFonts: false`，并关闭 Offscreen
  *   Canvas / ImageDecoder，避免 Node 端走到 `@napi-rs/canvas` 渲染依赖。
  *
- * 页级策略（M1）：非空白字符少于 30 的页视为需要视觉；全篇无文字 →
- * `skipped: 'needs-vision'`，混合 PDF → `partial: 'partial-needs-vision'`
- * 并记录 `parsedPages` / `totalPages`。文本总量受 `maxDocTextBytes`
- * 约束，截断置 `partial: 'text-truncated'`。
+ * 页级策略（M2-2）：视觉页是**合取**（规格 §6.3）——先数非空白字符，
+ * `>= MIN_TEXT_PAGE_CHARS` 的页一律当文字页（不再取操作符）；只有少字页
+ * 才取 `getOperatorList()`，命中图像或绘图操作符才是视觉页；少字且无
+ * 图像/绘图（含纯空白）当普通空页，不记 `needs-vision`。
+ *
+ * 视觉页在 `visionEnabled === true` 时把页坐标放进 `visionWork.visionPages`，
+ * 并优先从 `page.objs` / `page.commonObjs`（`g_*`）直取整页主嵌图转成 PNG；
+ * 取数绝不无回调同步 `get()`（未解析对象直接 throw），失败/超时/超限一律
+ * 回退为 `embeddedImage: undefined`，并随 `visionWork` 返回 PDF 原字节交由
+ * 主进程离屏渲染。文本总量受 `maxDocTextBytes` 约束，截断置
+ * `partial: 'text-truncated'`。
  *
  * 本文件会被 Worker / 测试以 `.ts` 源码直接加载（Node type-stripping），
  * 因此不得使用 `enum`、构造器参数属性或 `namespace`；纯类型导入必须写
@@ -24,9 +31,10 @@
 import { createRequire, registerHooks } from 'node:module'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { deflateSync } from 'node:zlib'
 
-import { MAX_DOC_TEXT_BYTES } from '../types.ts'
-import type { ExtractedDocument, ExtractedSection } from '../types.ts'
+import { MAX_DOC_TEXT_BYTES, MAX_VISION_WORK_EMBEDDED_BYTES, toIndependentUint8Array } from '../types.ts'
+import type { ExtractedDocument, ExtractedSection, ExtractionVisionWork, PdfVisionCandidate, PdfVisionEmbeddedImage } from '../types.ts'
 import { truncateToUtf8Bytes } from './text.ts'
 
 const require = createRequire(import.meta.url)
@@ -65,6 +73,10 @@ export interface PdfTextExtractionInput {
   readonly buffer: Buffer
   readonly extractConfigHash: string
   readonly maxDocTextBytes: number
+  /** 视觉转写开关：`true` 时才产出 `visionWork`（视觉页汇总始终按合取统计）。 */
+  readonly visionEnabled?: boolean
+  /** 测试缝：注入更小的嵌图字节上限（缺省 `MAX_VISION_WORK_EMBEDDED_BYTES`）。 */
+  readonly maxVisionEmbeddedBytes?: number
 }
 
 interface PdfTextItem {
@@ -76,8 +88,25 @@ interface PdfTextContent {
   readonly items: readonly PdfTextItem[]
 }
 
+interface PdfOperatorList {
+  readonly fnArray: readonly number[]
+  readonly argsArray: readonly unknown[]
+}
+
+/**
+ * pdfjs `PDFObjects` 的最小结构面（`page.objs` / `page.commonObjs`）。
+ * `get(objId)` 对未解析对象会直接 `throw`，生产路径必须先 `has()` 或走回调。
+ */
+export interface PdfObjectReadSource {
+  has(objId: string): boolean
+  get(objId: string, callback?: (data: unknown) => void, errorCallback?: (error: unknown) => void): unknown
+}
+
 interface PdfPageProxy {
   getTextContent(): Promise<PdfTextContent>
+  getOperatorList(): Promise<PdfOperatorList>
+  readonly objs: PdfObjectReadSource
+  readonly commonObjs: PdfObjectReadSource
   cleanup(): void
 }
 
@@ -91,9 +120,17 @@ interface PdfLoadingTask {
   destroy(): Promise<void>
 }
 
+interface PdfImageKind {
+  readonly GRAYSCALE_1BPP: number
+  readonly RGB_24BPP: number
+  readonly RGBA_32BPP: number
+}
+
 interface PdfJsModule {
   getDocument(options: Record<string, unknown>): PdfLoadingTask
   GlobalWorkerOptions: { workerSrc: string }
+  readonly OPS: Readonly<Record<string, number | undefined>>
+  readonly ImageKind: PdfImageKind
 }
 
 let pdfjsModulePromise: Promise<PdfJsModule> | undefined
@@ -147,12 +184,290 @@ function joinTextItems(items: readonly PdfTextItem[]): string {
   return text
 }
 
+/** 视觉页命中的图像操作符（规格 §6.3：少字且含图像/绘图才算视觉页）。 */
+const IMAGE_OPERATOR_NAMES = [
+  'paintImageXObject',
+  'paintInlineImageXObject',
+  'paintImageMaskXObject',
+  'paintImageXObjectRepeat',
+] as const
+
+/** 视觉页命中的绘图指令操作符。 */
+const DRAWING_OPERATOR_NAMES = [
+  'paintFormXObjectBegin',
+  'constructPath',
+  'stroke',
+  'fill',
+  'eoFill',
+  'fillStroke',
+  'shadingFill',
+] as const
+
+/** 单页嵌图「主导整页」的最小像素数（对齐 pdfjs 全局图像缓存的 250000 阈值）。 */
+const MIN_EMBEDDED_IMAGE_PIXELS = 250_000
+
+/** 等待 pdfjs 异步解析图像对象的预算；超时即安全回退离屏渲染。 */
+const PDF_VISION_OBJECT_TIMEOUT_MS = 3_000
+
+const PNG_SIGNATURE = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+
+const CRC32_TABLE: Uint32Array = (() => {
+  const table = new Uint32Array(256)
+  for (let index = 0; index < 256; index += 1) {
+    let value = index
+    for (let bit = 0; bit < 8; bit += 1) {
+      value = (value & 1) === 1 ? 0xedb8_8320 ^ (value >>> 1) : value >>> 1
+    }
+    table[index] = value >>> 0
+  }
+  return table
+})()
+
+/** 分段计算 CRC-32：避免为了校验 IDAT 再复制一份最大 32 MB 的压缩数据。 */
+function crc32(...parts: readonly Uint8Array[]): number {
+  let crc = 0xffff_ffff
+  for (const bytes of parts) {
+    for (const byte of bytes) {
+      crc = (CRC32_TABLE[(crc ^ byte) & 0xff] ?? 0) ^ (crc >>> 8)
+    }
+  }
+  return (crc ^ 0xffff_ffff) >>> 0
+}
+
+/** PNG 块的分片（长度 + 类型 + 数据 + CRC），由调用方一次性 `Buffer.concat`。 */
+function pngChunkParts(type: string, data: Uint8Array): readonly Uint8Array[] {
+  const typeBytes = Buffer.from(type, 'latin1')
+  const lengthBytes = Buffer.alloc(4)
+  lengthBytes.writeUInt32BE(data.byteLength, 0)
+  const crcBytes = Buffer.alloc(4)
+  crcBytes.writeUInt32BE(crc32(typeBytes, data), 0)
+  return [lengthBytes, typeBytes, data, crcBytes]
+}
+
+/** 8 位 PNG：颜色类型 0=灰度、2=RGB、6=RGBA（扫描线已带逐行滤镜字节）。 */
+function encodePng(width: number, height: number, colorType: 0 | 2 | 6, scanlines: Uint8Array): Uint8Array {
+  const ihdr = Buffer.alloc(13)
+  ihdr.writeUInt32BE(width, 0)
+  ihdr.writeUInt32BE(height, 4)
+  ihdr[8] = 8
+  ihdr[9] = colorType
+  return Buffer.concat([
+    Buffer.from(PNG_SIGNATURE),
+    ...pngChunkParts('IHDR', ihdr),
+    ...pngChunkParts('IDAT', deflateSync(scanlines, { level: 6 })),
+    ...pngChunkParts('IEND', Buffer.alloc(0)),
+  ])
+}
+
+interface PdfDecodedImage {
+  readonly width?: unknown
+  readonly height?: unknown
+  readonly kind?: unknown
+  readonly data?: unknown
+}
+
+/** RGB_24BPP / RGBA_32BPP：逐行前置滤镜字节 0。 */
+function buildColorScanlines(
+  source: Uint8Array,
+  width: number,
+  height: number,
+  components: 3 | 4,
+): Uint8Array | undefined {
+  const rowBytes = width * components
+  if (source.byteLength < rowBytes * height) return undefined
+  const scanlines = new Uint8Array((rowBytes + 1) * height)
+  for (let y = 0; y < height; y += 1) {
+    const destination = y * (rowBytes + 1)
+    scanlines[destination] = 0
+    scanlines.set(source.subarray(y * rowBytes, (y + 1) * rowBytes), destination + 1)
+  }
+  return scanlines
+}
+
+/** GRAYSCALE_1BPP：按 `(width + 7) >> 3` 行距展开为 8 位灰度（1=白，0=黑）。 */
+function buildGray1BppScanlines(source: Uint8Array, width: number, height: number): Uint8Array | undefined {
+  const sourceRowBytes = (width + 7) >> 3
+  if (source.byteLength < sourceRowBytes * height) return undefined
+  const scanlines = new Uint8Array((width + 1) * height)
+  for (let y = 0; y < height; y += 1) {
+    const destination = y * (width + 1)
+    scanlines[destination] = 0
+    for (let x = 0; x < width; x += 1) {
+      const byte = source[y * sourceRowBytes + (x >> 3)] ?? 0
+      scanlines[destination + 1 + x] = ((byte >> (7 - (x & 7))) & 1) === 1 ? 255 : 0
+    }
+  }
+  return scanlines
+}
+
+/**
+ * 把 `page.objs` / `page.commonObjs` 解出的图像数据转成无损 PNG。
+ * 只接受 8bpc `RGB_24BPP` / `RGBA_32BPP` 与 `GRAYSCALE_1BPP`；其余格式、
+ * 尺寸异常、数据不足或 raw `width * height * 4` 超限一律返回 `undefined`。
+ */
+function encodeDecodedImageToPng(image: unknown, imageKind: PdfImageKind): Uint8Array | undefined {
+  if (typeof image !== 'object' || image === null) return undefined
+  const { width, height, kind, data } = image as PdfDecodedImage
+  if (typeof width !== 'number' || typeof height !== 'number') return undefined
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) return undefined
+  if (width * height * 4 > MAX_VISION_WORK_EMBEDDED_BYTES) return undefined
+  if (!ArrayBuffer.isView(data)) return undefined
+  const source = new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+  if (kind === imageKind.RGB_24BPP) {
+    const scanlines = buildColorScanlines(source, width, height, 3)
+    return scanlines === undefined ? undefined : encodePng(width, height, 2, scanlines)
+  }
+  if (kind === imageKind.RGBA_32BPP) {
+    const scanlines = buildColorScanlines(source, width, height, 4)
+    return scanlines === undefined ? undefined : encodePng(width, height, 6, scanlines)
+  }
+  if (kind === imageKind.GRAYSCALE_1BPP) {
+    const scanlines = buildGray1BppScanlines(source, width, height)
+    return scanlines === undefined ? undefined : encodePng(width, height, 0, scanlines)
+  }
+  return undefined
+}
+
+/**
+ * 安全读取 `page.objs` / `page.commonObjs`：绝不对未解析对象同步 `get()`
+ * （pdfjs 会直接 throw），必须先 `has()` 或使用回调形式并配合超时。
+ * 超时、报错或解码失败对象（pdfjs 以 `null` 落定）统一返回 `undefined`。
+ */
+export async function readPdfObjectWithTimeout(
+  source: PdfObjectReadSource,
+  objId: string,
+  timeoutMs: number,
+): Promise<unknown> {
+  if (source.has(objId)) {
+    try {
+      return source.get(objId)
+    } catch {
+      return undefined
+    }
+  }
+  const budget = Number.isFinite(timeoutMs) ? Math.max(0, Math.trunc(timeoutMs)) : 0
+  let timer: NodeJS.Timeout | undefined
+  try {
+    return await new Promise<unknown>((resolve) => {
+      timer = setTimeout(() => { resolve(undefined) }, budget)
+      try {
+        source.get(objId, (data) => { resolve(data) }, () => { resolve(undefined) })
+      } catch {
+        resolve(undefined)
+      }
+    })
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
+function resolveOperatorCodes(
+  ops: Readonly<Record<string, number | undefined>>,
+  names: readonly string[],
+): ReadonlySet<number> {
+  const codes = new Set<number>()
+  for (const name of names) {
+    const code = ops[name]
+    if (typeof code === 'number') codes.add(code)
+  }
+  return codes
+}
+
+interface PdfVisualDetection {
+  /** 命中图像或绘图操作符（合取的第二项）。 */
+  readonly visual: boolean
+  /** `paintImageXObject` 携带的 XObject 图像（`objId` / 原始宽高）。 */
+  readonly imageObjects: readonly { readonly objId: string; readonly width: number; readonly height: number }[]
+  /** 存在非 XObject 图像操作（内联/蒙版/重复绘制），不可直取整页主图。 */
+  readonly hasOtherImageOps: boolean
+}
+
+/**
+ * 操作符级视觉页判定。操作符流损坏不是文本提取的失败条件：按普通页处理，
+ * 保持既有可索引行为（扫描页由 `pdfBytes` 之外的路径兜底）。
+ */
+async function detectVisualPage(pdfjs: PdfJsModule, page: PdfPageProxy): Promise<PdfVisualDetection> {
+  let operatorList: PdfOperatorList
+  try {
+    operatorList = await page.getOperatorList()
+  } catch {
+    return { visual: false, imageObjects: [], hasOtherImageOps: false }
+  }
+  const imageCodes = resolveOperatorCodes(pdfjs.OPS, IMAGE_OPERATOR_NAMES)
+  const drawingCodes = resolveOperatorCodes(pdfjs.OPS, DRAWING_OPERATOR_NAMES)
+  const paintImageXObject = pdfjs.OPS['paintImageXObject']
+  const imageObjects: { objId: string; width: number; height: number }[] = []
+  let visual = false
+  let hasOtherImageOps = false
+  for (let index = 0; index < operatorList.fnArray.length; index += 1) {
+    const code = operatorList.fnArray[index]
+    if (code === undefined) continue
+    if (imageCodes.has(code)) {
+      visual = true
+      const args = operatorList.argsArray[index]
+      if (
+        code === paintImageXObject
+        && Array.isArray(args)
+        && typeof args[0] === 'string'
+        && typeof args[1] === 'number'
+        && typeof args[2] === 'number'
+      ) {
+        imageObjects.push({ objId: args[0], width: args[1], height: args[2] })
+      } else {
+        hasOtherImageOps = true
+      }
+    } else if (drawingCodes.has(code)) {
+      visual = true
+    }
+  }
+  return { visual, imageObjects, hasOtherImageOps }
+}
+
+/**
+ * 选择可直取的整页主嵌图：唯一一个 `paintImageXObject`、像素数达到「主导整页」
+ * 阈值、且 raw `width * height * 4` 不越过单文档嵌图上限。
+ */
+function pickEmbeddedImageCandidate(
+  detection: PdfVisualDetection,
+  maxEmbeddedBytes: number,
+): { readonly objId: string; readonly width: number; readonly height: number } | undefined {
+  if (detection.hasOtherImageOps || detection.imageObjects.length !== 1) return undefined
+  const candidate = detection.imageObjects[0]
+  if (candidate === undefined) return undefined
+  const pixels = candidate.width * candidate.height
+  if (!Number.isFinite(pixels) || pixels < MIN_EMBEDDED_IMAGE_PIXELS) return undefined
+  if (pixels * 4 > MAX_VISION_WORK_EMBEDDED_BYTES || pixels * 4 > maxEmbeddedBytes) return undefined
+  return candidate
+}
+
+/** 视觉页嵌图直取：`g_*` 全局图像在 `commonObjs`，其余页内图像在 `objs`。 */
+async function tryExtractEmbeddedImage(
+  pdfjs: PdfJsModule,
+  page: PdfPageProxy,
+  detection: PdfVisualDetection,
+  maxEmbeddedBytes: number,
+): Promise<PdfVisionEmbeddedImage | undefined> {
+  const candidate = pickEmbeddedImageCandidate(detection, maxEmbeddedBytes)
+  if (candidate === undefined) return undefined
+  const registry = candidate.objId.startsWith('g_') ? page.commonObjs : page.objs
+  const image = await readPdfObjectWithTimeout(registry, candidate.objId, PDF_VISION_OBJECT_TIMEOUT_MS)
+  const bytes = encodeDecodedImageToPng(image, pdfjs.ImageKind)
+  return bytes === undefined ? undefined : { bytes, mimeType: 'image/png' }
+}
+
 /**
  * 提取一份 PDF 的文字层。pdfjs 初始化 / 解析失败收敛为 `error` 结果，
  * 绝不把异常抛给 Worker 主循环。
  */
-export async function extractPdfTextDocument(input: PdfTextExtractionInput): Promise<ExtractedDocument> {
+export async function extractPdfTextDocument(
+  input: PdfTextExtractionInput,
+): Promise<ExtractedDocument & { readonly visionWork?: ExtractionVisionWork }> {
   const base = { format: 'pdf', extractConfigHash: input.extractConfigHash }
+  const visionEnabled = input.visionEnabled === true
+  const requestedEmbeddedBytes = input.maxVisionEmbeddedBytes
+  const maxEmbeddedBytes = requestedEmbeddedBytes !== undefined && Number.isFinite(requestedEmbeddedBytes)
+    ? Math.max(0, Math.floor(requestedEmbeddedBytes))
+    : MAX_VISION_WORK_EMBEDDED_BYTES
   let pdfjs: PdfJsModule
   try {
     pdfjs = await loadPdfjs()
@@ -169,6 +484,9 @@ export async function extractPdfTextDocument(input: PdfTextExtractionInput): Pro
   const budget = Number.isFinite(input.maxDocTextBytes)
     ? Math.max(0, Math.floor(input.maxDocTextBytes))
     : MAX_DOC_TEXT_BYTES
+  // pdfjs 会转移（detach）传入 `data` 的 `ArrayBuffer`；视觉模式下先留一份独立快照，
+  // 供 `visionWork.pdfBytes` 回退离屏渲染（仅视觉模式承担这份额外拷贝）。
+  const originalPdfBytes = visionEnabled ? Uint8Array.from(input.buffer) : undefined
   let loadingTask: PdfLoadingTask
   try {
     loadingTask = pdfjs.getDocument({
@@ -176,6 +494,8 @@ export async function extractPdfTextDocument(input: PdfTextExtractionInput): Pro
       cMapUrl: `${join(pdfPackageRoot(), 'cmaps')}/`,
       cMapPacked: true,
       standardFontDataUrl: `${join(pdfPackageRoot(), 'standard_fonts')}/`,
+      // I-12：`NodeBinaryDataFactory` 用本地路径 + 尾部 `/` 定位 wasm（JBIG2/JPX 解码）。
+      wasmUrl: `${join(pdfPackageRoot(), 'wasm')}/`,
       isEvalSupported: false,
       useSystemFonts: false,
       isOffscreenCanvasSupported: false,
@@ -214,8 +534,10 @@ export async function extractPdfTextDocument(input: PdfTextExtractionInput): Pro
       }
     }
     const sections: ExtractedSection[] = []
+    const visionPages: PdfVisionCandidate[] = []
     let textPages = 0
     let needsVisionPages = 0
+    let embeddedBytes = 0
     let truncated = false
     let usedBytes = 0
 
@@ -226,16 +548,31 @@ export async function extractPdfTextDocument(input: PdfTextExtractionInput): Pro
         break
       }
       const page = await pdf.getPage(pageNumber)
-      let text: string
+      let text = ''
+      let textPage = false
       try {
         text = joinTextItems((await page.getTextContent()).items)
+        // 视觉页是合取：>= MIN_TEXT_PAGE_CHARS 的页一律当文字页，不再取操作符。
+        textPage = countNonWhitespace(text) >= MIN_TEXT_PAGE_CHARS
+        if (!textPage) {
+          // 操作符 / 嵌图取数必须在 `page.cleanup()` 之前、同一 try 内完成（hy4-2-N-2）。
+          const detection = await detectVisualPage(pdfjs, page)
+          if (detection.visual) {
+            needsVisionPages += 1
+            if (visionEnabled) {
+              let embeddedImage = await tryExtractEmbeddedImage(pdfjs, page, detection, maxEmbeddedBytes)
+              if (embeddedImage !== undefined && embeddedBytes + embeddedImage.bytes.byteLength > maxEmbeddedBytes) {
+                embeddedImage = undefined
+              }
+              if (embeddedImage !== undefined) embeddedBytes += embeddedImage.bytes.byteLength
+              visionPages.push(embeddedImage === undefined ? { page: pageNumber } : { page: pageNumber, embeddedImage })
+            }
+          }
+        }
       } finally {
         page.cleanup()
       }
-      if (countNonWhitespace(text) < MIN_TEXT_PAGE_CHARS) {
-        needsVisionPages += 1
-        continue
-      }
+      if (!textPage) continue
       let pageText = text
       const pageBytes = Buffer.byteLength(pageText, 'utf8')
       if (usedBytes + pageBytes > budget) {
@@ -254,7 +591,34 @@ export async function extractPdfTextDocument(input: PdfTextExtractionInput): Pro
       if (truncated) break
     }
 
+    // 只有「存在视觉页」才带 `visionWork`；任一视觉页未能直取嵌图时随消息返回 PDF 原字节。
+    const visionWork: ExtractionVisionWork | undefined = visionEnabled && visionPages.length > 0
+      ? {
+          kind: 'pdf',
+          totalPages,
+          textSections: sections,
+          textTruncated: truncated,
+          visionPages,
+          ...(originalPdfBytes !== undefined && visionPages.some(candidate => candidate.embeddedImage === undefined)
+            ? { pdfBytes: toIndependentUint8Array(originalPdfBytes) }
+            : {}),
+        }
+      : undefined
+    const withVisionWork = visionWork === undefined ? {} : { visionWork }
+
     if (textPages === 0 && !truncated) {
+      if (needsVisionPages === 0) {
+        // 纯空白页（无字符、无图像/绘图）是普通空页，绝不误标 needs-vision。
+        return {
+          ...base,
+          extractMode: 'text',
+          status: 'indexed',
+          sections: [],
+          totalPages,
+          parsedPages: 0,
+          ...withVisionWork,
+        }
+      }
       return {
         ...base,
         extractMode: 'vision',
@@ -263,6 +627,7 @@ export async function extractPdfTextDocument(input: PdfTextExtractionInput): Pro
         sections: [],
         totalPages,
         parsedPages: 0,
+        ...withVisionWork,
       }
     }
     if (needsVisionPages > 0 && !truncated) {
@@ -274,6 +639,7 @@ export async function extractPdfTextDocument(input: PdfTextExtractionInput): Pro
         sections,
         totalPages,
         parsedPages: textPages,
+        ...withVisionWork,
       }
     }
     if (truncated) {
@@ -285,6 +651,7 @@ export async function extractPdfTextDocument(input: PdfTextExtractionInput): Pro
         sections,
         totalPages,
         parsedPages: textPages,
+        ...withVisionWork,
       }
     }
     return {
@@ -294,6 +661,7 @@ export async function extractPdfTextDocument(input: PdfTextExtractionInput): Pro
       sections,
       totalPages,
       parsedPages: textPages,
+      ...withVisionWork,
     }
   } catch (error) {
     if (isPdfPasswordError(error)) {

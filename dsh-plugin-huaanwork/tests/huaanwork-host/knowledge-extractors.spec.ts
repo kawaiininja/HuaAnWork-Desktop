@@ -1,14 +1,16 @@
-import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Worker } from 'node:worker_threads'
+import { inflateSync } from 'node:zlib'
 import { afterEach, describe, expect, it } from 'vitest'
-import { createExtractionPool } from '../../src/huaanwork-host/knowledge/extraction-pool.ts'
+import { createExtractionPool, MAX_VISION_WORK_EMBEDDED_BYTES } from '../../src/huaanwork-host/knowledge/extraction-pool.ts'
 import type { ExtractionWorkerReadyMessage, ExtractionWorkerResponse } from '../../src/huaanwork-host/knowledge/extraction-pool.ts'
 import { resolveKnowledgeWorkerUrl } from '../../src/huaanwork-host/knowledge/worker-paths.ts'
 import { hashHandle, openVerifiedSourceFile, readAndHashHandle, walkSourceDirectory } from '../../src/huaanwork-host/knowledge/safe-read.ts'
 import { computeExtractConfigHash, extractFromBuffer, TEXT_EXTENSIONS } from '../../src/huaanwork-host/knowledge/extractors/index.ts'
+import { readPdfObjectWithTimeout } from '../../src/huaanwork-host/knowledge/extractors/pdf-text.ts'
 import { decodeHtmlEntities } from '../../src/huaanwork-host/knowledge/extractors/text.ts'
 import { generateLegacyOfficeFixture } from '../fixtures/knowledge/legacy-office/generators.ts'
 import {
@@ -19,13 +21,17 @@ import {
   buildMinimalDocx,
   buildMinimalPptx,
   buildMinimalXlsx,
+  buildMixedTextAndScannedPdf,
   buildMultiPageAsciiPdf,
   buildOverEntryLimitZipDocx,
   buildPasswordProtectedPdf,
   buildRichSelfClosingXlsx,
+  buildScannedImagePdf,
+  buildTextPageWithInlineImagePdf,
   buildValidZip64Docx,
   buildWorkbookBombXlsx,
   buildZipBuffer,
+  MIXED_PDF_FIRST_PAGE_TEXT,
 } from '../fixtures/knowledge/generators.ts'
 
 const DIR_SYMLINK_TYPE = process.platform === 'win32' ? 'junction' : 'dir'
@@ -432,9 +438,10 @@ describe('knowledge safe-read chain and document extractors', () => {
     expect(csharpMd.sections.some(s => s.headingPath === 'C#')).toBe(true)
     expect(csharpMd.sections.some(s => s.headingPath === 'C# > 闭合标题')).toBe(true)
 
-    // qwen4 Minor 4：PDF 预算在首页精确用尽后，后续扫描/空白页立即早停并标 text-truncated，不误标 partial-needs-vision。
-    const page1Text = 'A'.repeat(40)
-    const multiPagePdf = buildMultiPageAsciiPdf([page1Text, '', ''])
+    // qwen4 Minor 4 / M2-2 N-1：PDF 预算在首页精确用尽后，后续扫描/矢量页立即早停并标 text-truncated，
+    // 不误标 partial-needs-vision（样本已从「空白页」校准为真实矢量扫描页）。
+    const page1Text = MIXED_PDF_FIRST_PAGE_TEXT
+    const multiPagePdf = buildMixedTextAndScannedPdf()
     const exactBudgetPdf = await extractFromBuffer({
       buffer: multiPagePdf,
       ext: '.pdf',
@@ -550,5 +557,327 @@ describe('knowledge safe-read chain and document extractors', () => {
     const cappedWalk = await walkSourceDirectory(capDir, { maxWalkedDirs: 1 })
     expect(cappedWalk.skipped.some(s => s.reason === 'max-dirs-exceeded')).toBe(true)
     expect(cappedWalk.skipped.some(s => s.reason === 'symlink-loop')).toBe(false)
+  })
+})
+
+/** 解析 PNG 头：签名后第一个块必须是 IHDR（宽/高/位深/颜色类型）。 */
+function readPngHeader(bytes: Uint8Array): { width: number; height: number; bitDepth: number; colorType: number } {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const signature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+  expect(Array.from(bytes.subarray(0, 8))).toEqual(signature)
+  expect(String.fromCharCode(...bytes.subarray(12, 16))).toBe('IHDR')
+  return {
+    width: view.getUint32(16),
+    height: view.getUint32(20),
+    bitDepth: view.getUint8(24),
+    colorType: view.getUint8(25),
+  }
+}
+
+/** 解出 PNG 的扫描线字节（测试用的编码器只写一个 IDAT，滤镜全为 0）。 */
+function readPngScanlines(bytes: Uint8Array): Uint8Array {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  let offset = 8
+  while (offset + 8 <= bytes.byteLength) {
+    const length = view.getUint32(offset)
+    const type = String.fromCharCode(...bytes.subarray(offset + 4, offset + 8))
+    if (type === 'IDAT') return inflateSync(bytes.subarray(offset + 8, offset + 8 + length))
+    offset += 12 + length
+  }
+  throw new Error('PNG IDAT chunk not found')
+}
+
+describe('knowledge vision extraction handoff (M2-2 Task 4)', () => {
+  afterEach(() => {
+    for (const dir of extractorTempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('propagates an explicit extractConfigHash through the extraction worker', async () => {
+    const dir = makeExtractorTempDir('kb-vision-hash-')
+    const filePath = join(dir, 'note.txt')
+    writeFileSync(filePath, '合规审查 2026')
+    const pool = createExtractionPool({ maxWorkers: 1, timeoutMs: 30_000 })
+    try {
+      const extracted = await pool.extractFile('kb-vision-hash', {
+        sourceRoot: dir,
+        filePath,
+        relPath: 'note.txt',
+        extractConfigHash: 'cfg-m2-2-custom',
+      })
+      expect(extracted.ok).toBe(true)
+      if (extracted.ok && extracted.hashOnly !== true) {
+        expect(extracted.doc.extractConfigHash).toBe('cfg-m2-2-custom')
+        expect(extracted.visionWork).toBeUndefined()
+      }
+    } finally {
+      await pool.dispose()
+    }
+  })
+
+  it('attaches image vision work only when vision is enabled and keeps document fields at the top level', async () => {
+    const imageBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01, 0x02, 0x03])
+    const cases = [
+      ['.png', 'image/png'],
+      ['.jpg', 'image/jpeg'],
+      ['.jpeg', 'image/jpeg'],
+      ['.webp', 'image/webp'],
+    ] as const
+    for (const [ext, mimeType] of cases) {
+      const doc = await extractFromBuffer({ buffer: imageBytes, ext, visionEnabled: true })
+      expect(doc.status, ext).toBe('skipped')
+      expect(doc.statusReason, ext).toBe('needs-vision')
+      expect(doc.extractMode, ext).toBe('vision')
+      // 顶层仍是文档字段，绝不包装成 `{ doc, vision }`。
+      expect(Object.hasOwn(doc, 'doc'), ext).toBe(false)
+      const work = doc.visionWork
+      expect(work?.kind, ext).toBe('image')
+      if (work === undefined || work.kind !== 'image') throw new Error(`expected image vision work for ${ext}`)
+      expect(work.ext).toBe(ext)
+      expect(work.mimeType).toBe(mimeType)
+      expect(Array.from(work.imageBytes)).toEqual(Array.from(imageBytes))
+
+      const disabled = await extractFromBuffer({ buffer: imageBytes, ext, visionEnabled: false })
+      expect(disabled, ext).toMatchObject({ status: 'skipped', statusReason: 'needs-vision', extractMode: 'vision' })
+      expect(disabled.visionWork, ext).toBeUndefined()
+    }
+  })
+
+  it('reclassifies gif/bmp/tif/tiff/heic/heif as unsupported-format regardless of the vision switch', async () => {
+    for (const ext of ['.gif', '.bmp', '.tif', '.tiff', '.heic', '.heif']) {
+      for (const visionEnabled of [false, true]) {
+        const doc = await extractFromBuffer({ buffer: Buffer.from('legacy-image-payload'), ext, visionEnabled })
+        expect(doc, `${ext}:${String(visionEnabled)}`).toMatchObject({
+          status: 'skipped',
+          statusReason: 'unsupported-format',
+          extractMode: 'none',
+        })
+        expect(doc.visionWork, ext).toBeUndefined()
+      }
+    }
+  })
+
+  it('never marks a text page that also paints an inline image as a vision page (conjunction)', async () => {
+    const pdfBytes = buildTextPageWithInlineImagePdf()
+    expect(pdfBytes.toString('latin1')).toContain(' BI ')
+    const doc = await extractFromBuffer({ buffer: pdfBytes, ext: '.pdf', visionEnabled: true })
+    expect(doc).toMatchObject({ status: 'indexed', extractMode: 'text', totalPages: 1, parsedPages: 1 })
+    expect(doc.sections.map(section => section.text).join('')).toContain(MIXED_PDF_FIRST_PAGE_TEXT)
+    expect(doc.visionWork).toBeUndefined()
+  })
+
+  it('keeps vision-disabled aggregation while dropping visionWork (N-9) and treats blank pages as indexed', async () => {
+    const disabled = await extractFromBuffer({ buffer: buildMixedTextAndScannedPdf(), ext: '.pdf', visionEnabled: false })
+    expect(disabled).toMatchObject({
+      status: 'partial',
+      statusReason: 'partial-needs-vision',
+      extractMode: 'mixed',
+      totalPages: 3,
+      parsedPages: 1,
+    })
+    expect(disabled.sections.map(section => section.text).join('')).toContain(MIXED_PDF_FIRST_PAGE_TEXT)
+    expect(disabled.visionWork).toBeUndefined()
+
+    // 纯空白页（无字符、无图像/绘图）不得误标 needs-vision。
+    const blank = await extractFromBuffer({ buffer: buildMultiPageAsciiPdf(['', '', '']), ext: '.pdf' })
+    expect(blank).toMatchObject({ status: 'indexed', extractMode: 'text', totalPages: 3, parsedPages: 0 })
+    expect(blank.statusReason).toBeUndefined()
+    expect(blank.visionWork).toBeUndefined()
+  })
+
+  it('extracts a dominant embedded page image as PNG from page.objs and shared g_* commonObjs', async () => {
+    const doc = await extractFromBuffer({ buffer: buildScannedImagePdf(2), ext: '.pdf', visionEnabled: true })
+    expect(doc).toMatchObject({
+      status: 'skipped',
+      statusReason: 'needs-vision',
+      extractMode: 'vision',
+      totalPages: 2,
+      parsedPages: 0,
+    })
+    const work = doc.visionWork
+    if (work === undefined || work.kind !== 'pdf') throw new Error('expected pdf vision work')
+    expect(work.textSections).toEqual([])
+    expect(work.textTruncated).toBe(false)
+    expect(work.visionPages.map(candidate => candidate.page)).toEqual([1, 2])
+    for (const candidate of work.visionPages) {
+      expect(candidate.embeddedImage?.mimeType, `page ${String(candidate.page)}`).toBe('image/png')
+      if (candidate.embeddedImage === undefined) throw new Error(`page ${String(candidate.page)} should embed its image`)
+      expect(readPngHeader(candidate.embeddedImage.bytes)).toEqual({ width: 800, height: 600, bitDepth: 8, colorType: 2 })
+      const scanlines = readPngScanlines(candidate.embeddedImage.bytes)
+      expect(scanlines.byteLength).toBe((800 * 3 + 1) * 600)
+      // 滤镜字节 0 + 首像素 RGB(0,0,0)：无损直取，不走离屏渲染。
+      expect([scanlines[0], scanlines[1], scanlines[2], scanlines[3]]).toEqual([0, 0, 0, 0])
+    }
+    expect(work.pdfBytes).toBeUndefined()
+  })
+
+  it('encodes GRAYSCALE_1BPP and RGBA_32BPP page images without distortion', async () => {
+    const grayDoc = await extractFromBuffer({
+      buffer: buildScannedImagePdf(1, { imageKind: 'gray1' }),
+      ext: '.pdf',
+      visionEnabled: true,
+    })
+    const grayWork = grayDoc.visionWork
+    if (grayWork === undefined || grayWork.kind !== 'pdf') throw new Error('expected pdf vision work')
+    const grayImage = grayWork.visionPages[0]?.embeddedImage
+    if (grayImage === undefined) throw new Error('expected embedded gray image')
+    expect(readPngHeader(grayImage.bytes)).toEqual({ width: 800, height: 600, bitDepth: 8, colorType: 0 })
+    const grayScanlines = readPngScanlines(grayImage.bytes)
+    expect(grayScanlines.byteLength).toBe((800 + 1) * 600)
+    // 首源字节 0xFF → 8 个白像素；次源字节 0x55 → 0,255,0,255...
+    expect(Array.from(grayScanlines.subarray(1, 9))).toEqual([255, 255, 255, 255, 255, 255, 255, 255])
+    expect(Array.from(grayScanlines.subarray(9, 13))).toEqual([0, 255, 0, 255])
+
+    const rgbaDoc = await extractFromBuffer({
+      buffer: buildScannedImagePdf(1, { imageKind: 'rgba' }),
+      ext: '.pdf',
+      visionEnabled: true,
+    })
+    const rgbaWork = rgbaDoc.visionWork
+    if (rgbaWork === undefined || rgbaWork.kind !== 'pdf') throw new Error('expected pdf vision work')
+    const rgbaImage = rgbaWork.visionPages[0]?.embeddedImage
+    if (rgbaImage === undefined) throw new Error('expected embedded rgba image')
+    expect(readPngHeader(rgbaImage.bytes)).toEqual({ width: 800, height: 600, bitDepth: 8, colorType: 6 })
+    const rgbaScanlines = readPngScanlines(rgbaImage.bytes)
+    expect(rgbaScanlines.byteLength).toBe((800 * 4 + 1) * 600)
+    expect(Array.from(rgbaScanlines.subarray(1, 5))).toEqual([0, 0, 0, 255])
+  })
+
+  it('falls back to pdfBytes for vector pages, decode failures and oversize embedded images', async () => {
+    const vectorBytes = buildScannedImagePdf(2, { mode: 'vector' })
+    const vectorDoc = await extractFromBuffer({ buffer: vectorBytes, ext: '.pdf', visionEnabled: true })
+    const vectorWork = vectorDoc.visionWork
+    if (vectorWork === undefined || vectorWork.kind !== 'pdf') throw new Error('expected pdf vision work')
+    expect(vectorWork.visionPages.map(candidate => candidate.page)).toEqual([1, 2])
+    expect(vectorWork.visionPages.every(candidate => candidate.embeddedImage === undefined)).toBe(true)
+    expect(vectorWork.pdfBytes).toBeDefined()
+    expect(Array.from(vectorWork.pdfBytes ?? [])).toEqual(Array.from(vectorBytes))
+
+    const brokenDoc = await extractFromBuffer({
+      buffer: buildScannedImagePdf(1, { brokenImage: true }),
+      ext: '.pdf',
+      visionEnabled: true,
+    })
+    const brokenWork = brokenDoc.visionWork
+    if (brokenWork === undefined || brokenWork.kind !== 'pdf') throw new Error('expected pdf vision work')
+    expect(brokenWork.visionPages).toHaveLength(1)
+    expect(brokenWork.visionPages[0]?.embeddedImage).toBeUndefined()
+    expect(brokenWork.pdfBytes).toBeDefined()
+
+    // raw width * height * 4 = 3050 * 2900 * 4 = 35,380,000 B > 32 MiB：超限页回退离屏渲染。
+    const oversizeDoc = await extractFromBuffer({
+      buffer: buildScannedImagePdf(1, { imageWidth: 3050, imageHeight: 2900 }),
+      ext: '.pdf',
+      visionEnabled: true,
+    })
+    const oversizeWork = oversizeDoc.visionWork
+    if (oversizeWork === undefined || oversizeWork.kind !== 'pdf') throw new Error('expected pdf vision work')
+    expect(oversizeWork.visionPages).toHaveLength(1)
+    expect(oversizeWork.visionPages[0]?.embeddedImage).toBeUndefined()
+    expect(oversizeWork.pdfBytes).toBeDefined()
+  })
+
+  it('caps cumulative embedded bytes with MAX_VISION_WORK_EMBEDDED_BYTES', async () => {
+    expect(MAX_VISION_WORK_EMBEDDED_BYTES).toBe(32 * 1024 * 1024)
+    const capped = await extractFromBuffer({
+      buffer: buildScannedImagePdf(2),
+      ext: '.pdf',
+      visionEnabled: true,
+      maxVisionEmbeddedBytes: 16,
+    })
+    const work = capped.visionWork
+    if (work === undefined || work.kind !== 'pdf') throw new Error('expected pdf vision work')
+    expect(work.visionPages).toHaveLength(2)
+    expect(work.visionPages.every(candidate => candidate.embeddedImage === undefined)).toBe(true)
+    expect(work.pdfBytes).toBeDefined()
+  })
+
+  it('guards page object reads with has()/callback and a timeout instead of sync get()', async () => {
+    await expect(readPdfObjectWithTimeout({ has: () => true, get: () => ({ kind: 2 }) }, 'img_1', 50))
+      .resolves.toEqual({ kind: 2 })
+    await expect(readPdfObjectWithTimeout({
+      has: () => true,
+      get: () => { throw new Error("Requesting object that isn't resolved yet img_1.") },
+    }, 'img_1', 50)).resolves.toBeUndefined()
+    await expect(readPdfObjectWithTimeout({
+      has: () => false,
+      get: (_objId: string, callback?: (data: unknown) => void) => {
+        setTimeout(() => { callback?.({ kind: 2 }) }, 1)
+        return null
+      },
+    }, 'img_1', 1_000)).resolves.toEqual({ kind: 2 })
+    const startedAt = Date.now()
+    await expect(readPdfObjectWithTimeout({ has: () => false, get: () => null }, 'img_1', 10))
+      .resolves.toBeUndefined()
+    expect(Date.now() - startedAt).toBeLessThan(1_000)
+    await expect(readPdfObjectWithTimeout({
+      has: () => false,
+      get: (_objId: string, _callback?: (data: unknown) => void, errorCallback?: (error: unknown) => void) => {
+        errorCallback?.(new Error('decode failed'))
+        return null
+      },
+    }, 'img_1', 1_000)).resolves.toBeUndefined()
+  })
+
+  it('transfers independent vision buffers through the worker without destabilizing the pool', async () => {
+    const dir = makeExtractorTempDir('kb-vision-transfer-')
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x10, 0x20, 0x30, 0x40])
+    const imagePath = join(dir, 'scan.png')
+    writeFileSync(imagePath, pngBytes)
+    const vectorBytes = buildScannedImagePdf(2, { mode: 'vector' })
+    const vectorPath = join(dir, 'vector.pdf')
+    writeFileSync(vectorPath, vectorBytes)
+    const pool = createExtractionPool({ maxWorkers: 1, timeoutMs: 30_000 })
+    try {
+      const image = await pool.extractFile('kb-vision-transfer', {
+        sourceRoot: dir,
+        filePath: imagePath,
+        relPath: 'scan.png',
+        visionEnabled: true,
+      })
+      expect(image.ok).toBe(true)
+      if (image.ok && image.hashOnly !== true) {
+        const work = image.visionWork
+        if (work === undefined || work.kind !== 'image') throw new Error('expected image vision work from worker')
+        expect(Array.from(work.imageBytes)).toEqual(Array.from(pngBytes))
+        // Transferable 转移的是独立切片（byteOffset 归零、长度与 ArrayBuffer 一致）。
+        expect(work.imageBytes.buffer.byteLength).toBe(work.imageBytes.byteLength)
+        expect(image.doc.statusReason).toBe('needs-vision')
+      }
+
+      // `maxVisionPdfPages` 只交给 Host / vision.ts：Worker 绝不自己截断页数。
+      const vector = await pool.extractFile('kb-vision-transfer', {
+        sourceRoot: dir,
+        filePath: vectorPath,
+        relPath: 'vector.pdf',
+        visionEnabled: true,
+        maxVisionPdfPages: 1,
+      })
+      expect(vector.ok).toBe(true)
+      if (vector.ok && vector.hashOnly !== true) {
+        const work = vector.visionWork
+        if (work === undefined || work.kind !== 'pdf') throw new Error('expected pdf vision work from worker')
+        expect(work.visionPages).toHaveLength(2)
+        expect(work.pdfBytes).toBeDefined()
+        expect(Array.from(work.pdfBytes ?? [])).toEqual(Array.from(vectorBytes))
+        expect(work.pdfBytes?.buffer.byteLength).toBe(work.pdfBytes?.byteLength)
+      }
+
+      // 同一 Worker 线程继续复用：转移列表没有 detach 响应里的其它缓冲。
+      const again = await pool.extractFile('kb-vision-transfer', {
+        sourceRoot: dir,
+        filePath: imagePath,
+        relPath: 'scan.png',
+        visionEnabled: true,
+      })
+      expect(again.ok).toBe(true)
+    } finally {
+      await pool.dispose()
+    }
+
+    // Extraction Worker 运行全程（含提取器模块图）不导入 electron / sharp。
+    for (const relativePath of ['extraction-worker.ts', 'extraction-pool.ts', 'extractors/pdf-text.ts', 'extractors/index.ts']) {
+      const source = readFileSync(new URL(`../../src/huaanwork-host/knowledge/${relativePath}`, import.meta.url), 'utf8')
+      expect(source, relativePath).not.toMatch(/\bfrom\s+['"](?:electron|sharp)['"]|require\(\s*['"](?:electron|sharp)['"]\s*\)/u)
+    }
   })
 })
