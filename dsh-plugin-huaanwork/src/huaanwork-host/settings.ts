@@ -16,6 +16,8 @@ export type ModelEntry = {
   base_url: string
   model: string
   api_key: string
+  /** 是否支持多模态视觉输入（M2-2 知识库图片/扫描 PDF 转写，默认 false）。 */
+  supports_vision?: boolean
 }
 
 export type AppSettings = {
@@ -45,6 +47,8 @@ export type AppSettings = {
   agents_skill_upload_token: string
   /** 同时运行的自动化轮次上限：缺省 3，范围 1–8。 */
   max_concurrent_turns: number
+  /** 知识库视觉转写选用的模型条目 id：缺省 ""（自动跟随当前激活模型）；失效 id 关闭视觉转写。 */
+  knowledge_vision_model_id: string
 }
 
 export const DEFAULT_BASE_URL = 'http://127.0.0.1:11434/v1'
@@ -76,6 +80,7 @@ export const defaultSettings: AppSettings = {
   agents_catalog_publish_token: '',
   agents_skill_upload_token: '',
   max_concurrent_turns: DEFAULT_MAX_CONCURRENT_TURNS,
+  knowledge_vision_model_id: '',
 }
 
 export function emptySettings(): AppSettings {
@@ -137,13 +142,16 @@ function parseEntry(raw: unknown, fallback: { base_url: string }): ModelEntry | 
   const id = asString(rec.id).trim()
   if (!id) return null
   const model = asString(rec.model)
-  return {
+  const entry: ModelEntry = {
     id,
     name: asString(rec.name).trim() || model || '未命名',
     base_url: asString(rec.base_url) || fallback.base_url,
     model,
     api_key: asString(rec.api_key),
   }
+  // 仅显式 true 才落键：未勾选/非布尔值保持既有条目结构（键不出现即为 false）。
+  if (rec.supports_vision === true) entry.supports_vision = true
+  return entry
 }
 
 function synthesizeFromFlat(
@@ -207,6 +215,8 @@ export function parseSettings(raw: unknown): AppSettings {
     agents_skill_upload_token:
       typeof rec.agents_skill_upload_token === 'string' ? rec.agents_skill_upload_token.trim() : '',
     max_concurrent_turns: parseConcurrentTurns(rec.max_concurrent_turns),
+    knowledge_vision_model_id:
+      typeof rec.knowledge_vision_model_id === 'string' ? rec.knowledge_vision_model_id.trim() : '',
     ...mirrorActive(models, asString(rec.active_model_id)),
   }
 }
@@ -246,6 +256,10 @@ export function mergeSettings(current: AppSettings, params: unknown): AppSetting
     rec.max_concurrent_turns !== undefined
       ? parseConcurrentTurns(rec.max_concurrent_turns)
       : current.max_concurrent_turns
+  const knowledgeVisionModelId =
+    typeof rec.knowledge_vision_model_id === 'string'
+      ? rec.knowledge_vision_model_id.trim()
+      : current.knowledge_vision_model_id
 
   if (Array.isArray(rec.models)) {
     models = []
@@ -300,6 +314,7 @@ export function mergeSettings(current: AppSettings, params: unknown): AppSetting
     agents_catalog_publish_token: agentsCatalogPublishToken,
     agents_skill_upload_token: agentsSkillUploadToken,
     max_concurrent_turns: maxConcurrentTurns,
+    knowledge_vision_model_id: knowledgeVisionModelId,
     ...mirrorActive(models, activeId),
   }
 }
