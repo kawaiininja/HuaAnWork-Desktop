@@ -112,4 +112,31 @@ export default defineConfig([
       entryFileNames: '[name].cjs',
     },
   },
+  {
+    // 知识库视觉离屏渲染页内运行时:注入零出网 about:blank 窗口的独立 IIFE。
+    // 不得并入上面的 Node ESM 段:pdfjs 必须整体内联且产物零 import/export。
+    name: `${PACKAGE_NAME}/knowledge-offscreen-renderer`,
+    entry: { 'knowledge-offscreen-renderer': 'src/knowledge-offscreen-renderer.ts' },
+    outDir: 'lib',
+    format: 'iife',
+    platform: 'browser',
+    target: 'es2024',
+    dts: false,
+    // tsdown 0.22.2 的 clean 默认 true;cleanOutDir 会删掉同 outDir 的其它三段产物。
+    clean: false,
+    minify: false,
+    sourcemap: true,
+    // hy4-2-B-1:tsdown 对 iife 产物无条件追加 `.iife`;只有显式 entryFileNames
+    // 才能产出 lib/knowledge-offscreen-renderer.js(资产定位、Step 4 断言与打包
+    // 登记三处引用同名产物;缺省会全链路 ENOENT 且 ! grep 对缺失文件静默假通过)。
+    outputOptions: {
+      entryFileNames: '[name].js',
+    },
+    deps: {
+      // hy4-I-1:pdfjs-dist 在 dependencies 中会被默认外置,必须用正则整体内联。
+      // 字符串模式 `['pdfjs-dist']` 匹配不到 `pdfjs-dist/legacy/build/pdf.mjs`
+      // 子路径,IIFE 会依赖不存在的外部全局并抛 ReferenceError(评审稿 §12.1/§13.1 已实测)。
+      alwaysBundle: [/^pdfjs-dist(?:\/|$)/],
+    },
+  },
 ])
