@@ -82,6 +82,8 @@ export type KnowledgeErrorCode =
   | 'index-error'
   | 'rebuild-failed'
   | 'invalid-source-dir'
+  /** 未开启视觉转写时 `knowledge.retrySkipped` 的固定拒绝码（HTTP 409）。 */
+  | 'knowledge-vision-disabled'
 
 export type KnowledgeEventLevel = 'info' | 'warn' | 'error'
 
@@ -298,6 +300,11 @@ export interface KnowledgeBaseStats {
   readonly pendingOrganizeDocs: number
   readonly failedOrganizeDocs: number
   readonly totalChunks: number
+  /**
+   * 视觉补跑候选数（M2-2 R-1 选 B）：只计六种视觉原因，且仅当视觉转写已开启。
+   * 存储层与 `ZERO_STATS` 恒填 `>= 0` 的整数；旧测试桩可省略。
+   */
+  readonly retryableSkippedDocs?: number
 }
 
 export interface KnowledgeBaseSummary extends KnowledgeBaseRecord {

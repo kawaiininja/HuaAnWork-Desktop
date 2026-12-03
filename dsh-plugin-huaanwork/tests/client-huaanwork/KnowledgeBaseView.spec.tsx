@@ -947,3 +947,110 @@ describe("KnowledgeBaseView 知识视图与请求序号", () => {
     expect(view.textContent).not.toContain("docs/first.md");
   });
 });
+
+// ---------------------------------------------------------------------------
+// M2-2 Task 6：视觉补跑入口与全部视觉 / 旧版 Office 原因文案
+// ---------------------------------------------------------------------------
+
+const RETRY_HINT =
+  "仅补跑因未开视觉、视觉失败或超过 50 页上限跳过/截断的扫描件；超 10 MB / 500 片文本上限的文档请使用重建索引";
+
+function statsWith(retryableSkippedDocs?: number): KnowledgeBaseSummaryWire["stats"] {
+  return {
+    ...summary().stats,
+    ...(retryableSkippedDocs === undefined ? {} : { retryableSkippedDocs }),
+  };
+}
+
+describe("KnowledgeBaseView 视觉补跑与原因文案", () => {
+  it("renders the retry banner only for a positive count and wires retry + cancel", async () => {
+    let retryable: number | undefined = 3;
+    stubRpc({
+      "knowledge.list": () => ({ knowledgeBases: [summary({ stats: statsWith(retryable) })] }),
+      "knowledge.wikiTree": () => ({ nodes: [] }),
+      "knowledge.retrySkipped": () => ({ accepted: true, queuedCount: 3 }),
+    });
+    const view = await mount();
+    const retryButton = buttonByText(view, "补全此前跳过或截断的扫描件（3 份）");
+    expect(retryButton).not.toBeNull();
+    expect(view.textContent).toContain(RETRY_HINT);
+
+    await click(retryButton);
+    expect(callsOf("knowledge.retrySkipped")).toEqual([[{ id: "kb-1" }]]);
+    const cancelButton = buttonByText(view, "取消补跑");
+    expect(cancelButton).not.toBeNull();
+    await click(cancelButton);
+    expect(callsOf("knowledge.retrySkipped")).toEqual([
+      [{ id: "kb-1" }],
+      [{ id: "kb-1", cancel: true }],
+    ]);
+
+    // 为 0 或未提供时整个提示条与按钮都不显示。
+    retryable = 0;
+    await rerenderView({ knowledgeChangeSignal: 1 });
+    expect(view.textContent).not.toContain("补全此前跳过或截断的扫描件");
+    expect(view.textContent).not.toContain(RETRY_HINT);
+    retryable = undefined;
+    await rerenderView({ knowledgeChangeSignal: 2 });
+    expect(view.textContent).not.toContain("补全此前跳过或截断的扫描件");
+  });
+
+  it("humanizes knowledge-vision-disabled instead of rendering the raw code", async () => {
+    stubRpc({
+      "knowledge.list": () => ({ knowledgeBases: [summary({ stats: statsWith(2) })] }),
+      "knowledge.wikiTree": () => ({ nodes: [] }),
+      "knowledge.retrySkipped": () => {
+        throw Object.assign(new Error("knowledge-vision-disabled"), { code: "knowledge-vision-disabled" });
+      },
+    });
+    const view = await mount();
+    await click(buttonByText(view, "补全此前跳过或截断的扫描件（2 份）"));
+    expect(view.textContent).toContain("未开启视觉转写，请先在设置中启用视觉模型");
+    expect(view.textContent).not.toContain("knowledge-vision-disabled");
+  });
+
+  it("renders readable copy for the 6 vision reasons and all 13 legacy Office status reasons", async () => {
+    const reasons: ReadonlyArray<readonly [string, string]> = [
+      ["needs-vision", "未开启视觉转写，该图片或扫描件已跳过"],
+      ["partial-needs-vision", "文字页已入库，扫描页因未开启视觉转写而跳过"],
+      ["vision-page-limit", "视觉转写达到单文件页数上限，仅转写了前若干页"],
+      ["vision-native-unavailable", "视觉转写不可用：本机缺少图像缩放或 PDF 渲染能力"],
+      ["vision-network-blocked", "视觉转写请求被网络策略拦截"],
+      ["vision-failed", "视觉转写失败"],
+      ["legacy-doc-file-coordinates", "旧版 Word 邻接表（文件坐标）暂不支持"],
+      ["legacy-doc-headers-footers-unsupported", "页眉页脚/文本框等辅助内容可能未完整提取，正文仍保留"],
+      ["legacy-doc-fastsave-unsupported", "旧版 Word 快速保存文件暂不支持"],
+      ["legacy-doc-version-unsupported", "旧版 Word 版本暂不支持"],
+      ["legacy-doc-unsupported", "旧版 Word 文档暂不支持"],
+      ["legacy-xls-biff5-unsupported", "旧版 Excel（BIFF5）暂不支持"],
+      ["legacy-xls-unsupported", "旧版 Excel 文档暂不支持"],
+      ["legacy-ppt-incremental-unsupported", "旧版 PPT 增量保存文件暂不支持"],
+      ["legacy-ppt-unsupported", "旧版 PPT 文档暂不支持"],
+      ["legacy-office-container-mismatch", "文件扩展名与内部格式不一致"],
+      ["encrypted", "文件已加密，无法读取内容"],
+      ["corrupt-ole2", "文件结构损坏，无法读取内容"],
+      ["text-truncated", "文本超过单文档提取上限，已截断保留前部内容"],
+    ];
+    stubRpc({
+      "knowledge.list": () => ({ knowledgeBases: [summary()] }),
+      "knowledge.docs": () => ({
+        docs: reasons.map(([reason], index) =>
+          doc({
+            docId: `doc-${String(index)}`,
+            relPath: `docs/reason-${String(index)}.pdf`,
+            status: "skipped",
+            statusReason: reason,
+          }),
+        ),
+        total: reasons.length,
+      }),
+    });
+    const view = await mount();
+    await click(buttonByText(view, "文档与索引"));
+    const text = view.textContent ?? "";
+    for (const [reason, label] of reasons) {
+      expect(text, reason).toContain(label);
+      expect(text, reason).not.toContain(reason);
+    }
+  });
+});

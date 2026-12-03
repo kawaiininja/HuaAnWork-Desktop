@@ -246,12 +246,17 @@ export interface PendingOrganizeBatchQuery {
   readonly maxBytes?: number
 }
 
-/** 重建期间从旧库只读抽出的 `doc_id` / Wiki 语义快照（规格 §6.4）。 */
+/** 重建期间从旧库只读抽出的 `doc_id` / Wiki 语义快照（规格 §6.4 / S5-I-3）。 */
 interface RebuildSnapshotDoc {
   readonly docId: string
   readonly wikiNotePath: string | null
   readonly organizedSha256: string | null
   readonly extractConfigHash: string
+  /** 内容投影四列：与 `planForExistingDocument` 的 `sameContent` 逐条同口径。 */
+  readonly status: string
+  readonly statusReason: string | null
+  readonly extractMode: string
+  readonly parsedPages: number | null
 }
 
 interface RebuildSnapshot {
@@ -698,7 +703,7 @@ function deleteDocumentRow(
 function planForExistingDocument(db: DatabaseSync, relPath: string, input: UpsertDocumentInput): DocumentWritePlan {
   const row = db.prepare(
     `SELECT doc_id, sha256, extract_config_hash, wiki_note_path, organized_sha256, organize_attempts,
-            organize_retry_after, last_organize_error
+            organize_retry_after, last_organize_error, status, status_reason, extract_mode, parsed_pages
        FROM documents WHERE rel_path = ?`,
   ).get(relPath)
   if (row === undefined) {
@@ -711,9 +716,14 @@ function planForExistingDocument(db: DatabaseSync, relPath: string, input: Upser
       lastOrganizeError: null,
     }
   }
-  // M-3 修复：同时比较 `sha256` 与 `extract_config_hash`，避免提取配置升级后沿用旧整理指纹。
+  // M-3 / S5-I-3：`sha256` + `extract_config_hash` 之外还必须逐项比较内容投影，
+  // 防止混合 PDF 从瞬态视觉失败恢复为完整转写时误沿用旧 `organized_sha256`。
   const sameContent = text(row['sha256']) === input.sha256
     && text(row['extract_config_hash']) === input.extractConfigHash
+    && text(row['status']) === input.status
+    && textOrNull(row['status_reason']) === (input.statusReason ?? null)
+    && text(row['extract_mode']) === input.extractMode
+    && integerOrNull(row['parsed_pages']) === (input.parsedPages ?? null)
   return {
     docId: text(row['doc_id']),
     wikiNotePath: textOrNull(row['wiki_note_path']),
@@ -1089,7 +1099,41 @@ export function getDocChunks(
   ).all(docId, start, take).map(chunkWindowItem)
 }
 
-export function getStats(db: DatabaseSync): KnowledgeBaseStats {
+interface GetStatsOptions {
+  /** 当前设置推导的提取配置指纹；缺省表示无法证明视觉漂移可补跑。 */
+  readonly currentExtractConfigHash?: string
+  /** 视觉转写开关：`true` 才统计补跑候选（瞬态失败组同样受此门控）。 */
+  readonly visionEnabled?: boolean
+}
+
+/**
+ * 视觉补跑候选的两段联合条件（M2-2 R-1 选 B / I-3）：
+ * - 视觉漂移门控组：`extract_config_hash <> ?` 且原因为三种「当时没开 / 超页数上限」；
+ * - 瞬态可恢复失败组：**不受**指纹门控（网络 / 原生 / 失败可原地重试），仍受
+ *   `visionEnabled === true` 门控；
+ * - 严格排除 `text-truncated` 与旧版办公损坏 / 不支持原因（M2-1 边界）。
+ */
+const RETRYABLE_VISION_REASONS = `'needs-vision', 'partial-needs-vision', 'vision-page-limit'`
+const TRANSIENT_VISION_REASONS = `'vision-failed', 'vision-native-unavailable', 'vision-network-blocked'`
+
+function retryableSkippedSql(withHashGate: boolean): string {
+  const transient = `(d.status IN ('skipped', 'partial') AND d.status_reason IN (${TRANSIENT_VISION_REASONS}))`
+  if (!withHashGate) return transient
+  return `(d.extract_config_hash <> ? AND d.status IN ('skipped', 'partial') AND d.status_reason IN (${RETRYABLE_VISION_REASONS})) OR ${transient}`
+}
+
+function countRetryableSkippedDocs(
+  db: DatabaseSync,
+  currentExtractConfigHash: string,
+  visionEnabled: boolean,
+): number {
+  if (!visionEnabled || currentExtractConfigHash === '') return 0
+  return integer(db.prepare(
+    `SELECT COUNT(*) AS total FROM documents d WHERE ${retryableSkippedSql(true)}`,
+  ).get(currentExtractConfigHash)?.['total'])
+}
+
+export function getStats(db: DatabaseSync, opts?: GetStatsOptions): KnowledgeBaseStats {
   const counts: Record<string, number> = {}
   for (const row of db.prepare('SELECT status, COUNT(*) AS total FROM documents GROUP BY status').all()) {
     counts[text(row['status'])] = integer(row['total'])
@@ -1105,6 +1149,7 @@ export function getStats(db: DatabaseSync): KnowledgeBaseStats {
   const partial = counts['partial'] ?? 0
   const skipped = counts['skipped'] ?? 0
   const errors = counts['error'] ?? 0
+  const currentHash = opts?.currentExtractConfigHash
   return {
     totalDocs: summary + partial + skipped + errors,
     indexedDocs: summary,
@@ -1114,7 +1159,28 @@ export function getStats(db: DatabaseSync): KnowledgeBaseStats {
     pendingOrganizeDocs,
     failedOrganizeDocs,
     totalChunks,
+    retryableSkippedDocs: currentHash === undefined
+      ? 0
+      : countRetryableSkippedDocs(db, currentHash, opts?.visionEnabled === true),
   }
+}
+
+/**
+ * 视觉补跑候选清单：与 `getStats` 的 `retryableSkippedDocs` 严格同一 SQL 条件
+ * （R-1 选 B），按 `rel_path` 升序返回以固定补跑顺序。
+ */
+export function listRetryableSkippedDocs(
+  db: DatabaseSync,
+  currentExtractConfigHash: string,
+  visionEnabled: boolean,
+): readonly DocumentRecordSummary[] {
+  if (!visionEnabled || currentExtractConfigHash === '') return []
+  return db.prepare(
+    `SELECT ${DOCUMENT_SUMMARY_COLUMNS}
+       FROM documents d
+      WHERE ${retryableSkippedSql(true)}
+      ORDER BY d.rel_path ASC`,
+  ).all(currentExtractConfigHash).map(documentSummary)
 }
 
 // ---------------------------------------------------------------------------
@@ -1329,13 +1395,19 @@ function readSnapshotFromDb(db: DatabaseSync): RebuildSnapshot {
   assertHealthy(db)
   const docs = new Map<string, RebuildSnapshotDoc>()
   for (const row of db.prepare(
-    'SELECT doc_id, rel_path, wiki_note_path, organized_sha256, extract_config_hash FROM documents',
+    `SELECT doc_id, rel_path, wiki_note_path, organized_sha256, extract_config_hash,
+            status, status_reason, extract_mode, parsed_pages
+       FROM documents`,
   ).all()) {
     docs.set(text(row['rel_path']), {
       docId: text(row['doc_id']),
       wikiNotePath: textOrNull(row['wiki_note_path']),
       organizedSha256: textOrNull(row['organized_sha256']),
       extractConfigHash: text(row['extract_config_hash']),
+      status: text(row['status']),
+      statusReason: textOrNull(row['status_reason']),
+      extractMode: text(row['extract_mode']),
+      parsedPages: integerOrNull(row['parsed_pages']),
     })
   }
   // I-12：正常重建保留 `wiki/`，必须把旧库已存在的整理墓碑一并迁移到新库。
@@ -1514,6 +1586,10 @@ export function beginRebuildStaging(kbDir: string, existingLiveDb?: DatabaseSync
           && inherited.organizedSha256 !== null
           && inherited.organizedSha256 === input.sha256
           && inherited.extractConfigHash === input.extractConfigHash
+          && inherited.status === input.status
+          && inherited.statusReason === (input.statusReason ?? null)
+          && inherited.extractMode === input.extractMode
+          && inherited.parsedPages === (input.parsedPages ?? null)
           && isUsableWikiCard(kbDir, docId)
           ? inherited.organizedSha256
           : null,

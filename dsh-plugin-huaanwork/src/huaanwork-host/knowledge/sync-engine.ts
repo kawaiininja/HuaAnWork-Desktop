@@ -28,6 +28,7 @@ import { existsSync, watch } from 'node:fs'
 import { access, lstat, mkdir } from 'node:fs/promises'
 import { extname, isAbsolute, join } from 'node:path'
 
+import { maskSecrets } from '../../mask-secrets.ts'
 import { detectCloudPlaceholder } from './cloud-placeholder.ts'
 import type { CloudPlaceholderState } from './cloud-placeholder.ts'
 import { appendKnowledgeEvent } from './events.ts'
@@ -37,9 +38,10 @@ import { foldAsciiPath, probeCaseSensitiveDir } from './paths.ts'
 import { readKnowledgeBases } from './registry.ts'
 import { walkSourceDirectory } from './safe-read.ts'
 import type { WalkedSourceFile } from './safe-read.ts'
-import { MAX_FILES_PER_KB } from './types.ts'
+import { MAX_DOC_TEXT_BYTES, MAX_FILES_PER_KB, MAX_VISION_PDF_PAGES } from './types.ts'
 import type {
   DocumentRecordSummary,
+  ExtractionVisionWork,
   KnowledgeBaseRecord,
   KnowledgeErrorCode,
   KnowledgeEventRecord,
@@ -47,6 +49,8 @@ import type {
   KnowledgePhase,
   UpsertDocumentInput,
 } from './types.ts'
+import type { ResolvedVisionConfig } from './vision-config.ts'
+import type { VisionTranscriber, VisionTranscribeResult } from './vision.ts'
 import { neutralKnowledgeRootPath } from '../workspace-state.ts'
 import type { ExtractionFileRequest, ExtractionFileResult, ExtractionPool } from './extraction-pool.ts'
 import type { KnowledgeStorageClient } from './storage-client.ts'
@@ -96,6 +100,36 @@ export interface SyncWatcherHandle {
 
 export type SyncWatchFactory = (sourceDir: string) => SyncWatcherHandle
 
+/**
+ * 当前提取/转写上下文（M2-2 Task 6，I-1 / I-2 / I-3）：
+ * 由 Host 按实时设置推导，引擎绝不缓存——`extractConfigHash` 的五处消费点
+ * （跳过行、错误行、哈希探针短路、重绑对账）全部读取这里，而不是无参
+ * `computeExtractConfigHash()`。
+ */
+export interface KnowledgeExtractContext {
+  readonly extractConfigHash: string
+  readonly visionEnabled: boolean
+  readonly allowNetwork: boolean
+  readonly visionConfig: ResolvedVisionConfig
+  readonly maxVisionPdfPages: number
+}
+
+/** `retrySkipped` 的非阻塞结果：路由只读 `queuedCount`，单测/宿主 await `done`。 */
+export interface RetrySkippedOutcome {
+  readonly queuedCount: number
+  readonly done: Promise<void>
+}
+
+function defaultExtractContext(): KnowledgeExtractContext {
+  return {
+    extractConfigHash: computeExtractConfigHash(),
+    visionEnabled: false,
+    allowNetwork: false,
+    visionConfig: { enabled: false, visionModelId: '' },
+    maxVisionPdfPages: MAX_VISION_PDF_PAGES,
+  }
+}
+
 export interface KnowledgeSyncEngineOptions {
   readonly profileDir: string
   readonly storage: KnowledgeStorageClient
@@ -129,6 +163,15 @@ export interface KnowledgeSyncEngineOptions {
   readonly onEventCommitted?: (kbId: string, event: KnowledgeEventRecord) => void
   readonly afterCommitBeforeReopenForTest?: () => void
   readonly failWikiResetOnceForTest?: () => void
+  /**
+   * 当前提取上下文（实时读取，绝不缓存）：缺省回落无视觉默认指纹，保持旧调用面。
+   */
+  readonly getExtractContext?: () => KnowledgeExtractContext
+  /**
+   * 视觉转写流水线（M2-2 Task 5）。Host 只创建**一个**实例并注入；引擎在普通同步、
+   * 重建与补跑三条路径共用它（内部严格串行）。缺省时视觉工作不可能产生。
+   */
+  readonly visionTranscriber?: VisionTranscriber
 }
 
 export interface KnowledgeRuntimeState {
@@ -175,6 +218,14 @@ export interface KnowledgeSyncEngine {
     persist: () => Promise<void>,
   ): Promise<void>
   rebuildIndex(kbId: string): Promise<void>
+  /**
+   * 视觉补跑闭环（M2-2 R-1 选 B）：只选六种视觉原因的 skipped/partial 文档，
+   * 绕过 size+mtime 缓存重提取。同步段校验并占维护锁后立即返回 `queuedCount`；
+   * `done` 结算整批（宿主负责消费拒绝 + 摘门闩 + 解锁后通知整理）。
+   */
+  retrySkipped(kbId: string): Promise<RetrySkippedOutcome>
+  /** 中止该库在途补跑（abort 信号 + 排空 Extraction Worker），并等待其 `done` 前的取消完成。 */
+  cancelRetrySkipped(kbId: string): Promise<void>
   handleSystemResume(): Promise<void>
   onSystemResume(listener: () => void): () => void
   checkClockJump(): Promise<boolean>
@@ -331,6 +382,10 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
   const onIndexCommitted = opts.onIndexCommitted
   const onStateChanged = opts.onStateChanged
   const onEventCommitted = opts.onEventCommitted
+  const getExtractContext = opts.getExtractContext ?? defaultExtractContext
+  const visionTranscriber = opts.visionTranscriber
+  /** 每库至多一个在途补跑；`cancelRetrySkipped` / `dispose` 以此中止整批。 */
+  const retryControllers = new Map<string, AbortController>()
 
   function notifyStateChanged(runtime: Runtime): void {
     if (isRuntimeLive(runtime)) onStateChanged?.(runtime.record.id)
@@ -709,7 +764,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
       mtimeMs: file.mtimeMs,
       format: formatFromRelPath(file.relPath),
       extractMode: 'none',
-      extractConfigHash: computeExtractConfigHash(),
+      extractConfigHash: getExtractContext().extractConfigHash,
       status: 'skipped',
       statusReason: reason,
       chunks: [],
@@ -726,7 +781,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
       mtimeMs: file.mtimeMs,
       format: formatFromRelPath(file.relPath),
       extractMode: 'none',
-      extractConfigHash: computeExtractConfigHash(),
+      extractConfigHash: getExtractContext().extractConfigHash,
       status: 'error',
       statusReason: reason,
       chunks: [],
@@ -752,6 +807,46 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
     if (reason === 'aborted') return 'aborted'
     if (reason === 'inode-replaced') return 'retryable'
     return 'record-error'
+  }
+
+  /**
+   * 三路（普通同步 / 重建 / 补跑）共用的视觉转写收口：只有 `visionWork` 存在且
+   * 视觉开启时才调用；转写异常按单文件失败隔离（回落 Worker 提取结果并记告警），
+   * 中止信号命中时返回 `undefined` 交调用方按 `aborted` 收尾。
+   */
+  async function transcribeVisionWork(
+    runtime: Runtime,
+    relPath: string,
+    visionWork: ExtractionVisionWork,
+    ctx: KnowledgeExtractContext,
+    alerts: AppendKnowledgeEventInput[] | undefined,
+    signal?: AbortSignal,
+  ): Promise<VisionTranscribeResult | undefined> {
+    if (visionTranscriber === undefined) return undefined
+    try {
+      return await visionTranscriber.transcribe({
+        kbId: runtime.record.id,
+        relPath,
+        extractConfigHash: ctx.extractConfigHash,
+        maxDocTextBytes: MAX_DOC_TEXT_BYTES,
+        visionWork,
+        visionConfig: ctx.visionConfig,
+        allowNetwork: ctx.allowNetwork,
+        maxVisionPdfPages: ctx.maxVisionPdfPages,
+        ...(signal === undefined ? {} : { signal }),
+      })
+    } catch (error) {
+      if (signal?.aborted === true || !isRuntimeLive(runtime)) return undefined
+      const message = maskSecrets(describeError(error))
+      alerts?.push({
+        kind: 'file_error',
+        level: 'error',
+        summary: `视觉转写失败（${message}）: ${relPath}`,
+        detail: message,
+        relPath,
+      })
+      return undefined
+    }
   }
 
   async function prepareFile(
@@ -780,11 +875,15 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
       })
     }
 
+    const ctx = getExtractContext()
     const request: ExtractionFileRequest = {
       sourceRoot: runtime.record.sourceDir,
       filePath: file.absPath,
       relPath: file.relPath,
       caseSensitive: runtime.caseSensitive,
+      extractConfigHash: ctx.extractConfigHash,
+      visionEnabled: ctx.visionEnabled,
+      maxVisionPdfPages: ctx.maxVisionPdfPages,
     }
 
     if (existing !== undefined && existing.sha256 !== '') {
@@ -811,7 +910,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
       }
       if (hashProbe.hashOnly === true
         && existing.sha256 === hashProbe.sha256
-        && existing.extractConfigHash === computeExtractConfigHash()) {
+        && existing.extractConfigHash === ctx.extractConfigHash) {
         await storage.updateDocumentMetadata(kbId, file.relPath, hashProbe.size, hashProbe.mtimeMs)
         return { kind: 'short-circuit' }
       }
@@ -839,20 +938,28 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
     }
     if (extracted.hashOnly === true) return { kind: 'failed', reason: 'read-error' }
 
+    // I-1 / hy4-2-I-1：有视觉工作且视觉开启时以转写结果落库（页数取转写结果，
+    // 仅无 visionWork 的纯提取路径才回退 Worker 的页数字段）。
+    const transcribed = extracted.visionWork !== undefined && ctx.visionEnabled
+      ? await transcribeVisionWork(runtime, file.relPath, extracted.visionWork, ctx, report.alertEvents)
+      : undefined
+    if (runtime.epoch !== epoch || !isRuntimeLive(runtime)) return { kind: 'aborted' }
+    const doc = transcribed ?? extracted.doc
+
     const input: UpsertDocumentInput = {
       relPath: file.relPath,
       normPath: normalizeRelPath(runtime, file.relPath),
       sha256: extracted.sha256,
       size: extracted.size,
       mtimeMs: extracted.mtimeMs,
-      format: extracted.doc.format,
-      extractMode: extracted.doc.extractMode,
-      extractConfigHash: extracted.doc.extractConfigHash,
-      status: extracted.doc.status,
-      ...(extracted.doc.statusReason === undefined ? {} : { statusReason: extracted.doc.statusReason }),
-      ...(extracted.doc.parsedPages === undefined ? {} : { parsedPages: extracted.doc.parsedPages }),
-      ...(extracted.doc.totalPages === undefined ? {} : { totalPages: extracted.doc.totalPages }),
-      chunks: extracted.chunks,
+      format: doc.format,
+      extractMode: doc.extractMode,
+      extractConfigHash: doc.extractConfigHash,
+      status: doc.status,
+      ...(doc.statusReason === undefined ? {} : { statusReason: doc.statusReason }),
+      ...(doc.parsedPages === undefined ? {} : { parsedPages: doc.parsedPages }),
+      ...(doc.totalPages === undefined ? {} : { totalPages: doc.totalPages }),
+      chunks: transcribed === undefined ? extracted.chunks : transcribed.chunks,
     }
     await storage.upsertDocument(kbId, input)
     // 控制器裁决 M-9：只有真正完整提取 + 写库才 +1，短路路径不增计数。
@@ -915,7 +1022,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
         if (cloudState !== 'dehydrated') {
           upserts.push({ file, existing: doc })
         }
-      } else if (opts.trigger === 'rebind' && doc.extractConfigHash !== computeExtractConfigHash()) {
+      } else if (opts.trigger === 'rebind' && doc.extractConfigHash !== getExtractContext().extractConfigHash) {
         // 规格 §6.4（Owner 裁定纳入 M2-1）：只有重绑对账会对「内容与元数据都没变、
         // 仅提取配置指纹漂移」的历史行重提；启动/防抖/周期/手动/恢复对账保持
         // `size + mtimeMs` 门闩，绝不因 `m2-v1` 指纹变化悄悄重跑旧文件。
@@ -1136,7 +1243,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
         // I-9：大小写重命名同时改了内容或时间，必须接着重索引。
         // §6.4：重绑时提取指纹漂移也要重提，不能因为只改了大小写就留在旧指纹上。
         if (entry.file.size !== entry.doc.size || entry.file.mtimeMs !== entry.doc.mtimeMs
-          || (opts.trigger === 'rebind' && entry.doc.extractConfigHash !== computeExtractConfigHash())) {
+          || (opts.trigger === 'rebind' && entry.doc.extractConfigHash !== getExtractContext().extractConfigHash)) {
           plan.upserts.push({
             file: entry.file,
             existing: {
@@ -1708,11 +1815,15 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
               detail: 'cloud-placeholder-probe-unavailable',
             })
           }
+          const ctx = getExtractContext()
           const extracted = await pool.extractFile(kbId, {
             sourceRoot: runtime.record.sourceDir,
             filePath: file.absPath,
             relPath: file.relPath,
             caseSensitive: runtime.caseSensitive,
+            extractConfigHash: ctx.extractConfigHash,
+            visionEnabled: ctx.visionEnabled,
+            maxVisionPdfPages: ctx.maxVisionPdfPages,
           })
           if (!extracted.ok) {
             const action = classifyFailure(extracted.reason)
@@ -1760,20 +1871,28 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
             continue
           }
           if (extracted.hashOnly === true) continue
+          // I-1 / hy4-2-I-1：重建路径与普通同步同口径——转写结果优先、页数取转写值。
+          const transcribed = extracted.visionWork !== undefined && ctx.visionEnabled
+            ? await transcribeVisionWork(runtime, file.relPath, extracted.visionWork, ctx, alertEvents)
+            : undefined
+          if (!isRuntimeLive(runtime)) {
+            throw new KnowledgeSyncError('rebuild-failed', 'knowledge sync engine disposed during rebuild')
+          }
+          const doc = transcribed ?? extracted.doc
           await storage.upsertRebuildDocument(kbId, {
             relPath: file.relPath,
             normPath: normalizeRelPath(runtime, file.relPath),
             sha256: extracted.sha256,
             size: extracted.size,
             mtimeMs: extracted.mtimeMs,
-            format: extracted.doc.format,
-            extractMode: extracted.doc.extractMode,
-            extractConfigHash: extracted.doc.extractConfigHash,
-            status: extracted.doc.status,
-            ...(extracted.doc.statusReason === undefined ? {} : { statusReason: extracted.doc.statusReason }),
-            ...(extracted.doc.parsedPages === undefined ? {} : { parsedPages: extracted.doc.parsedPages }),
-            ...(extracted.doc.totalPages === undefined ? {} : { totalPages: extracted.doc.totalPages }),
-            chunks: extracted.chunks,
+            format: doc.format,
+            extractMode: doc.extractMode,
+            extractConfigHash: doc.extractConfigHash,
+            status: doc.status,
+            ...(doc.statusReason === undefined ? {} : { statusReason: doc.statusReason }),
+            ...(doc.parsedPages === undefined ? {} : { parsedPages: doc.parsedPages }),
+            ...(doc.totalPages === undefined ? {} : { totalPages: doc.totalPages }),
+            chunks: transcribed === undefined ? extracted.chunks : transcribed.chunks,
           })
           rebuilt += 1
         }
@@ -1861,6 +1980,276 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
       settlePhase(runtime)
       notifyStateChanged(runtime)
     }
+  }
+
+  /**
+   * 补跑一批视觉候选（I-10 / I-11 / S5-I-4）：逐条绕过 `mtime + size` 缓存重提取，
+   * 单文件失败严格复用 `classifyFailure` 口径隔离，绝不把首份失败升级成整批中断。
+   * 每份失败经 `appendRuntimeEvent` 落盘（告警胶囊可见），整批完成写一条 `sync_completed`。
+   */
+  async function runRetryBatch(
+    runtime: Runtime,
+    docs: readonly DocumentRecordSummary[],
+    controller: AbortController,
+    epoch: number,
+  ): Promise<void> {
+    const kbId = runtime.record.id
+    runtime.phase = 'syncing'
+    runtime.progress = { completed: 0, total: docs.length }
+    notifyStateChanged(runtime)
+    let succeeded = 0
+    let skipped = 0
+    let failed = 0
+    let aborted = controller.signal.aborted
+    const alerts: AppendKnowledgeEventInput[] = []
+    const bump = (): void => {
+      if (runtime.progress === undefined) return
+      runtime.progress.completed += 1
+      notifyStateChanged(runtime)
+    }
+    for (const doc of docs) {
+      if (epoch !== runtime.epoch || controller.signal.aborted || !isRuntimeLive(runtime)) {
+        aborted = true
+        break
+      }
+      const file: WalkedSourceFile = {
+        relPath: doc.relPath,
+        absPath: join(runtime.record.sourceDir, doc.relPath),
+        size: doc.size,
+        mtimeMs: doc.mtimeMs,
+      }
+      const ctx = getExtractContext()
+      let extracted: ExtractionFileResult
+      try {
+        extracted = await pool.extractFile(kbId, {
+          sourceRoot: runtime.record.sourceDir,
+          filePath: file.absPath,
+          relPath: file.relPath,
+          caseSensitive: runtime.caseSensitive,
+          extractConfigHash: ctx.extractConfigHash,
+          visionEnabled: ctx.visionEnabled,
+          maxVisionPdfPages: ctx.maxVisionPdfPages,
+        }, controller.signal)
+      } catch (error) {
+        failed += 1
+        const message = maskSecrets(describeError(error))
+        alerts.push({
+          kind: 'file_error',
+          level: 'error',
+          summary: `补全扫描件失败（${message}）: ${doc.relPath}`,
+          detail: message,
+          relPath: doc.relPath,
+        })
+        bump()
+        continue
+      }
+      if (epoch !== runtime.epoch || !isRuntimeLive(runtime)) {
+        aborted = true
+        break
+      }
+      if (!extracted.ok) {
+        const action = classifyFailure(extracted.reason)
+        if (action === 'aborted') {
+          aborted = true
+          break
+        }
+        try {
+          if (action === 'record-too-large') {
+            await storage.upsertDocument(kbId, skippedInput(runtime, file, FILE_TOO_LARGE_REASON))
+            skipped += 1
+            alerts.push({
+              kind: 'file_skipped',
+              level: 'warn',
+              summary: `跳过文件（${FILE_TOO_LARGE_REASON}）: ${doc.relPath}`,
+              detail: FILE_TOO_LARGE_REASON,
+              relPath: doc.relPath,
+            })
+          } else if (action === 'skip') {
+            skipped += 1
+            alerts.push({
+              kind: 'file_skipped',
+              level: 'warn',
+              summary: `跳过文件（${extracted.reason}）: ${doc.relPath}`,
+              detail: extracted.reason,
+              relPath: doc.relPath,
+            })
+          } else {
+            if (action === 'record-error') {
+              await storage.upsertDocument(kbId, errorInput(runtime, file, extracted.reason))
+            }
+            failed += 1
+            alerts.push({
+              kind: 'file_error',
+              level: 'error',
+              summary: `提取失败（${extracted.reason}）: ${doc.relPath}`,
+              detail: extracted.error ?? extracted.reason,
+              relPath: doc.relPath,
+            })
+          }
+        } catch (writeError) {
+          failed += 1
+          const message = maskSecrets(describeError(writeError))
+          alerts.push({
+            kind: 'file_error',
+            level: 'error',
+            summary: `写入失败（${message}）: ${doc.relPath}`,
+            detail: message,
+            relPath: doc.relPath,
+          })
+        }
+        bump()
+        continue
+      }
+      if (extracted.hashOnly === true) {
+        bump()
+        continue
+      }
+      const transcribed = extracted.visionWork !== undefined && ctx.visionEnabled
+        ? await transcribeVisionWork(runtime, doc.relPath, extracted.visionWork, ctx, alerts, controller.signal)
+        : undefined
+      if (controller.signal.aborted) {
+        aborted = true
+        break
+      }
+      if (epoch !== runtime.epoch || !isRuntimeLive(runtime)) {
+        aborted = true
+        break
+      }
+      const result = transcribed ?? extracted.doc
+      const input: UpsertDocumentInput = {
+        relPath: doc.relPath,
+        normPath: normalizeRelPath(runtime, doc.relPath),
+        sha256: extracted.sha256,
+        size: extracted.size,
+        mtimeMs: extracted.mtimeMs,
+        format: result.format,
+        extractMode: result.extractMode,
+        extractConfigHash: result.extractConfigHash,
+        status: result.status,
+        ...(result.statusReason === undefined ? {} : { statusReason: result.statusReason }),
+        ...(result.parsedPages === undefined ? {} : { parsedPages: result.parsedPages }),
+        ...(result.totalPages === undefined ? {} : { totalPages: result.totalPages }),
+        chunks: transcribed === undefined ? extracted.chunks : transcribed.chunks,
+      }
+      try {
+        await storage.upsertDocument(kbId, input)
+      } catch (writeError) {
+        failed += 1
+        const message = maskSecrets(describeError(writeError))
+        alerts.push({
+          kind: 'file_error',
+          level: 'error',
+          summary: `写入失败（${message}）: ${doc.relPath}`,
+          detail: message,
+          relPath: doc.relPath,
+        })
+        bump()
+        continue
+      }
+      if (input.status === 'error') {
+        failed += 1
+        alerts.push({
+          kind: 'file_error',
+          level: 'error',
+          summary: `提取失败（${input.statusReason ?? 'error'}）: ${doc.relPath}`,
+          detail: input.statusReason ?? 'error',
+          relPath: doc.relPath,
+        })
+      } else if (input.status === 'skipped') {
+        skipped += 1
+        alerts.push({
+          kind: 'file_skipped',
+          level: 'warn',
+          summary: `跳过文件（${input.statusReason ?? 'skipped'}）: ${doc.relPath}`,
+          detail: input.statusReason ?? 'skipped',
+          relPath: doc.relPath,
+        })
+      } else {
+        succeeded += 1
+      }
+      bump()
+    }
+    for (const alert of alerts) await appendRuntimeEvent(runtime, alert)
+    if (aborted) return
+    await appendRuntimeEvent(runtime, {
+      kind: 'sync_completed',
+      level: failed > 0 ? 'warn' : 'info',
+      summary: `补全扫描件完成，共处理 ${String(docs.length)} 个文件（成功 ${String(succeeded)}，跳过 ${String(skipped)}，失败 ${String(failed)}）`,
+      count: docs.length,
+    })
+    runtime.lastSyncedAt = new Date(nowWall()).toISOString()
+  }
+
+  /**
+   * 视觉补跑入口（I-10 / I-11）。同步段校验固定拒绝码（hy4-N-2）后占维护锁并立即
+   * 返回 `queuedCount + done`；后台序列整批失败由引擎侧写 `lastError` / `file_error`
+   * 事件并 rethrow，宿主 `.catch()` 只负责消费拒绝 + 摘门闩 + 通知（S5-I-2 / S5-I-4）。
+   */
+  async function retrySkipped(kbId: string): Promise<RetrySkippedOutcome> {
+    const runtime = await ensureRuntime(kbId)
+    const lockMode = locks.get(kbId)?.mode
+    if (lockMode === 'delete') {
+      throw new KnowledgeSyncError('knowledge-base-deleting', `knowledge base ${kbId} is being deleted`)
+    }
+    if (lockMode === 'maintain' || runtime.maintaining || retryControllers.has(kbId)) {
+      throw new KnowledgeSyncError('knowledge-base-busy', `knowledge base ${kbId} is under maintenance`)
+    }
+    if (needsRecovery(runtime.phase)) {
+      throw new KnowledgeSyncError(
+        runtime.phase === 'index-error' ? 'index-error' : 'wiki-reset-pending',
+        `knowledge base ${kbId} is in ${runtime.phase}`,
+      )
+    }
+    const ctx = getExtractContext()
+    if (!ctx.visionEnabled) {
+      throw new KnowledgeSyncError('knowledge-vision-disabled', 'knowledge vision transcription is disabled')
+    }
+    const docs = await storage.listRetryableSkippedDocs(kbId, ctx.extractConfigHash, true)
+    if (docs.length === 0) return { queuedCount: 0, done: Promise.resolve() }
+    if (!isRuntimeLive(runtime)) {
+      throw new KnowledgeSyncError('knowledge-base-busy', `knowledge base ${kbId} was stopped before retry`)
+    }
+    const release = await acquireLifecycleLock(kbId, 'maintain')
+    const controller = new AbortController()
+    retryControllers.set(kbId, controller)
+    const docsSnapshot = [...docs]
+    const done = (async (): Promise<void> => {
+      runtime.maintaining = true
+      try {
+        await stopSequence(runtime)
+        if (!isRuntimeLive(runtime)) {
+          throw new KnowledgeSyncError('knowledge-base-busy', `knowledge base ${kbId} was stopped before retry`)
+        }
+        const runEpoch = runtime.epoch
+        await enqueue(runtime, () => runRetryBatch(runtime, docsSnapshot, controller, runEpoch))
+      } catch (error) {
+        // 整批失败的唯一可见落点（S5-I-4 残留）：lastError + 既有 file_error + 状态帧，
+        // 随后 rethrow 交宿主 `.catch()`；host 不写引擎私有 runtime。
+        runtime.lastError = maskSecrets(describeError(error))
+        await appendRuntimeEvent(runtime, {
+          kind: 'file_error',
+          level: 'error',
+          summary: `补全扫描件失败：${maskSecrets(describeError(error))}`,
+        })
+        notifyStateChanged(runtime)
+        throw error
+      } finally {
+        delete runtime.progress
+        runtime.maintaining = false
+        release()
+        if (retryControllers.get(kbId) === controller) retryControllers.delete(kbId)
+        ensureWatcher(runtime)
+        settlePhase(runtime)
+        notifyStateChanged(runtime)
+      }
+    })()
+    return { queuedCount: docsSnapshot.length, done }
+  }
+
+  /** 中止在途补跑：abort 信号让 Worker 提取与视觉请求各自收敛，并排空该库 Worker。 */
+  async function cancelRetrySkipped(kbId: string): Promise<void> {
+    retryControllers.get(kbId)?.abort()
+    await pool.abortAndDrainKb(kbId)
   }
 
   async function handleSystemResume(): Promise<void> {
@@ -1960,6 +2349,8 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
     syncNow,
     rebindSourceDir,
     rebuildIndex,
+    retrySkipped,
+    cancelRetrySkipped,
     handleSystemResume,
     onSystemResume,
     checkClockJump,
@@ -2001,6 +2392,9 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
       disposed = true
       clearInterval(periodicTimer)
       clearInterval(clockTimer)
+      // 退场先同步中止全部在途补跑（只发 abort，绝不 await 视觉 HTTP / 渲染）。
+      for (const controller of retryControllers.values()) controller.abort()
+      retryControllers.clear()
       for (const runtime of runtimes.values()) {
         cancelRuntimeStaggerTimers(runtime)
         cancelRuntimeStableTimers(runtime)
@@ -2009,13 +2403,20 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
       staggerTimers.clear()
       listeners.clear()
       const ids = [...runtimes.keys()]
-      await Promise.all(ids.map(async (kbId) => {
+      const tasks: Array<Promise<void>> = ids.map(async (kbId) => {
         try {
           await stopKb(kbId)
         } catch {
           // 退场尽力而为：单个库停机失败不阻断其它库。
         }
-      }))
+      })
+      // 转写器退场纳入 1 秒预算：`VisionTranscriber.dispose()` 立即返回。
+      tasks.push(
+        visionTranscriber === undefined
+          ? Promise.resolve()
+          : visionTranscriber.dispose().catch(() => undefined),
+      )
+      await Promise.all(tasks)
     },
   }
 }

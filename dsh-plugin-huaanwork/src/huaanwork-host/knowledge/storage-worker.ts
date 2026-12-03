@@ -33,6 +33,7 @@ import {
   getPendingOrganizeBatch,
   getStats,
   listDocs,
+  listRetryableSkippedDocs,
   markOrganizedAtomic,
   openCommittedKnowledgeDb,
   openKnowledgeDb,
@@ -300,7 +301,18 @@ async function dispatch(message: StorageWorkerRequest): Promise<StorageResultMap
     case 'getDocChunks':
       return getDocChunks(requireEntry(message.kbId).db, message.docId, message.startOrdinal, message.limit)
     case 'getStats':
-      return getStats(requireEntry(message.kbId).db)
+      return getStats(requireEntry(message.kbId).db, {
+        ...(message.currentExtractConfigHash === undefined
+          ? {}
+          : { currentExtractConfigHash: message.currentExtractConfigHash }),
+        ...(message.visionEnabled === undefined ? {} : { visionEnabled: message.visionEnabled }),
+      })
+    case 'listRetryableSkippedDocs':
+      return listRetryableSkippedDocs(
+        requireEntry(message.kbId).db,
+        message.currentExtractConfigHash,
+        message.visionEnabled,
+      )
     case 'checkpoint':
       checkpoint(requireEntry(message.kbId).db)
       return undefined

@@ -761,6 +761,8 @@ export type KnowledgeBaseStatsWire = {
   pendingOrganizeDocs: number
   failedOrganizeDocs: number
   totalChunks: number
+  /** 视觉补跑候选数（M2-2）：为 0 或未提供时维护页不显示补跑入口。 */
+  retryableSkippedDocs?: number
 }
 
 /** `knowledge/changed` 携带的库摘要；`syncingProgress` 只在同步/重建相位出现。 */

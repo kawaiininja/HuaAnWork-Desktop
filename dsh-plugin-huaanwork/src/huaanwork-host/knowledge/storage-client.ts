@@ -73,7 +73,9 @@ export interface KnowledgeStorageClient {
   clearOrganizeTombstones(kbId: string, docIds: readonly string[]): Promise<readonly string[]>
   getPendingOrganizeBatch(kbId: string, nowMs: number, opts?: { maxDocs?: number; maxBytes?: number }): Promise<PendingOrganizePeek>
   getDocChunks(kbId: string, docId: string, startOrdinal: number, limit: number): Promise<readonly ChunkWindowItem[]>
-  getStats(kbId: string): Promise<KnowledgeBaseStats>
+  getStats(kbId: string, opts?: { currentExtractConfigHash?: string; visionEnabled?: boolean }): Promise<KnowledgeBaseStats>
+  /** 视觉补跑候选（M2-2 R-1 选 B），与 `getStats().retryableSkippedDocs` 同一 SQL 条件。 */
+  listRetryableSkippedDocs(kbId: string, currentExtractConfigHash: string, visionEnabled: boolean): Promise<readonly DocumentRecordSummary[]>
   checkpoint(kbId: string): Promise<void>
   putEmbedding(kbId: string, chunkId: string, modelKey: string, dims: number, vector: Uint8Array): Promise<void>
   countEmbeddings(kbId: string, docId: string): Promise<number>
@@ -343,7 +345,22 @@ export function createKnowledgeStorageClient(opts?: { workerUrl?: URL }): Knowle
       startOrdinal,
       limit,
     })),
-    getStats: (kbId) => request(id => ({ id, op: 'getStats', kbId })),
+    getStats: (kbId, statsOpts) => request(id => ({
+      id,
+      op: 'getStats',
+      kbId,
+      ...(statsOpts?.currentExtractConfigHash === undefined
+        ? {}
+        : { currentExtractConfigHash: statsOpts.currentExtractConfigHash }),
+      ...(statsOpts?.visionEnabled === undefined ? {} : { visionEnabled: statsOpts.visionEnabled }),
+    })),
+    listRetryableSkippedDocs: (kbId, currentExtractConfigHash, visionEnabled) => request(id => ({
+      id,
+      op: 'listRetryableSkippedDocs',
+      kbId,
+      currentExtractConfigHash,
+      visionEnabled,
+    })),
     checkpoint: (kbId) => request(id => ({ id, op: 'checkpoint', kbId })),
     putEmbedding: (kbId, chunkId, modelKey, dims, vector) => request(id => ({
       id,

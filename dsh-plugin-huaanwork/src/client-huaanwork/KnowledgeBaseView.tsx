@@ -91,7 +91,8 @@ type BusyLabel =
   | "rebuild"
   | "delete"
   | "reveal"
-  | "reselect";
+  | "reselect"
+  | "retry";
 
 const TABS: ReadonlyArray<{ id: KnowledgeTab; label: string }> = [
   { id: "wiki", label: "知识视图" },
@@ -183,12 +184,47 @@ function organizeStateOf(doc: KnowledgeDocWire): OrganizeState {
   return "pending";
 }
 
-/** 单文件跳过/错误原因；`partial` 的说明也如实展示。 */
+/**
+ * `status_reason` 机器值的中文文案（M2-2 Task 6）：
+ * 6 个视觉原因 + M2-1 全部 13 个旧版 Office / 损坏原因（含 `text-truncated`）。
+ * `legacy-doc-headers-footers-unsupported` 必须明确「辅助内容可能未完整提取，正文仍保留」。
+ * 未知原因保留原始机器值（诚实诊断），不返回空白。
+ */
+const DOC_STATUS_REASON_LABELS: Readonly<Record<string, string>> = {
+  // 视觉转写（M2-2）
+  "needs-vision": "未开启视觉转写，该图片或扫描件已跳过",
+  "partial-needs-vision": "文字页已入库，扫描页因未开启视觉转写而跳过",
+  "vision-page-limit": "视觉转写达到单文件页数上限，仅转写了前若干页",
+  "vision-native-unavailable": "视觉转写不可用：本机缺少图像缩放或 PDF 渲染能力",
+  "vision-network-blocked": "视觉转写请求被网络策略拦截（需允许访问该端点）",
+  "vision-failed": "视觉转写失败，可稍后重试",
+  // 旧版 Office / 损坏 / 截断（M2-1 既有 13 个原因）
+  "legacy-doc-file-coordinates": "旧版 Word 邻接表（文件坐标）暂不支持，正文可能未完整提取",
+  "legacy-doc-headers-footers-unsupported": "页眉页脚/文本框等辅助内容可能未完整提取，正文仍保留",
+  "legacy-doc-fastsave-unsupported": "旧版 Word 快速保存文件暂不支持，正文可能未完整提取",
+  "legacy-doc-version-unsupported": "旧版 Word 版本暂不支持，正文可能未完整提取",
+  "legacy-doc-unsupported": "旧版 Word 文档暂不支持",
+  "legacy-xls-biff5-unsupported": "旧版 Excel（BIFF5）暂不支持",
+  "legacy-xls-unsupported": "旧版 Excel 文档暂不支持",
+  "legacy-ppt-incremental-unsupported": "旧版 PPT 增量保存文件暂不支持",
+  "legacy-ppt-unsupported": "旧版 PPT 文档暂不支持",
+  "legacy-office-container-mismatch": "文件扩展名与内部格式不一致，暂不支持",
+  "encrypted": "文件已加密，无法读取内容",
+  "corrupt-ole2": "文件结构损坏，无法读取内容",
+  "text-truncated": "文本超过单文档提取上限，已截断保留前部内容",
+};
+
+/** R-1 选 B 的补跑边界提示：只覆盖六种视觉原因，文本超限必须走重建索引。 */
+const RETRY_SKIPPED_HINT =
+  "仅补跑因未开视觉、视觉失败或超过 50 页上限跳过/截断的扫描件；超 10 MB / 500 片文本上限的文档请使用重建索引";
+
+/** 单文件跳过/错误原因；已知机器值给中文说明，`partial` 的说明也如实展示。 */
 function docReasonLabel(doc: KnowledgeDocWire): string | undefined {
   if (doc.statusReason === null || doc.statusReason === "") return undefined;
-  if (doc.status === "skipped") return `跳过原因：${doc.statusReason}`;
-  if (doc.status === "error") return `错误原因：${doc.statusReason}`;
-  return `解析说明：${doc.statusReason}`;
+  const label = DOC_STATUS_REASON_LABELS[doc.statusReason] ?? doc.statusReason;
+  if (doc.status === "skipped") return `跳过原因：${label}`;
+  if (doc.status === "error") return `错误原因：${label}`;
+  return `解析说明：${label}`;
 }
 
 /** 两个页数都在时给出「已解析前 50/182 页」。 */
@@ -331,6 +367,8 @@ export default function KnowledgeBaseView({
   const [busy, setBusy] = useState<BusyLabel | null>(null);
   const [actionError, setActionError] = useState("");
   const [actionNotice, setActionNotice] = useState("");
+  /** 已受理的视觉补跑仍在进行：显示取消入口，直到统计归零或用户取消。 */
+  const [retryPending, setRetryPending] = useState(false);
 
   // 重命名
   const [renameOpen, setRenameOpen] = useState(false);
@@ -394,6 +432,7 @@ export default function KnowledgeBaseView({
     setBusy(null);
     setActionError("");
     setActionNotice("");
+    setRetryPending(false);
     setRenameOpen(false);
     setRenameValue("");
     setRebuildConfirm(false);
@@ -664,6 +703,50 @@ export default function KnowledgeBaseView({
     }
   };
 
+  /** 视觉补跑入口（R-1 选 B）：非阻塞受理，立即返回 `{ accepted, queuedCount }`。 */
+  const runRetrySkipped = async (): Promise<void> => {
+    if (active === null) return;
+    const id = active.id;
+    setBusy("retry");
+    setActionError("");
+    setActionNotice("");
+    try {
+      const result = await rpcCall<{ accepted: boolean; queuedCount: number }>("knowledge.retrySkipped", { id });
+      if (activeIdRef.current !== id) return;
+      setRetryPending(result.queuedCount > 0);
+      setActionNotice(
+        result.queuedCount > 0 ? `已开始补全 ${result.queuedCount} 份扫描件` : "没有需要补全的扫描件",
+      );
+      void loadBases();
+    } catch (error) {
+      if (activeIdRef.current === id) setActionError(humanizeKnowledgeError(error));
+    } finally {
+      if (activeIdRef.current === id) setBusy(null);
+    }
+  };
+
+  /** 补跑进行中的取消入口：`{ id, cancel: true }` 只中止在途批次。 */
+  const runRetrySkippedCancel = async (): Promise<void> => {
+    if (active === null) return;
+    const id = active.id;
+    setBusy("retry");
+    setActionError("");
+    setActionNotice("");
+    try {
+      await rpcCall<{ accepted: boolean; queuedCount: number }>("knowledge.retrySkipped", {
+        id,
+        cancel: true,
+      });
+      if (activeIdRef.current !== id) return;
+      setRetryPending(false);
+      setActionNotice("已取消补跑");
+    } catch (error) {
+      if (activeIdRef.current === id) setActionError(humanizeKnowledgeError(error));
+    } finally {
+      if (activeIdRef.current === id) setBusy(null);
+    }
+  };
+
   const runOrganize = async (
     extra: { retryFailed?: boolean; docId?: string } = {},
   ): Promise<void> => {
@@ -872,6 +955,12 @@ export default function KnowledgeBaseView({
   const eventRows = useMemo(() => groupSyncBatches(events), [events]);
   const maintenanceLocked = busy !== null || active?.phase === "rebuilding";
   const activePhase = active?.phase ?? null;
+  const retryableSkippedCount = active?.stats.retryableSkippedDocs ?? 0;
+
+  // 统计归零即视为补跑结束（宿主推送或列表刷新都可能带来新计数）。
+  useEffect(() => {
+    if (retryPending && retryableSkippedCount === 0) setRetryPending(false);
+  }, [retryPending, retryableSkippedCount]);
 
   return (
     <div className="page-view kb-page">
@@ -1019,6 +1108,28 @@ export default function KnowledgeBaseView({
                     >
                       重试失败文档
                     </button>
+                  </div>
+                ) : null}
+
+                {retryableSkippedCount > 0 ? (
+                  <div className="banner warn kb-banner" role="status">
+                    <span>有 {retryableSkippedCount} 份扫描件因未开启视觉、视觉失败或超过页数上限被跳过/截断。</span>
+                    <span className="hint">{RETRY_SKIPPED_HINT}</span>
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={busy !== null && busy !== "retry"}
+                      onClick={() => void runRetrySkipped()}
+                    >
+                      {busy === "retry" && !retryPending
+                        ? "提交中…"
+                        : `补全此前跳过或截断的扫描件（${retryableSkippedCount} 份）`}
+                    </button>
+                    {retryPending ? (
+                      <button type="button" className="btn" onClick={() => void runRetrySkippedCancel()}>
+                        取消补跑
+                      </button>
+                    ) : null}
                   </div>
                 ) : null}
 

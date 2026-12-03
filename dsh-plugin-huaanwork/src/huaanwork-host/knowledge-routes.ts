@@ -1,8 +1,8 @@
 /**
  * 知识库表内路由（规格 §9.3；M1-3 Task 5）。
  *
- * 16 条路由展开进 `ROUTE_TABLE`：库 CRUD、同步/重建、非阻塞整理与取消、文档清单、
- * Wiki 树/正文、事件、切片窗口、原生定位，以及会话挂载读写。全部经
+ * 17 条路由展开进 `ROUTE_TABLE`：库 CRUD、同步/重建/视觉补跑、非阻塞整理与取消、
+ * 文档清单、Wiki 树/正文、事件、切片窗口、原生定位，以及会话挂载读写。全部经
  * `getKnowledgeHost()` / `getKnowledgeOrganizer()` 取当前 effect 实例，绝不捕获
  * effect 局部变量；缺失即 `503 knowledge-unavailable`。
  *
@@ -39,6 +39,7 @@ const KNOWLEDGE_ERROR_STATUS: Readonly<Record<KnowledgeErrorCode | 'rebuild-fail
   'index-error': 500,
   'rebuild-failed': 500,
   'invalid-source-dir': 400,
+  'knowledge-vision-disabled': 409,
 }
 
 /** 已知非法 `filter` 的线缆枚举：未知值必须 400，不静默回落 `'all'`。 */
@@ -208,7 +209,7 @@ async function resolveRevealTarget(
 }
 
 /**
- * 16 条知识库路由（方法、HTTP、路径与顶层响应键见规格 §9.3 与任务契约表）。
+ * 17 条知识库路由（方法、HTTP、路径与顶层响应键见规格 §9.3 与任务契约表）。
  */
 export const knowledgeRoutes: readonly RouteTableEntry[] = [
   {
@@ -307,6 +308,28 @@ export const knowledgeRoutes: readonly RouteTableEntry[] = [
         mapKnowledgeError(error)
       }
       return { accepted: true }
+    }),
+  },
+  {
+    // M2-2 Task 6 第 109 条：视觉补跑闭环（R-1 选 B）。非阻塞受理；`cancel: true`
+    // 只中止在途批次（不新排候选），响应仍保持 `{ accepted, queuedCount }` 契约。
+    method: 'knowledge.retrySkipped',
+    http: 'POST',
+    path: '/huaanwork/knowledge/retrySkipped',
+    handler: knowledgeRoute(async (req) => {
+      const body = bodyRecord(req, 'knowledge.retrySkipped')
+      const id = bodyString(body, 'id', 'knowledge.retrySkipped')
+      const cancel = optionalBodyBoolean(body, 'cancel', 'knowledge.retrySkipped')
+      const host = requireHost()
+      try {
+        if (cancel === true) {
+          await host.cancelRetrySkipped(id)
+          return { accepted: true, queuedCount: 0 }
+        }
+        return await host.retrySkipped(id)
+      } catch (error) {
+        mapKnowledgeError(error)
+      }
     }),
   },
   {
