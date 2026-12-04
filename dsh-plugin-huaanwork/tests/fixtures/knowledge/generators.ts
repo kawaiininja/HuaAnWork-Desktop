@@ -610,6 +610,40 @@ export function buildTextPageWithInlineImagePdf(): Buffer {
   return assemblePdfObjectBuffers(objects)
 }
 
+export interface DanglingFontPdfPage {
+  readonly text: string
+  /** 缺省 true：`/F1 99 0 R` 悬空引用（对象 99 不存在）；false 指向真实 Helvetica 字体对象。 */
+  readonly dangling?: boolean
+}
+
+/**
+ * M2-2 stopAtErrors 反例：悬空字体引用在 pdfjs 严格模式被 errorFont 兜底，
+ * 正文抽取为空但操作符流仍含 showText；空串页只有空内容流（无文字操作符，真空白）。
+ */
+export function buildDanglingFontPdf(pages: readonly DanglingFontPdfPage[]): Buffer {
+  const firstPageObjectNumber = 4
+  const kids = pages.map((_, index) => `${String(firstPageObjectNumber + index * 2)} 0 R`)
+  const objects: Buffer[] = [
+    pdfTextObject('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n'),
+    pdfTextObject(`2 0 obj\n<< /Type /Pages /Kids [${kids.join(' ')}] /Count ${String(pages.length)} >>\nendobj\n`),
+    pdfTextObject('3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n'),
+  ]
+  for (let index = 0; index < pages.length; index += 1) {
+    const pageObjectNumber = firstPageObjectNumber + index * 2
+    const contentObjectNumber = pageObjectNumber + 1
+    const page = pages[index] ?? { text: '' }
+    const escaped = page.text.replace(/\\/gu, '\\\\').replace(/\(/gu, '\\(').replace(/\)/gu, '\\)')
+    const stream = escaped === '' ? '' : `BT /F1 12 Tf 72 720 Td (${escaped}) Tj ET`
+    const fontRef = page.dangling === false ? '3 0 R' : '99 0 R'
+    objects.push(pdfTextObject(
+      `${String(pageObjectNumber)} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] `
+      + `/Resources << /Font << /F1 ${fontRef} >> >> /Contents ${String(contentObjectNumber)} 0 R >>\nendobj\n`,
+    ))
+    objects.push(pdfStreamObject(contentObjectNumber, Buffer.from(stream, 'latin1')))
+  }
+  return assemblePdfObjectBuffers(objects)
+}
+
 /**
  * 构造多页 ASCII / 空白混合 PDF。空字符串页只有空内容流（无图像/绘图指令），
  * M2-2 起按普通空页处理（不记 `needs-vision`），用于空白页与预算回归。

@@ -15,6 +15,7 @@ import { blockOptionalCanvasAddon, detectVisualPage, readPdfObjectWithTimeout } 
 import { decodeHtmlEntities } from '../../src/huaanwork-host/knowledge/extractors/text.ts'
 import { generateLegacyOfficeFixture } from '../fixtures/knowledge/legacy-office/generators.ts'
 import {
+  buildDanglingFontPdf,
   buildDocxWithTabsAndBreaks,
   buildEncryptedZipBuffer,
   buildForgedZeroSizeZipBombDocx,
@@ -1006,7 +1007,7 @@ describe('knowledge vision extraction handoff (M2-2 Task 4)', () => {
     )
     // 真实 pdfjs 6.5.438 默认 ignoreErrors=true，内容流损坏通常被吞掉；此处分词面注入
     // getOperatorList() 拒绝，钉住「无法证明无图像/绘图即按视觉页处理」的 fail-closed 语义。
-    expect(detection).toEqual({ visual: true, imageObjects: [], hasOtherImageOps: false })
+    expect(detection).toEqual({ visual: true, hasTextOps: false, imageObjects: [], hasOtherImageOps: false })
   })
 
   it('never drops a low-text page whose getOperatorList() rejects: needs-vision aggregation and visionPages', async () => {
@@ -1055,5 +1056,81 @@ describe('knowledge vision extraction handoff (M2-2 Task 4)', () => {
       pagePrototype.getOperatorList = originalGetOperatorList
       await scratchTask.destroy().catch(() => undefined)
     }
+  })
+
+  it('fails closed when strict font fallback empties a page that still shows text operators', async () => {
+    const body = 'IMPORTANT NOTICE ABOUT THE PAYMENT'
+    const danglingPdf = buildDanglingFontPdf([{ text: body }])
+    // 真实 pdfjs 6.5：stopAtErrors 把悬空 /F1 99 0 R 兜底成 errorFont，正文抽取为空但操作符流仍含 showText。
+    const disabled = await extractFromBuffer({ buffer: Buffer.from(danglingPdf), ext: '.pdf', visionEnabled: false })
+    expect(disabled).toMatchObject({
+      status: 'skipped',
+      statusReason: 'needs-vision',
+      extractMode: 'vision',
+      totalPages: 1,
+      parsedPages: 0,
+    })
+    expect(disabled.sections).toEqual([])
+    expect(disabled.visionWork).toBeUndefined()
+
+    const enabled = await extractFromBuffer({ buffer: Buffer.from(danglingPdf), ext: '.pdf', visionEnabled: true })
+    expect(enabled).toMatchObject({
+      status: 'skipped',
+      statusReason: 'needs-vision',
+      extractMode: 'vision',
+      totalPages: 1,
+      parsedPages: 0,
+    })
+    const work = enabled.visionWork
+    if (work === undefined || work.kind !== 'pdf') throw new Error('expected pdf vision work')
+    // 无嵌图可直取：该页必须进 visionPages 并随 pdfBytes 回退离屏渲染。
+    expect(work.visionPages).toEqual([{ page: 1 }])
+    expect(work.pdfBytes).toBeDefined()
+    expect(Array.from(work.pdfBytes ?? [])).toEqual(Array.from(danglingPdf))
+
+    // 混合聚合：正常文字页保留正文，悬空字体页记 needs-vision，真空白页不误伤。
+    const mixedPdf = buildDanglingFontPdf([{ text: 'A'.repeat(40), dangling: false }, { text: body }, { text: '' }])
+    const mixedDisabled = await extractFromBuffer({ buffer: Buffer.from(mixedPdf), ext: '.pdf', visionEnabled: false })
+    expect(mixedDisabled).toMatchObject({
+      status: 'partial',
+      statusReason: 'partial-needs-vision',
+      extractMode: 'mixed',
+      totalPages: 3,
+      parsedPages: 1,
+    })
+    expect(mixedDisabled.sections.map(section => section.text)).toEqual(['A'.repeat(40)])
+    expect(mixedDisabled.visionWork).toBeUndefined()
+    const mixedEnabled = await extractFromBuffer({ buffer: Buffer.from(mixedPdf), ext: '.pdf', visionEnabled: true })
+    expect(mixedEnabled).toMatchObject({ status: 'partial', statusReason: 'partial-needs-vision', totalPages: 3, parsedPages: 1 })
+    const mixedWork = mixedEnabled.visionWork
+    if (mixedWork === undefined || mixedWork.kind !== 'pdf') throw new Error('expected mixed pdf vision work')
+    expect(mixedWork.visionPages).toEqual([{ page: 2 }])
+    expect(mixedWork.pdfBytes).toBeDefined()
+
+    // 真空白页（空内容流、无文字操作符）仍按普通空页 indexed；正常字体文字页不受影响。
+    const blank = await extractFromBuffer({ buffer: buildDanglingFontPdf([{ text: '' }]), ext: '.pdf', visionEnabled: true })
+    expect(blank).toMatchObject({ status: 'indexed', extractMode: 'text', totalPages: 1, parsedPages: 0 })
+    expect(blank.statusReason).toBeUndefined()
+    expect(blank.visionWork).toBeUndefined()
+    const normal = await extractFromBuffer({ buffer: buildDanglingFontPdf([{ text: body, dangling: false }]), ext: '.pdf', visionEnabled: true })
+    expect(normal).toMatchObject({ status: 'indexed', extractMode: 'text', totalPages: 1, parsedPages: 1 })
+    expect(normal.sections.map(section => section.text)).toEqual([body])
+    expect(normal.visionWork).toBeUndefined()
+  })
+
+  it('does not count beginText alone as text-showing evidence', async () => {
+    blockOptionalCanvasAddon()
+    const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs')
+    const ops = pdfjs.OPS as unknown as Record<string, number>
+    const page = {
+      _renderPageChunk: (_chunk: unknown) => undefined,
+      async getOperatorList() {
+        this._renderPageChunk({ lastChunk: true })
+        return { fnArray: [ops['beginText'] ?? 9999, ops['endText'] ?? 9999], argsArray: [[], []] }
+      },
+    }
+    const detection = await detectVisualPage(pdfjs as unknown as Parameters<typeof detectVisualPage>[0], page)
+    expect(detection.visual).toBe(false)
+    expect(detection.hasTextOps).toBe(false)
   })
 })

@@ -219,6 +219,9 @@ const NONVISUAL_OPERATOR_NAMES = [
   'endMarkedContent', 'beginCompat', 'endCompat',
 ] as const
 
+/** Text-showing ops with zero extracted chars mean a silent font fallback (errorFont), not a blank page. */
+const TEXT_SHOWING_OPERATOR_NAMES = ['showText', 'showSpacedText', 'nextLineShowText', 'nextLineSetSpacingShowText'] as const
+
 /** 单页嵌图「主导整页」的最小像素数（对齐 pdfjs 全局图像缓存的 250000 阈值）。 */
 const MIN_EMBEDDED_IMAGE_PIXELS = 250_000
 
@@ -392,6 +395,8 @@ function resolveOperatorCodes(
 interface PdfVisualDetection {
   /** 命中图像或绘图操作符（合取的第二项）。 */
   readonly visual: boolean
+  /** 含文字显示操作符（showText 等）；抽取文字为零时据此 fail-closed，不当空白页。 */
+  readonly hasTextOps: boolean
   /** `paintImageXObject` 携带的 XObject 图像（`objId` / 原始宽高）。 */
   readonly imageObjects: readonly { readonly objId: string; readonly width: number; readonly height: number }[]
   /** 存在非 XObject 图像操作（内联/蒙版/重复绘制），不可直取整页主图。 */
@@ -414,17 +419,20 @@ export async function detectVisualPage(
   try {
     operatorList = await readKnowledgePdfOperatorList(page)
   } catch {
-    return { visual: true, imageObjects: [], hasOtherImageOps: false }
+    return { visual: true, hasTextOps: false, imageObjects: [], hasOtherImageOps: false }
   }
   const imageCodes = resolveOperatorCodes(pdfjs.OPS, IMAGE_OPERATOR_NAMES)
   const nonvisualCodes = resolveOperatorCodes(pdfjs.OPS, NONVISUAL_OPERATOR_NAMES)
+  const textShowingCodes = resolveOperatorCodes(pdfjs.OPS, TEXT_SHOWING_OPERATOR_NAMES)
   const paintImageXObject = pdfjs.OPS['paintImageXObject']
   const imageObjects: { objId: string; width: number; height: number }[] = []
   let visual = false
+  let hasTextOps = false
   let hasOtherImageOps = false
   for (let index = 0; index < operatorList.fnArray.length; index += 1) {
     const code = operatorList.fnArray[index]
     if (code === undefined) continue
+    if (textShowingCodes.has(code)) hasTextOps = true
     if (imageCodes.has(code)) {
       visual = true
       const args = operatorList.argsArray[index]
@@ -443,7 +451,7 @@ export async function detectVisualPage(
       visual = true
     }
   }
-  return { visual, imageObjects, hasOtherImageOps, operatorList }
+  return { visual, hasTextOps, imageObjects, hasOtherImageOps, operatorList }
 }
 
 /** Prove equivalence, not dominance: only an upright, proportional whole-page
@@ -548,6 +556,7 @@ export async function extractPdfTextDocument(
       // Strict errors are essential: silently removing an oversized image would
       // otherwise turn a scan into an indexed blank page. This is a per-image
       // budget, not an aggregate bound over all images on a page or in caches.
+      // Its errorFont text fallback is guarded per page by the hasTextOps check below.
       maxImageSize: Math.floor(MAX_VISION_WORK_EMBEDDED_BYTES / 4),
       stopAtErrors: true,
     })
@@ -602,12 +611,14 @@ export async function extractPdfTextDocument(
       let textPage = false
       try {
         text = joinTextItems((await page.getTextContent()).items)
+        const textChars = countNonWhitespace(text)
         // 视觉页是合取：>= MIN_TEXT_PAGE_CHARS 的页一律当文字页，不再取操作符。
-        textPage = countNonWhitespace(text) >= MIN_TEXT_PAGE_CHARS
+        textPage = textChars >= MIN_TEXT_PAGE_CHARS
         if (!textPage) {
           // 操作符 / 嵌图取数必须在 `page.cleanup()` 之前、同一 try 内完成（hy4-2-N-2）。
           const detection = await detectVisualPage(pdfjs, page)
-          if (detection.visual) {
+          // stopAtErrors 的 errorFont 兜底会抽空正文但留下文字操作符：fail-closed 按视觉页，绝不当空白页静默丢弃。
+          if (detection.visual || (textChars === 0 && detection.hasTextOps)) {
             needsVisionPages += 1
             if (visionEnabled) {
               let embeddedImage = text.trim() === ''
@@ -620,7 +631,7 @@ export async function extractPdfTextDocument(
               visionPages.push(embeddedImage === undefined ? { page: pageNumber } : { page: pageNumber, embeddedImage })
             }
           } else {
-            textPage = countNonWhitespace(text) > 0
+            textPage = textChars > 0
           }
         }
       } finally {
