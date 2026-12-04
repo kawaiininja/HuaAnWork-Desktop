@@ -33,7 +33,24 @@ index 2d60fd6..88dccf7 100644
              .filter(name => SELF_NAMES.has(name))
              .map(name => [name, channel]));
          const onlineSourceFor = new Map();
-@@ -3159,13 +3159,11 @@ export function mountMarketRoutes(host, config, commandRuntime, agentsLookup, ho
+@@ -3120,11 +3120,15 @@ export function mountMarketRoutes(host, config, commandRuntime, agentsLookup, ho
+         inventory: () => {
+             const installed = readInstalled(config.profile, activeProfileDir);
++            const providedMarketVersion = installed.dshmarket === undefined ? marketVersion() : null;
++            if (providedMarketVersion !== null)
++                installed.dshmarket = providedMarketVersion;
+             const commits = readLockCommits(config.profile, activeProfileDir);
+             const runtime = dshHostInfo();
+             return {
+                 context: JSON.stringify([activeProfileDir, activeChannel(), config.region, marketState.githubProxy, runtime?.version ?? null, [...corePackageNames(runtime?.directory ?? null)].sort()]),
+                 packages: Object.fromEntries(Object.entries(installed).map(([name, spec]) => [name, JSON.stringify([
+-                        spec, readInstalledVersion(config.profile, name, activeProfileDir),
++                        spec, name === 'dshmarket' && providedMarketVersion !== null
++                            ? providedMarketVersion : readInstalledVersion(config.profile, name, activeProfileDir),
+                         readGitResolutionCommit(config.profile, spec, activeProfileDir),
+                         commits.get(hostedRepoKey(spec) ?? '') ?? null,
+                         // A local package can switch forks at the same path and version.
+@@ -3159,13 +3163,11 @@ export function mountMarketRoutes(host, config, commandRuntime, agentsLookup, ho
              return { updateExempt: state.updateExempt ?? [], disabled: [...inactive], blocked: [...blocked] };
          },
          check: async (force) => {
@@ -48,7 +65,7 @@ index 2d60fd6..88dccf7 100644
                  ...(runtime?.version == null ? {} : { hostCompatibility: {
                          version: runtime.version,
                          packages: corePackageNames(runtime.directory ?? null),
-@@ -6395,7 +6393,8 @@ export function mountMarketRoutes(host, config, commandRuntime, agentsLookup, ho
+@@ -6395,7 +6397,8 @@ export function mountMarketRoutes(host, config, commandRuntime, agentsLookup, ho
                              });
                              return;
                          }
@@ -58,7 +75,7 @@ index 2d60fd6..88dccf7 100644
                          if (spec === undefined || INBOX_BUNDLES.has(name)) {
                              sendJson(response, 400, { error: 'plugin is not installed' });
                              return;
-@@ -6595,7 +6594,8 @@ export function mountMarketRoutes(host, config, commandRuntime, agentsLookup, ho
+@@ -6595,7 +6598,8 @@ export function mountMarketRoutes(host, config, commandRuntime, agentsLookup, ho
                          // Desktop boundary; it is what turns a silent skip into a
                          // failure with a name.
                          if (usesNpmUpdateTarget) {
@@ -68,7 +85,7 @@ index 2d60fd6..88dccf7 100644
                              const orgPin = pinnedVersion(name);
                              if (compatVersion !== null && orgPin !== undefined && compatVersion !== orgPin) {
                                  invalidateUpdates();
-@@ -6870,7 +6870,8 @@ export function mountMarketRoutes(host, config, commandRuntime, agentsLookup, ho
+@@ -6870,7 +6874,8 @@ export function mountMarketRoutes(host, config, commandRuntime, agentsLookup, ho
                          // one needs a refresh, not a restart.
                          const wasLive = verifyActivation(config.profile, name, liveNames(), activeProfileDir, disabled.has(name)).state === 'live'
                              && hasHostHalf(config.profile, name, activeProfileDir);
@@ -78,7 +95,7 @@ index 2d60fd6..88dccf7 100644
                          // #874: on DSH Desktop a generation-managed plugin is materialised
                          // by the host and its `dependencies` entry is suspended while pnpm
                          // runs, so the profile lockfile never records it. Read here, before
-@@ -6973,6 +6974,7 @@ export function mountMarketRoutes(host, config, commandRuntime, agentsLookup, ho
+@@ -6973,6 +6978,7 @@ export function mountMarketRoutes(host, config, commandRuntime, agentsLookup, ho
                          // well as after.
                          const bundlesBefore = brokenClientBundles(config.profile, activeProfileDir);
                          const manifestBefore = manifestCapture.snapshot;
@@ -86,7 +103,7 @@ index 2d60fd6..88dccf7 100644
                          const lockfileCapture = captureProfileLockfile();
                          const previousVersionZh = beforeVersion === null ? '更新前版本未知' : `更新前版本为 v${beforeVersion}`;
                          const previousVersionEn = beforeVersion === null ? 'the previous version is unknown' : `the previous version was v${beforeVersion}`;
-@@ -7667,23 +7669,27 @@ export function mountMarketRoutes(host, config, commandRuntime, agentsLookup, ho
+@@ -7667,23 +7673,27 @@ export function mountMarketRoutes(host, config, commandRuntime, agentsLookup, ho
                              const stack = readBundleStack(activeProfileDir);
                              const trial = trialValidate(activeProfileDir, stack.community, hostAnchorOption);
                              if (!trial.ok) {

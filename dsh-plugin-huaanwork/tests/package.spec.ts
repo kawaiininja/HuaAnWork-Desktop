@@ -165,12 +165,14 @@ describe('published package surface', () => {
     }
     const dshmarketResolutions = resolutionKeys.filter(k => k.startsWith('dshmarket@npm:'))
     expect(dshmarketResolutions).toHaveLength(1)
-    expect(dshmarketResolutions[0]).toBe('dshmarket@npm:1.73.7')
-
-    expect(manifest.dependencies?.dshmarket).toBe('1.73.7')
-    expect(workspaceManifest.resolutions?.['dshmarket@npm:1.73.7']).toBe(
-      'patch:dshmarket@npm%3A1.73.7#./.yarn/patches/dshmarket-desktop.patch',
+    const marketVersion = manifest.dependencies?.dshmarket
+    expect(marketVersion).toMatch(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/u)
+    expect(dshmarketResolutions[0]).toBe(`dshmarket@npm:${marketVersion}`)
+    expect(workspaceManifest.resolutions?.[`dshmarket@npm:${marketVersion}`]).toBe(
+      `patch:dshmarket@npm%3A${marketVersion}#./.yarn/patches/dshmarket-desktop.patch`,
     )
+    const installedMarket = createRequire(import.meta.url)('dshmarket/package.json') as { version: string }
+    expect(installedMarket.version).toBe(marketVersion)
   })
 
   it('registers both npm launcher names', () => {

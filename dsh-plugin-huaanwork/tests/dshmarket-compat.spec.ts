@@ -86,12 +86,12 @@ function writeProfileManifest(profileDir: string, manifest: object): void {
   writeFileSync(join(profileDir, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`)
 }
 
-function installMarketFixture(profileDir: string, options: { validPatch: boolean }): void {
+function installMarketFixture(profileDir: string, options: { validPatch: boolean; version?: string }): void {
   const packageDir = join(profileDir, 'node_modules', 'dshmarket')
   mkdirSync(join(packageDir, 'lib'), { recursive: true })
   writeFileSync(join(packageDir, 'package.json'), JSON.stringify({
     name: 'dshmarket',
-    version: '9999.0.0',
+    version: options.version ?? '9999.0.0',
     main: './lib/index.js',
     dsh: { bundle: { patch: './cordis.patch.yml' } },
   }))
@@ -110,7 +110,7 @@ async function mountMarketRoutes(
   const loaded = await import(routesUrl) as {
     mountMarketRoutes: (
       host: object,
-      config: { profile: string; profileDirectory: string; allowRestart: boolean; channel?: 'beta' },
+      config: { profile: string; profileDirectory: string; allowRestart: boolean; region: 'global'; channel?: 'beta' },
       commandRuntime: MarketCommandRuntime,
       agentsLookup: () => { list(): unknown[] },
     ) => () => void
@@ -129,6 +129,7 @@ async function mountMarketRoutes(
     profile: 'desktop',
     profileDirectory: profileDir,
     allowRestart: false,
+    region: 'global',
     ...(channel === undefined ? {} : { channel }),
   }, commandRuntime, () => ({ list: () => [] }))
   return { routes, dispose }
@@ -167,6 +168,37 @@ async function invokeUpdate(route: MarketRoute, compatVersion?: string, name = '
   return { status, body: JSON.parse(body) as Record<string, unknown> }
 }
 
+function mockUpdateRegistry(version: string): void {
+  for (const name of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy']) {
+    vi.stubEnv(name, '')
+  }
+  const catalogUrl = 'https://catalog.test/registry.json'
+  vi.stubEnv('DSHM_REGISTRY_URL', catalogUrl)
+  registryFetch.mockImplementation(async input => {
+    const url = input instanceof URL ? input.href : typeof input === 'string' ? input : input.url
+    return new Response(JSON.stringify(url === catalogUrl ? {
+      plugins: [{ name: 'fixture-plugin', npm: 'fixture-plugin', category: 'tools', url: 'https://github.com/example/fixture-plugin' }],
+    } : { name: 'dshmarket', version }), {
+      status: 200, headers: { 'content-type': 'application/json' },
+    })
+  })
+}
+
+async function readMarketUpdates(routes: Map<string, MarketRoute>, url: string): Promise<{
+  status: number
+  body: { updates: Record<string, unknown>; stale?: boolean; error?: string | null }
+}> {
+  const route = routes.get(url.split('?')[0]!)
+  if (route === undefined) throw new Error(`route was not registered: ${url}`)
+  let status = 0
+  let body = ''
+  await route({ method: 'GET', url }, {
+    writeHead(code: number) { status = code },
+    end(chunk?: string) { body = chunk ?? '' },
+  })
+  return { status, body: JSON.parse(body) }
+}
+
 describe('dsh-market Desktop install compatibility', () => {
   it('offers the host-provided market update when the Profile omits dshmarket', async () => {
     for (const name of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy']) {
@@ -191,7 +223,7 @@ describe('dsh-market Desktop install compatibility', () => {
     const loaded = await import(routesUrl) as {
       mountMarketRoutes: (
         host: object,
-        config: { profile: string; profileDirectory: string; allowRestart: boolean },
+        config: { profile: string; profileDirectory: string; allowRestart: boolean; region: 'global' },
       ) => () => void
     }
     const routes = new Map<string, (request: object, response: object) => void | Promise<void>>()
@@ -204,7 +236,7 @@ describe('dsh-market Desktop install compatibility', () => {
       },
       loader: { entries: () => [] },
       plugin: () => ({ await: async () => undefined, dispose: () => undefined }),
-    }, { profile: 'desktop', profileDirectory: profileDir, allowRestart: false })
+    }, { profile: 'desktop', profileDirectory: profileDir, allowRestart: false, region: 'global' })
 
     let status = 0
     let body = ''
@@ -277,6 +309,104 @@ describe('dsh-market Desktop install compatibility', () => {
       const url = input instanceof URL ? input.href : typeof input === 'string' ? input : input.url
       return url.endsWith('/dshmarket/beta')
     })).toBe(true)
+  })
+
+  it('keeps the host-provided market in repeated checks and notification snapshots', async () => {
+    mockUpdateRegistry('9999.0.0')
+    const profileDir = mkdtempSync(join(tmpdir(), 'dshmarket-notification-inventory-'))
+    temporaryProfiles.push(profileDir)
+    vi.stubEnv('DSH_HOME', join(profileDir, 'empty-home'))
+    writeEmptyProfile(profileDir)
+    const bundledVersion = (createRequire(import.meta.url)('dshmarket/package.json') as { version: string }).version
+    const { routes, dispose } = await mountMarketRoutes(profileDir, {
+      runPlugin: async () => ({ exitCode: 0, timedOut: false, cancelled: false, stdout: '', stderr: '' }),
+      probePnpm: async () => true,
+      provisionPnpm: async () => ({ ok: true }),
+      cancelActive: () => false,
+    })
+    try {
+      // Exercise both check reconciliation and snapshot reconciliation without remounting.
+      for (const url of [
+        '/dsh-market/updates?force=1',
+        '/dsh-market/update-notifications',
+        '/dsh-market/updates',
+        '/dsh-market/update-notifications',
+      ]) {
+        const result = await readMarketUpdates(routes, url)
+        expect(result.status).toBe(200)
+        expect(result.body.updates.dshmarket).toMatchObject({
+          kind: 'npm', version: bundledVersion, current: bundledVersion,
+          latest: '9999.0.0', updateAvailable: true,
+        })
+        if (url.endsWith('/update-notifications')) {
+          expect(result.body).toMatchObject({ stale: false, error: null })
+        }
+      }
+    } finally {
+      dispose()
+    }
+  })
+
+  it('prefers the Profile market and invalidates snapshots when its version or source changes', async () => {
+    mockUpdateRegistry('10000.0.0')
+    const profileDir = mkdtempSync(join(tmpdir(), 'dshmarket-profile-inventory-'))
+    temporaryProfiles.push(profileDir)
+    vi.stubEnv('DSH_HOME', join(profileDir, 'empty-home'))
+    const profileManifest = {
+      name: 'dsh-profile-desktop', private: true, dependencies: { dshmarket: '^9999.0.0' },
+    }
+    writeProfileManifest(profileDir, profileManifest)
+    installMarketFixture(profileDir, { validPatch: true })
+    const bundledVersion = (createRequire(import.meta.url)('dshmarket/package.json') as { version: string }).version
+    const { routes, dispose } = await mountMarketRoutes(profileDir, {
+      runPlugin: async () => ({ exitCode: 0, timedOut: false, cancelled: false, stdout: '', stderr: '' }),
+      probePnpm: async () => true,
+      provisionPnpm: async () => ({ ok: true }),
+      cancelActive: () => false,
+    })
+    const expectCurrent = async (version: string) => {
+      for (const url of ['/dsh-market/updates', '/dsh-market/update-notifications']) {
+        const result = await readMarketUpdates(routes, url)
+        expect(result.status).toBe(200)
+        expect(result.body.updates.dshmarket).toMatchObject({
+          kind: 'npm', version, current: version, latest: '10000.0.0', updateAvailable: true,
+        })
+      }
+    }
+    const expectInvalidated = async () => {
+      const result = await readMarketUpdates(routes, '/dsh-market/update-notifications')
+      expect(result.status).toBe(200)
+      expect(result.body.updates.dshmarket).toBeUndefined()
+      expect(result.body.stale).toBe(true)
+    }
+    try {
+      await expectCurrent('9999.0.0')
+
+      // The dependency spec is unchanged; the installed version alone invalidates it.
+      installMarketFixture(profileDir, { validPatch: true, version: '9999.0.1' })
+      await expectInvalidated()
+      await expectCurrent('9999.0.1')
+
+      // The installed version is unchanged; the declared source alone invalidates it.
+      writeProfileManifest(profileDir, { ...profileManifest, dependencies: { dshmarket: '~9999.0.0' } })
+      await expectInvalidated()
+      await expectCurrent('9999.0.1')
+
+      // A leftover node_modules copy must not override the host fallback's identity.
+      writeEmptyProfile(profileDir)
+      await expectInvalidated()
+      await expectCurrent(bundledVersion)
+      installMarketFixture(profileDir, { validPatch: true, version: '9999.0.2' })
+      const snapshot = await readMarketUpdates(routes, '/dsh-market/update-notifications')
+      expect(snapshot.body.updates.dshmarket).toMatchObject({ current: bundledVersion })
+      expect(snapshot.body).toMatchObject({ stale: false, error: null })
+
+      writeProfileManifest(profileDir, profileManifest)
+      await expectInvalidated()
+      await expectCurrent('9999.0.2')
+    } finally {
+      dispose()
+    }
   })
 
   it.each([
