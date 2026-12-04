@@ -2272,3 +2272,377 @@ describe('knowledge vision transcription wiring and retrySkipped loop (M2-2 Task
     }
   }, 60_000)
 })
+
+// ---------------------------------------------------------------------------
+// M2-2 final fix：C-I1 运行代际视觉取消 / C-I2 过期取消 no-op / C-I4 维护权先于候选查询
+// ---------------------------------------------------------------------------
+
+describe('knowledge vision lifecycle cancellation and retry maintenance ownership (M2-2 final C-I1/C-I2/C-I4)', () => {
+  it('stops a queued normal-sync vision task behind another KB without ever sending its HTTP (C-I1)', async () => {
+    const gate = Promise.withResolvers<void>()
+    let aStarted = false
+    let bEnqueued = false
+    const bHttp: string[] = []
+    const okResponse = (): Response => new Response(
+      JSON.stringify({ choices: [{ message: { content: VISION_TRANSCRIPT_TEXT } }] }),
+      { status: 200 },
+    )
+    const real = createKnowledgeVisionTranscriber({
+      getKnowledgeNative: fakeVisionNative,
+      fetchImpl: async (input) => {
+        const url = String(input)
+        if (url.includes('11435')) {
+          bHttp.push(url)
+          return okResponse()
+        }
+        aStarted = true
+        await gate.promise
+        return okResponse()
+      },
+    })
+    const shared: VisionTranscriber = {
+      transcribe: input => {
+        if (input.relPath === 'b-scan.png') bEnqueued = true
+        return real.transcribe(input)
+      },
+      dispose: () => real.dispose(),
+    }
+    const a = createVisionHarness('kb-queue-a-', { transcriber: shared, context: makeVisionContext({ baseUrl: 'http://127.0.0.1:11434/v1' }) })
+    const b = createVisionHarness('kb-queue-b-', { transcriber: shared, context: makeVisionContext({ baseUrl: 'http://127.0.0.1:11435/v1' }) })
+    try {
+      writeFileSync(join(a.sourceDir, 'a-scan.png'), PNG_BYTES)
+      writeFileSync(join(b.sourceDir, 'b-scan.png'), PNG_BYTES)
+      await a.start()
+      await b.start()
+      const syncA = a.engine.syncNow(a.kbId)
+      await vi.waitFor(() => expect(aStarted).toBe(true), { timeout: 5_000 })
+      const syncB = b.engine.syncNow(b.kbId)
+      await vi.waitFor(() => expect(bEnqueued).toBe(true), { timeout: 5_000 })
+      let stopped = false
+      const stopB = b.engine.stopKb(b.kbId).then(() => { stopped = true })
+      await new Promise(resolve => setTimeout(resolve, 100))
+      expect(stopped).toBe(true)
+      gate.resolve()
+      await Promise.all([syncA, syncB, stopB])
+      expect(bHttp).toEqual([])
+    } finally {
+      gate.resolve()
+      await a.dispose()
+      await b.dispose()
+    }
+  }, 30_000)
+
+  it.each(['pauseWatch', 'stopKb', 'shutdownKbForDelete', 'rebind'] as const)('cancels an in-flight normal-sync vision request on %s and settles without waiting for HTTP (C-I1)', async (mode) => {
+    let started = false
+    let aborted = false
+    const fetchImpl: typeof fetch = (_input, init) => new Promise<Response>((_resolve, reject) => {
+      started = true
+      const signal = init?.signal
+      if (signal === undefined || signal === null) {
+        reject(new Error('missing abort signal'))
+        return
+      }
+      if (signal.aborted) {
+        aborted = true
+        reject(signal.reason)
+        return
+      }
+      signal.addEventListener('abort', () => { aborted = true; reject(signal.reason) }, { once: true })
+    })
+    const harness = createVisionHarness('kb-inflight-stop-', { fetchImpl })
+    try {
+      await harness.start()
+      if (mode === 'pauseWatch') await harness.engine.resumeWatch(harness.kbId)
+      writeFileSync(join(harness.sourceDir, 'scan.png'), PNG_BYTES)
+      const sync = harness.engine.syncNow(harness.kbId)
+      await vi.waitFor(() => expect(started).toBe(true), { timeout: 5_000 })
+      const newDir = join(harness.root, 'src2')
+      mkdirSync(newDir, { recursive: true })
+      const action = mode === 'pauseWatch' ? harness.engine.pauseWatch(harness.kbId)
+        : mode === 'stopKb' ? harness.engine.stopKb(harness.kbId)
+          : mode === 'shutdownKbForDelete' ? harness.engine.shutdownKbForDelete(harness.kbId)
+            : harness.engine.rebindSourceDir(harness.kbId, newDir, newDir, async () => undefined)
+      let settled = false
+      const acted = action.then(() => { settled = true })
+      await new Promise(resolve => setTimeout(resolve, 100))
+      expect(settled).toBe(true)
+      expect(aborted).toBe(true)
+      await Promise.all([sync, acted])
+    } finally {
+      await harness.dispose()
+    }
+  }, 30_000)
+
+  it('lets retrySkipped take over a hung normal sync and cancel releases the maintenance lock (C-I1/D-I3)', async () => {
+    let fetchCalls = 0
+    const hang = hangingFetch()
+    const harness = createVisionHarness('kb-retry-takeover-', {
+      fetchImpl: (input, init) => { fetchCalls += 1; return hang(input, init) },
+    })
+    try {
+      writeFileSync(join(harness.sourceDir, 'retry.png'), PNG_BYTES)
+      writeFileSync(join(harness.sourceDir, 'new.png'), PNG_BYTES)
+      await harness.start()
+      await seedRetryableDoc(harness, 'retry.png', 'needs-vision')
+      const sync = harness.engine.syncNow(harness.kbId)
+      await vi.waitFor(() => expect(fetchCalls).toBe(1), { timeout: 5_000 })
+      const outcome = await harness.engine.retrySkipped(harness.kbId)
+      expect(outcome.queuedCount).toBe(1)
+      await vi.waitFor(() => expect(fetchCalls).toBe(2), { timeout: 5_000 })
+      await harness.engine.cancelRetrySkipped(harness.kbId)
+      await expect(outcome.done).resolves.toBeUndefined()
+      await sync
+      expect((await docsByRelPath(harness)).has('new.png')).toBe(false)
+      harness.setContext(makeVisionContext({ visionEnabled: false }))
+      await expect(harness.engine.syncNow(harness.kbId)).resolves.toBeUndefined()
+    } finally {
+      await harness.dispose()
+    }
+  }, 30_000)
+
+  it('makes cancelRetrySkipped a no-op without an active retry and never drains an unrelated normal sync (C-I2)', async () => {
+    const realPool = createExtractionPool({ maxWorkers: 1 })
+    let drains = 0
+    const extractGate = Promise.withResolvers<void>()
+    let extractStarted = false
+    const pool: ExtractionPool = {
+      ...realPool,
+      extractFile: (kbId, request, signal) => {
+        extractStarted = true
+        return extractGate.promise.then(() => realPool.extractFile(kbId, request, signal))
+      },
+      abortAndDrainKb: async (kbId) => { drains += 1; return realPool.abortAndDrainKb(kbId) },
+    }
+    const harness = createVisionHarness('kb-stale-cancel-', { pool, context: makeVisionContext({ visionEnabled: false }) })
+    try {
+      writeFileSync(join(harness.sourceDir, 'doc.md'), '# 标题\n正文内容')
+      await harness.start()
+      const sync = harness.engine.syncNow(harness.kbId)
+      await vi.waitFor(() => expect(extractStarted).toBe(true), { timeout: 5_000 })
+      await harness.engine.cancelRetrySkipped(harness.kbId)
+      expect(drains).toBe(0)
+      extractGate.resolve()
+      await sync
+      expect((await docsByRelPath(harness)).get('doc.md')?.status).toBe('indexed')
+    } finally {
+      extractGate.resolve()
+      await harness.dispose()
+    }
+  }, 30_000)
+
+  it('ignores a late cancel after the retry finished and leaves the successor normal sync intact (C-I2)', async () => {
+    const realPool = createExtractionPool({ maxWorkers: 1 })
+    let drains = 0
+    const pool: ExtractionPool = {
+      ...realPool,
+      abortAndDrainKb: async (kbId) => { drains += 1; return realPool.abortAndDrainKb(kbId) },
+    }
+    const harness = createVisionHarness('kb-late-cancel-', { pool })
+    try {
+      writeFileSync(join(harness.sourceDir, 'scan.png'), PNG_BYTES)
+      await harness.start()
+      await seedRetryableDoc(harness, 'scan.png', 'needs-vision')
+      const outcome = await harness.engine.retrySkipped(harness.kbId)
+      await outcome.done
+      expect((await docsByRelPath(harness)).get('scan.png')?.status).toBe('indexed')
+      const drainsAfterRetry = drains
+      writeFileSync(join(harness.sourceDir, 'doc.md'), '# 新文件\n正文')
+      const sync = harness.engine.syncNow(harness.kbId)
+      await harness.engine.cancelRetrySkipped(harness.kbId)
+      expect(drains).toBe(drainsAfterRetry)
+      await sync
+      expect((await docsByRelPath(harness)).get('doc.md')?.status).toBe('indexed')
+    } finally {
+      await harness.dispose()
+    }
+  }, 30_000)
+
+  it('owns maintenance before the candidate query: suspended query blocks resume sync and concurrent retry, and exposes retryingSkipped (C-I4/D-I2)', async () => {
+    const realStorage = createKnowledgeStorageClient()
+    const queryGate = Promise.withResolvers<void>()
+    let queryStarted = false
+    const storage: KnowledgeStorageClient = {
+      ...realStorage,
+      listRetryableSkippedDocs: (kbId, hash, vision) => {
+        queryStarted = true
+        return queryGate.promise.then(() => realStorage.listRetryableSkippedDocs(kbId, hash, vision))
+      },
+    }
+    const realPool = createExtractionPool({ maxWorkers: 1 })
+    let extracts = 0
+    const pool: ExtractionPool = {
+      ...realPool,
+      extractFile: (kbId, request, signal) => { extracts += 1; return realPool.extractFile(kbId, request, signal) },
+    }
+    const harness = createVisionHarness('kb-prelock-query-', { storage, pool })
+    try {
+      await harness.start()
+      await harness.engine.resumeWatch(harness.kbId)
+      writeFileSync(join(harness.sourceDir, 'scan.png'), PNG_BYTES)
+      await seedRetryableDoc(harness, 'scan.png', 'needs-vision')
+      const pending = harness.engine.retrySkipped(harness.kbId)
+      await vi.waitFor(() => expect(queryStarted).toBe(true), { timeout: 5_000 })
+      expect(harness.engine.getState(harness.kbId)?.retryingSkipped).toBe(true)
+      await expect(harness.engine.syncNow(harness.kbId)).rejects.toThrow(/knowledge-base-busy/u)
+      const second = harness.engine.retrySkipped(harness.kbId).then(() => 'accepted' as const, () => 'rejected' as const)
+      const secondOutcome = await Promise.race([second, new Promise<'pending'>(resolve => setTimeout(() => resolve('pending'), 50))])
+      expect(secondOutcome).toBe('rejected')
+      await harness.engine.handleSystemResume()
+      await new Promise(resolve => setTimeout(resolve, 50))
+      expect(extracts).toBe(0)
+      queryGate.resolve()
+      const outcome = await pending
+      expect(outcome.queuedCount).toBe(1)
+      await outcome.done
+      expect(harness.engine.getState(harness.kbId)?.retryingSkipped).not.toBe(true)
+      expect((await docsByRelPath(harness)).get('scan.png')?.status).toBe('indexed')
+    } finally {
+      queryGate.resolve()
+      await harness.dispose()
+    }
+  }, 30_000)
+
+  it('releases maintenance ownership on empty candidates and on candidate query failure (C-I4)', async () => {
+    const realStorage = createKnowledgeStorageClient()
+    let mode: 'empty' | 'fail' = 'empty'
+    const storage: KnowledgeStorageClient = {
+      ...realStorage,
+      listRetryableSkippedDocs: async () => {
+        if (mode === 'fail') throw new Error('knowledge-test: query failed')
+        return []
+      },
+    }
+    const harness = createVisionHarness('kb-empty-release-', { storage })
+    try {
+      writeFileSync(join(harness.sourceDir, 'doc.md'), '# 标题\n正文')
+      await harness.start()
+      const empty = await harness.engine.retrySkipped(harness.kbId)
+      expect(empty.queuedCount).toBe(0)
+      await expect(harness.engine.syncNow(harness.kbId)).resolves.toBeUndefined()
+      mode = 'fail'
+      await expect(harness.engine.retrySkipped(harness.kbId)).rejects.toThrow(/query failed/u)
+      await expect(harness.engine.syncNow(harness.kbId)).resolves.toBeUndefined()
+      expect(harness.engine.getState(harness.kbId)?.retryingSkipped).not.toBe(true)
+    } finally {
+      await harness.dispose()
+    }
+  }, 30_000)
+
+  it('revalidates candidates after the old chain settles and never force-retries a doc the old sync already completed (C-I4)', async () => {
+    const realStorage = createKnowledgeStorageClient()
+    const upsertGate = Promise.withResolvers<void>()
+    let gateArmed = false
+    let upsertStarted = false
+    const storage: KnowledgeStorageClient = {
+      ...realStorage,
+      upsertDocument: (kbId, input) => {
+        if (gateArmed && input.relPath === 'scan.png') {
+          gateArmed = false
+          upsertStarted = true
+          return upsertGate.promise.then(() => realStorage.upsertDocument(kbId, input))
+        }
+        return realStorage.upsertDocument(kbId, input)
+      },
+    }
+    let fetchCalls = 0
+    const harness = createVisionHarness('kb-revalidate-', {
+      storage,
+      fetchImpl: async () => {
+        fetchCalls += 1
+        return new Response(JSON.stringify({ choices: [{ message: { content: VISION_TRANSCRIPT_TEXT } }] }), { status: 200 })
+      },
+    })
+    try {
+      writeFileSync(join(harness.sourceDir, 'scan.png'), PNG_BYTES)
+      await harness.start()
+      await seedRetryableDoc(harness, 'scan.png', 'needs-vision')
+      // 普通同步只在 size+mtime 变化时重提取（§6.4）：改 mtime 触发旧链真正转写并落库。
+      const future = new Date(Date.now() + 5_000)
+      utimesSync(join(harness.sourceDir, 'scan.png'), future, future)
+      gateArmed = true
+      const sync = harness.engine.syncNow(harness.kbId)
+      await vi.waitFor(() => expect(upsertStarted).toBe(true), { timeout: 5_000 })
+      expect(fetchCalls).toBe(1)
+      const outcome = await harness.engine.retrySkipped(harness.kbId)
+      expect(outcome.queuedCount).toBe(1)
+      upsertGate.resolve()
+      await sync
+      await outcome.done
+      expect(fetchCalls).toBe(1)
+      expect((await docsByRelPath(harness)).get('scan.png')).toMatchObject({
+        status: 'indexed',
+        extractConfigHash: harness.getContext().extractConfigHash,
+      })
+      const events = await readKnowledgeEvents(neutralKnowledgeRootPath(harness.profileDir, harness.kbId))
+      expect(events.at(-1)?.summary).toContain('共处理 0 个文件')
+    } finally {
+      upsertGate.resolve()
+      await harness.dispose()
+    }
+  }, 30_000)
+
+  it('releases ownership when a retry is canceled or disposed during the suspended candidate query (C-I4)', async () => {
+    const realStorage = createKnowledgeStorageClient()
+    const queryGate = Promise.withResolvers<void>()
+    let queryStarted = false
+    const storage: KnowledgeStorageClient = {
+      ...realStorage,
+      listRetryableSkippedDocs: (kbId, hash, vision) => {
+        queryStarted = true
+        return queryGate.promise.then(() => realStorage.listRetryableSkippedDocs(kbId, hash, vision))
+      },
+    }
+    let fetchCalls = 0
+    const harness = createVisionHarness('kb-prep-cancel-', {
+      storage,
+      fetchImpl: async () => {
+        fetchCalls += 1
+        return new Response(JSON.stringify({ choices: [{ message: { content: VISION_TRANSCRIPT_TEXT } }] }), { status: 200 })
+      },
+    })
+    try {
+      writeFileSync(join(harness.sourceDir, 'scan.png'), PNG_BYTES)
+      await harness.start()
+      await seedRetryableDoc(harness, 'scan.png', 'needs-vision')
+      const pending = harness.engine.retrySkipped(harness.kbId)
+      await vi.waitFor(() => expect(queryStarted).toBe(true), { timeout: 5_000 })
+      await harness.engine.cancelRetrySkipped(harness.kbId)
+      queryGate.resolve()
+      const outcome = await pending
+      await outcome.done
+      expect(fetchCalls).toBe(0)
+      await expect(harness.engine.syncNow(harness.kbId)).resolves.toBeUndefined()
+    } finally {
+      queryGate.resolve()
+      await harness.dispose()
+    }
+  }, 30_000)
+
+  it('rejects a retry whose candidate query is still pending when the engine disposes, without leaking the lock (C-I4)', async () => {
+    const realStorage = createKnowledgeStorageClient()
+    const queryGate = Promise.withResolvers<void>()
+    let queryStarted = false
+    const storage: KnowledgeStorageClient = {
+      ...realStorage,
+      listRetryableSkippedDocs: (kbId, hash, vision) => {
+        queryStarted = true
+        return queryGate.promise.then(() => realStorage.listRetryableSkippedDocs(kbId, hash, vision))
+      },
+    }
+    const harness = createVisionHarness('kb-prep-dispose-', { storage })
+    try {
+      writeFileSync(join(harness.sourceDir, 'scan.png'), PNG_BYTES)
+      await harness.start()
+      await seedRetryableDoc(harness, 'scan.png', 'needs-vision')
+      const pending = harness.engine.retrySkipped(harness.kbId).then(() => 'accepted' as const, () => 'rejected' as const)
+      await vi.waitFor(() => expect(queryStarted).toBe(true), { timeout: 5_000 })
+      const disposed = harness.engine.dispose()
+      queryGate.resolve()
+      await expect(pending).resolves.toBe('rejected')
+      await disposed
+    } finally {
+      queryGate.resolve()
+      await harness.dispose()
+    }
+  }, 30_000)
+})

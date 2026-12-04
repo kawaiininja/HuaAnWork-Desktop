@@ -184,6 +184,8 @@ export interface KnowledgeRuntimeState {
   readonly lastError?: string
   /** `syncing` / `rebuilding` 期间的已完成/总数进度；其它相位不出现。 */
   readonly progress?: { readonly completed: number; readonly total: number }
+  /** 视觉补跑从受理/准备到 finally 释放期间的权威在途标记（D-I2）。 */
+  readonly retryingSkipped?: boolean
 }
 
 export interface SyncEngineMetrics {
@@ -273,6 +275,10 @@ interface Runtime {
   chain: Promise<void>
   epoch: number
   maintaining: boolean
+  /** C-I1：按运行代际取消普通/重建/补跑的 Host 视觉工作；停机先中止旧代际再等链尾。 */
+  visionAbort: AbortController
+  /** D-I2：补跑受理/准备到 finally 释放的权威在途标记。 */
+  retryingSkipped: boolean
   stopped: boolean
   metrics: { fullRechunkCount: number; periodicReconcileCount: number }
 }
@@ -494,6 +500,12 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
 
   function isRuntimeLive(runtime: Runtime): boolean {
     return !disposed && !runtime.stopped && runtimes.get(runtime.record.id) === runtime
+  }
+
+  // C-I1：中止旧代际视觉工作并换新信号，必须在等待 chain 之前同步调用。
+  function rotateRuntimeVision(runtime: Runtime): void {
+    runtime.visionAbort.abort()
+    runtime.visionAbort = new AbortController()
   }
 
   function canRunBackgroundSync(runtime: Runtime): boolean {
@@ -956,7 +968,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
     // I-1 / hy4-2-I-1：有视觉工作且视觉开启时以转写结果落库（页数取转写结果，
     // 仅无 visionWork 的纯提取路径才回退 Worker 的页数字段）。
     const transcribed = extracted.visionWork !== undefined && ctx.visionEnabled
-      ? await transcribeVisionWork(runtime, file.relPath, extracted.visionWork, ctx, extracted, report.alertEvents)
+      ? await transcribeVisionWork(runtime, file.relPath, extracted.visionWork, ctx, extracted, report.alertEvents, runtime.visionAbort.signal)
       : undefined
     if (runtime.epoch !== epoch || !isRuntimeLive(runtime)) return { kind: 'aborted' }
     const doc = transcribed ?? extracted.doc
@@ -1458,6 +1470,8 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
       chain: Promise.resolve(),
       epoch: 0,
       maintaining: false,
+      visionAbort: new AbortController(),
+      retryingSkipped: false,
       stopped: false,
       metrics: { fullRechunkCount: 0, periodicReconcileCount: 0 },
     }
@@ -1530,6 +1544,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
     runtime.stopped = true
     runtimes.delete(kbId)
     runtime.epoch += 1
+    rotateRuntimeVision(runtime)
     cancelRuntimeStaggerTimers(runtime)
     cancelRuntimeStableTimers(runtime)
     closeWatcher(runtime)
@@ -1575,6 +1590,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
     runtime.watchPaused = true
     if (!needsRecovery(runtime.phase) && !isOrganizerPhase(runtime.phase)) runtime.phase = 'watch-paused'
     runtime.epoch += 1
+    rotateRuntimeVision(runtime)
     // I-2 / M-4：同步取消所有错峰与写稳等待定时器，确保暂停返回后零后台扫盘与文件句柄。
     cancelRuntimeStaggerTimers(runtime)
     cancelRuntimeStableTimers(runtime)
@@ -1642,6 +1658,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
   /** 维护/重建共用的停机序列：取消错峰与写稳 → 停 Watcher → 清防抖与 dirty → 取消整理 → 排空提取。 */
   async function stopSequence(runtime: Runtime): Promise<void> {
     runtime.epoch += 1
+    rotateRuntimeVision(runtime)
     cancelRuntimeStaggerTimers(runtime)
     cancelRuntimeStableTimers(runtime)
     closeWatcher(runtime)
@@ -1888,7 +1905,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
           if (extracted.hashOnly === true) continue
           // I-1 / hy4-2-I-1：重建路径与普通同步同口径——转写结果优先、页数取转写值。
           const transcribed = extracted.visionWork !== undefined && ctx.visionEnabled
-            ? await transcribeVisionWork(runtime, file.relPath, extracted.visionWork, ctx, extracted, alertEvents)
+            ? await transcribeVisionWork(runtime, file.relPath, extracted.visionWork, ctx, extracted, alertEvents, runtime.visionAbort.signal)
             : undefined
           if (!isRuntimeLive(runtime)) {
             throw new KnowledgeSyncError('rebuild-failed', 'knowledge sync engine disposed during rebuild')
@@ -2010,6 +2027,8 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
     epoch: number,
   ): Promise<void> {
     const kbId = runtime.record.id
+    // C-I1：补跑视觉工作同时受补跑 controller 与运行代际信号约束（停机/接管可取消）。
+    const visionSignal = AbortSignal.any([controller.signal, runtime.visionAbort.signal])
     runtime.phase = 'syncing'
     runtime.progress = { completed: 0, total: docs.length }
     notifyStateChanged(runtime)
@@ -2121,9 +2140,9 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
         continue
       }
       const transcribed = extracted.visionWork !== undefined && ctx.visionEnabled
-        ? await transcribeVisionWork(runtime, doc.relPath, extracted.visionWork, ctx, extracted, alerts, controller.signal)
+        ? await transcribeVisionWork(runtime, doc.relPath, extracted.visionWork, ctx, extracted, alerts, visionSignal)
         : undefined
-      if (controller.signal.aborted) {
+      if (visionSignal.aborted) {
         aborted = true
         break
       }
@@ -2222,24 +2241,50 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
     if (!ctx.visionEnabled) {
       throw new KnowledgeSyncError('knowledge-vision-disabled', 'knowledge vision transcription is disabled')
     }
-    const docs = await storage.listRetryableSkippedDocs(kbId, ctx.extractConfigHash, true)
-    if (docs.length === 0) return { queuedCount: 0, done: Promise.resolve() }
-    if (!isRuntimeLive(runtime)) {
-      throw new KnowledgeSyncError('knowledge-base-busy', `knowledge base ${kbId} was stopped before retry`)
-    }
+    // C-I4：候选查询等异步工作之前先占维护权，挡住周期/休眠/防抖对账与并发补跑。
     const release = await acquireLifecycleLock(kbId, 'maintain')
     const controller = new AbortController()
     retryControllers.set(kbId, controller)
+    runtime.maintaining = true
+    runtime.retryingSkipped = true
+    notifyStateChanged(runtime)
+    const releasePreparation = (): void => {
+      runtime.maintaining = false
+      runtime.retryingSkipped = false
+      if (retryControllers.get(kbId) === controller) retryControllers.delete(kbId)
+      release()
+      notifyStateChanged(runtime)
+    }
+    let docs: readonly DocumentRecordSummary[]
+    try {
+      docs = await storage.listRetryableSkippedDocs(kbId, ctx.extractConfigHash, true)
+    } catch (error) {
+      releasePreparation()
+      throw error
+    }
+    if (docs.length === 0) {
+      releasePreparation()
+      return { queuedCount: 0, done: Promise.resolve() }
+    }
+    if (!isRuntimeLive(runtime)) {
+      releasePreparation()
+      throw new KnowledgeSyncError('knowledge-base-busy', `knowledge base ${kbId} was stopped before retry`)
+    }
     const docsSnapshot = [...docs]
     const done = (async (): Promise<void> => {
-      runtime.maintaining = true
       try {
         await stopSequence(runtime)
         if (!isRuntimeLive(runtime)) {
           throw new KnowledgeSyncError('knowledge-base-busy', `knowledge base ${kbId} was stopped before retry`)
         }
         const runEpoch = runtime.epoch
-        await enqueue(runtime, () => runRetryBatch(runtime, docsSnapshot, controller, runEpoch))
+        await enqueue(runtime, async () => {
+          // C-I4：旧链停稳后在串行批内重验候选，绝不强制重提已失效的旧快照。
+          const stable = await storage.listRetryableSkippedDocs(kbId, ctx.extractConfigHash, true)
+          const eligibleKeys = new Set(stable.map(doc => doc.relPath))
+          const eligible = docsSnapshot.filter(doc => eligibleKeys.has(doc.relPath))
+          await runRetryBatch(runtime, eligible, controller, runEpoch)
+        })
       } catch (error) {
         // 整批失败的唯一可见落点（S5-I-4 残留）：lastError + 既有 file_error + 状态帧，
         // 随后 rethrow 交宿主 `.catch()`；host 不写引擎私有 runtime。
@@ -2254,6 +2299,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
       } finally {
         delete runtime.progress
         runtime.maintaining = false
+        runtime.retryingSkipped = false
         release()
         if (retryControllers.get(kbId) === controller) retryControllers.delete(kbId)
         ensureWatcher(runtime)
@@ -2264,9 +2310,11 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
     return { queuedCount: docsSnapshot.length, done }
   }
 
-  /** 中止在途补跑：abort 信号让 Worker 提取与视觉请求各自收敛，并排空该库 Worker。 */
+  /** 中止在途补跑：同步捕获 controller，缺省即幂等 no-op，绝不排空无关普通同步/重建。 */
   async function cancelRetrySkipped(kbId: string): Promise<void> {
-    retryControllers.get(kbId)?.abort()
+    const controller = retryControllers.get(kbId)
+    if (controller === undefined) return
+    controller.abort()
     await pool.abortAndDrainKb(kbId)
   }
 
@@ -2387,6 +2435,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
         ...(runtime.lastSyncedAt === undefined ? {} : { lastSyncedAt: runtime.lastSyncedAt }),
         ...(runtime.lastError === undefined ? {} : { lastError: runtime.lastError }),
         ...(runtime.progress === undefined ? {} : { progress: { ...runtime.progress } }),
+        ...(runtime.retryingSkipped ? { retryingSkipped: true } : {}),
       }
     },
     getMetricsForTest(kbId: string): SyncEngineMetrics {

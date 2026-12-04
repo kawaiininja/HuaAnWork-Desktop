@@ -313,6 +313,8 @@ export interface KnowledgeBaseSummary extends KnowledgeBaseRecord {
   readonly lastSyncedAt?: string
   readonly lastError?: string
   readonly syncingProgress?: { readonly completed: number; readonly total: number }
+  /** 视觉补跑权威在途标记（D-I2）：受理/准备到 finally 释放期间为 true。 */
+  readonly retryingSkipped?: boolean
 }
 
 export interface OrganizeTombstoneRecord {

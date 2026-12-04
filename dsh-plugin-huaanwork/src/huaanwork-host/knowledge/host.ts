@@ -487,6 +487,7 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
       ...(state?.progress === undefined || (basePhase !== 'syncing' && basePhase !== 'rebuilding')
         ? {}
         : { syncingProgress: { completed: state.progress.completed, total: state.progress.total } }),
+      ...(state?.retryingSkipped === true ? { retryingSkipped: true } : {}),
     }
   }
 

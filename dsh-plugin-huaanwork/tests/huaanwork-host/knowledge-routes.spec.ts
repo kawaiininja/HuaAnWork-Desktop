@@ -1181,6 +1181,8 @@ interface RetryHostHarness {
   readonly setSettings: (next: Record<string, unknown>) => void
   /** 下次 `abortAndDrainKb` 抛一次带密钥的错误（整批失败 + 脱敏回归）。 */
   readonly armDrainFailure: () => void
+  /** 累计 `abortAndDrainKb` 调用次数（C-I2 过期取消 no-op 回归）。 */
+  readonly drainCalls: () => number
   readonly close: () => Promise<void>
 }
 
@@ -1211,9 +1213,11 @@ async function createRetryHostHarness(opts: {
   const storage = createKnowledgeStorageClient()
   const realPool = createExtractionPool({ maxWorkers: 1 })
   let drainFailures = 0
+  let drainCalls = 0
   const pool = {
     ...realPool,
     abortAndDrainKb: async (kbId: string): Promise<void> => {
+      drainCalls += 1
       if (drainFailures > 0) {
         drainFailures -= 1
         // 脱敏回归：错误文本带 Authorization 与 sk- 形态密钥，落盘/日志必须只剩 ****。
@@ -1250,6 +1254,7 @@ async function createRetryHostHarness(opts: {
     armDrainFailure() {
       drainFailures = 1
     },
+    drainCalls: () => drainCalls,
     async close() {
       await host.dispose()
       await realPool.dispose()
@@ -1558,6 +1563,87 @@ describe('knowledge.retrySkipped route contract and host close-out (M2-2 Task 6)
       harness.setSettings(structuredClone(VISION_HOST_SETTINGS) as Record<string, unknown>)
       harness.host.notifySettingsChanged()
       summary = (await harness.host.list()).find(entry => entry.id === harness.kbId)
+      expect(summary?.stats.retryableSkippedDocs).toBe(1)
+    } finally {
+      await harness.close()
+    }
+  }, 60_000)
+
+  it('route-level stale cancel is a no-op and never drains an unrelated normal sync (C-I2/D-M1)', async () => {
+    const harness = await createRetryHostHarness()
+    const unregister = setKnowledgeHost(harness.host)
+    const route = ROUTE_TABLE.find(entry => entry.method === 'knowledge.retrySkipped')
+    const ctx = {
+      profileDir: harness.profileDir,
+      emit: () => undefined,
+      logger: () => undefined,
+    } as unknown as RouteContext
+    try {
+      writeFileSync(join(harness.sourceDir, 'doc.md'), '# 标题\n正文内容')
+      await harness.host.sync(harness.kbId)
+      const drainsBefore = harness.drainCalls()
+      // 无在途补跑时经路由 cancel 分支晚到取消：必须幂等 no-op，绝不排空 Worker。
+      const result = await route!.handler(
+        { params: {}, body: { id: harness.kbId, cancel: true }, query: new URLSearchParams() } as never,
+        ctx,
+      )
+      expect(result).toEqual({ accepted: true, queuedCount: 0 })
+      expect(harness.drainCalls()).toBe(drainsBefore)
+      // 接班普通同步不受影响：新文件照常入库。
+      writeFileSync(join(harness.sourceDir, 'doc2.md'), '# 新文件\n正文')
+      await harness.host.sync(harness.kbId)
+      const docs = await harness.host.listDocs(harness.kbId)
+      expect(docs.docs.some(doc => doc.relPath === 'doc2.md' && doc.status === 'indexed')).toBe(true)
+    } finally {
+      unregister()
+      await harness.close()
+    }
+  }, 60_000)
+
+  it('propagates authoritative retryingSkipped through list/changed and clears it on cancel and failure terminal (D-I2)', async () => {
+    const chat = await startVisionChatServer({ hang: true })
+    const harness = await createRetryHostHarness({ settings: settingsWithBaseUrl(chat.baseUrl) })
+    const changed: KnowledgeBaseSummary[] = []
+    const offChanged = harness.host.onChanged(summary => changed.push(summary))
+    try {
+      writeFileSync(join(harness.sourceDir, 'mixed.pdf'), buildMixedTextAndScannedPdf())
+      await seedHostRetryableDoc(harness, 'mixed.pdf')
+      const accepted = await harness.host.retrySkipped(harness.kbId)
+      expect(accepted.queuedCount).toBe(1)
+      // 在途（视觉挂起）：list/get/changed 均携带权威 retryingSkipped=true。
+      await vi.waitFor(() => {
+        expect(harness.host.get(harness.kbId)?.retryingSkipped).toBe(true)
+      }, { timeout: 5_000 })
+      expect((await harness.host.list()).find(entry => entry.id === harness.kbId)?.retryingSkipped).toBe(true)
+      await vi.waitFor(() => {
+        expect(changed.some(frame => frame.id === harness.kbId && frame.retryingSkipped === true)).toBe(true)
+      }, { timeout: 5_000 })
+      // 取消后 finally 释放：权威标记清除，候选仍在（计数>0 也不残留假进行中）。
+      await harness.host.cancelRetrySkipped(harness.kbId)
+      await vi.waitFor(() => {
+        expect(harness.host.get(harness.kbId)?.retryingSkipped).not.toBe(true)
+      }, { timeout: 5_000 })
+      expect((await harness.host.list()).find(entry => entry.id === harness.kbId)?.stats.retryableSkippedDocs).toBe(1)
+    } finally {
+      offChanged()
+      await harness.close()
+      await chat.close()
+    }
+  }, 60_000)
+
+  it('clears retryingSkipped on a whole-batch failure terminal while candidates remain (D-I2)', async () => {
+    const harness = await createRetryHostHarness()
+    try {
+      writeFileSync(join(harness.sourceDir, 'mixed.pdf'), buildMixedTextAndScannedPdf())
+      await seedHostRetryableDoc(harness, 'mixed.pdf')
+      harness.armDrainFailure()
+      const accepted = await harness.host.retrySkipped(harness.kbId)
+      expect(accepted.queuedCount).toBe(1)
+      await vi.waitFor(() => {
+        expect(harness.host.get(harness.kbId)?.lastError ?? '').not.toBe('')
+      }, { timeout: 5_000 })
+      const summary = harness.host.get(harness.kbId)
+      expect(summary?.retryingSkipped).not.toBe(true)
       expect(summary?.stats.retryableSkippedDocs).toBe(1)
     } finally {
       await harness.close()
