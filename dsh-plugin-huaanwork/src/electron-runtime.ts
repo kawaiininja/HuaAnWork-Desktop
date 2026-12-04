@@ -59,8 +59,8 @@ import type {
 } from './runtime.ts'
 import {
   computeScaledDimensions,
-  createKnowledgeOffscreenPartition,
   installKnowledgeOffscreenGuards,
+  KNOWLEDGE_OFFSCREEN_PARTITION,
   knowledgeOffscreenWindowOptions,
   KNOWLEDGE_OFFSCREEN_TIMEOUT_MS,
   KNOWLEDGE_VISION_MAX_EDGE_PX,
@@ -209,17 +209,15 @@ function* batchKnowledgeOffscreenAssets(
 }
 
 /**
- * 主进程解码整包 PDF base64 并按有界分片重新编码(每片字节数取 3 的倍数,
- * 使分片 base64 精确 ≤ 3 MiB)。解码后的字节只在本地分片步骤存活。
+ * 按 4 字符对齐的 base64 边界流式切片（每片精确 ≤ 3 MiB），避免整包解码 Buffer
+ * 与全量 chunk 数组同时驻留主进程堆。调用方须先经 validateRenderPdfPagesInput 校验。
  */
-function splitKnowledgeOffscreenPdfChunks(pdfBase64: string): string[] {
-  const bytes = Buffer.from(pdfBase64, 'base64')
-  const chunkBytes = Math.floor(KNOWLEDGE_OFFSCREEN_INJECTION_CHUNK_BASE64_LENGTH / 4) * 3
-  const chunks: string[] = []
-  for (let offset = 0; offset < bytes.length; offset += chunkBytes) {
-    chunks.push(bytes.subarray(offset, offset + chunkBytes).toString('base64'))
+function* iterKnowledgeOffscreenPdfChunks(pdfBase64: string): Generator<string> {
+  const chunkLength = KNOWLEDGE_OFFSCREEN_INJECTION_CHUNK_BASE64_LENGTH
+    - (KNOWLEDGE_OFFSCREEN_INJECTION_CHUNK_BASE64_LENGTH % 4)
+  for (let offset = 0; offset < pdfBase64.length; offset += chunkLength) {
+    yield pdfBase64.slice(offset, offset + chunkLength)
   }
-  return chunks
 }
 
 function requireImageBase64(value: unknown): string {
@@ -253,9 +251,10 @@ function parseKnowledgePdfRenderedPages(value: unknown): readonly KnowledgePdfRe
 function parseKnowledgeScaledImage(value: unknown): KnowledgeVisionImageOutput {
   if (value === null || typeof value !== 'object') throw new Error(KNOWLEDGE_OFFSCREEN_FAILURE)
   const entry = value as Record<string, unknown>
+  if (entry.mimeType !== 'image/jpeg' && entry.mimeType !== 'image/png') throw new Error(KNOWLEDGE_OFFSCREEN_FAILURE)
   return {
     imageBase64: requireImageBase64(entry.imageBase64),
-    mimeType: 'image/jpeg',
+    mimeType: entry.mimeType,
     width: requirePixelDimension(entry.width),
     height: requirePixelDimension(entry.height),
   }
@@ -384,12 +383,12 @@ export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCap
   private artifactOpenTask: Promise<void> = Promise.resolve()
   /** 视觉缩放/PDF 离屏渲染的串行队列;任一时刻至多一个离屏窗口存活。 */
   private knowledgeVisionTask: Promise<void> = Promise.resolve()
-  /** 离屏窗口 partition 序号;每次调用独立分区,绝不跨调用复用窗口或页内数据。 */
-  private knowledgeOffscreenSequence = 0
   private readonly knowledgeVisionControllers = new Set<AbortController>()
   private knowledgeOffscreenRelease: (() => Promise<void>) | undefined
   /** 本地 pdfjs 离线资产缓存(进程级;与用户文档数据无关,不跨任务携带页内内容)。 */
   private knowledgeOffscreenAssets: readonly KnowledgeOffscreenAssetPayload[] | undefined
+  /** 页内渲染器 IIFE 源码缓存(进程级静态构建产物,与用户文档数据无关)。 */
+  private knowledgeOffscreenRendererSource: string | undefined
 
   constructor(
     private readonly restart: (target?: 'recovery' | 'safe-mode') => Promise<void>,
@@ -1171,9 +1170,9 @@ export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCap
   /**
    * @inheritdoc
    *
-   * 每批建窗(hy4-I-2 选 B):单次调用 = 一个离屏窗口、一次完整 PDF 解析;
-   * 渲染完成/超时/中止/异常后立即销毁窗口并清空 session cache/storage,
-   * 跨调用零复用。已知限制:50 页纯视觉且嵌图全败的最坏路径须 ≈17 批,
+   * 每批新建并销毁一个沙箱离屏窗口（复用单一专用非持久 partition 以界定 Electron
+   * ContextMap）；渲染完成/超时/中止/异常后立即销毁窗口并清空 session cache/storage,
+   * 窗口与页内数据跨调用零复用。已知限制:50 页纯视觉且嵌图全败的最坏路径须 ≈17 批,
    * 每批重传整份 pdfBase64 并重解析——属累计 IPC/CPU 代价,不是峰值内存。
    */
   async renderPdfPages(
@@ -1190,18 +1189,17 @@ export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCap
     )
   }
 
-  /** 单批 PDF 离屏渲染:整包 base64 一次解码、2–4 MiB 分片注入、页内桥逐页出图。 */
+  /** 单批 PDF 离屏渲染:流式 3 MiB base64 分片注入、页内桥逐页出图。 */
   private async performKnowledgePdfRender(
     input: KnowledgePdfRenderInput,
     signal: AbortSignal,
   ): Promise<readonly KnowledgePdfRenderedPage[]> {
     const maxEdgePx = input.maxEdgePx ?? KNOWLEDGE_VISION_MAX_EDGE_PX
     const pages = [...input.pages]
-    // Host→主进程 RPC 仍是整包;主进程解码后只保留字节与分片,不跨任务缓存。
-    const chunks = splitKnowledgeOffscreenPdfChunks(input.pdfBase64)
     const assets = this.knowledgeOffscreenAssetsPayload()
     return await this.withKnowledgeOffscreenPage(signal, async contents => {
-      for (const chunk of chunks) {
+      // 按 4 字符对齐的 base64 切片流式推入,避免主进程额外滞留全量解码 Buffer 与全部分片数组。
+      for (const chunk of iterKnowledgeOffscreenPdfChunks(input.pdfBase64)) {
         signal.throwIfAborted()
         await this.awaitKnowledgeOffscreenStep(
           contents.executeJavaScript(`${KNOWLEDGE_OFFSCREEN_BRIDGE}.pushPdfChunk(${JSON.stringify(chunk)})`),
@@ -1226,7 +1224,7 @@ export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCap
     })
   }
 
-  /** WebP 回退缩放:在零出网离屏页内用 createImageBitmap(Blob) + canvas 出 JPEG。 */
+  /** WebP 回退缩放:在零出网离屏页内用 createImageBitmap(Blob) + canvas 出图（保留 PNG alpha）。 */
   private async performKnowledgeImageScale(
     input: KnowledgeVisionScaleInput,
     maxEdgePx: number,
@@ -1244,14 +1242,13 @@ export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCap
     })
   }
 
-  /** 每次渲染/回退缩放新建一个独立 partition 的沙箱离屏窗口;结束即释放。 */
+  /** 每次渲染/回退缩放新建一个复用专用非持久 partition 的沙箱离屏窗口;结束即销毁并清理缓存。 */
   private async withKnowledgeOffscreenPage<T>(
     signal: AbortSignal,
     work: (contents: WebContents) => Promise<T>,
   ): Promise<T> {
     signal.throwIfAborted()
-    const partition = createKnowledgeOffscreenPartition(String(this.knowledgeOffscreenSequence))
-    this.knowledgeOffscreenSequence += 1
+    const partition = KNOWLEDGE_OFFSCREEN_PARTITION
     const offscreenSession = session.fromPartition(partition)
     const window = new BrowserWindow(knowledgeOffscreenWindowOptions(partition))
     let cleanup: Promise<void> | undefined
@@ -1295,7 +1292,7 @@ export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCap
         // 中止会在下一行显式抛出;守卫取消/导航失败时默认文档仍可注入。
       }
       signal.throwIfAborted()
-      const rendererSource = readFileSync(knowledgeOffscreenRendererPath(), 'utf8')
+      const rendererSource = this.knowledgeOffscreenRendererPayload()
       await this.awaitKnowledgeOffscreenStep(window.webContents.executeJavaScript(rendererSource), signal)
       signal.throwIfAborted()
       return await work(window.webContents)
@@ -1396,6 +1393,12 @@ export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCap
   private knowledgeOffscreenAssetsPayload(): readonly KnowledgeOffscreenAssetPayload[] {
     this.knowledgeOffscreenAssets ??= loadKnowledgeOffscreenAssets()
     return this.knowledgeOffscreenAssets
+  }
+
+  /** 页内渲染器 bundle 源码的进程级缓存;避免每批重复读盘 3+ MB。 */
+  private knowledgeOffscreenRendererPayload(): string {
+    this.knowledgeOffscreenRendererSource ??= readFileSync(knowledgeOffscreenRendererPath(), 'utf8')
+    return this.knowledgeOffscreenRendererSource
   }
 
   private cancelKnowledgeVisionTasks(): void {

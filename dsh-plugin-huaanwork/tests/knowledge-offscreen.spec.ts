@@ -6,7 +6,7 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import { buildScannedImagePdf, buildVisionImageHeader } from './fixtures/knowledge/generators.ts'
-import { readKnowledgeImageHeader, validateKnowledgeImageByteLength } from '../src/knowledge-offscreen.ts'
+import { readKnowledgeImageHeader, readKnowledgePdfOperatorList, validateKnowledgeImageByteLength } from '../src/knowledge-offscreen.ts'
 import {
   computePdfRenderScale,
   computeScaledDimensions,
@@ -14,6 +14,7 @@ import {
   installKnowledgeOffscreenGuards,
   KNOWLEDGE_OFFSCREEN_MAX_PAGES_PER_BATCH,
   KNOWLEDGE_OFFSCREEN_MAX_PDF_BYTES,
+  KNOWLEDGE_OFFSCREEN_PARTITION,
   KNOWLEDGE_OFFSCREEN_TIMEOUT_MS,
   knowledgeOffscreenWindowOptions,
   KNOWLEDGE_PDF_RENDER_MAX_UPSCALE,
@@ -43,6 +44,165 @@ it('rejects an oversized PDF image in the real offscreen pdfjs path before canva
   } finally {
     bridge.dispose()
   }
+})
+
+it('renders a standard A4 PDF page at up to 2x scale in the headless offscreen pdfjs bridge', async () => {
+  await import('../src/knowledge-offscreen-renderer.ts')
+  const bridge = (globalThis as unknown as {
+    __huaanworkKnowledgeOffscreen: {
+      pushPdfChunk(base64: string): void
+      renderPdfPages(pages: number[], maxEdge: number): Promise<Array<{ page: number; imageBase64: string; mimeType: string; width: number; height: number }>>
+      dispose(): void
+    }
+  }).__huaanworkKnowledgeOffscreen
+  const a4Bytes = buildScannedImagePdf(1, { mode: 'vector', pageWidth: 595.28, pageHeight: 841.89 })
+  const createdCanvases: Array<{ width: number; height: number; fillCalls: number }> = []
+  const originalDocument = globalThis.document
+  const stubContext = (canvasRef: { width: number; height: number }, record: { fillCalls: number }) => ({
+    canvas: canvasRef,
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 1,
+    lineCap: 'butt',
+    lineJoin: 'miter',
+    miterLimit: 10,
+    globalAlpha: 1,
+    globalCompositeOperation: 'source-over',
+    fillRect: () => { record.fillCalls += 1 },
+    save: () => undefined,
+    restore: () => undefined,
+    scale: () => undefined,
+    translate: () => undefined,
+    transform: () => undefined,
+    setTransform: () => undefined,
+    resetTransform: () => undefined,
+    setLineDash: () => undefined,
+    beginPath: () => undefined,
+    closePath: () => undefined,
+    moveTo: () => undefined,
+    lineTo: () => undefined,
+    bezierCurveTo: () => undefined,
+    quadraticCurveTo: () => undefined,
+    rect: () => undefined,
+    clip: () => undefined,
+    fill: () => undefined,
+    stroke: () => undefined,
+    clearRect: () => undefined,
+    drawImage: () => undefined,
+    createImageData: (w: number, h: number) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
+    putImageData: () => undefined,
+    getTransform: () => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }),
+    measureText: () => ({ width: 0 }),
+    fillText: () => undefined,
+    strokeText: () => undefined,
+  })
+  globalThis.document = {
+    createElement: (tag: string) => {
+      if (tag !== 'canvas') throw new Error(`unexpected element: ${tag}`)
+      const record = { width: 0, height: 0, fillCalls: 0 }
+      createdCanvases.push(record)
+      const canvasEl = {
+        get width() { return record.width },
+        set width(value: number) { record.width = value },
+        get height() { return record.height },
+        set height(value: number) { record.height = value },
+        getContext: () => ctx,
+        toDataURL: (mime: string) => mime === 'image/jpeg' ? 'data:image/jpeg;base64,/9j/dGVzdA==' : 'data:image/png;base64,iVBOR',
+      }
+      const ctx = stubContext(canvasEl, record)
+      return canvasEl
+    },
+  } as unknown as Document
+  bridge.pushPdfChunk(a4Bytes.toString('base64'))
+  try {
+    const pages = await bridge.renderPdfPages([1], 1568)
+    expect(pages).toEqual([
+      { page: 1, imageBase64: '/9j/dGVzdA==', mimeType: 'image/jpeg', width: 1109, height: 1568 },
+    ])
+    expect(createdCanvases[0]?.fillCalls).toBeGreaterThanOrEqual(1)
+  } finally {
+    bridge.dispose()
+    globalThis.document = originalDocument
+  }
+})
+
+it('enforces page batch bounds and maxEdgePx bounds inside the page-side bridge', async () => {
+  await import('../src/knowledge-offscreen-renderer.ts')
+  const bridge = (globalThis as unknown as {
+    __huaanworkKnowledgeOffscreen: {
+      renderPdfPages(pages: number[], maxEdge: number): Promise<unknown>
+    }
+  }).__huaanworkKnowledgeOffscreen
+  await expect(bridge.renderPdfPages([], 1568)).rejects.toThrow(/1 to 3/u)
+  await expect(bridge.renderPdfPages([1, 2, 3, 4], 1568)).rejects.toThrow(/1 to 3/u)
+  await expect(bridge.renderPdfPages([2, 1], 1568)).rejects.toThrow(/ascending positive integer/u)
+  await expect(bridge.renderPdfPages([1], 63)).rejects.toThrow(/maxEdgePx/u)
+  await expect(bridge.renderPdfPages([1], 1569)).rejects.toThrow(/maxEdgePx/u)
+})
+
+it('preserves PNG output without white backdrop in page-side scaleImage for non-JPEG inputs', async () => {
+  await import('../src/knowledge-offscreen-renderer.ts')
+  const bridge = (globalThis as unknown as {
+    __huaanworkKnowledgeOffscreen: {
+      scaleImage(imageBase64: string, mimeType: string, maxEdgePx: number): Promise<{ imageBase64: string; mimeType: string; width: number; height: number }>
+    }
+  }).__huaanworkKnowledgeOffscreen
+  const originalDocument = globalThis.document
+  const originalCreateImageBitmap = globalThis.createImageBitmap
+  const fillCalls: string[] = []
+  globalThis.createImageBitmap = vi.fn(async () => ({ width: 3136, height: 1568, close: vi.fn() }) as unknown as ImageBitmap)
+  globalThis.document = {
+    createElement: () => {
+      const ctx = {
+        fillStyle: '',
+        fillRect: () => { fillCalls.push(String(ctx.fillStyle)) },
+        drawImage: vi.fn(),
+      }
+      return {
+        width: 0,
+        height: 0,
+        getContext: () => ctx,
+        toDataURL: (mime: string) => mime === 'image/png' ? 'data:image/png;base64,iVBORw0KGgo=' : 'data:image/jpeg;base64,/9j/anBn',
+      }
+    },
+  } as unknown as Document
+  try {
+    const webpScaled = await bridge.scaleImage('UklGRg==', 'image/webp', 1568)
+    expect(webpScaled).toEqual({ imageBase64: 'iVBORw0KGgo=', mimeType: 'image/png', width: 1568, height: 784 })
+    expect(fillCalls).toEqual([])
+
+    const jpegScaled = await bridge.scaleImage('/9j/AA==', 'image/jpeg', 1568)
+    expect(jpegScaled).toEqual({ imageBase64: '/9j/anBn', mimeType: 'image/jpeg', width: 1568, height: 784 })
+    expect(fillCalls).toEqual(['#ffffff'])
+  } finally {
+    globalThis.document = originalDocument
+    globalThis.createImageBitmap = originalCreateImageBitmap
+  }
+})
+
+describe('readKnowledgePdfOperatorList', () => {
+  it('resolves when _renderPageChunk signals lastChunk and rejects on incomplete delivery', async () => {
+    const completePage = {
+      _renderPageChunk(chunk: { lastChunk?: boolean }) {
+        return chunk
+      },
+      async getOperatorList() {
+        this._renderPageChunk({ lastChunk: true })
+        return { fnArray: [1], argsArray: [[]] }
+      },
+    }
+    await expect(readKnowledgePdfOperatorList(completePage)).resolves.toEqual({ fnArray: [1], argsArray: [[]] })
+
+    const incompletePage = {
+      _renderPageChunk(chunk: { lastChunk?: boolean }) {
+        return chunk
+      },
+      async getOperatorList() {
+        return { fnArray: [], argsArray: [] }
+      },
+    }
+    await expect(readKnowledgePdfOperatorList(incompletePage)).rejects.toThrow(/incomplete PDF operator list/u)
+  })
 })
 
 function fakeSession(): {
@@ -91,6 +251,8 @@ describe('knowledge offscreen constants', () => {
 describe('createKnowledgeOffscreenPartition', () => {
   it('names the isolated non-persistent partition from a single segment id', () => {
     expect(createKnowledgeOffscreenPartition('runtime-1')).toBe('huaanwork-kb-vision-runtime-1')
+    expect(KNOWLEDGE_OFFSCREEN_PARTITION).toMatch(/^huaanwork-kb-vision-/u)
+    expect(KNOWLEDGE_OFFSCREEN_PARTITION.toLowerCase().startsWith('persist:')).toBe(false)
   })
 
   it('rejects ids that are not a single path segment', () => {

@@ -432,6 +432,7 @@ export default function KnowledgeBaseView({
     wikiFileSeq.current += 1;
     docsSeq.current += 1;
     eventsSeq.current += 1;
+    retrySeq.current += 1;
     setBusy(null);
     setActionError("");
     setActionNotice("");
@@ -1145,7 +1146,7 @@ export default function KnowledgeBaseView({
                       <button
                         type="button"
                         className="btn"
-                        disabled={maintenanceLocked}
+                        disabled={maintenanceLocked || activePhase === "source-unavailable"}
                         onClick={() => void runRetrySkipped()}
                       >
                         {busy === "retry" && !retryActive

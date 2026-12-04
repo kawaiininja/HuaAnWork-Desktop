@@ -350,4 +350,40 @@ describe('knowledgeHttpFetch redirects, error bodies and caps', () => {
       expect(result.error).not.toContain('sk-secret-abc123')
     }
   })
+
+  test('clamps negative, zero, and non-finite timeoutMs instead of throwing synchronously (C-M2)', async () => {
+    const hangUntilAborted = (_input: string | URL | Request, init?: RequestInit): Promise<Response> =>
+      new Promise<Response>((_resolve, reject) => {
+        const signal = init?.signal
+        if (!signal) {
+          reject(new Error('missing combined abort signal'))
+          return
+        }
+        if (signal.aborted) {
+          reject(signal.reason)
+          return
+        }
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+      })
+
+    for (const badTimeout of [-10, 0]) {
+      const res = await knowledgeHttpFetch(
+        fetchOpts({ url: BASE_URL, timeoutMs: badTimeout, fetchImpl: hangUntilAborted }),
+      )
+      expect(res.ok).toBe(false)
+      if (!res.ok) {
+        expect(res.reason).toBe('timeout')
+        expect(res.error).toContain('1 ms')
+      }
+    }
+
+    const nanRes = await knowledgeHttpFetch(
+      fetchOpts({
+        url: BASE_URL,
+        timeoutMs: Number.NaN,
+        fetchImpl: async () => new Response('ok', { status: 200 }),
+      }),
+    )
+    expect(nanRes.ok).toBe(true)
+  })
 })

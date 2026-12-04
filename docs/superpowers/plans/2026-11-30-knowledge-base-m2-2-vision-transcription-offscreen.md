@@ -787,7 +787,7 @@ Expected: 全部退出码 `0`（含 `verify:bundled` 与 `verify:licenses`；不
 - **定向复审**：A/B/C/D 四面 + 字体修复 B2 全部 ADDRESSED，修复 diff 无新增 Critical/Important。
 - **最终完整门禁**：在 **`3de9ecacde`** 上 `env -u ELECTRON_RUN_AS_NODE corepack yarn check`，2026-12-04 02:25:43–02:29:09 UTC，**退出码 0**；Desktop 358 文件 / 5650 测试通过、15 跳过；许可证 705 包（10 bundled）；操作可靠性 7 操作 / 18 故障契约。凭据见 SDD 工作区 `gate-3de9ecacde.receipt`。
 - **浏览器边界（如实标注）**：修复前曾以隔离 Vite 预览 + MOCK RPC 驱动真实 `KnowledgeBaseView` 完成点击走查（提交/取消/隐藏/中文错误/失败残留取消复现）。修复后的交互复验因本会话 Browser 面板未打开而**未执行**；组件状态机由 34 项 jsdom 真实渲染测试覆盖（含 A→B→A、重挂载、失败终态、计数归零、取消失败、重复提交）。**MOCK-RPC / jsdom 不替代正式应用、真实模型或 Windows 验收。**
-- **残余 Minor（接受延期，不阻断合并）**：原生清理 100 ms 超时未清完静默（非持久唯一 partition、永不复用）；头部预检严格拒绝带尾部字节的 WebP/TEM；`readKnowledgePdfOperatorList` 依赖 pdfjs 私有 `_renderPageChunk`（版本耦合，仅首次读新页）；尺寸仅比乘积；纯空格文字页过度触发视觉（fail-closed 可恢复）；夹具对象号 99 在 ≥48 页撞号（测试夹具注记）；抛错型字体降级整档 error 属既有 corrupt-PDF 契约；`queuedCount` 为受理语义可大于实处理（UI 用权威 `retryingSkipped`）；取消按钮待引擎 finally 帧才消失（再点幂等）。
+- **残余 Minor（接受延期，不阻断合并）**：原生清理 100 ms 超时未清完静默（复用单一专用非持久 partition，隔离业务会话并界定 Electron `ContextMap`，每批新建/销毁 `BrowserWindow` + 100 ms 有界 cache/storage 清理 + 无条件全取消守卫）；头部预检严格拒绝带尾部字节的 WebP/TEM；`readKnowledgePdfOperatorList` 依赖 pdfjs 私有 `_renderPageChunk`（版本耦合，仅首次读新页）；尺寸仅比乘积；纯空格文字页过度触发视觉（fail-closed 可恢复）；夹具对象号 99 在 ≥48 页撞号（测试夹具注记）；抛错型字体降级整档 error 属既有 corrupt-PDF 契约；`queuedCount` 为受理语义可大于实处理（UI 用权威 `retryingSkipped`）；取消按钮待引擎 finally 帧才消失（再点幂等）。
 - **仍 PENDING/BLOCKED**：打包体积 `PACKAGED-PENDING`；真实打包离屏零出网/抓包、真实多模态端点、Host 换代/退出残留、Windows 全矩阵按上文矩阵保持未通过标记，不得以无头门禁或 MOCK 证据替换。
 
 ### 合并评审校准与收口（2026-12-04 `/receiving-code-review`）

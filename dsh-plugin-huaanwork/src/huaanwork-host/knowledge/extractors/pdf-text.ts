@@ -552,7 +552,11 @@ export async function extractPdfTextDocument(
       useSystemFonts: false,
       isOffscreenCanvasSupported: false,
       isImageDecoderSupported: false,
-      // Enforced by pdfjs before raw image allocation, even with vision disabled.
+      // Enforced by pdfjs using PDF image dictionary Width/Height before raw
+      // allocation, even with vision disabled. Adversarial JPX streams whose
+      // codestream dimensions exceed the dictionary can bypass this dict preflight;
+      // those remain bounded by pdfjs getReducePowerForJPX, Worker memory/timeout
+      // isolation (256 MB / 60 s), and post-decode encodeDecodedImageToPng checks.
       // Strict errors are essential: silently removing an oversized image would
       // otherwise turn a scan into an indexed blank page. This is a per-image
       // budget, not an aggregate bound over all images on a page or in caches.

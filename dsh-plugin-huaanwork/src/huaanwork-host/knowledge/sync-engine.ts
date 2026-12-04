@@ -23,9 +23,8 @@
  * 相对导入保留 `.ts` 后缀。
  */
 
-import { R_OK } from 'node:constants'
-import { existsSync, watch } from 'node:fs'
-import { access, lstat, mkdir } from 'node:fs/promises'
+import { constants as fsConstants, existsSync, watch } from 'node:fs'
+import { access, lstat, mkdir, stat } from 'node:fs/promises'
 import { extname, isAbsolute, join } from 'node:path'
 
 import { maskSecrets } from '../../mask-secrets.ts'
@@ -54,6 +53,8 @@ import type { VisionTranscriber, VisionTranscribeResult } from './vision.ts'
 import { neutralKnowledgeRootPath } from '../workspace-state.ts'
 import type { ExtractionFileRequest, ExtractionFileResult, ExtractionPool } from './extraction-pool.ts'
 import type { KnowledgeStorageClient } from './storage-client.ts'
+
+const { R_OK } = fsConstants
 
 export const DEFAULT_DEBOUNCE_MS = 3_000
 export const DEFAULT_WRITE_STABLE_MS = 300
@@ -344,6 +345,19 @@ function needsRecovery(phase: KnowledgePhase): boolean {
 function isSourceMissingError(error: unknown): boolean {
   const code = errorCode(error)
   return code === 'ENOENT' || code === 'ENOTDIR' || code === 'EACCES' || code === 'EPERM'
+}
+
+/** 源目录可读性探测：目录存在且可读取/遍历。较 host.sourceUnavailableFor（仅 R_OK）多要求 POSIX X_OK 遍历权限——补跑需访问目录内文件，故 fail-closed 更严；正常目录无差异。 */
+async function isSourceDirReadable(sourceDir: string): Promise<boolean> {
+  try {
+    const info = await stat(sourceDir)
+    if (!info.isDirectory()) return false
+    const mode = process.platform === 'win32' ? fsConstants.R_OK : (fsConstants.R_OK | fsConstants.X_OK)
+    await access(sourceDir, mode)
+    return true
+  } catch {
+    return false
+  }
 }
 
 /** 单文件处理结果（`indexed` 已写库，`skipped`/`failed` 只产生告警）。 */
@@ -1148,21 +1162,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
     const sourceBroken = walked.skipped.some(entry => entry.relPath === ''
       && (entry.reason === 'read-error' || entry.reason === 'not-regular-file'))
     if (sourceBroken) {
-      if (!runtime.sourceUnavailable) {
-        runtime.sourceUnavailable = true
-        runtime.lastError = 'source directory is not readable'
-        closeWatcher(runtime)
-        settlePhase(runtime)
-        notifyStateChanged(runtime)
-        await appendRuntimeEvent(runtime, {
-          kind: 'source_unavailable',
-          level: 'warn',
-          summary: `源目录不可读，已保留索引与知识视图: ${kb.sourceDir}`,
-        })
-      } else {
-        settlePhase(runtime)
-        notifyStateChanged(runtime)
-      }
+      await markRuntimeSourceUnavailable(runtime)
       return
     }
     if (runtime.sourceUnavailable) {
@@ -1911,7 +1911,8 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
           if (extracted.hashOnly === true) continue
           // I-1 / hy4-2-I-1：重建路径与普通同步同口径——转写结果优先、页数取转写值。
           const rebuildVisionSignal = runtime.visionAbort.signal
-          const transcribed = extracted.visionWork !== undefined && ctx.visionEnabled
+          // 若视觉在转写 await 期间被关闭，仍允许已完成的当前文件落库，并在下一份循环处停止剩余项（D1-M3）。
+      const transcribed = extracted.visionWork !== undefined && ctx.visionEnabled
             ? await transcribeVisionWork(runtime, file.relPath, extracted.visionWork, ctx, extracted, alertEvents, rebuildVisionSignal)
             : undefined
           if (!isRuntimeLive(runtime) || rebuildVisionSignal.aborted) {
@@ -2022,10 +2023,31 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
     }
   }
 
+  async function markRuntimeSourceUnavailable(
+    runtime: Runtime,
+    detail = 'source directory is not readable',
+  ): Promise<void> {
+    if (!runtime.sourceUnavailable) {
+      runtime.sourceUnavailable = true
+      runtime.lastError = detail
+      closeWatcher(runtime)
+      settlePhase(runtime)
+      notifyStateChanged(runtime)
+      await appendRuntimeEvent(runtime, {
+        kind: 'source_unavailable',
+        level: 'warn',
+        summary: `源目录不可读，已保留索引与知识视图: ${runtime.record.sourceDir}`,
+      })
+      return
+    }
+    settlePhase(runtime)
+    notifyStateChanged(runtime)
+  }
+
   /**
    * 补跑一批视觉候选（I-10 / I-11 / S5-I-4）：逐条绕过 `mtime + size` 缓存重提取，
    * 单文件失败严格复用 `classifyFailure` 口径隔离，绝不把首份失败升级成整批中断。
-   * 每份失败经 `appendRuntimeEvent` 落盘（告警胶囊可见），整批完成写一条 `sync_completed`。
+   * 源目录整体不可读时必须整批中止并保留既有文档行与已索引切片（绝不落粘滞 `error` 行）。
    */
   async function runRetryBatch(
     runtime: Runtime,
@@ -2049,6 +2071,21 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
       if (runtime.progress === undefined) return
       runtime.progress.completed += 1
       notifyStateChanged(runtime)
+    }
+    const handleSourceUnavailableAbort = async (): Promise<boolean> => {
+      if (await isSourceDirReadable(runtime.record.sourceDir)) return false
+      if (!runtime.sourceUnavailable) {
+        runtime.sourceUnavailable = true
+        runtime.lastError = 'source directory is not readable'
+        closeWatcher(runtime)
+        alerts.push({
+          kind: 'source_unavailable',
+          level: 'warn',
+          summary: `源目录不可读，已保留索引与知识视图: ${runtime.record.sourceDir}`,
+        })
+      }
+      aborted = true
+      return true
     }
     for (const doc of docs) {
       if (epoch !== runtime.epoch || controller.signal.aborted || !isRuntimeLive(runtime)) {
@@ -2119,6 +2156,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
           aborted = true
           break
         }
+        if (await handleSourceUnavailableAbort()) break
         failed += 1
         const message = maskSecrets(describeError(error))
         alerts.push({
@@ -2141,6 +2179,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
           aborted = true
           break
         }
+        if (extracted.reason === 'read-error' && await handleSourceUnavailableAbort()) break
         try {
           if (action === 'record-too-large') {
             await storage.upsertDocument(kbId, skippedInput(runtime, file, FILE_TOO_LARGE_REASON))
@@ -2197,6 +2236,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
         aborted = true
         break
       }
+      // 若视觉在转写 await 期间被关闭，仍允许已完成的当前文件落库，并在下一份循环处停止剩余项（D1-M3）。
       const transcribed = extracted.visionWork !== undefined && ctx.visionEnabled
         ? await transcribeVisionWork(runtime, doc.relPath, extracted.visionWork, ctx, extracted, alerts, visionSignal)
         : undefined
@@ -2295,6 +2335,9 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
         `knowledge base ${kbId} is in ${runtime.phase}`,
       )
     }
+    if (runtime.sourceUnavailable) {
+      throw new KnowledgeSyncError('source-unavailable', 'source directory is unavailable; rebind it first')
+    }
     const ctx = getExtractContext()
     if (!ctx.visionEnabled) {
       throw new KnowledgeSyncError('knowledge-vision-disabled', 'knowledge vision transcription is disabled')
@@ -2306,12 +2349,31 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
     runtime.maintaining = true
     runtime.retryingSkipped = true
     notifyStateChanged(runtime)
+    let preparationReleased = false
     const releasePreparation = (): void => {
+      if (preparationReleased) return
+      preparationReleased = true
       runtime.maintaining = false
       runtime.retryingSkipped = false
       if (retryControllers.get(kbId) === controller) retryControllers.delete(kbId)
       release()
+      settlePhase(runtime)
       notifyStateChanged(runtime)
+    }
+    if (!(await isSourceDirReadable(runtime.record.sourceDir))) {
+      const wasUnavailable = runtime.sourceUnavailable
+      runtime.sourceUnavailable = true
+      runtime.lastError = 'source directory is not readable'
+      closeWatcher(runtime)
+      releasePreparation()
+      if (!wasUnavailable && isRuntimeLive(runtime)) {
+        await appendRuntimeEvent(runtime, {
+          kind: 'source_unavailable',
+          level: 'warn',
+          summary: `源目录不可读，已保留索引与知识视图: ${runtime.record.sourceDir}`,
+        })
+      }
+      throw new KnowledgeSyncError('source-unavailable', 'source directory is not readable')
     }
     let docs: readonly DocumentRecordSummary[]
     try {
@@ -2344,10 +2406,18 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
             await appendRuntimeEvent(runtime, VISION_DISABLED_RETRY_ALERT)
             return
           }
-          // C-I4：旧链停稳后在串行批内重验候选，绝不强制重提已失效的旧快照。
+          if (runtime.sourceUnavailable || !(await isSourceDirReadable(runtime.record.sourceDir))) {
+            if (controller.signal.aborted || disposed || !isRuntimeLive(runtime)) return
+            await markRuntimeSourceUnavailable(runtime)
+            return
+          }
+          // C-I4 / D1-M1：旧链停稳后在串行批内重验候选，并消费最新行元数据。
           const stable = await storage.listRetryableSkippedDocs(kbId, liveCtx.extractConfigHash, true)
-          const eligibleKeys = new Set(stable.map(doc => doc.relPath))
-          const eligible = docsSnapshot.filter(doc => eligibleKeys.has(doc.relPath))
+          const stableByRelPath = new Map(stable.map(doc => [doc.relPath, doc]))
+          const eligible = docsSnapshot.flatMap(doc => {
+            const fresh = stableByRelPath.get(doc.relPath)
+            return fresh === undefined ? [] : [fresh]
+          })
           await runRetryBatch(runtime, eligible, controller, runEpoch)
         })
       } catch (error) {

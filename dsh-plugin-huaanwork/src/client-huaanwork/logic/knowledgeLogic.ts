@@ -67,6 +67,8 @@ interface MarkdownNode {
 const HUMANIZED_KNOWLEDGE_ERRORS: Readonly<Record<string, string>> = {
   "kb-removed": "知识库已删除，请刷新列表",
   "knowledge-base-removed": "知识库已删除，请刷新列表",
+  "knowledge-base-not-found": "知识库不存在或已被删除",
+  "knowledge-base-deleting": "知识库正在删除，请稍后重试",
   "version-mismatch": "内容已更新，已回落显示保存时的摘录",
   versionMismatch: "内容已更新，已回落显示保存时的摘录",
   "chunk-missing": "切片已不存在，已回落显示保存时的摘录",

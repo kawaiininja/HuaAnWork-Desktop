@@ -51,6 +51,12 @@ export type KnowledgeHttpFetchResult =
     }
 
 const DEFAULT_MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+const DEFAULT_TIMEOUT_MS = 30_000
+
+function normalizeTimeoutMs(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_TIMEOUT_MS
+  return Math.max(1, Math.trunc(value))
+}
 
 function describeError(error: unknown): string {
   if (error instanceof Error) return error.message || error.name
@@ -110,7 +116,8 @@ export async function knowledgeHttpFetch(opts: KnowledgeHttpFetchOptions): Promi
     return { ok: false, reason: 'network-blocked', error: maskSecrets(blocked) }
   }
 
-  const timeoutSignal = AbortSignal.timeout(opts.timeoutMs)
+  const timeoutMs = normalizeTimeoutMs(opts.timeoutMs)
+  const timeoutSignal = AbortSignal.timeout(timeoutMs)
   const callerSignal = opts.signal
   const signal = callerSignal === undefined ? timeoutSignal : AbortSignal.any([timeoutSignal, callerSignal])
   const init: RequestInit = { method: opts.method ?? 'GET', redirect: 'manual', signal }
@@ -122,7 +129,7 @@ export async function knowledgeHttpFetch(opts: KnowledgeHttpFetchOptions): Promi
   try {
     response = await fetchImpl(opts.url, init)
   } catch (error: unknown) {
-    const cancelled = abortResult(callerSignal, timeoutSignal, url.host, opts.timeoutMs)
+    const cancelled = abortResult(callerSignal, timeoutSignal, url.host, timeoutMs)
     if (cancelled !== null) return cancelled
     return { ok: false, reason: 'network-error', error: maskSecrets(`请求 ${url.host} 失败：${describeError(error)}`) }
   }
@@ -151,7 +158,7 @@ export async function knowledgeHttpFetch(opts: KnowledgeHttpFetchOptions): Promi
     const capped = await readCappedBytes(response.body, opts.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES)
     return { ok: true, status: response.status, bytes: capped.bytes, truncated: capped.truncated }
   } catch (error: unknown) {
-    const cancelled = abortResult(callerSignal, timeoutSignal, url.host, opts.timeoutMs)
+    const cancelled = abortResult(callerSignal, timeoutSignal, url.host, timeoutMs)
     if (cancelled !== null) return cancelled
     return {
       ok: false,

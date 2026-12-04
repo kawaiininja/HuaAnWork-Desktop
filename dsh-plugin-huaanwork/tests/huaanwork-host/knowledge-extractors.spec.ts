@@ -762,13 +762,29 @@ describe('knowledge vision extraction handoff (M2-2 Task 4)', () => {
     pdfjs.GlobalWorkerOptions.workerSrc = pathToFileURL(createRequire(import.meta.url).resolve('pdfjs-dist/legacy/build/pdf.worker.mjs')).href
     const scratchTask = pdfjs.getDocument({ data: Uint8Array.from(buildMultiPageAsciiPdf([''])) })
     const page = await (await scratchTask.promise).getPage(1)
-    const prototype = Object.getPrototypeOf(page) as { getOperatorList: () => Promise<{ fnArray: number[]; argsArray: unknown[][] }> }
+    const prototype = Object.getPrototypeOf(page) as {
+      getOperatorList: () => Promise<{ fnArray: number[]; argsArray: unknown[][] }>
+      _renderPageChunk?: (chunk: { lastChunk?: boolean }) => void
+    }
     const original = prototype.getOperatorList
+    const originalRenderChunk = prototype._renderPageChunk
     const errors: string[] = []
     const decodedBytes: number[] = []
+    let incompleteDeliveries = 0
     prototype.getOperatorList = async function (this: typeof page) {
+      let sawLastChunk = false
+      const ownRenderChunk = Object.hasOwn(this, '_renderPageChunk')
+      const pageWithHook = this as unknown as { _renderPageChunk?: (chunk: { lastChunk?: boolean }) => void }
+      const currentRenderChunk = pageWithHook._renderPageChunk
+      if (typeof currentRenderChunk === 'function') {
+        pageWithHook._renderPageChunk = function (chunk: { lastChunk?: boolean }) {
+          if (chunk?.lastChunk === true) sawLastChunk = true
+          return currentRenderChunk.call(this, chunk)
+        }
+      }
       try {
         const list = await original.call(this)
+        if (!sawLastChunk) incompleteDeliveries += 1
         for (let index = 0; index < list.fnArray.length; index += 1) {
           if (list.fnArray[index] !== pdfjs.OPS.paintImageXObject) continue
           const id = String(list.argsArray[index]?.[0])
@@ -779,6 +795,11 @@ describe('knowledge vision extraction handoff (M2-2 Task 4)', () => {
       } catch (error) {
         errors.push(String(error))
         throw error
+      } finally {
+        if (typeof currentRenderChunk === 'function') {
+          if (ownRenderChunk) pageWithHook._renderPageChunk = currentRenderChunk
+          else delete pageWithHook._renderPageChunk
+        }
       }
     }
     try {
@@ -789,11 +810,13 @@ describe('knowledge vision extraction handoff (M2-2 Task 4)', () => {
         if (visionEnabled) expect(doc.visionWork).toMatchObject({ kind: 'pdf', visionPages: [{ page: 1 }] })
       }
       expect(decodedBytes).toEqual([])
-      // pdfjs 6.5 can resolve an incomplete list before rejecting its capability;
-      // the product must detect incomplete delivery, not depend on that rejection.
+      // pdfjs 6.5 resolves an incomplete list without lastChunk:true when maxImageSize trips;
+      // ensure this assertion is non-vacuous across both runs.
+      expect(errors.length + incompleteDeliveries).toBeGreaterThanOrEqual(2)
       expect(errors.every(error => error.includes('maximum allowed size'))).toBe(true)
     } finally {
       prototype.getOperatorList = original
+      if (originalRenderChunk !== undefined) prototype._renderPageChunk = originalRenderChunk
       await scratchTask.destroy()
     }
   })

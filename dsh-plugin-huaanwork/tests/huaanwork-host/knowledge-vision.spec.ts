@@ -1118,4 +1118,17 @@ describe('S5-I-1 text truncation promotion', () => {
     expect(result.statusReason).toBe('vision-page-limit')
     expect(result.truncated).toBe(false)
   })
+
+  test('explicitly rejects truncated HTTP 200 JSON responses even when the prefix parses (C-M1)', async () => {
+    const { native } = fakeNative()
+    const validPrefixWithTrailingSpace = `${JSON.stringify({ choices: [{ message: { content: '有效前缀正文' } }] })}${' '.repeat(520 * 1024)}`
+    const transcriber = createTranscriber({
+      native,
+      fetchImpl: recordingFetch([], () => new Response(validPrefixWithTrailingSpace, { status: 200 })),
+    })
+    const result = await transcriber.transcribe(makeInput(imageWork('.png', 'image/png')))
+    expect(result.status).toBe('skipped')
+    expect(result.statusReason).toBe('vision-failed')
+    expect(result.warning).toContain('超过大小上限')
+  })
 })

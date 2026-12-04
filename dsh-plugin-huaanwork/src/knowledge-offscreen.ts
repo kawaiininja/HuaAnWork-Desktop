@@ -153,7 +153,7 @@ export function readKnowledgeImageHeader(bytes: Uint8Array): KnowledgeImageHeade
 const BASE64_PATTERN = /^[A-Za-z0-9+/]*={0,2}$/u
 /** 50 MB 源文件对应的 base64 字符上界(4 * ceil(bytes / 3))。 */
 const MAX_PDF_BASE64_LENGTH = Math.ceil(KNOWLEDGE_OFFSCREEN_MAX_PDF_BYTES / 3) * 4
-const MIN_EDGE_PX = 64
+export const KNOWLEDGE_OFFSCREEN_MIN_EDGE_PX = 64
 const MIN_TIMEOUT_MS = 1_000
 
 /**
@@ -166,6 +166,9 @@ export function createKnowledgeOffscreenPartition(id: string): string {
   }
   return `huaanwork-kb-vision-${id}`
 }
+
+/** 视觉离屏窗口复用的单一非持久 partition（避免 Electron ContextMap 按批无界累积）。 */
+export const KNOWLEDGE_OFFSCREEN_PARTITION = createKnowledgeOffscreenPartition('shared')
 
 /** 离屏窗口的 webPreferences:沙箱化、离屏、无业务 preload、独占 partition。 */
 export interface KnowledgeOffscreenWebPreferences {
@@ -326,8 +329,8 @@ function requireBase64(method: string, value: unknown, maxLength?: number): stri
 /** 可选长边钳制:缺省保持缺省;越界(非整数、< 64 或 > 1,568)明确拒绝。 */
 function parseMaxEdgePx(method: string, value: unknown): number | undefined {
   if (value === undefined) return undefined
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < MIN_EDGE_PX || value > KNOWLEDGE_VISION_MAX_EDGE_PX) {
-    throw new Error(`${method} maxEdgePx must be an integer within [${MIN_EDGE_PX}, ${KNOWLEDGE_VISION_MAX_EDGE_PX}]`)
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < KNOWLEDGE_OFFSCREEN_MIN_EDGE_PX || value > KNOWLEDGE_VISION_MAX_EDGE_PX) {
+    throw new Error(`${method} maxEdgePx must be an integer within [${KNOWLEDGE_OFFSCREEN_MIN_EDGE_PX}, ${KNOWLEDGE_VISION_MAX_EDGE_PX}]`)
   }
   return value
 }

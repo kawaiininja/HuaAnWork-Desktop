@@ -317,6 +317,8 @@ describe("humanizeKnowledgeError", () => {
   test("maps stable route codes to Chinese guidance", () => {
     const withCode = (code: string): Error & { code: string } => Object.assign(new Error("upstream"), { code });
     expect(humanizeKnowledgeError(withCode("kb-removed"))).toBe("知识库已删除，请刷新列表");
+    expect(humanizeKnowledgeError(withCode("knowledge-base-not-found"))).toBe("知识库不存在或已被删除");
+    expect(humanizeKnowledgeError(withCode("knowledge-base-deleting"))).toBe("知识库正在删除，请稍后重试");
     expect(humanizeKnowledgeError(withCode("version-mismatch"))).toBe("内容已更新，已回落显示保存时的摘录");
     expect(humanizeKnowledgeError(withCode("chunk-missing"))).toBe("切片已不存在，已回落显示保存时的摘录");
     expect(humanizeKnowledgeError(withCode("file-too-large"))).toBe("文件超过大小上限，无法预览");

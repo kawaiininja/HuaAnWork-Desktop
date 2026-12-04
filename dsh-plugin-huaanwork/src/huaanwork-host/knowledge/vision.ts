@@ -247,6 +247,9 @@ async function requestTranscription(options: RequestTranscriptionOptions): Promi
     return { ok: false, failure: failure('vision-failed', result.error) }
   }
   if (options.signal.aborted) throw abortError()
+  if (result.truncated) {
+    return { ok: false, failure: failure('vision-failed', '视觉转写响应超过大小上限') }
+  }
 
   let parsed: unknown
   try {

@@ -22,7 +22,14 @@
  */
 
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs'
-import { computePdfRenderScale, KNOWLEDGE_OFFSCREEN_MAX_DECODED_BYTES, readKnowledgePdfOperatorList } from './knowledge-offscreen.ts'
+import {
+  computePdfRenderScale,
+  KNOWLEDGE_OFFSCREEN_MAX_DECODED_BYTES,
+  KNOWLEDGE_OFFSCREEN_MAX_PAGES_PER_BATCH,
+  KNOWLEDGE_OFFSCREEN_MIN_EDGE_PX,
+  KNOWLEDGE_VISION_MAX_EDGE_PX,
+  readKnowledgePdfOperatorList,
+} from './knowledge-offscreen.ts'
 // @ts-expect-error -- pdf.worker.mjs 不随包提供类型声明;副作用导入安装 globalThis.pdfjsWorker。
 import { WorkerMessageHandler } from 'pdfjs-dist/legacy/build/pdf.worker.mjs'
 
@@ -30,6 +37,7 @@ import { WorkerMessageHandler } from 'pdfjs-dist/legacy/build/pdf.worker.mjs'
 const BRIDGE_GLOBAL_NAME = '__huaanworkKnowledgeOffscreen'
 const JPEG_QUALITY = 0.85
 const JPEG_DATA_URL_PREFIX = /^data:image\/jpeg;base64,/u
+const PNG_DATA_URL_PREFIX = /^data:image\/png;base64,/u
 /** 内存资产字典的虚拟根(只做键名前缀,绝不发起真实请求)。 */
 const C_MAP_URL = 'mem://cmaps/'
 const STANDARD_FONT_DATA_URL = 'mem://standard_fonts/'
@@ -54,6 +62,7 @@ interface KnowledgeOffscreenRenderedPage {
 
 interface KnowledgeOffscreenScaledImage {
   readonly imageBase64: string
+  readonly mimeType: 'image/jpeg' | 'image/png'
   readonly width: number
   readonly height: number
 }
@@ -147,13 +156,38 @@ function concatenatePdfChunks(): Uint8Array {
   return pdfBytes
 }
 
+function assertValidMaxEdgePx(method: string, maxEdgePx: number): void {
+  if (
+    typeof maxEdgePx !== 'number'
+    || !Number.isInteger(maxEdgePx)
+    || maxEdgePx < KNOWLEDGE_OFFSCREEN_MIN_EDGE_PX
+    || maxEdgePx > KNOWLEDGE_VISION_MAX_EDGE_PX
+  ) {
+    throw new Error(
+      `${method} maxEdgePx must be an integer within [${KNOWLEDGE_OFFSCREEN_MIN_EDGE_PX}, ${KNOWLEDGE_VISION_MAX_EDGE_PX}]`,
+    )
+  }
+}
+
+function assertValidRenderPages(pages: readonly number[]): void {
+  if (!Array.isArray(pages) || pages.length === 0 || pages.length > KNOWLEDGE_OFFSCREEN_MAX_PAGES_PER_BATCH) {
+    throw new Error(`knowledge offscreen render requires 1 to ${KNOWLEDGE_OFFSCREEN_MAX_PAGES_PER_BATCH} pages per batch`)
+  }
+  let previous = 0
+  for (const page of pages) {
+    if (typeof page !== 'number' || !Number.isInteger(page) || page < 1 || page <= previous) {
+      throw new Error('knowledge offscreen render requires ascending positive integer pages without duplicates')
+    }
+    previous = page
+  }
+}
+
 async function renderPdfPages(
   pages: readonly number[],
   maxEdgePx: number,
 ): Promise<KnowledgeOffscreenRenderedPage[]> {
-  if (!Array.isArray(pages) || pages.length === 0) {
-    throw new Error('knowledge offscreen render requires at least one page')
-  }
+  assertValidRenderPages(pages)
+  assertValidMaxEdgePx('renderPdfPages', maxEdgePx)
   const pdfBytes = concatenatePdfChunks()
   const loadingTask = pdfjs.getDocument({
     data: pdfBytes,
@@ -169,6 +203,7 @@ async function renderPdfPages(
     disableFontFace: true,
     isOffscreenCanvasSupported: false,
     isImageDecoderSupported: false,
+    // Dict preflight caps regular images before allocation; JPX codestreams fall back to reducePower + Worker isolation.
     maxImageSize: Math.floor(KNOWLEDGE_OFFSCREEN_MAX_DECODED_BYTES / 4),
     stopAtErrors: true,
   } as PdfDocumentInitParameters)
@@ -196,7 +231,9 @@ async function renderPdfPages(
         // pdfjs v6 的 RenderParameters.canvas 是必填属性:显式 null 才走
         // `_canvasContext` 分支(纯 2D context 渲染),漏写会触发严格 typecheck 失败。
         await page.render({ canvas: null, canvasContext: context, viewport }).promise
-        const imageBase64 = canvas.toDataURL('image/jpeg', JPEG_QUALITY).replace(JPEG_DATA_URL_PREFIX, '')
+        const dataUrl = canvas.toDataURL('image/jpeg', JPEG_QUALITY)
+        if (!JPEG_DATA_URL_PREFIX.test(dataUrl)) throw new Error('knowledge offscreen canvas encode failed')
+        const imageBase64 = dataUrl.replace(JPEG_DATA_URL_PREFIX, '')
         canvas.width = 0
         canvas.height = 0
         rendered.push({ page: pageNumber, imageBase64, mimeType: 'image/jpeg', width, height })
@@ -216,6 +253,7 @@ async function scaleImage(
   mimeType: string,
   maxEdgePx: number,
 ): Promise<KnowledgeOffscreenScaledImage> {
+  assertValidMaxEdgePx('scaleImage', maxEdgePx)
   // createImageBitmap(Blob) 只消费页内字节,不产生任何 URL 请求;
   // 绝不把字节塞进 `<img>` 的 data URL(那会触发被全取消守卫拦截的 data: 请求)。
   const bitmap = await createImageBitmap(new Blob([decodeBase64(imageBase64)], { type: mimeType }))
@@ -229,13 +267,22 @@ async function scaleImage(
     canvas.height = height
     const context = canvas.getContext('2d')
     if (context === null) throw new Error('knowledge offscreen canvas unavailable')
-    context.fillStyle = '#ffffff'
-    context.fillRect(0, 0, width, height)
+    const isJpeg = mimeType === 'image/jpeg'
+    if (isJpeg) {
+      context.fillStyle = '#ffffff'
+      context.fillRect(0, 0, width, height)
+    }
     context.drawImage(bitmap, 0, 0, width, height)
-    const imageBase64Output = canvas.toDataURL('image/jpeg', JPEG_QUALITY).replace(JPEG_DATA_URL_PREFIX, '')
+    const outputMimeType: 'image/jpeg' | 'image/png' = isJpeg ? 'image/jpeg' : 'image/png'
+    const dataUrl = isJpeg
+      ? canvas.toDataURL('image/jpeg', JPEG_QUALITY)
+      : canvas.toDataURL('image/png')
+    const prefix = isJpeg ? JPEG_DATA_URL_PREFIX : PNG_DATA_URL_PREFIX
+    if (!prefix.test(dataUrl)) throw new Error('knowledge offscreen canvas encode failed')
+    const imageBase64Output = dataUrl.replace(prefix, '')
     canvas.width = 0
     canvas.height = 0
-    return { imageBase64: imageBase64Output, width, height }
+    return { imageBase64: imageBase64Output, mimeType: outputMimeType, width, height }
   } finally {
     bitmap.close()
   }

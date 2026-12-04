@@ -1657,6 +1657,7 @@ function createVisionHarness(prefix: string, opts: {
   readonly transcriber?: VisionTranscriber
   readonly detectCloudPlaceholder?: (filePath: string) => CloudPlaceholderState
   readonly cancelOrganizerForKb?: (kbId: string) => Promise<void>
+  readonly watchPaused?: boolean
 } = {}): VisionHarness {
   const root = makeSyncTempDir(prefix)
   const profileDir = join(root, 'profile')
@@ -1677,7 +1678,7 @@ function createVisionHarness(prefix: string, opts: {
     name: '视觉测试库',
     sourceDir,
     autoOrganize: false,
-    watchPaused: true,
+    watchPaused: opts.watchPaused ?? true,
     createdAt: '2026-12-01T00:00:00.000Z',
   }
   const engine = createKnowledgeSyncEngine({
@@ -2825,6 +2826,115 @@ describe('knowledge vision lifecycle cancellation and retry maintenance ownershi
       await expect(harness.engine.syncNow(harness.kbId)).resolves.toBeUndefined()
     } finally {
       stopGate.resolve()
+      await harness.dispose()
+    }
+  }, 30_000)
+
+  it('rejects retrySkipped with source-unavailable when sourceDir is missing before or at entry without writing sticky error rows', async () => {
+    const harness = createVisionHarness('kb-retry-source-missing-', { watchPaused: false })
+    try {
+      writeFileSync(join(harness.sourceDir, 'mixed.pdf'), buildMixedTextAndScannedPdf())
+      writeFileSync(join(harness.sourceDir, 'scan.png'), PNG_BYTES)
+      harness.setContext(makeVisionContext({ visionEnabled: false }))
+      await harness.start()
+      await harness.engine.syncNow(harness.kbId)
+
+      const beforeDocs = await docsByRelPath(harness)
+      const beforeMixed = beforeDocs.get('mixed.pdf')!
+      expect(beforeMixed).toMatchObject({ status: 'partial', statusReason: 'partial-needs-vision', parsedPages: 1 })
+      const beforeMixedChunks = await mergedChunkText(harness.storage, harness.kbId, beforeMixed.docId)
+      expect(beforeMixedChunks).not.toBe('')
+      expect(beforeDocs.get('scan.png')).toMatchObject({ status: 'skipped', statusReason: 'needs-vision' })
+
+      harness.setContext(makeVisionContext())
+      rmSync(harness.sourceDir, { recursive: true, force: true })
+
+      // 首次调用尚未经过定期对账，由同步段前置探测拦截并转为 source-unavailable。
+      await expect(harness.engine.retrySkipped(harness.kbId)).rejects.toThrow(/source-unavailable/u)
+      expect(harness.engine.getState(harness.kbId)?.phase).toBe('source-unavailable')
+
+      // 已入库切片与待补跑状态均完好保留，绝不被覆写为 sticky error 行。
+      const afterDocs = await docsByRelPath(harness)
+      expect(afterDocs.get('mixed.pdf')).toMatchObject({ status: 'partial', statusReason: 'partial-needs-vision', parsedPages: 1 })
+      expect(await mergedChunkText(harness.storage, harness.kbId, beforeMixed.docId)).toBe(beforeMixedChunks)
+      expect(afterDocs.get('scan.png')).toMatchObject({ status: 'skipped', statusReason: 'needs-vision' })
+
+      // 状态已为 source-unavailable 时再次调用在同步段直接拒绝。
+      await expect(harness.engine.retrySkipped(harness.kbId)).rejects.toThrow(/source-unavailable/u)
+      const events = await readKnowledgeEvents(neutralKnowledgeRootPath(harness.profileDir, harness.kbId))
+      expect(events.filter(event => event.kind === 'source_unavailable')).toHaveLength(1)
+    } finally {
+      await harness.dispose()
+    }
+  }, 30_000)
+
+  it('aborts retrySkipped mid-batch when sourceDir vanishes without overwriting partial chunks or skipped rows', async () => {
+    let visionCalls = 0
+    const harness = createVisionHarness('kb-retry-mid-vanish-', {
+      watchPaused: false,
+      fetchImpl: async () => {
+        visionCalls += 1
+        if (visionCalls === 1) {
+          rmSync(harness.sourceDir, { recursive: true, force: true })
+        }
+        return new Response(JSON.stringify({ choices: [{ message: { content: VISION_TRANSCRIPT_TEXT } }] }), { status: 200 })
+      },
+    })
+    try {
+      writeFileSync(join(harness.sourceDir, 'a-first.png'), PNG_BYTES)
+      writeFileSync(join(harness.sourceDir, 'b-mixed.pdf'), buildMixedTextAndScannedPdf())
+      writeFileSync(join(harness.sourceDir, 'c-later.png'), PNG_BYTES)
+      harness.setContext(makeVisionContext({ visionEnabled: false }))
+      await harness.start()
+      await harness.engine.syncNow(harness.kbId)
+
+      const seedDocs = await docsByRelPath(harness)
+      const seedMixed = seedDocs.get('b-mixed.pdf')!
+      const seedMixedChunks = await mergedChunkText(harness.storage, harness.kbId, seedMixed.docId)
+      expect(seedMixed).toMatchObject({ status: 'partial', statusReason: 'partial-needs-vision' })
+      expect(seedMixedChunks).not.toBe('')
+
+      harness.setContext(makeVisionContext())
+      const outcome = await harness.engine.retrySkipped(harness.kbId)
+      expect(outcome.queuedCount).toBe(3)
+      await outcome.done
+
+      expect(harness.engine.getState(harness.kbId)?.phase).toBe('source-unavailable')
+      const afterDocs = await docsByRelPath(harness)
+      expect(afterDocs.get('a-first.png')).toMatchObject({ status: 'indexed' })
+      expect(afterDocs.get('b-mixed.pdf')).toMatchObject({ status: 'partial', statusReason: 'partial-needs-vision', parsedPages: 1 })
+      expect(await mergedChunkText(harness.storage, harness.kbId, seedMixed.docId)).toBe(seedMixedChunks)
+      expect(afterDocs.get('c-later.png')).toMatchObject({ status: 'skipped', statusReason: 'needs-vision' })
+
+      const events = await readKnowledgeEvents(neutralKnowledgeRootPath(harness.profileDir, harness.kbId))
+      expect(events.some(event => event.kind === 'source_unavailable')).toBe(true)
+      expect(events.some(event => event.kind === 'file_error' && (event.relPath === 'b-mixed.pdf' || event.relPath === 'c-later.png'))).toBe(false)
+    } finally {
+      await harness.dispose()
+    }
+  }, 30_000)
+
+  it('keeps single-file read failure isolated when sourceDir itself remains readable', async () => {
+    const harness = createVisionHarness('kb-retry-single-missing-')
+    try {
+      writeFileSync(join(harness.sourceDir, 'gone.png'), PNG_BYTES)
+      writeFileSync(join(harness.sourceDir, 'stay.png'), PNG_BYTES)
+      harness.setContext(makeVisionContext({ visionEnabled: false }))
+      await harness.start()
+      await harness.engine.syncNow(harness.kbId)
+
+      harness.setContext(makeVisionContext())
+      rmSync(join(harness.sourceDir, 'gone.png'))
+
+      const outcome = await harness.engine.retrySkipped(harness.kbId)
+      expect(outcome.queuedCount).toBe(2)
+      await outcome.done
+
+      expect(harness.engine.getState(harness.kbId)?.phase).not.toBe('source-unavailable')
+      const docs = await docsByRelPath(harness)
+      expect(docs.get('gone.png')).toMatchObject({ status: 'error', statusReason: 'read-error' })
+      expect(docs.get('stay.png')).toMatchObject({ status: 'indexed' })
+    } finally {
       await harness.dispose()
     }
   }, 30_000)
