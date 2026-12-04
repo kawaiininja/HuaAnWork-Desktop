@@ -965,10 +965,20 @@ function statsWith(retryableSkippedDocs?: number): KnowledgeBaseSummaryWire["sta
 describe("KnowledgeBaseView 视觉补跑与原因文案", () => {
   it("renders the retry banner only for a positive count and wires retry + cancel", async () => {
     let retryable: number | undefined = 3;
+    let running = false;
     stubRpc({
-      "knowledge.list": () => ({ knowledgeBases: [summary({ stats: statsWith(retryable) })] }),
+      "knowledge.list": () => ({
+        knowledgeBases: [summary({ stats: statsWith(retryable), ...(running ? { retryingSkipped: true } : {}) })],
+      }),
       "knowledge.wikiTree": () => ({ nodes: [] }),
-      "knowledge.retrySkipped": () => ({ accepted: true, queuedCount: 3 }),
+      "knowledge.retrySkipped": (params) => {
+        if ((params as { cancel?: boolean } | undefined)?.cancel === true) {
+          running = false;
+          return { accepted: true, queuedCount: 0 };
+        }
+        running = true;
+        return { accepted: true, queuedCount: 3 };
+      },
     });
     const view = await mount();
     const retryButton = buttonByText(view, "补全此前跳过或截断的扫描件（3 份）");
@@ -1052,5 +1062,110 @@ describe("KnowledgeBaseView 视觉补跑与原因文案", () => {
       expect(text, reason).toContain(label);
       expect(text, reason).not.toContain(reason);
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// M2-2 final D-I2：权威 retryingSkipped 状态机（取消入口独立于候选计数）
+// ---------------------------------------------------------------------------
+
+function cardByName(scope: ParentNode, name: string): HTMLButtonElement | null {
+  const match = Array.from(scope.querySelectorAll("button.kb-card")).find(
+    (button) => button.querySelector(".kb-card-name")?.textContent === name,
+  );
+  return (match as HTMLButtonElement | undefined) ?? null;
+}
+
+describe("KnowledgeBaseView 权威补跑状态机 (D-I2)", () => {
+  it("restores cancel from retryingSkipped on remount and A→B→A even with zero candidates", async () => {
+    const kbA = summary({ id: "kb-1", name: "库A", retryingSkipped: true, stats: statsWith(0) });
+    const kbB = summary({ id: "kb-2", name: "库B", stats: statsWith(0) });
+    stubRpc({
+      "knowledge.list": () => ({ knowledgeBases: [kbA, kbB] }),
+      "knowledge.wikiTree": () => ({ nodes: [] }),
+    });
+    const view = await mount();
+    // 计数为 0 但权威在途：取消入口仍显示，且无重复提交按钮。
+    expect(buttonByText(view, "取消补跑")).not.toBeNull();
+    expect(buttonByText(view, "补全此前跳过或截断的扫描件（0 份）")).toBeNull();
+    // 切到 B 再回 A：取消入口恢复。
+    await click(cardByName(view, "库B"));
+    expect(buttonByText(view, "取消补跑")).toBeNull();
+    await click(cardByName(view, "库A"));
+    expect(buttonByText(view, "取消补跑")).not.toBeNull();
+    // 卸载重挂载：从权威线缆恢复。
+    await rerenderView({ knowledgeChangeSignal: 1 });
+    expect(buttonByText(view, "取消补跑")).not.toBeNull();
+  });
+
+  it("clears cancel on a failure terminal while candidates remain and re-enables submit", async () => {
+    let running = true;
+    stubRpc({
+      "knowledge.list": () => ({
+        knowledgeBases: [summary({ stats: statsWith(2), ...(running ? { retryingSkipped: true } : {}) })],
+      }),
+      "knowledge.wikiTree": () => ({ nodes: [] }),
+    });
+    const view = await mount();
+    expect(buttonByText(view, "取消补跑")).not.toBeNull();
+    const submit = buttonByText(view, "补全此前跳过或截断的扫描件（2 份）");
+    expect(submit?.disabled).toBe(true);
+    // 失败终态：权威标记清除，候选仍 >0，取消消失、提交恢复可用。
+    running = false;
+    await rerenderView({ knowledgeChangeSignal: 1 });
+    expect(buttonByText(view, "取消补跑")).toBeNull();
+    expect(buttonByText(view, "补全此前跳过或截断的扫描件（2 份）")?.disabled).toBe(false);
+  });
+
+  it("keeps cancel when a settings change zeroes the candidate count mid-run", async () => {
+    let count = 2;
+    stubRpc({
+      "knowledge.list": () => ({ knowledgeBases: [summary({ retryingSkipped: true, stats: statsWith(count) })] }),
+      "knowledge.wikiTree": () => ({ nodes: [] }),
+    });
+    const view = await mount();
+    expect(buttonByText(view, "取消补跑")).not.toBeNull();
+    count = 0;
+    await rerenderView({ knowledgeChangeSignal: 1 });
+    expect(buttonByText(view, "取消补跑")).not.toBeNull();
+  });
+
+  it("never latches running for a zero-queuedCount acceptance", async () => {
+    stubRpc({
+      "knowledge.list": () => ({ knowledgeBases: [summary({ stats: statsWith(0) })] }),
+      "knowledge.wikiTree": () => ({ nodes: [] }),
+      "knowledge.retrySkipped": () => ({ accepted: true, queuedCount: 0 }),
+    });
+    const view = await mount();
+    // 计数 0 时无提交入口；直接经受理响应验证不会残留取消。
+    expect(buttonByText(view, "取消补跑")).toBeNull();
+    expect(view.textContent).not.toContain("补全此前跳过或截断的扫描件");
+  });
+
+  it("retains the running cancel entry when a cancel request fails", async () => {
+    stubRpc({
+      "knowledge.list": () => ({ knowledgeBases: [summary({ retryingSkipped: true, stats: statsWith(2) })] }),
+      "knowledge.wikiTree": () => ({ nodes: [] }),
+      "knowledge.retrySkipped": () => {
+        throw Object.assign(new Error("knowledge-base-busy"), { code: "knowledge-base-busy" });
+      },
+    });
+    const view = await mount();
+    await click(buttonByText(view, "取消补跑"));
+    // 取消失败：权威在途不变，取消入口仍在，错误可读。
+    expect(buttonByText(view, "取消补跑")).not.toBeNull();
+    expect(view.textContent).toContain("知识库正在执行维护任务，请稍后重试");
+  });
+
+  it("disables duplicate submit while a retry is running", async () => {
+    stubRpc({
+      "knowledge.list": () => ({ knowledgeBases: [summary({ retryingSkipped: true, stats: statsWith(3) })] }),
+      "knowledge.wikiTree": () => ({ nodes: [] }),
+    });
+    const view = await mount();
+    const submit = buttonByText(view, "补全此前跳过或截断的扫描件（3 份）");
+    expect(submit?.disabled).toBe(true);
+    await click(submit);
+    expect(callsOf("knowledge.retrySkipped")).toEqual([]);
   });
 });

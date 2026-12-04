@@ -367,8 +367,11 @@ export default function KnowledgeBaseView({
   const [busy, setBusy] = useState<BusyLabel | null>(null);
   const [actionError, setActionError] = useState("");
   const [actionNotice, setActionNotice] = useState("");
-  /** 已受理的视觉补跑仍在进行：显示取消入口，直到统计归零或用户取消。 */
+  /** 已受理但权威状态帧尚未到达的本地请求待决；权威 retryingSkipped 一旦到达即接管。 */
   const [retryPending, setRetryPending] = useState(false);
+  const retryPendingIdRef = useRef<string | null>(null);
+  const retryPendingSeqRef = useRef(0);
+  const retrySeq = useRef(0);
 
   // 重命名
   const [renameOpen, setRenameOpen] = useState(false);
@@ -433,6 +436,7 @@ export default function KnowledgeBaseView({
     setActionError("");
     setActionNotice("");
     setRetryPending(false);
+    retryPendingIdRef.current = null;
     setRenameOpen(false);
     setRenameValue("");
     setRebuildConfirm(false);
@@ -480,6 +484,11 @@ export default function KnowledgeBaseView({
       const list = Array.isArray(result.knowledgeBases) ? result.knowledgeBases : [];
       setBases(list);
       setListError("");
+      // D-I2：更新的权威列表到达后接管本地请求待决（无论真/假终态），取消入口改由 retryingSkipped 决定。
+      if (retryPendingIdRef.current !== null && seq > retryPendingSeqRef.current) {
+        retryPendingIdRef.current = null;
+        setRetryPending(false);
+      }
       const current = activeIdRef.current;
       const next =
         current !== null && list.some((kb) => kb.id === current) ? current : list.length > 0 ? list[0].id : null;
@@ -707,21 +716,30 @@ export default function KnowledgeBaseView({
   const runRetrySkipped = async (): Promise<void> => {
     if (active === null) return;
     const id = active.id;
+    const seq = retrySeq.current + 1;
+    retrySeq.current = seq;
     setBusy("retry");
     setActionError("");
     setActionNotice("");
     try {
       const result = await rpcCall<{ accepted: boolean; queuedCount: number }>("knowledge.retrySkipped", { id });
-      if (activeIdRef.current !== id) return;
-      setRetryPending(result.queuedCount > 0);
+      if (activeIdRef.current !== id || seq !== retrySeq.current) return;
+      if (result.queuedCount > 0) {
+        retryPendingIdRef.current = id;
+        retryPendingSeqRef.current = listSeq.current;
+        setRetryPending(true);
+      } else {
+        retryPendingIdRef.current = null;
+        setRetryPending(false);
+      }
       setActionNotice(
         result.queuedCount > 0 ? `已开始补全 ${result.queuedCount} 份扫描件` : "没有需要补全的扫描件",
       );
       void loadBases();
     } catch (error) {
-      if (activeIdRef.current === id) setActionError(humanizeKnowledgeError(error));
+      if (activeIdRef.current === id && seq === retrySeq.current) setActionError(humanizeKnowledgeError(error));
     } finally {
-      if (activeIdRef.current === id) setBusy(null);
+      if (activeIdRef.current === id && seq === retrySeq.current) setBusy(null);
     }
   };
 
@@ -729,6 +747,8 @@ export default function KnowledgeBaseView({
   const runRetrySkippedCancel = async (): Promise<void> => {
     if (active === null) return;
     const id = active.id;
+    const seq = retrySeq.current + 1;
+    retrySeq.current = seq;
     setBusy("retry");
     setActionError("");
     setActionNotice("");
@@ -737,13 +757,15 @@ export default function KnowledgeBaseView({
         id,
         cancel: true,
       });
-      if (activeIdRef.current !== id) return;
+      if (activeIdRef.current !== id || seq !== retrySeq.current) return;
+      retryPendingIdRef.current = null;
       setRetryPending(false);
       setActionNotice("已取消补跑");
     } catch (error) {
-      if (activeIdRef.current === id) setActionError(humanizeKnowledgeError(error));
+      // 取消失败不清除待决/在途：权威 retryingSkipped 仍为真，取消入口保留。
+      if (activeIdRef.current === id && seq === retrySeq.current) setActionError(humanizeKnowledgeError(error));
     } finally {
-      if (activeIdRef.current === id) setBusy(null);
+      if (activeIdRef.current === id && seq === retrySeq.current) setBusy(null);
     }
   };
 
@@ -956,11 +978,9 @@ export default function KnowledgeBaseView({
   const maintenanceLocked = busy !== null || active?.phase === "rebuilding";
   const activePhase = active?.phase ?? null;
   const retryableSkippedCount = active?.stats.retryableSkippedDocs ?? 0;
-
-  // 统计归零即视为补跑结束（宿主推送或列表刷新都可能带来新计数）。
-  useEffect(() => {
-    if (retryPending && retryableSkippedCount === 0) setRetryPending(false);
-  }, [retryPending, retryableSkippedCount]);
+  // D-I2：取消入口以权威 retryingSkipped 为准，独立于候选计数；本地待决只覆盖请求—状态帧间隙。
+  const retryRunning = active?.retryingSkipped === true;
+  const retryActive = retryRunning || retryPending;
 
   return (
     <div className="page-view kb-page">
@@ -1111,22 +1131,33 @@ export default function KnowledgeBaseView({
                   </div>
                 ) : null}
 
-                {retryableSkippedCount > 0 ? (
+                {retryableSkippedCount > 0 || retryActive ? (
                   <div className="banner warn kb-banner" role="status">
-                    <span>有 {retryableSkippedCount} 份扫描件因未开启视觉、视觉失败或超过页数上限被跳过/截断。</span>
-                    <span className="hint">{RETRY_SKIPPED_HINT}</span>
-                    <button
-                      type="button"
-                      className="btn"
-                      disabled={busy !== null && busy !== "retry"}
-                      onClick={() => void runRetrySkipped()}
-                    >
-                      {busy === "retry" && !retryPending
-                        ? "提交中…"
-                        : `补全此前跳过或截断的扫描件（${retryableSkippedCount} 份）`}
-                    </button>
-                    {retryPending ? (
-                      <button type="button" className="btn" onClick={() => void runRetrySkippedCancel()}>
+                    {retryableSkippedCount > 0 ? (
+                      <>
+                        <span>有 {retryableSkippedCount} 份扫描件因未开启视觉、视觉失败或超过页数上限被跳过/截断。</span>
+                        <span className="hint">{RETRY_SKIPPED_HINT}</span>
+                      </>
+                    ) : null}
+                    {retryableSkippedCount > 0 ? (
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={busy !== null || retryActive}
+                        onClick={() => void runRetrySkipped()}
+                      >
+                        {busy === "retry" && !retryActive
+                          ? "提交中…"
+                          : `补全此前跳过或截断的扫描件（${retryableSkippedCount} 份）`}
+                      </button>
+                    ) : null}
+                    {retryActive ? (
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={busy === "retry"}
+                        onClick={() => void runRetrySkippedCancel()}
+                      >
                         取消补跑
                       </button>
                     ) : null}
