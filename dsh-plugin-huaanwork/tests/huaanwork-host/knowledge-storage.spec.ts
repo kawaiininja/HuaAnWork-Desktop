@@ -1096,7 +1096,12 @@ describe('knowledge SQLite storage, rebuild commit-point, and Storage Worker', (
         // 评审 §19.3 复现组合：partial + vision-failed + parsedPages 1。
         { ...base, status: 'partial' as const, statusReason: 'vision-failed', parsedPages: 1 },
       ]
+      variations.push(
+        { ...base, chunks: [sampleChunk(0, '纠正后的扫描文字')] },
+        { ...base, chunks: [{ ...sampleChunk(0, '两页扫描文字'), locator: { kind: 'line', startLine: 9, endLine: 10 } }] },
+      )
       for (const variation of variations) {
+        upsertDocumentWithChunks(db, base)
         markOrganized()
         expect(getDoc(db, seeded.docId)?.organizedSha256).toBe('sha-same')
         const res = upsertDocumentWithChunks(db, variation)
@@ -1156,6 +1161,7 @@ describe('knowledge SQLite storage, rebuild commit-point, and Storage Worker', (
       expect(current.ok).toBe(true)
       if (!current.ok) return
       try {
+        upsertDocumentWithChunks(current.db, base)
         markOrganizedAtomic(current.db, {
           docId: seeded.docId,
           sha256: 'sha-same',
@@ -1180,6 +1186,8 @@ describe('knowledge SQLite storage, rebuild commit-point, and Storage Worker', (
       { statusReason: 'vision-failed' },
       { extractMode: 'mixed' },
       { parsedPages: 1 },
+      { chunks: [sampleChunk(0, '纠正后的扫描文字')] },
+      { chunks: [{ ...sampleChunk(0, '两页扫描文字'), locator: { kind: 'page', page: 2, mode: 'vision' } }] },
       { status: 'partial', statusReason: 'vision-failed', parsedPages: 1 },
     ]
     for (const variation of variations) {
@@ -1188,6 +1196,32 @@ describe('knowledge SQLite storage, rebuild commit-point, and Storage Worker', (
       expect(rebuilt.docId, JSON.stringify(variation)).toBe(seeded.docId)
       expect(rebuilt.wikiNotePath, JSON.stringify(variation)).toBe(`docs/${seeded.docId}.md`)
       expect(rebuilt.organizedSha256, JSON.stringify(variation)).toBeNull()
+    }
+  })
+
+  it('inherits organization only for the effective stored transcript after chunk-cap truncation', () => {
+    const opened = openKnowledgeDb(makeStorageTempDir('kb-effective-transcript-'))
+    if (!opened.ok) throw new Error(opened.error)
+    const { db } = opened
+    const input = {
+      relPath: 'scan.pdf', normPath: 'scan.pdf', sha256: 'same-sha', size: 10, mtimeMs: 1,
+      format: 'pdf', extractMode: 'vision' as const, extractConfigHash: 'same-config',
+      status: 'indexed' as const, parsedPages: 2, totalPages: 2,
+      chunks: [sampleChunk(0, 'kept'), sampleChunk(1, 'discarded')],
+    }
+    try {
+      const { docId } = upsertDocumentWithChunks(db, input, { maxChunksPerKb: 1 })
+      const mark = () => markOrganizedAtomic(db, { docId, sha256: input.sha256, wikiNotePath: `docs/${docId}.md` })
+      mark()
+      upsertDocumentWithChunks(db, { ...input, chunks: [sampleChunk(0, 'kept'), sampleChunk(1, 'different discarded')] }, { maxChunksPerKb: 1 })
+      expect(getDoc(db, docId)?.organizedSha256).toBe('same-sha')
+      upsertDocumentWithChunks(db, input, { maxChunksPerKb: 2 })
+      expect(getDoc(db, docId)?.organizedSha256).toBeNull()
+      mark()
+      upsertDocumentWithChunks(db, input, { maxChunksPerKb: 1 })
+      expect(getDoc(db, docId)).toMatchObject({ organizedSha256: null, statusReason: 'chunk-cap-exceeded' })
+    } finally {
+      db.close()
     }
   })
 

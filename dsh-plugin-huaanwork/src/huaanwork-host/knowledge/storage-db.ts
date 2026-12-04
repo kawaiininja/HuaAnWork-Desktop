@@ -18,7 +18,7 @@
  * `import type`，相对导入保留 `.ts` 后缀。
  */
 
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import {
   closeSync,
   existsSync,
@@ -251,12 +251,7 @@ interface RebuildSnapshotDoc {
   readonly docId: string
   readonly wikiNotePath: string | null
   readonly organizedSha256: string | null
-  readonly extractConfigHash: string
-  /** 内容投影四列：与 `planForExistingDocument` 的 `sameContent` 逐条同口径。 */
-  readonly status: string
-  readonly statusReason: string | null
-  readonly extractMode: string
-  readonly parsedPages: number | null
+  readonly contentFingerprint: string
 }
 
 interface RebuildSnapshot {
@@ -267,6 +262,7 @@ interface RebuildSnapshot {
 
 /** 一次文档写入所需的全量文档级状态（调用方算出继承值）。 */
 interface DocumentWritePlan {
+  readonly contentFingerprint: string | null
   readonly docId: string
   readonly wikiNotePath: string | null
   readonly organizedSha256: string | null
@@ -700,15 +696,38 @@ function deleteDocumentRow(
   return true
 }
 
-function planForExistingDocument(db: DatabaseSync, relPath: string, input: UpsertDocumentInput): DocumentWritePlan {
+function contentFingerprint(metadata: readonly unknown[], chunks: Iterable<readonly unknown[]>): string {
+  const hash = createHash('sha256').update(JSON.stringify(metadata))
+  for (const chunk of chunks) hash.update('\n').update(JSON.stringify(chunk))
+  return hash.digest('hex')
+}
+
+function locatorEntries(locator: ChunkLocator): readonly (readonly [string, unknown])[] {
+  return Object.entries(locator).sort(([left], [right]) => left.localeCompare(right))
+}
+
+function storedContentFingerprint(db: DatabaseSync, row: Record<string, SQLOutputValue>): string {
+  const chunks = db.prepare(
+    'SELECT ordinal, heading_path, locator_json, content FROM chunks WHERE doc_id = ? ORDER BY ordinal',
+  ).all(text(row['doc_id']))
+  return contentFingerprint([
+    row['sha256'], row['extract_config_hash'], row['status'], row['status_reason'],
+    row['extract_mode'], row['parsed_pages'], row['total_pages'],
+  ], chunks.map(chunk => [
+    chunk['ordinal'], chunk['heading_path'], locatorEntries(parseLocator(chunk['locator_json'])), chunk['content'],
+  ]))
+}
+
+function planForExistingDocument(db: DatabaseSync, relPath: string): DocumentWritePlan {
   const row = db.prepare(
     `SELECT doc_id, sha256, extract_config_hash, wiki_note_path, organized_sha256, organize_attempts,
-            organize_retry_after, last_organize_error, status, status_reason, extract_mode, parsed_pages
+            organize_retry_after, last_organize_error, status, status_reason, extract_mode, parsed_pages, total_pages
        FROM documents WHERE rel_path = ?`,
   ).get(relPath)
   if (row === undefined) {
     return {
       docId: randomUUID(),
+      contentFingerprint: null,
       wikiNotePath: null,
       organizedSha256: null,
       organizeAttempts: 0,
@@ -716,21 +735,14 @@ function planForExistingDocument(db: DatabaseSync, relPath: string, input: Upser
       lastOrganizeError: null,
     }
   }
-  // M-3 / S5-I-3：`sha256` + `extract_config_hash` 之外还必须逐项比较内容投影，
-  // 防止混合 PDF 从瞬态视觉失败恢复为完整转写时误沿用旧 `organized_sha256`。
-  const sameContent = text(row['sha256']) === input.sha256
-    && text(row['extract_config_hash']) === input.extractConfigHash
-    && text(row['status']) === input.status
-    && textOrNull(row['status_reason']) === (input.statusReason ?? null)
-    && text(row['extract_mode']) === input.extractMode
-    && integerOrNull(row['parsed_pages']) === (input.parsedPages ?? null)
   return {
     docId: text(row['doc_id']),
+    contentFingerprint: storedContentFingerprint(db, row),
     wikiNotePath: textOrNull(row['wiki_note_path']),
-    organizedSha256: sameContent && textOrNull(row['organized_sha256']) === input.sha256 ? input.sha256 : null,
-    organizeAttempts: sameContent ? integer(row['organize_attempts']) : 0,
-    organizeRetryAfter: sameContent ? integerOrNull(row['organize_retry_after']) : null,
-    lastOrganizeError: sameContent ? textOrNull(row['last_organize_error']) : null,
+    organizedSha256: textOrNull(row['organized_sha256']),
+    organizeAttempts: integer(row['organize_attempts']),
+    organizeRetryAfter: integerOrNull(row['organize_retry_after']),
+    lastOrganizeError: textOrNull(row['last_organize_error']),
   }
 }
 
@@ -761,12 +773,23 @@ function writeDocument(
     const perDocCap = Math.min(allowance, MAX_CHUNKS_PER_DOC)
     const chunks = input.chunks.slice(0, perDocCap)
     const chunkCapExceeded = chunks.length < input.chunks.length
+    const status = chunkCapExceeded ? 'partial' : input.status
+    const statusReason = chunkCapExceeded ? 'chunk-cap-exceeded' : (input.statusReason ?? null)
+    // Organizer inheritance must compare the effective stored transcript, not nondeterministic source metadata alone.
+    const sameContent = plan.contentFingerprint === contentFingerprint([
+      input.sha256, input.extractConfigHash, status, statusReason, input.extractMode,
+      input.parsedPages ?? null, input.totalPages ?? null,
+    ], [...chunks].sort((a, b) => a.ordinal - b.ordinal).map(chunk => [
+      chunk.ordinal, chunk.headingPath, locatorEntries(chunk.locator), chunk.content,
+    ]))
+    const organizedSha256 = sameContent && plan.organizedSha256 === input.sha256 ? input.sha256 : null
+    const organizeAttempts = sameContent ? plan.organizeAttempts : 0
+    const organizeRetryAfter = sameContent ? plan.organizeRetryAfter : null
+    const lastOrganizeError = sameContent ? plan.lastOrganizeError : null
 
     db.prepare('DELETE FROM chunks_fts WHERE rowid IN (SELECT rowid FROM chunks WHERE doc_id = ?)').run(plan.docId)
     db.prepare('DELETE FROM chunks WHERE doc_id = ?').run(plan.docId)
 
-    const status = chunkCapExceeded ? 'partial' : input.status
-    const statusReason = chunkCapExceeded ? 'chunk-cap-exceeded' : (input.statusReason ?? null)
     const exists = db.prepare('SELECT 1 AS present FROM documents WHERE doc_id = ?').get(plan.docId) !== undefined
     if (exists) {
       db.prepare(
@@ -778,8 +801,8 @@ function writeDocument(
       ).run(
         input.relPath, input.normPath, input.sha256, input.size, input.mtimeMs,
         input.format, input.extractMode, input.extractConfigHash, status, statusReason,
-        plan.wikiNotePath, plan.organizedSha256, plan.organizeAttempts, plan.organizeRetryAfter,
-        plan.lastOrganizeError, now, input.parsedPages ?? null, input.totalPages ?? null, plan.docId,
+        plan.wikiNotePath, organizedSha256, organizeAttempts, organizeRetryAfter,
+        lastOrganizeError, now, input.parsedPages ?? null, input.totalPages ?? null, plan.docId,
       )
     } else {
       db.prepare(
@@ -791,8 +814,8 @@ function writeDocument(
       ).run(
         plan.docId, input.relPath, input.normPath, input.sha256, input.size, input.mtimeMs,
         input.format, input.extractMode, input.extractConfigHash, status, statusReason,
-        plan.wikiNotePath, plan.organizedSha256, plan.organizeAttempts, plan.organizeRetryAfter,
-        plan.lastOrganizeError, now, input.parsedPages ?? null, input.totalPages ?? null,
+        plan.wikiNotePath, organizedSha256, organizeAttempts, organizeRetryAfter,
+        lastOrganizeError, now, input.parsedPages ?? null, input.totalPages ?? null,
       )
     }
 
@@ -835,7 +858,7 @@ export function upsertDocumentWithChunks(
   opts?: UpsertDocumentOptions,
 ): UpsertDocumentResult {
   const maxChunksPerKb = clampInteger(opts?.maxChunksPerKb, MAX_CHUNKS_PER_KB, 0, Number.MAX_SAFE_INTEGER)
-  const plan = planForExistingDocument(db, input.relPath, input)
+  const plan = planForExistingDocument(db, input.relPath)
   return writeDocument(db, input, plan, maxChunksPerKb)
 }
 
@@ -1395,19 +1418,15 @@ function readSnapshotFromDb(db: DatabaseSync): RebuildSnapshot {
   assertHealthy(db)
   const docs = new Map<string, RebuildSnapshotDoc>()
   for (const row of db.prepare(
-    `SELECT doc_id, rel_path, wiki_note_path, organized_sha256, extract_config_hash,
-            status, status_reason, extract_mode, parsed_pages
+    `SELECT doc_id, rel_path, sha256, wiki_note_path, organized_sha256, extract_config_hash,
+            status, status_reason, extract_mode, parsed_pages, total_pages
        FROM documents`,
   ).all()) {
     docs.set(text(row['rel_path']), {
       docId: text(row['doc_id']),
       wikiNotePath: textOrNull(row['wiki_note_path']),
       organizedSha256: textOrNull(row['organized_sha256']),
-      extractConfigHash: text(row['extract_config_hash']),
-      status: text(row['status']),
-      statusReason: textOrNull(row['status_reason']),
-      extractMode: text(row['extract_mode']),
-      parsedPages: integerOrNull(row['parsed_pages']),
+      contentFingerprint: storedContentFingerprint(db, row),
     })
   }
   // I-12：正常重建保留 `wiki/`，必须把旧库已存在的整理墓碑一并迁移到新库。
@@ -1581,16 +1600,9 @@ export function beginRebuildStaging(kbDir: string, existingLiveDb?: DatabaseSync
       const docId = inherited?.docId ?? randomUUID()
       const plan: DocumentWritePlan = {
         docId,
+        contentFingerprint: inherited?.contentFingerprint ?? null,
         wikiNotePath: inherited?.wikiNotePath ?? null,
-        organizedSha256: inherited !== undefined
-          && inherited.organizedSha256 !== null
-          && inherited.organizedSha256 === input.sha256
-          && inherited.extractConfigHash === input.extractConfigHash
-          && inherited.status === input.status
-          && inherited.statusReason === (input.statusReason ?? null)
-          && inherited.extractMode === input.extractMode
-          && inherited.parsedPages === (input.parsedPages ?? null)
-          && isUsableWikiCard(kbDir, docId)
+        organizedSha256: inherited !== undefined && isUsableWikiCard(kbDir, docId)
           ? inherited.organizedSha256
           : null,
         organizeAttempts: 0,

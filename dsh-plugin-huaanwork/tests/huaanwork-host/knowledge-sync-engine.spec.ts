@@ -22,7 +22,7 @@ import {
   type KnowledgeSyncEngine,
   type SyncWatcherHandle,
 } from '../../src/huaanwork-host/knowledge/sync-engine.ts'
-import { createKnowledgeVisionTranscriber } from '../../src/huaanwork-host/knowledge/vision.ts'
+import { createKnowledgeVisionTranscriber, type VisionTranscriber } from '../../src/huaanwork-host/knowledge/vision.ts'
 import { readKnowledgeEvents } from '../../src/huaanwork-host/knowledge/events.ts'
 import { readKnowledgeBases, writeKnowledgeBases } from '../../src/huaanwork-host/knowledge/registry.ts'
 import { neutralKnowledgeRootPath, neutralKnowledgeWikiRootPath } from '../../src/huaanwork-host/workspace-state.ts'
@@ -1653,6 +1653,7 @@ function createVisionHarness(prefix: string, opts: {
   readonly pool?: ExtractionPool
   readonly storage?: KnowledgeStorageClient
   readonly context?: KnowledgeExtractContext
+  readonly transcriber?: VisionTranscriber
 } = {}): VisionHarness {
   const root = makeSyncTempDir(prefix)
   const profileDir = join(root, 'profile')
@@ -1662,7 +1663,7 @@ function createVisionHarness(prefix: string, opts: {
   const storage = opts.storage ?? createKnowledgeStorageClient()
   const pool = opts.pool ?? createExtractionPool({ maxWorkers: 1 })
   const native = fakeVisionNative()
-  const transcriber = createKnowledgeVisionTranscriber({
+  const transcriber = opts.transcriber ?? createKnowledgeVisionTranscriber({
     getKnowledgeNative: () => native,
     fetchImpl: opts.fetchImpl ?? chatFetch(),
   })
@@ -1749,6 +1750,132 @@ async function retryableCount(harness: VisionHarness): Promise<number> {
 }
 
 describe('knowledge vision transcription wiring and retrySkipped loop (M2-2 Task 6)', () => {
+  it.each(['sync', 'rebuild', 'retry'] as const)('keeps unexpected vision exceptions retryable with retained text and baseline metadata in %s', async (path) => {
+    let fail = true
+    const real = createKnowledgeVisionTranscriber({ getKnowledgeNative: fakeVisionNative, fetchImpl: chatFetch() })
+    const harness = createVisionHarness('kb-unexpected-vision-', {
+      transcriber: {
+        transcribe: input => {
+          if (fail) throw new Error('unexpected api_key=sk-secret-exception-value')
+          return real.transcribe(input)
+        },
+        dispose: () => real.dispose(),
+      },
+    })
+    try {
+      writeFileSync(join(harness.sourceDir, 'a-mixed.pdf'), buildMixedTextAndScannedPdf())
+      writeFileSync(join(harness.sourceDir, 'b-image.png'), PNG_BYTES)
+      writeFileSync(join(harness.sourceDir, 'z-ok.txt'), 'independent text survives')
+      await harness.start()
+      if (path === 'retry') {
+        for (const name of ['a-mixed.pdf', 'b-image.png', 'z-ok.txt']) await seedRetryableDoc(harness, name, 'needs-vision')
+        await (await harness.engine.retrySkipped(harness.kbId)).done
+      } else if (path === 'rebuild') await harness.engine.rebuildIndex(harness.kbId)
+      else await harness.engine.syncNow(harness.kbId)
+      const docs = await docsByRelPath(harness)
+      const mixed = docs.get('a-mixed.pdf')!
+      expect(mixed).toMatchObject({ status: 'partial', statusReason: 'vision-failed', parsedPages: 1, totalPages: 3, extractConfigHash: computeExtractConfigHash({ visionEnabled: false }) })
+      expect(await mergedChunkText(harness.storage, harness.kbId, mixed.docId)).not.toBe('')
+      expect(docs.get('b-image.png')).toMatchObject({ status: 'skipped', statusReason: 'vision-failed', extractConfigHash: computeExtractConfigHash({ visionEnabled: false }) })
+      expect(docs.get('z-ok.txt')?.status).toBe('indexed')
+      expect(await retryableCount(harness)).toBe(2)
+      const alerts = await readKnowledgeEvents(neutralKnowledgeRootPath(harness.profileDir, harness.kbId), { filter: 'alerts' })
+      expect(alerts.filter(event => event.kind === 'file_error')).toHaveLength(2)
+      expect(JSON.stringify(alerts)).not.toContain('sk-secret-exception-value')
+      fail = false
+      const recovered = await harness.engine.retrySkipped(harness.kbId)
+      expect(recovered.queuedCount).toBe(2)
+      await recovered.done
+      expect(await retryableCount(harness)).toBe(0)
+      expect((await docsByRelPath(harness)).get('a-mixed.pdf')).toMatchObject({ status: 'indexed', parsedPages: 3, extractConfigHash: harness.getContext().extractConfigHash })
+    } finally {
+      await harness.dispose()
+    }
+  }, 30_000)
+
+  it.each(['vision-failed', 'vision-network-blocked', 'vision-native-unavailable'] as const)('surfaces %s warnings in sync/rebuild/retry and does not count partial text as retry success', async (reason) => {
+    const transcriber = createKnowledgeVisionTranscriber({
+      getKnowledgeNative: () => reason === 'vision-native-unavailable' ? undefined : fakeVisionNative(),
+      fetchImpl: async () => new Response('', { status: 503 }),
+    })
+    const harness = createVisionHarness('kb-structured-warning-', {
+      transcriber,
+      context: makeVisionContext({ baseUrl: reason === 'vision-network-blocked' ? 'https://example.com/v1' : 'http://127.0.0.1:11434/v1' }),
+    })
+    try {
+      writeFileSync(join(harness.sourceDir, 'mixed.pdf'), buildMixedTextAndScannedPdf())
+      writeFileSync(join(harness.sourceDir, 'z-ok.txt'), 'independent successful file')
+      await harness.start()
+      for (const path of ['sync', 'rebuild', 'retry']) {
+        const before = await readKnowledgeEvents(neutralKnowledgeRootPath(harness.profileDir, harness.kbId), { filter: 'alerts' })
+        if (path === 'sync') await harness.engine.syncNow(harness.kbId)
+        else if (path === 'rebuild') await harness.engine.rebuildIndex(harness.kbId)
+        else {
+          await seedRetryableDoc(harness, 'z-ok.txt', 'needs-vision')
+          await (await harness.engine.retrySkipped(harness.kbId)).done
+        }
+        const docs = await docsByRelPath(harness)
+        expect(docs.get('mixed.pdf')).toMatchObject({ status: 'partial', statusReason: reason, parsedPages: 1 })
+        expect(docs.get('z-ok.txt')?.status).toBe('indexed')
+        const alerts = await readKnowledgeEvents(neutralKnowledgeRootPath(harness.profileDir, harness.kbId), { filter: 'alerts' })
+        expect(alerts.slice(before.length)).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'file_error', relPath: 'mixed.pdf', detail: expect.stringContaining(reason) })]))
+      }
+      const events = await readKnowledgeEvents(neutralKnowledgeRootPath(harness.profileDir, harness.kbId))
+      expect(events.at(-1)?.summary).toContain('成功 1，跳过 0，失败 1')
+    } finally {
+      await harness.dispose()
+    }
+  }, 30_000)
+
+  it('retains an earlier successful visual page after a later failure and continues the next retry file', async () => {
+    let calls = 0
+    const harness = createVisionHarness('kb-partial-pages-', {
+      fetchImpl: async () => ++calls === 2
+        ? new Response('', { status: 503 })
+        : new Response(JSON.stringify({ choices: [{ message: { content: VISION_TRANSCRIPT_TEXT } }] })),
+    })
+    try {
+      writeFileSync(join(harness.sourceDir, 'a-scan.pdf'), buildScannedImagePdf(3))
+      writeFileSync(join(harness.sourceDir, 'b-image.png'), PNG_BYTES)
+      await harness.start()
+      for (const name of ['a-scan.pdf', 'b-image.png']) await seedRetryableDoc(harness, name, 'needs-vision')
+      await (await harness.engine.retrySkipped(harness.kbId)).done
+      const docs = await docsByRelPath(harness)
+      expect(docs.get('a-scan.pdf')).toMatchObject({ status: 'partial', statusReason: 'vision-failed', parsedPages: 1, totalPages: 3, extractConfigHash: harness.getContext().extractConfigHash })
+      expect(await mergedChunkText(harness.storage, harness.kbId, docs.get('a-scan.pdf')!.docId)).toContain(VISION_TRANSCRIPT_TEXT)
+      expect(docs.get('b-image.png')?.status).toBe('indexed')
+      const events = await readKnowledgeEvents(neutralKnowledgeRootPath(harness.profileDir, harness.kbId))
+      expect(events.at(-1)?.summary).toContain('成功 1，跳过 0，失败 1')
+      expect(events.some(event => event.kind === 'file_error' && event.relPath === 'a-scan.pdf')).toBe(true)
+    } finally {
+      await harness.dispose()
+    }
+  }, 30_000)
+
+  it.each(['vision-page-limit', 'text-truncated'])('does not classify %s warnings as transient visual failures', async (reason) => {
+    const real = createKnowledgeVisionTranscriber({ getKnowledgeNative: fakeVisionNative, fetchImpl: chatFetch() })
+    const harness = createVisionHarness('kb-limit-warning-', {
+      transcriber: {
+        transcribe: async input => ({ ...await real.transcribe(input), status: 'partial', statusReason: reason, warning: 'normal resource limit api_key=sk-warning-secret' }),
+        dispose: () => real.dispose(),
+      },
+    })
+    try {
+      writeFileSync(join(harness.sourceDir, 'scan.png'), PNG_BYTES)
+      await harness.start()
+      await seedRetryableDoc(harness, 'scan.png', 'needs-vision')
+      await (await harness.engine.retrySkipped(harness.kbId)).done
+      const alerts = await readKnowledgeEvents(neutralKnowledgeRootPath(harness.profileDir, harness.kbId), { filter: 'alerts' })
+      expect(alerts).toEqual([expect.objectContaining({ kind: 'file_skipped', detail: expect.stringContaining(reason) })])
+      expect(JSON.stringify(alerts)).not.toContain('sk-warning-secret')
+      const events = await readKnowledgeEvents(neutralKnowledgeRootPath(harness.profileDir, harness.kbId))
+      expect(events.at(-1)?.summary).toContain('成功 1，跳过 0，失败 0')
+      expect(await retryableCount(harness)).toBe(0)
+    } finally {
+      await harness.dispose()
+    }
+  }, 30_000)
+
   it('transcribes scanned PDFs and images during regular sync, degrades to needs-vision when disabled, and keeps vision results through rebuildIndex (I-1)', async () => {
     const harness = createVisionHarness('kb-vision-happy-')
     try {

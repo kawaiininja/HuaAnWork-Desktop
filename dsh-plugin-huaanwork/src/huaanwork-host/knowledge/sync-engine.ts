@@ -809,22 +809,24 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
     return 'record-error'
   }
 
-  /**
-   * 三路（普通同步 / 重建 / 补跑）共用的视觉转写收口：只有 `visionWork` 存在且
-   * 视觉开启时才调用；转写异常按单文件失败隔离（回落 Worker 提取结果并记告警），
-   * 中止信号命中时返回 `undefined` 交调用方按 `aborted` 收尾。
-   */
+  function isTransientVisionFailure(reason: string | undefined): boolean {
+    return reason === 'vision-failed' || reason === 'vision-network-blocked' || reason === 'vision-native-unavailable'
+  }
+
+  // Unexpected failures must retain text without losing the same-configuration retry entry.
   async function transcribeVisionWork(
     runtime: Runtime,
     relPath: string,
     visionWork: ExtractionVisionWork,
     ctx: KnowledgeExtractContext,
-    alerts: AppendKnowledgeEventInput[] | undefined,
+    extracted: Extract<ExtractionFileResult, { readonly doc: unknown }>,
+    alerts: AppendKnowledgeEventInput[],
     signal?: AbortSignal,
   ): Promise<VisionTranscribeResult | undefined> {
     if (visionTranscriber === undefined) return undefined
+    let result: VisionTranscribeResult
     try {
-      return await visionTranscriber.transcribe({
+      result = await visionTranscriber.transcribe({
         kbId: runtime.record.id,
         relPath,
         extractConfigHash: ctx.extractConfigHash,
@@ -837,16 +839,29 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
       })
     } catch (error) {
       if (signal?.aborted === true || !isRuntimeLive(runtime)) return undefined
-      const message = maskSecrets(describeError(error))
-      alerts?.push({
-        kind: 'file_error',
-        level: 'error',
-        summary: `视觉转写失败（${message}）: ${relPath}`,
-        detail: message,
+      result = {
+        ...extracted.doc,
+        chunks: extracted.chunks,
+        truncated: extracted.truncated,
+        status: extracted.chunks.length > 0 ? 'partial' : 'skipped',
+        statusReason: 'vision-failed',
+        extractConfigHash: computeExtractConfigHash({ visionEnabled: false }),
+        transcribedVisionPages: 0,
+        warning: maskSecrets(describeError(error)),
+      }
+    }
+    const failed = isTransientVisionFailure(result.statusReason)
+    if (failed || result.warning !== undefined) {
+      const detail = maskSecrets([result.statusReason, result.warning].filter(Boolean).join(': '))
+      alerts.push({
+        kind: failed ? 'file_error' : 'file_skipped',
+        level: failed ? 'error' : 'warn',
+        summary: `视觉转写${failed ? '失败' : '提示'}（${detail}）: ${relPath}`,
+        detail,
         relPath,
       })
-      return undefined
     }
+    return result
   }
 
   async function prepareFile(
@@ -941,7 +956,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
     // I-1 / hy4-2-I-1：有视觉工作且视觉开启时以转写结果落库（页数取转写结果，
     // 仅无 visionWork 的纯提取路径才回退 Worker 的页数字段）。
     const transcribed = extracted.visionWork !== undefined && ctx.visionEnabled
-      ? await transcribeVisionWork(runtime, file.relPath, extracted.visionWork, ctx, report.alertEvents)
+      ? await transcribeVisionWork(runtime, file.relPath, extracted.visionWork, ctx, extracted, report.alertEvents)
       : undefined
     if (runtime.epoch !== epoch || !isRuntimeLive(runtime)) return { kind: 'aborted' }
     const doc = transcribed ?? extracted.doc
@@ -1873,7 +1888,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
           if (extracted.hashOnly === true) continue
           // I-1 / hy4-2-I-1：重建路径与普通同步同口径——转写结果优先、页数取转写值。
           const transcribed = extracted.visionWork !== undefined && ctx.visionEnabled
-            ? await transcribeVisionWork(runtime, file.relPath, extracted.visionWork, ctx, alertEvents)
+            ? await transcribeVisionWork(runtime, file.relPath, extracted.visionWork, ctx, extracted, alertEvents)
             : undefined
           if (!isRuntimeLive(runtime)) {
             throw new KnowledgeSyncError('rebuild-failed', 'knowledge sync engine disposed during rebuild')
@@ -1894,7 +1909,8 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
             ...(doc.totalPages === undefined ? {} : { totalPages: doc.totalPages }),
             chunks: transcribed === undefined ? extracted.chunks : transcribed.chunks,
           })
-          rebuilt += 1
+          if (isTransientVisionFailure(doc.statusReason)) failedFiles += 1
+          else rebuilt += 1
         }
         for (const event of alertEvents) await appendRuntimeEvent(runtime, event)
         const commitOptions = {
@@ -2105,7 +2121,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
         continue
       }
       const transcribed = extracted.visionWork !== undefined && ctx.visionEnabled
-        ? await transcribeVisionWork(runtime, doc.relPath, extracted.visionWork, ctx, alerts, controller.signal)
+        ? await transcribeVisionWork(runtime, doc.relPath, extracted.visionWork, ctx, extracted, alerts, controller.signal)
         : undefined
       if (controller.signal.aborted) {
         aborted = true
@@ -2146,7 +2162,9 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
         bump()
         continue
       }
-      if (input.status === 'error') {
+      if (isTransientVisionFailure(input.statusReason)) {
+        failed += 1
+      } else if (input.status === 'error') {
         failed += 1
         alerts.push({
           kind: 'file_error',
