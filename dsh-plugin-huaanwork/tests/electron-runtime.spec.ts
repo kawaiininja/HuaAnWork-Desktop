@@ -3,6 +3,7 @@ import { basename, dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { buildVisionImageHeader } from './fixtures/knowledge/generators.ts'
 import type { DesktopShellSpec } from '../src/runtime.ts'
 import { COMPATIBILITY_CHROME_CHANNEL } from '../src/compatibility-chrome-contract.ts'
 import { desktopTrayLabel } from '../src/tray-locale.ts'
@@ -3453,13 +3454,14 @@ describe('Electron desktop runtime', () => {
 
   describe('knowledge vision offscreen rendering', () => {
     const KNOWLEDGE_PDF_BASE64 = Buffer.from('%PDF-1.4 offscreen probe').toString('base64')
-    const KNOWLEDGE_IMAGE_BASE64 = Buffer.from('webp-image-bytes').toString('base64')
+    const KNOWLEDGE_IMAGE_BASE64 = buildVisionImageHeader('vp8', 900, 600).toString('base64')
 
     interface NativeImageStub {
       isEmpty: ReturnType<typeof vi.fn>
       getSize: ReturnType<typeof vi.fn>
       resize: ReturnType<typeof vi.fn>
       toJPEG: ReturnType<typeof vi.fn>
+      toPNG: ReturnType<typeof vi.fn>
     }
 
     function nativeImageStub(options: {
@@ -3473,6 +3475,7 @@ describe('Electron desktop runtime', () => {
         getSize: vi.fn(() => ({ width: options.width ?? 0, height: options.height ?? 0 })),
         resize: vi.fn(() => stub),
         toJPEG: vi.fn(() => options.jpeg ?? Buffer.from('jpeg-bytes')),
+        toPNG: vi.fn(() => Buffer.from('png-bytes')),
       }
       return stub
     }
@@ -3528,8 +3531,8 @@ describe('Electron desktop runtime', () => {
       electron.offscreenSession.webRequest.onBeforeRequest.mockClear()
       electron.offscreenSession.setPermissionCheckHandler.mockClear()
       electron.offscreenSession.setPermissionRequestHandler.mockClear()
-      electron.offscreenSession.clearCache.mockClear()
-      electron.offscreenSession.clearStorageData.mockClear()
+      electron.offscreenSession.clearCache.mockReset().mockResolvedValue(undefined)
+      electron.offscreenSession.clearStorageData.mockReset().mockResolvedValue(undefined)
       electron.offscreenContents.setWindowOpenHandler.mockClear()
       electron.offscreenContents.on.mockClear()
       electron.offscreenContents.off.mockClear()
@@ -3767,67 +3770,99 @@ describe('Electron desktop runtime', () => {
       expect(electron.offscreenSession.clearStorageData).toHaveBeenCalledTimes(1)
     })
 
-    it('releases a residual offscreen window on prepareToQuit', async () => {
-      holdFirstOffscreenScript()
+    it('rejects queued and new vision work after immediate quit without caller abort', async () => {
       const { ElectronDesktopRuntime } = await import('../src/electron-runtime.ts')
       const runtime = new ElectronDesktopRuntime(async () => {})
-      const controller = new AbortController()
-
-      const render = runtime.renderPdfPages!({ pdfBase64: KNOWLEDGE_PDF_BASE64, pages: [1] }, controller.signal)
-      const rejection = expect(render).rejects.toThrow('aborted')
-      await vi.waitFor(() => { expect(electron.browserWindows.length).toBe(1) })
-
+      const pending = runtime.renderPdfPages({ pdfBase64: KNOWLEDGE_PDF_BASE64, pages: [1] })
       runtime.prepareToQuit()
-      await vi.waitFor(() => { expect(renderedWindow().destroy).toHaveBeenCalledTimes(1) })
-      await vi.waitFor(() => { expect(electron.offscreenSession.clearCache).toHaveBeenCalledTimes(1) })
-      expect(electron.offscreenSession.clearStorageData).toHaveBeenCalledTimes(1)
-
-      controller.abort()
-      await rejection
+      await expect(pending).rejects.toThrow('aborted')
+      await expect(runtime.renderPdfPages({ pdfBase64: KNOWLEDGE_PDF_BASE64, pages: [1] })).rejects.toThrow('aborted')
+      await expect(runtime.scaleImageForVision({ imageBase64: KNOWLEDGE_IMAGE_BASE64, mimeType: 'image/webp' })).rejects.toThrow('aborted')
+      expect(electron.browserWindowConstructor).not.toHaveBeenCalled()
+      expect(electron.nativeImage.createFromBuffer).not.toHaveBeenCalled()
     })
 
-    it('releases a residual offscreen window when the shell disposer runs', async () => {
-      holdFirstOffscreenScript()
+    it.each(['quit', 'dispose', 'adopt'] as const)('%s cancels active and queued work itself and cannot destroy a successor window', async action => {
+      vi.useFakeTimers()
+      vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin')
+      const releaseOldScript = holdFirstOffscreenScript()
       const { ElectronDesktopRuntime } = await import('../src/electron-runtime.ts')
       const runtime = new ElectronDesktopRuntime(async () => {})
       const dispose = runtime.schedule(spec)
-      const controller = new AbortController()
-
-      const render = runtime.renderPdfPages!({ pdfBase64: KNOWLEDGE_PDF_BASE64, pages: [1] }, controller.signal)
-      const rejection = expect(render).rejects.toThrow('aborted')
-      await vi.waitFor(() => { expect(electron.browserWindows.length).toBe(1) })
-
-      await dispose()
-      expect(renderedWindow().destroy).toHaveBeenCalledTimes(1)
-      await vi.waitFor(() => { expect(electron.offscreenSession.clearCache).toHaveBeenCalledTimes(1) })
-
-      controller.abort()
-      await rejection
+      if (action === 'adopt') await runtime.mountScheduled()
+      const offset = electron.browserWindows.length
+      const outcomes: string[] = []
+      const first = runtime.renderPdfPages({ pdfBase64: KNOWLEDGE_PDF_BASE64, pages: [1] })
+        .catch((error: Error) => { outcomes.push(error.message) })
+      await vi.advanceTimersByTimeAsync(0)
+      const second = runtime.renderPdfPages({ pdfBase64: KNOWLEDGE_PDF_BASE64, pages: [2] })
+        .catch((error: Error) => { outcomes.push(error.message) })
+      if (action === 'quit') runtime.prepareToQuit()
+      else if (action === 'dispose') await dispose()
+      else {
+        runtime.beginHostShellAdoption()
+        runtime.schedule({ ...spec })
+        runtime.completeHostShellAdoption()
+      }
+      await vi.advanceTimersByTimeAsync(300)
+      expect(outcomes).toEqual(['aborted', 'aborted'])
+      await Promise.all([first, second])
+      expect(electron.browserWindows).toHaveLength(offset + 1)
+      expect(renderedWindow(offset).destroy).toHaveBeenCalledTimes(1)
+      expect(electron.offscreenSession.clearCache).toHaveBeenCalledTimes(1)
+      expect(electron.offscreenSession.clearStorageData).toHaveBeenCalledTimes(1)
+      if (action !== 'quit') {
+        const releaseNewScript = holdFirstOffscreenScript()
+        const successor = runtime.renderPdfPages({ pdfBase64: KNOWLEDGE_PDF_BASE64, pages: [3] })
+        await vi.advanceTimersByTimeAsync(0)
+        releaseOldScript()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(renderedWindow(offset + 1).destroy).not.toHaveBeenCalled()
+        releaseNewScript()
+        await expect(successor).resolves.toHaveLength(1)
+      }
     })
 
-    it('releases a residual offscreen window when the Host shell is adopted', async () => {
-      vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin')
-      holdFirstOffscreenScript()
+    it.each([
+      ['clearCache', 'reject'], ['clearCache', 'hang'],
+      ['clearStorageData', 'reject'], ['clearStorageData', 'hang'],
+    ] as const)('bounds %s %s cleanup independently and releases the queue within the exit budget', async (method, failure) => {
+      vi.useFakeTimers()
+      electron.offscreenSession[method].mockImplementationOnce(() => failure === 'hang'
+        ? new Promise<void>(() => {}) : Promise.reject(new Error('cleanup failed')))
       const { ElectronDesktopRuntime } = await import('../src/electron-runtime.ts')
       const runtime = new ElectronDesktopRuntime(async () => {})
-      runtime.schedule(spec)
-      await runtime.mountScheduled()
-      runtime.beginHostShellAdoption()
+      const results: unknown[] = []
+      const first = runtime.renderPdfPages({ pdfBase64: KNOWLEDGE_PDF_BASE64, pages: [1] }).then(value => results.push(value))
+      const second = runtime.renderPdfPages({ pdfBase64: KNOWLEDGE_PDF_BASE64, pages: [2] }).then(value => results.push(value))
+      await vi.advanceTimersByTimeAsync(300)
+      expect(results).toHaveLength(2)
+      await Promise.all([first, second])
+      expect(electron.offscreenSession.clearCache).toHaveBeenCalledTimes(2)
+      expect(electron.offscreenSession.clearStorageData).toHaveBeenCalledTimes(2)
+      for (const window of electron.browserWindows) expect(window.destroy).toHaveBeenCalledTimes(1)
+    })
+
+    it('bounds hanging cleanup after abort even when window destruction throws', async () => {
+      vi.useFakeTimers()
+      holdFirstOffscreenScript()
+      electron.offscreenSession.clearCache.mockImplementationOnce(() => new Promise<void>(() => {}))
+      const { ElectronDesktopRuntime } = await import('../src/electron-runtime.ts')
+      const runtime = new ElectronDesktopRuntime(async () => {})
       const controller = new AbortController()
-
-      const render = runtime.renderPdfPages!({ pdfBase64: KNOWLEDGE_PDF_BASE64, pages: [1] }, controller.signal)
-      const rejection = expect(render).rejects.toThrow('aborted')
-      await vi.waitFor(() => { expect(electron.browserWindows.length).toBe(2) })
-
-      runtime.schedule({ ...spec })
-      runtime.completeHostShellAdoption()
-      const offscreen = renderedWindow(1)
-      await vi.waitFor(() => { expect(offscreen.destroy).toHaveBeenCalledTimes(1) })
-      await vi.waitFor(() => { expect(electron.offscreenSession.clearCache).toHaveBeenCalledTimes(1) })
-      expect(electron.offscreenSession.clearStorageData).toHaveBeenCalledTimes(1)
-
+      let error: Error | undefined
+      const first = runtime.renderPdfPages({ pdfBase64: KNOWLEDGE_PDF_BASE64, pages: [1] }, controller.signal)
+        .catch((cause: Error) => { error = cause })
+      await vi.advanceTimersByTimeAsync(0)
+      renderedWindow().destroy.mockImplementationOnce(() => { throw new Error('already destroyed') })
       controller.abort()
-      await rejection
+      let completed = false
+      const second = runtime.renderPdfPages({ pdfBase64: KNOWLEDGE_PDF_BASE64, pages: [2] }).then(() => { completed = true })
+      await vi.advanceTimersByTimeAsync(300)
+      expect(error?.message).toBe('aborted')
+      expect(completed).toBe(true)
+      await Promise.all([first, second])
+      expect(electron.offscreenSession.clearStorageData).toHaveBeenCalledTimes(2)
     })
 
     it('scales a nativeImage to the 1568 px vision edge without any offscreen window', async () => {
@@ -3836,9 +3871,10 @@ describe('Electron desktop runtime', () => {
       const { ElectronDesktopRuntime } = await import('../src/electron-runtime.ts')
       const runtime = new ElectronDesktopRuntime(async () => {})
 
-      const result = await runtime.scaleImageForVision!({ imageBase64: KNOWLEDGE_IMAGE_BASE64, mimeType: 'image/png' })
+      const bytes = buildVisionImageHeader('jpeg', 3136, 1568)
+      const result = await runtime.scaleImageForVision!({ imageBase64: bytes.toString('base64'), mimeType: 'image/jpeg' })
 
-      expect(electron.nativeImage.createFromBuffer).toHaveBeenCalledWith(Buffer.from(KNOWLEDGE_IMAGE_BASE64, 'base64'))
+      expect(electron.nativeImage.createFromBuffer).toHaveBeenCalledWith(bytes)
       const stub = electron.nativeImage.createFromBuffer.mock.results[0]!.value as NativeImageStub
       expect(stub.resize).toHaveBeenCalledWith({ width: 1_568, height: 784 })
       expect(stub.toJPEG).toHaveBeenCalledWith(85)
@@ -3857,11 +3893,59 @@ describe('Electron desktop runtime', () => {
       const { ElectronDesktopRuntime } = await import('../src/electron-runtime.ts')
       const runtime = new ElectronDesktopRuntime(async () => {})
 
-      const result = await runtime.scaleImageForVision!({ imageBase64: KNOWLEDGE_IMAGE_BASE64, mimeType: 'image/jpeg' })
+      const result = await runtime.scaleImageForVision!({ imageBase64: buildVisionImageHeader('jpeg', 800, 600).toString('base64'), mimeType: 'image/jpeg' })
 
       const stub = electron.nativeImage.createFromBuffer.mock.results[0]!.value as NativeImageStub
       expect(stub.resize).not.toHaveBeenCalled()
       expect(result).toMatchObject({ mimeType: 'image/jpeg', width: 800, height: 600 })
+      expect(electron.browserWindowConstructor).not.toHaveBeenCalled()
+    })
+
+    it.each(['png', 'vp8l'] as const)('keeps potentially transparent native %s content lossless rather than flattening it to black', async format => {
+      const stub = nativeImageStub({ width: 800, height: 600 })
+      electron.nativeImage.createFromBuffer.mockReturnValue(stub)
+      const { ElectronDesktopRuntime } = await import('../src/electron-runtime.ts')
+      const runtime = new ElectronDesktopRuntime(async () => {})
+      const result = await runtime.scaleImageForVision({
+        imageBase64: buildVisionImageHeader(format, 800, 600).toString('base64'),
+        mimeType: format === 'png' ? 'image/png' : 'image/webp',
+      })
+      expect(result.mimeType).toBe('image/png')
+      expect(result.imageBase64).toBe(Buffer.from('png-bytes').toString('base64'))
+      expect(stub.toJPEG).not.toHaveBeenCalled()
+    })
+
+    it.each(['png', 'jpeg', 'vp8', 'vp8l', 'vp8x'] as const)('rejects oversized %s headers before native decoding or creating a window', async format => {
+      const { ElectronDesktopRuntime } = await import('../src/electron-runtime.ts')
+      const runtime = new ElectronDesktopRuntime(async () => {})
+      await expect(runtime.scaleImageForVision({
+        imageBase64: buildVisionImageHeader(format, 6000, 6000).toString('base64'),
+        mimeType: format === 'png' ? 'image/png' : format === 'jpeg' ? 'image/jpeg' : 'image/webp',
+      })).rejects.toThrow(/decoded/u)
+      expect(electron.nativeImage.createFromBuffer).not.toHaveBeenCalled()
+      expect(electron.browserWindowConstructor).not.toHaveBeenCalled()
+    })
+
+    it('does not trust a MIME label or unknown bytes to bypass header preflight', async () => {
+      const { ElectronDesktopRuntime } = await import('../src/electron-runtime.ts')
+      const runtime = new ElectronDesktopRuntime(async () => {})
+      for (const bytes of [Buffer.from('unknown'), buildVisionImageHeader('png', 800, 600)]) {
+        await expect(runtime.scaleImageForVision({ imageBase64: bytes.toString('base64'), mimeType: 'image/jpeg' }))
+          .rejects.toThrow(/header|mimeType/u)
+      }
+      expect(electron.nativeImage.createFromBuffer).not.toHaveBeenCalled()
+    })
+
+    it.each([true, false])('starts the scale deadline before native decoding (empty=%s)', async empty => {
+      vi.useFakeTimers()
+      electron.nativeImage.createFromBuffer.mockImplementation(() => {
+        vi.setSystemTime(Date.now() + 30_001)
+        return nativeImageStub({ empty, width: 800, height: 600 })
+      })
+      const { ElectronDesktopRuntime } = await import('../src/electron-runtime.ts')
+      const runtime = new ElectronDesktopRuntime(async () => {})
+      await expect(runtime.scaleImageForVision({ imageBase64: buildVisionImageHeader('png', 800, 600).toString('base64'), mimeType: 'image/png' }))
+        .rejects.toThrow('knowledge-offscreen-timeout')
       expect(electron.browserWindowConstructor).not.toHaveBeenCalled()
     })
 

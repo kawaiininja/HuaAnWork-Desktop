@@ -39,6 +39,45 @@ function crc32(buffer: Buffer): number {
   return (crc ^ 0xffff_ffff) >>> 0
 }
 
+export function buildVisionImageHeader(format: 'png' | 'jpeg' | 'vp8' | 'vp8l' | 'vp8x', width: number, height: number): Buffer {
+  if (format === 'png') {
+    const bytes = Buffer.alloc(33)
+    Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex').copy(bytes)
+    bytes.writeUInt32BE(width, 16)
+    bytes.writeUInt32BE(height, 20)
+    bytes[24] = 8
+    bytes[25] = 6
+    bytes.writeUInt32BE(crc32(bytes.subarray(12, 29)), 29)
+    return bytes
+  }
+  if (format === 'jpeg') {
+    const bytes = Buffer.from('ffd8ffe000044142ffc0000b080000000001011100ffd9', 'hex')
+    bytes.writeUInt16BE(height, 13)
+    bytes.writeUInt16BE(width, 15)
+    return bytes
+  }
+  const payload = Buffer.alloc(format === 'vp8l' ? 6 : 10)
+  if (format === 'vp8') {
+    Buffer.from('1000009d012a', 'hex').copy(payload)
+    payload.writeUInt16LE(width, 6)
+    payload.writeUInt16LE(height, 8)
+  } else if (format === 'vp8l') {
+    payload[0] = 0x2f
+    payload.writeUInt32LE(((width - 1) | ((height - 1) << 14)) >>> 0, 1)
+  } else {
+    payload.writeUIntLE(width - 1, 4, 3)
+    payload.writeUIntLE(height - 1, 7, 3)
+  }
+  const bytes = Buffer.alloc(20 + payload.length)
+  bytes.write('RIFF', 0)
+  bytes.writeUInt32LE(bytes.length - 8, 4)
+  bytes.write('WEBP', 8)
+  bytes.write(format === 'vp8' ? 'VP8 ' : format === 'vp8l' ? 'VP8L' : 'VP8X', 12)
+  bytes.writeUInt32LE(payload.length, 16)
+  payload.copy(bytes, 20)
+  return bytes
+}
+
 export interface ZipFixtureEntry {
   readonly name: string
   readonly data: Buffer

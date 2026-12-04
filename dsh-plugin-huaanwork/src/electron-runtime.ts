@@ -64,6 +64,8 @@ import {
   knowledgeOffscreenWindowOptions,
   KNOWLEDGE_OFFSCREEN_TIMEOUT_MS,
   KNOWLEDGE_VISION_MAX_EDGE_PX,
+  readKnowledgeImageHeader,
+  validateScaleImageInput,
 } from './knowledge-offscreen.ts'
 import type { ArtifactRef } from './client-huaanwork/rpc-types.ts'
 import type { RendererBootReport } from './renderer-boot-contract.ts'
@@ -383,9 +385,8 @@ export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCap
   private knowledgeVisionTask: Promise<void> = Promise.resolve()
   /** 离屏窗口 partition 序号;每次调用独立分区,绝不跨调用复用窗口或页内数据。 */
   private knowledgeOffscreenSequence = 0
-  /** 当前(至多一个)离屏窗口与其 session 清理闭包,销毁后立即置空。 */
-  private knowledgeOffscreenWindow: BrowserWindow | undefined
-  private knowledgeOffscreenCleanup: (() => Promise<void>) | undefined
+  private readonly knowledgeVisionControllers = new Set<AbortController>()
+  private knowledgeOffscreenRelease: (() => Promise<void>) | undefined
   /** 本地 pdfjs 离线资产缓存(进程级;与用户文档数据无关,不跨任务携带页内内容)。 */
   private knowledgeOffscreenAssets: readonly KnowledgeOffscreenAssetPayload[] | undefined
 
@@ -512,10 +513,9 @@ export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCap
     }
     this.scheduled = spec
     generation.adoptSpec(spec)
-    // Host handover 后旧的 Artifact 窗口属于上一代 Shell;按同一释放路径关闭。
-    // 知识库视觉离屏窗口同样不得跨代残留:立即销毁并清理其隔离 session。
+    // Host handover must invalidate queued work as well as the old windows.
     this.releaseArtifactWindow()
-    void this.releaseKnowledgeOffscreenWindow()
+    this.cancelKnowledgeVisionTasks()
     this.remoteOffer = this.createRemoteControlOffer(spec)
     if (this.platform !== 'linux') nativeTheme.themeSource = spec.readThemeSource()
     this.rebuildTrayMenu()
@@ -531,6 +531,7 @@ export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCap
       // bridge afterwards must not destroy the generation adopted by its successor.
       if (disposed || this.activeShellDisposer !== dispose) return
       disposed = true
+      this.cancelKnowledgeVisionTasks()
       try {
         await this.mountTask
       } finally {
@@ -538,7 +539,6 @@ export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCap
           this.profileCreateWindow?.close()
           this.profileCreateWindow = undefined
           this.releaseArtifactWindow()
-          void this.releaseKnowledgeOffscreenWindow()
           await this.generation?.release()
         } finally {
           this.generation = undefined
@@ -1137,25 +1137,29 @@ export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCap
     input: KnowledgeVisionScaleInput,
     signal?: AbortSignal,
   ): Promise<KnowledgeVisionImageOutput> {
-    if (signal?.aborted) throw new Error(KNOWLEDGE_ABORTED)
+    const deadlineMs = Date.now() + KNOWLEDGE_OFFSCREEN_TIMEOUT_MS
+    if (this.quitting || signal?.aborted) throw new Error(KNOWLEDGE_ABORTED)
+    input = validateScaleImageInput(input)
     const maxEdgePx = input.maxEdgePx ?? KNOWLEDGE_VISION_MAX_EDGE_PX
     const bytes = Buffer.from(input.imageBase64, 'base64')
+    const header = readKnowledgeImageHeader(bytes)
+    if (header.mimeType !== input.mimeType) throw new Error('scaleImageForVision mimeType does not match the image header')
+    if (Date.now() >= deadlineMs) throw new Error(KNOWLEDGE_OFFSCREEN_TIMEOUT)
     const image = nativeImage.createFromBuffer(bytes)
+    if (Date.now() >= deadlineMs) throw new Error(KNOWLEDGE_OFFSCREEN_TIMEOUT)
     if (!image.isEmpty()) {
       const size = image.getSize()
+      if (size.width * size.height !== header.width * header.height) throw new Error(KNOWLEDGE_OFFSCREEN_FAILURE)
       const scaled = computeScaledDimensions(size.width, size.height, maxEdgePx)
       const output = scaled.width === size.width && scaled.height === size.height
         ? image
         : image.resize({ width: scaled.width, height: scaled.height })
-      return {
-        imageBase64: output.toJPEG(KNOWLEDGE_VISION_JPEG_QUALITY).toString('base64'),
-        mimeType: 'image/jpeg',
-        width: scaled.width,
-        height: scaled.height,
-      }
+      // JPEG is opaque; preserve alpha in every other native format.
+      const mimeType = header.mimeType === 'image/jpeg' ? 'image/jpeg' : 'image/png'
+      const imageBase64 = (mimeType === 'image/jpeg' ? output.toJPEG(KNOWLEDGE_VISION_JPEG_QUALITY) : output.toPNG()).toString('base64')
+      if (Date.now() >= deadlineMs) throw new Error(KNOWLEDGE_OFFSCREEN_TIMEOUT)
+      return { imageBase64, mimeType, width: scaled.width, height: scaled.height }
     }
-    // WebP 回退:复用同一串行队列、取消检查与窗口清理;30 s 预算自 handler 进入起算。
-    const deadlineMs = Date.now() + KNOWLEDGE_OFFSCREEN_TIMEOUT_MS
     return await this.scheduleKnowledgeVisionTask(
       taskSignal => this.performKnowledgeImageScale(input, maxEdgePx, taskSignal),
       signal,
@@ -1242,17 +1246,39 @@ export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCap
     signal: AbortSignal,
     work: (contents: WebContents) => Promise<T>,
   ): Promise<T> {
-    // hy4-2-I-2:窗口 webPreferences.partition 与守卫 session 必须同源取自
-    // session.fromPartition;绝不一个落默认 session、另一个装隔离 partition。
+    signal.throwIfAborted()
     const partition = createKnowledgeOffscreenPartition(String(this.knowledgeOffscreenSequence))
     this.knowledgeOffscreenSequence += 1
     const offscreenSession = session.fromPartition(partition)
     const window = new BrowserWindow(knowledgeOffscreenWindowOptions(partition))
-    this.knowledgeOffscreenWindow = window
-    this.knowledgeOffscreenCleanup = async () => {
-      await offscreenSession.clearCache()
-      await offscreenSession.clearStorageData()
+    let cleanup: Promise<void> | undefined
+    const release = (): Promise<void> => {
+      if (cleanup !== undefined) return cleanup
+      if (this.knowledgeOffscreenRelease === release) this.knowledgeOffscreenRelease = undefined
+      const report = (cause: unknown): void => {
+        this.logError(`dsh-plugin-desktop: failed to clean the knowledge vision session: ${cause instanceof Error ? cause.message : String(cause)}`)
+      }
+      try {
+        if (!window.isDestroyed()) window.destroy()
+      } catch (cause) { report(cause) }
+      cleanup = (async () => {
+        let timer: ReturnType<typeof setTimeout> | undefined
+        try {
+          // Independent cleanup attempts share 100 ms, leaving room in the one-second exit budget.
+          await Promise.race([
+            Promise.all([
+              Promise.resolve().then(() => offscreenSession.clearCache()).catch(report),
+              Promise.resolve().then(() => offscreenSession.clearStorageData()).catch(report),
+            ]),
+            new Promise<void>(resolve => { timer = setTimeout(resolve, 100) }),
+          ])
+        } finally {
+          if (timer !== undefined) clearTimeout(timer)
+        }
+      })()
+      return cleanup
     }
+    this.knowledgeOffscreenRelease = release
     let disposeGuards: (() => void) | undefined
     try {
       disposeGuards = installKnowledgeOffscreenGuards(offscreenSession, window.webContents)
@@ -1271,8 +1297,7 @@ export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCap
       signal.throwIfAborted()
       return await work(window.webContents)
     } finally {
-      disposeGuards?.()
-      await this.releaseKnowledgeOffscreenWindow()
+      try { disposeGuards?.() } finally { await release() }
     }
   }
 
@@ -1308,22 +1333,19 @@ export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCap
     deadlineMs: number,
   ): Promise<T> {
     const abortedError = (): Error => new Error(KNOWLEDGE_ABORTED)
-    if (signal?.aborted) return Promise.reject(abortedError())
+    if (this.quitting || signal?.aborted) return Promise.reject(abortedError())
     const controller = new AbortController()
+    this.knowledgeVisionControllers.add(controller)
     const previous = this.knowledgeVisionTask
     return new Promise<T>((resolve, reject) => {
       let settled = false
       let started = false
       let timer: ReturnType<typeof setTimeout> | undefined
-      const onAbort = (): void => {
-        controller.abort(abortedError())
-        if (!started) settle(() => { reject(abortedError()) })
+      const onAbort = (): void => { controller.abort(abortedError()) }
+      const onTaskAbort = (): void => {
+        if (!started) settle(() => { reject(controller.signal.reason) })
       }
-      const timeout = (): void => {
-        const error = new Error(KNOWLEDGE_OFFSCREEN_TIMEOUT)
-        controller.abort(error)
-        if (!started) settle(() => { reject(error) })
-      }
+      const timeout = (): void => { controller.abort(new Error(KNOWLEDGE_OFFSCREEN_TIMEOUT)) }
       const settle = (settleWith: () => void): void => {
         if (settled) return
         settled = true
@@ -1332,8 +1354,11 @@ export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCap
           timer = undefined
         }
         signal?.removeEventListener('abort', onAbort)
+        controller.signal.removeEventListener('abort', onTaskAbort)
+        this.knowledgeVisionControllers.delete(controller)
         settleWith()
       }
+      controller.signal.addEventListener('abort', onTaskAbort, { once: true })
       const remaining = deadlineMs - Date.now()
       if (remaining <= 0) {
         timeout()
@@ -1343,7 +1368,7 @@ export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCap
       signal?.addEventListener('abort', onAbort, { once: true })
       const queued = previous.then(async () => {
         started = true
-        if (settled || signal?.aborted) throw abortedError()
+        if (settled || this.quitting || controller.signal.aborted) throw abortedError()
         if (Date.now() >= deadlineMs) throw new Error(KNOWLEDGE_OFFSCREEN_TIMEOUT)
         return await work(controller.signal)
       })
@@ -1370,19 +1395,10 @@ export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCap
     return this.knowledgeOffscreenAssets
   }
 
-  /** 幂等释放:销毁残留离屏窗口并清空其 session cache/storage;绝不向外抛错。 */
-  private async releaseKnowledgeOffscreenWindow(): Promise<void> {
-    const window = this.knowledgeOffscreenWindow
-    this.knowledgeOffscreenWindow = undefined
-    const cleanup = this.knowledgeOffscreenCleanup
-    this.knowledgeOffscreenCleanup = undefined
-    if (window !== undefined && !window.isDestroyed()) window.destroy()
-    if (cleanup === undefined) return
-    try {
-      await cleanup()
-    } catch (cause) {
-      this.logError(`dsh-plugin-desktop: failed to clean the knowledge vision session: ${cause instanceof Error ? cause.message : String(cause)}`)
-    }
+  private cancelKnowledgeVisionTasks(): void {
+    for (const controller of this.knowledgeVisionControllers) controller.abort(new Error(KNOWLEDGE_ABORTED))
+    this.knowledgeVisionControllers.clear()
+    void this.knowledgeOffscreenRelease?.()
   }
 
   /** @inheritdoc */
@@ -1431,7 +1447,7 @@ export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCap
   prepareToQuit(): void {
     this.quitting = true
     this.releaseArtifactWindow()
-    void this.releaseKnowledgeOffscreenWindow()
+    this.cancelKnowledgeVisionTasks()
     this.generation?.stopRendererRecovery()
     this.generation?.closePlatformLogin()
     this.stopRendererBootMonitoring()

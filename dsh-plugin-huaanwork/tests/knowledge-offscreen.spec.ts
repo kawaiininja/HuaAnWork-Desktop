@@ -5,7 +5,8 @@
  * 拦截表现与 partition 对抗探针在 Task 3 用真实 Electron 实测。
  */
 import { describe, expect, it, vi } from 'vitest'
-import { buildScannedImagePdf } from './fixtures/knowledge/generators.ts'
+import { buildScannedImagePdf, buildVisionImageHeader } from './fixtures/knowledge/generators.ts'
+import { readKnowledgeImageHeader, validateKnowledgeImageByteLength } from '../src/knowledge-offscreen.ts'
 import {
   computeScaledDimensions,
   createKnowledgeOffscreenPartition,
@@ -202,6 +203,72 @@ describe('computeScaledDimensions', () => {
 
   it('never upscales images already within the max edge', () => {
     expect(computeScaledDimensions(800, 600, 1568)).toEqual({ width: 800, height: 600 })
+  })
+})
+
+describe('image decode preflight', () => {
+  it.each(['png', 'jpeg', 'vp8', 'vp8l', 'vp8x'] as const)('reads real %s dimension headers without a full decoder', format => {
+    expect(readKnowledgeImageHeader(buildVisionImageHeader(format, 800, 600)))
+      .toEqual({ width: 800, height: 600, mimeType: format === 'png' ? 'image/png' : format === 'jpeg' ? 'image/jpeg' : 'image/webp' })
+  })
+
+  it.each(['png', 'jpeg', 'vp8', 'vp8l', 'vp8x'] as const)('rejects tiny %s headers declaring more than 128 MiB RGBA', format => {
+    expect(() => readKnowledgeImageHeader(buildVisionImageHeader(format, 6000, 6000))).toThrow(/decoded/u)
+  })
+
+  it('allows exactly 32 Mi pixels but rejects zero and overflowing PNG dimensions', () => {
+    expect(readKnowledgeImageHeader(buildVisionImageHeader('png', 8192, 4096))).toMatchObject({ width: 8192, height: 4096 })
+    for (const [width, height] of [[0, 1], [1, 0], [8192, 4097], [0xffffffff, 0xffffffff]]) {
+      expect(() => readKnowledgeImageHeader(buildVisionImageHeader('png', width!, height!))).toThrow(/dimensions|decoded/u)
+    }
+  })
+
+  it('rejects unknown, truncated and malformed dimension headers without a decoder fallback', () => {
+    for (const format of ['png', 'jpeg', 'vp8', 'vp8l', 'vp8x'] as const) {
+      const bytes = buildVisionImageHeader(format, 800, 600)
+      for (const length of [0, 8, bytes.length - 4]) {
+        expect(() => readKnowledgeImageHeader(bytes.subarray(0, length))).toThrow(/header/u)
+      }
+    }
+    expect(() => readKnowledgeImageHeader(Buffer.from('not an image'))).toThrow(/header/u)
+    const jpeg = buildVisionImageHeader('jpeg', 800, 600)
+    jpeg.writeUInt16BE(0xffff, 4)
+    expect(() => readKnowledgeImageHeader(jpeg)).toThrow(/header/u)
+  })
+
+  it('validates embedded WebP frame dimensions instead of trusting only the extended canvas', () => {
+    const canvas = buildVisionImageHeader('vp8x', 800, 600)
+    const image = buildVisionImageHeader('vp8l', 6000, 6000).subarray(12)
+    const bytes = Buffer.concat([canvas, image])
+    bytes.writeUInt32LE(bytes.length - 8, 4)
+    expect(() => readKnowledgeImageHeader(bytes)).toThrow(/decoded|dimensions/u)
+    const valid = Buffer.concat([canvas, buildVisionImageHeader('vp8l', 800, 600).subarray(12)])
+    valid.writeUInt32LE(valid.length - 8, 4)
+    expect(readKnowledgeImageHeader(valid)).toMatchObject({ width: 800, height: 600 })
+    const mismatch = Buffer.concat([canvas, buildVisionImageHeader('vp8', 900, 600).subarray(12)])
+    mismatch.writeUInt32LE(mismatch.length - 8, 4)
+    expect(() => readKnowledgeImageHeader(mismatch)).toThrow(/dimensions/u)
+  })
+
+  it('rejects invalid animated WebP frame geometry before decoding', () => {
+    const canvas = buildVisionImageHeader('vp8x', 800, 600)
+    canvas[20] = 2
+    const frame = Buffer.alloc(24)
+    frame.write('ANMF')
+    const image = buildVisionImageHeader('vp8l', 6000, 6000).subarray(12)
+    frame.writeUInt32LE(16 + image.length, 4)
+    frame.writeUIntLE(5999, 14, 3)
+    frame.writeUIntLE(5999, 17, 3)
+    const bytes = Buffer.concat([canvas, frame, image])
+    bytes.writeUInt32LE(bytes.length - 8, 4)
+    expect(() => readKnowledgeImageHeader(bytes)).toThrow(/decoded|dimensions/u)
+  })
+
+  it('bounds encoded bytes without allocating the declared input', () => {
+    expect(() => validateKnowledgeImageByteLength(50 * 1024 * 1024)).not.toThrow()
+    for (const size of [50 * 1024 * 1024 + 1, Infinity, NaN, -1, 1.5]) {
+      expect(() => validateKnowledgeImageByteLength(size)).toThrow(/50 MB/u)
+    }
   })
 })
 

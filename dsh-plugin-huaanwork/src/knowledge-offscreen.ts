@@ -14,7 +14,7 @@
 import { isSinglePathSegment } from './path-segment.ts'
 import type { KnowledgePdfRenderInput, KnowledgeVisionScaleInput } from './runtime.ts'
 
-/** 视觉输入长边上限(px):缩放为 JPEG 后再交给视觉模型。 */
+/** 视觉输入长边上限(px):JPEG 保持 JPEG,其他原生格式保留 PNG alpha。 */
 export const KNOWLEDGE_VISION_MAX_EDGE_PX = 1_568
 /** 单次离屏渲染的页数上限;Host 侧按 1–3 页/批调用。 */
 export const KNOWLEDGE_OFFSCREEN_MAX_PAGES_PER_BATCH = 3
@@ -25,11 +25,7 @@ export const KNOWLEDGE_OFFSCREEN_MAX_PDF_BYTES = 50 * 1024 * 1024
 /** Logical RGBA decode budget per image, not a whole-process RSS guarantee. */
 export const KNOWLEDGE_OFFSCREEN_MAX_DECODED_BYTES = 128 * 1024 * 1024
 
-/** pdfjs 6.5 marks a failed operator stream lastChunk and resolves the public
- * getOperatorList promise BEFORE rejecting it. Require an actual final chunk,
- * not the synthetic completion flag, so strict decoder failures cannot appear
- * as blank or partially rendered success. This adapter is for a fresh page's
- * first operator-list read; a missing/changed internal seam fails closed. */
+// pdfjs resolves failed operator streams; only an actual final chunk proves decode completion.
 export async function readKnowledgePdfOperatorList<T>(page: { getOperatorList(): Promise<T> }): Promise<T> {
   const target = page as typeof page & { _renderPageChunk?: (...args: unknown[]) => void }
   const original = target._renderPageChunk
@@ -49,6 +45,109 @@ export async function readKnowledgePdfOperatorList<T>(page: { getOperatorList():
     if (wasOwn) target._renderPageChunk = original
     else delete target._renderPageChunk
   }
+}
+
+const KNOWLEDGE_OFFSCREEN_MAX_IMAGE_BYTES = 50 * 1024 * 1024
+
+export function validateKnowledgeImageByteLength(byteLength: number): void {
+  if (!Number.isSafeInteger(byteLength) || byteLength <= 0 || byteLength > KNOWLEDGE_OFFSCREEN_MAX_IMAGE_BYTES) {
+    throw new Error('scaleImageForVision exceeds the 50 MB source limit')
+  }
+}
+
+interface KnowledgeImageHeader extends KnowledgeScaledDimensions {
+  readonly mimeType: 'image/png' | 'image/jpeg' | 'image/webp'
+}
+
+function checkedImageHeader(width: number, height: number, mimeType: KnowledgeImageHeader['mimeType']): KnowledgeImageHeader {
+  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width <= 0 || height <= 0) {
+    throw new Error('scaleImageForVision requires positive safe image dimensions')
+  }
+  if (width > KNOWLEDGE_OFFSCREEN_MAX_DECODED_BYTES / 4 / height) {
+    throw new Error('scaleImageForVision exceeds the decoded image limit')
+  }
+  return { width, height, mimeType }
+}
+
+export function readKnowledgeImageHeader(bytes: Uint8Array): KnowledgeImageHeader {
+  if (bytes.byteLength === 0) throw new Error('scaleImageForVision requires an image header')
+  validateKnowledgeImageByteLength(bytes.byteLength)
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const matches = (offset: number, value: readonly number[]): boolean => value.every((byte, index) => bytes[offset + index] === byte)
+  const invalid = (): never => { throw new Error('scaleImageForVision requires a valid PNG/JPEG/WebP dimension header') }
+  if (matches(0, [137, 80, 78, 71, 13, 10, 26, 10])) {
+    if (bytes.length < 33 || view.getUint32(8) !== 13 || !matches(12, [73, 72, 68, 82])) return invalid()
+    return checkedImageHeader(view.getUint32(16), view.getUint32(20), 'image/png')
+  }
+  if (matches(0, [0xff, 0xd8])) {
+    let offset = 2
+    while (offset + 4 <= bytes.length) {
+      if (bytes[offset++] !== 0xff) return invalid()
+      while (bytes[offset] === 0xff) offset += 1
+      const marker = bytes[offset++]
+      if (marker === undefined || marker === 0xda || marker === 0xd9 || offset + 2 > bytes.length) return invalid()
+      const length = view.getUint16(offset)
+      if (length < 2 || offset + length > bytes.length) return invalid()
+      if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
+        if (length < 8 || bytes[offset + 7] === 0 || length !== 8 + 3 * bytes[offset + 7]!) return invalid()
+        return checkedImageHeader(view.getUint16(offset + 5), view.getUint16(offset + 3), 'image/jpeg')
+      }
+      offset += length
+    }
+    return invalid()
+  }
+  if (matches(0, [82, 73, 70, 70]) && matches(8, [87, 69, 66, 80])) {
+    if (bytes.length < 20 || view.getUint32(4, true) + 8 !== bytes.length) return invalid()
+    const uint24 = (offset: number): number => view.getUint16(offset, true) + bytes[offset + 2]! * 65536
+    const frameHeader = (offset: number, length: number): KnowledgeImageHeader | undefined => {
+      const data = offset + 8
+      if (matches(offset, [86, 80, 56, 32])) {
+        if (length < 10 || (bytes[data]! & 1) !== 0 || !matches(data + 3, [157, 1, 42])) return invalid()
+        return checkedImageHeader(view.getUint16(data + 6, true) & 0x3fff, view.getUint16(data + 8, true) & 0x3fff, 'image/webp')
+      }
+      if (matches(offset, [86, 80, 56, 76])) {
+        if (length < 5 || bytes[data] !== 0x2f || (bytes[data + 4]! & 0xe0) !== 0) return invalid()
+        const packed = view.getUint32(data + 1, true)
+        return checkedImageHeader((packed & 0x3fff) + 1, ((packed >>> 14) & 0x3fff) + 1, 'image/webp')
+      }
+      return undefined
+    }
+    let canvas: KnowledgeImageHeader | undefined
+    const scan = (start: number, end: number, expected?: KnowledgeImageHeader): void => {
+      let offset = start
+      while (offset < end) {
+        if (offset + 8 > end) return invalid()
+        const length = view.getUint32(offset + 4, true)
+        const data = offset + 8
+        const next = data + length + (length % 2)
+        if (next > end) return invalid()
+        if (matches(offset, [86, 80, 56, 88])) {
+          if (offset !== 12 || length !== 10) return invalid()
+          canvas = checkedImageHeader(1 + uint24(data + 4), 1 + uint24(data + 7), 'image/webp')
+        } else if (matches(offset, [65, 78, 77, 70])) {
+          if (expected !== undefined || canvas === undefined || length < 16) return invalid()
+          const frame = checkedImageHeader(1 + uint24(data + 6), 1 + uint24(data + 9), 'image/webp')
+          if (2 * uint24(data) + frame.width > canvas.width || 2 * uint24(data + 3) + frame.height > canvas.height) {
+            throw new Error('scaleImageForVision WebP frame dimensions exceed its canvas')
+          }
+          scan(data + 16, data + length, frame)
+        } else {
+          const frame = frameHeader(offset, length)
+          const bounds = expected ?? canvas
+          if (frame !== undefined) {
+            if (bounds !== undefined && (frame.width !== bounds.width || frame.height !== bounds.height)) {
+              throw new Error('scaleImageForVision WebP frame dimensions mismatch')
+            }
+            canvas ??= frame
+          } else if (offset === 12) return invalid()
+        }
+        offset = next
+      }
+    }
+    scan(12, bytes.length)
+    return canvas ?? invalid()
+  }
+  return invalid()
 }
 
 const BASE64_PATTERN = /^[A-Za-z0-9+/]*={0,2}$/u
@@ -216,6 +315,10 @@ function parseMaxEdgePx(method: string, value: unknown): number | undefined {
 /** 校验并归一化 scaleImageForVision 入参(主进程 RPC 边界的唯一校验点)。 */
 export function validateScaleImageInput(input: unknown): KnowledgeVisionScaleInput {
   const value = requireInputObject('scaleImageForVision', input)
+  if (typeof value.imageBase64 === 'string' && value.imageBase64.length > 0 && value.imageBase64.length % 4 === 0) {
+    const padding = value.imageBase64.endsWith('==') ? 2 : value.imageBase64.endsWith('=') ? 1 : 0
+    validateKnowledgeImageByteLength(value.imageBase64.length / 4 * 3 - padding)
+  }
   const imageBase64 = requireBase64('scaleImageForVision', value.imageBase64)
   const mimeType = value.mimeType
   if (mimeType !== 'image/png' && mimeType !== 'image/jpeg' && mimeType !== 'image/webp') {
