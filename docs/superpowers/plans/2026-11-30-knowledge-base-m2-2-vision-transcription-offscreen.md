@@ -737,3 +737,55 @@ Expected: 全部退出码 `0`（含 `verify:bundled` 与 `verify:licenses`；不
 | 1. 真实打包应用（`allow_network = true`）触发扫描 PDF 离屏渲染，`about:blank` + `createImageBitmap` + 抓包/代理确认零请求与分块注入内存平稳 | `PENDING` | `PENDING` | 需真实打包 Electron 验证 |
 | 2. 真实本地/局域网多模态模型（`.local`、RFC1918、公网各一）验证 `isLanEndpoint`、`1,568 px` 长边缩放、`.webp` 回退渲染与转写中文质量 | `BLOCKED`（缺真实多模态模型端点时） / `PENDING` | `BLOCKED` / `PENDING` | 缺外部真实模型端点时不混充通过 |
 | 3. Host 重启切换 (`adoptHostShell`) 与退出 (`prepareToQuit`) 后无残留离屏 `BrowserWindow` 或 partition 缓存 | `PENDING` | `PENDING` | 需真实打包 Electron 验证 |
+
+## 实施收口记录（2026-12-04，无头门禁已闭环）
+
+- 功能分支：`feat/knowledge-base-m2-2-vision-transcription-offscreen`。Task 1–6 首轮实现 + 任务级评审、全分支四面终审、统一修复波次、定向复审与完整门禁均已完成。**无头层面可进入合并评审；真实模型 / 打包 / Windows 验收仍按矩阵 PENDING/BLOCKED，不宣称通过。**
+- Task 7 首次失败：已提交测试文件的 EOF 空行，修复提交 `9b8321f860`。工作区 `git diff --check` 不能替代 `git diff --check <merge-base> HEAD`。
+- 后续失败：先前 dshmarket 1.85.2 升级的兼容补丁未把宿主提供的市场加入新监视器库存，导致更新结果被过滤；包测试仍写死旧版本 1.73.7。Owner 于 2026-12-04 明确批准本次范围例外：只修既有 `.yarn/patches/dshmarket-desktop.patch`、对应 `yarn.lock` 与桌面测试，不升级依赖、不改子模块、不绕过门禁。修复提交 `f4eaf1f7b6`；独立复审 0 Critical / 0 Important / 0 Minor。
+- 在 **`f4eaf1f7b6`** 上完整运行 `env -u ELECTRON_RUN_AS_NODE corepack yarn check`：2026-12-04 01:03:52–01:07:27 UTC，**退出码 0**。Desktop 358 测试文件通过 / 4 跳过，5548 测试通过 / 15 跳过；许可证检查 705 包（10 bundled）；完整根链未跳过任何步骤。这是**该提交**的门禁证据，不能覆盖后续修复，也不能抵销终审缺陷。
+- 浏览器走查使用真实 `KnowledgeBaseView` 组件与隔离合成 RPC：提交、取消参数、成功后隐藏、零/缺计数隐藏、关闭视觉的中文错误、文档/事件标签已实测；失败终态残留取消按钮也已复现。标记为 **MOCK-RPC / REAL-BROWSER**，不是正式应用、真实模型或 Windows 验收。
+- 原生探针中的中文 CID 文本 PDF 能证明 bundle、CMap 与文本渲染路径可执行，**不能据此声称 JBIG2/JPX 解码已经实测通过**；24 MiB 注入数据不构成 50 MiB 最坏峰值内存证明。打包体积与本节平台矩阵仍保持上述 `PACKAGED-PENDING` / `PENDING` / `BLOCKED`。
+
+### 终审统一修复单（去重后 16 项 Important + 1 项必须修复的 Minor）
+
+| 编号 | 确认的问题 | 处置（修复提交 / 定向复审） |
+| :--- | :--- | :--- |
+| A-I1 | 原生生命周期只销毁当前窗口，未取消排队工作，退出后仍可建窗 | `bfaafdfb5e`；复审 ADDRESSED |
+| A-I2 | 透明黑字图片直接转 JPEG 后变成全黑，丢失有效内容 | `bfaafdfb5e`；隔离 Electron 像素探针 + 复审 ADDRESSED |
+| A-I3 | session 清理无时间边界，取消/超时后仍可能卡住串行队列 | `bfaafdfb5e`（独立 100 ms 清理预算）；复审 ADDRESSED |
+| A-I4 | 原生图片完整解码前缺编码字节与像素预算 | `bfaafdfb5e`（真实头部 + 尺寸预检）；复审 ADDRESSED |
+| B-I1 | 高像素单图并不等于整页，直取会丢文字、绘图、旋转与裁剪语义 | `82a19767c0`（整页等价白名单）；复审 ADDRESSED |
+| B-I2 | 非视觉的少字正文被当成空白，显示 indexed 但正文丢失 | `82a19767c0`；复审 ADDRESSED |
+| B-I3 | 当前 pdfjs 的 solid/group/repeat 图像操作符未覆盖，可能误报空白 | `82a19767c0`；复审 ADDRESSED |
+| B-I4 / C-I1 / D-I3 | 视觉排队取消不立即生效，普通同步/维护未接入按库取消通道 | `82a19767c0`（排队）+ `c33fa0b009`（按库代际信号）；复审 ADDRESSED |
+| B-I5 / D-I1 | 现有模型编辑会丢弃已保存的 `supports_vision` | `720a3bdf27`（仅保留字段，不提前交付 M2-3 表单）；复审 ADDRESSED |
+| B-I6 | Worker 图像预算在解码后检查，不能限制解码前分配 | `82a19767c0`（单图前置 + 完整流校验）；复审 ADDRESSED；不宣称多图累计内存上界 |
+| C-I2 / D-M1 | 没有活动补跑时，过期取消仍会中止无关同步/重建 | `c33fa0b009`（无控制器即幂等 no-op）；复审 ADDRESSED |
+| C-I3 | 意外转写异常回退 `needs-vision + current hash`，使失败文档退出补跑集合 | `3bf580af7d`（vision-failed + 基线指纹）；复审 ADDRESSED |
+| C-I4 | 异步查询候选后才获取引擎维护锁，后台对账可使候选过期 | `c33fa0b009`（锁前置 + 批内重验）；复审 ADDRESSED |
+| C-I5 | 相同源指纹和元数据不保证模型转写正文相同，整理指纹仍可能错误继承 | `3bf580af7d`（有效切片正文 + 坐标同口径）；复审 ADDRESSED |
+| C-I6 | 混合文档视觉失败被汇总为成功，正常返回的 warning 未进入告警 | `3bf580af7d`（共享脱敏告警 + 瞬态计失败）；复审 ADDRESSED |
+| D-I2 | UI 用候选计数推断运行态，切库/重挂载丢取消、失败后又残留取消 | `c33fa0b009` + `884ca228c4`（权威 `retryingSkipped`）；复审 ADDRESSED |
+| B-M12 | 测试缝允许把默认 50 页调得更大，违反固定硬上限 | `82a19767c0`（clamp 50）；复审 ADDRESSED |
+| B-新 | `stopAtErrors:true` 使悬空字体引用静默变空白页（修复波次引入） | `3de9ecacde`（含文字操作符但空文本 → fail-closed 记视觉）；复审 ADDRESSED |
+
+### 控制器实施口径修正（后续代码与测试须一起验证）
+
+以下只修复已证明的内容正确性、资源边界与生命周期缺口，不新增路由、数据库迁移或视觉设置控件；与上文旧任务步骤冲突时以此为准。其代价必须随最终验证记录保留。
+
+1. **维护与取消**：候选异步查询前即获取引擎维护权，并在旧工作停止后稳定获取或复核候选；无活动补跑时取消必须幂等无副作用。代价：受理时序或计数快照可能改变，须回归异步受理、空集合、失败、取消及后台对账竞争。
+2. **整理继承**：普通与重建路径除源/配置/四项元数据外，还比较实际有效切片正文及坐标；真正内容相同仍允许继承，不另造配置指纹。代价：增加读取/比较开销，测试必须防止不必要的重整理。
+3. **PDF 保真**：直取嵌图必须证明整页等价，不确定即离屏渲染；少字但非空的非视觉页照常保留文字；覆盖当前实际图像操作符。代价：复杂页增加渲染成本，短正文页的 `parsedPages` 可能增加。
+4. **透明图片**：可能含 alpha 的原生输入保留 PNG，而非无条件强转 JPEG；已知不透明 JPEG 仍可输出 JPEG。现有返回类型允许 PNG。代价：模型请求图像字节可能增加，但仍受缩放尺寸边界约束。
+5. **解码资源**：图片编码字节上限 50 MiB；Worker 单图预解码使用现有 32 MiB raw 预算；原生/离屏逻辑 RGBA 解码预算为 128 MiB（32 Mi 像素），尺寸异常须在完整解码前明确拒绝或安全降级。严格 pdfjs 错误不得把超限图静默变成空白页。这**不是整个进程 RSS 或多图累计内存上界的承诺**。代价：极高分辨率合法图片可能需要先缩小；罕见头部格式必须经边界回归，不能不加验证地回落原生解码。
+6. **真实运行态**：通过既有 list/changed 的可选 `retryingSkipped` 字段传递按库补跑状态，取消入口不依赖候选数；现有模型编辑保留 `supports_vision`。代价：增加一个可选线缆字段并改变控件过渡时序，须回归切库、重挂载、失败、计数归零与晚到响应。
+
+### 最终验证与残余（2026-12-04）
+
+- **修复波次提交**：`82a19767c0`（PDF 保真/解码前置/排队取消/硬上限）、`bfaafdfb5e`（原生生命周期/清理/PNG alpha/头部预检）、`3bf580af7d`（异常恢复/正文继承/告警计数）、`c33fa0b009`（按库代际取消/维护锁前置/权威运行态后端）、`884ca228c4`（权威运行态 UI）、`720a3bdf27`（模型编辑保留 `supports_vision`）、`3de9ecacde`（字体兜底 fail-closed）。
+- **定向复审**：A/B/C/D 四面 + 字体修复 B2 全部 ADDRESSED，修复 diff 无新增 Critical/Important。
+- **最终完整门禁**：在 **`3de9ecacde`** 上 `env -u ELECTRON_RUN_AS_NODE corepack yarn check`，2026-12-04 02:25:43–02:29:09 UTC，**退出码 0**；Desktop 358 文件 / 5650 测试通过、15 跳过；许可证 705 包（10 bundled）；操作可靠性 7 操作 / 18 故障契约。凭据见 SDD 工作区 `gate-3de9ecacde.receipt`。
+- **浏览器边界（如实标注）**：修复前曾以隔离 Vite 预览 + MOCK RPC 驱动真实 `KnowledgeBaseView` 完成点击走查（提交/取消/隐藏/中文错误/失败残留取消复现）。修复后的交互复验因本会话 Browser 面板未打开而**未执行**；组件状态机由 34 项 jsdom 真实渲染测试覆盖（含 A→B→A、重挂载、失败终态、计数归零、取消失败、重复提交）。**MOCK-RPC / jsdom 不替代正式应用、真实模型或 Windows 验收。**
+- **残余 Minor（接受延期，不阻断合并）**：原生清理 100 ms 超时未清完静默（非持久唯一 partition、永不复用）；头部预检严格拒绝带尾部字节的 WebP/TEM；`readKnowledgePdfOperatorList` 依赖 pdfjs 私有 `_renderPageChunk`（版本耦合，仅首次读新页）；尺寸仅比乘积；纯空格文字页过度触发视觉（fail-closed 可恢复）；夹具对象号 99 在 ≥48 页撞号（测试夹具注记）；抛错型字体降级整档 error 属既有 corrupt-PDF 契约；`queuedCount` 为受理语义可大于实处理（UI 用权威 `retryingSkipped`）；取消按钮待引擎 finally 帧才消失（再点幂等）。
+- **仍 PENDING/BLOCKED**：打包体积 `PACKAGED-PENDING`；真实打包离屏零出网/抓包、真实多模态端点、Host 换代/退出残留、Windows 全矩阵按上文矩阵保持未通过标记，不得以无头门禁或 MOCK 证据替换。
