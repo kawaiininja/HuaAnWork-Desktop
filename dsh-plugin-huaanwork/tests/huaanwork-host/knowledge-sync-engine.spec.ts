@@ -10,6 +10,7 @@ import {
   detectCloudPlaceholder,
   formatWin32AttributesPath,
   WIN32_FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+  type CloudPlaceholderState,
 } from '../../src/huaanwork-host/knowledge/cloud-placeholder.ts'
 import { createExtractionPool } from '../../src/huaanwork-host/knowledge/extraction-pool.ts'
 import type { ExtractionFailureReason, ExtractionPool } from '../../src/huaanwork-host/knowledge/extraction-pool.ts'
@@ -1654,6 +1655,8 @@ function createVisionHarness(prefix: string, opts: {
   readonly storage?: KnowledgeStorageClient
   readonly context?: KnowledgeExtractContext
   readonly transcriber?: VisionTranscriber
+  readonly detectCloudPlaceholder?: (filePath: string) => CloudPlaceholderState
+  readonly cancelOrganizerForKb?: (kbId: string) => Promise<void>
 } = {}): VisionHarness {
   const root = makeSyncTempDir(prefix)
   const profileDir = join(root, 'profile')
@@ -1685,7 +1688,8 @@ function createVisionHarness(prefix: string, opts: {
     writeStableMs: 0,
     reconcileIntervalMs: 600_000,
     watchFactory: () => createFakeWatcher(),
-    detectCloudPlaceholder: () => 'local',
+    detectCloudPlaceholder: opts.detectCloudPlaceholder ?? (() => 'local'),
+    ...(opts.cancelOrganizerForKb === undefined ? {} : { cancelOrganizerForKb: opts.cancelOrganizerForKb }),
     getExtractContext: () => context,
     visionTranscriber: transcriber,
   })
@@ -2585,10 +2589,12 @@ describe('knowledge vision lifecycle cancellation and retry maintenance ownershi
     const realStorage = createKnowledgeStorageClient()
     const queryGate = Promise.withResolvers<void>()
     let queryStarted = false
+    let queryCalls = 0
     const storage: KnowledgeStorageClient = {
       ...realStorage,
       listRetryableSkippedDocs: (kbId, hash, vision) => {
         queryStarted = true
+        queryCalls += 1
         return queryGate.promise.then(() => realStorage.listRetryableSkippedDocs(kbId, hash, vision))
       },
     }
@@ -2609,6 +2615,8 @@ describe('knowledge vision lifecycle cancellation and retry maintenance ownershi
       await harness.engine.cancelRetrySkipped(harness.kbId)
       queryGate.resolve()
       const outcome = await pending
+      expect(outcome.queuedCount).toBe(0)
+      expect(queryCalls).toBe(1)
       await outcome.done
       expect(fetchCalls).toBe(0)
       await expect(harness.engine.syncNow(harness.kbId)).resolves.toBeUndefined()
@@ -2642,6 +2650,181 @@ describe('knowledge vision lifecycle cancellation and retry maintenance ownershi
       await disposed
     } finally {
       queryGate.resolve()
+      await harness.dispose()
+    }
+  }, 30_000)
+
+  it('skips dehydrated cloud placeholders in runRetryBatch without extracting or calling vision', async () => {
+    let cloudState: CloudPlaceholderState = 'local'
+    const fetchPaths: string[] = []
+    const harness = createVisionHarness('kb-retry-cloud-', {
+      detectCloudPlaceholder: (filePath) => (filePath.endsWith('cloud.png') ? cloudState : 'local'),
+      fetchImpl: async (_input, init) => {
+        fetchPaths.push(String(init?.body ?? '').slice(0, 16))
+        return new Response(JSON.stringify({ choices: [{ message: { content: VISION_TRANSCRIPT_TEXT } }] }), { status: 200 })
+      },
+    })
+    try {
+      writeFileSync(join(harness.sourceDir, 'cloud.png'), PNG_BYTES)
+      writeFileSync(join(harness.sourceDir, 'local.png'), PNG_BYTES)
+      await harness.start()
+      await seedRetryableDoc(harness, 'cloud.png', 'needs-vision')
+      await seedRetryableDoc(harness, 'local.png', 'needs-vision')
+
+      cloudState = 'dehydrated'
+      const outcome = await harness.engine.retrySkipped(harness.kbId)
+      expect(outcome.queuedCount).toBe(2)
+      await outcome.done
+
+      const docs = await docsByRelPath(harness)
+      expect(docs.get('cloud.png')).toMatchObject({
+        status: 'skipped',
+        statusReason: 'cloud-placeholder-dehydrated',
+      })
+      expect(docs.get('local.png')).toMatchObject({
+        status: 'indexed',
+      })
+      expect(fetchPaths).toHaveLength(1)
+      const events = await readKnowledgeEvents(neutralKnowledgeRootPath(harness.profileDir, harness.kbId))
+      expect(events.some(event => event.kind === 'file_skipped' && event.relPath === 'cloud.png' && event.detail === 'cloud-placeholder-dehydrated')).toBe(true)
+    } finally {
+      await harness.dispose()
+    }
+  }, 30_000)
+
+  it('does not record a spurious file_error when pool.extractFile rejects after retrySkipped cancellation', async () => {
+    const realPool = createExtractionPool({ maxWorkers: 1 })
+    const extractStarted = Promise.withResolvers<void>()
+    let rejectExtract!: (error: Error) => void
+    const pool: ExtractionPool = {
+      ...realPool,
+      extractFile: (kbId, req, signal) => {
+        if (req.hashOnly !== true && req.relPath === 'scan.png') {
+          extractStarted.resolve()
+          return new Promise((_, reject) => {
+            rejectExtract = reject
+          })
+        }
+        return realPool.extractFile(kbId, req, signal)
+      },
+    }
+    const harness = createVisionHarness('kb-retry-extract-cancel-', { pool })
+    try {
+      writeFileSync(join(harness.sourceDir, 'scan.png'), PNG_BYTES)
+      await harness.start()
+      await seedRetryableDoc(harness, 'scan.png', 'needs-vision')
+
+      const outcome = await harness.engine.retrySkipped(harness.kbId)
+      expect(outcome.queuedCount).toBe(1)
+      await extractStarted.promise
+      const cancelPromise = harness.engine.cancelRetrySkipped(harness.kbId)
+      rejectExtract(new Error('pool aborted'))
+      await cancelPromise
+      await outcome.done
+
+      const events = await readKnowledgeEvents(neutralKnowledgeRootPath(harness.profileDir, harness.kbId))
+      expect(events.some(event => event.kind === 'file_error' && event.relPath === 'scan.png')).toBe(false)
+    } finally {
+      await harness.dispose()
+    }
+  }, 30_000)
+
+  it('stops retrySkipped without overwriting remaining partial chunks when vision becomes disabled mid-batch', async () => {
+    let visionCalls = 0
+    const harness = createVisionHarness('kb-retry-vision-disabled-mid-', {
+      context: makeVisionContext({ maxVisionPdfPages: 2 }),
+      fetchImpl: async () => {
+        visionCalls += 1
+        if (visionCalls === 3) {
+          // 前 2 次为初始入库 b.pdf 的前 2 页；第 3 次为补跑 a.png 完成后关闭视觉。
+          harness.setContext(makeVisionContext({ visionEnabled: false }))
+        }
+        return new Response(JSON.stringify({ choices: [{ message: { content: VISION_TRANSCRIPT_TEXT } }] }), { status: 200 })
+      },
+    })
+    try {
+      writeFileSync(join(harness.sourceDir, 'b.pdf'), buildScannedImagePdf(5, { mode: 'vector' }))
+      await harness.start()
+      await harness.engine.syncNow(harness.kbId)
+
+      const beforeDoc = (await docsByRelPath(harness)).get('b.pdf')
+      expect(beforeDoc).toMatchObject({
+        status: 'partial',
+        statusReason: 'vision-page-limit',
+        parsedPages: 2,
+        totalPages: 5,
+      })
+      const beforeChunks = await harness.storage.getDocChunks(harness.kbId, beforeDoc!.docId, 0, 10)
+      expect(beforeChunks.length).toBeGreaterThan(0)
+
+      writeFileSync(join(harness.sourceDir, 'a.png'), PNG_BYTES)
+      await seedRetryableDoc(harness, 'a.png', 'needs-vision')
+      harness.setContext(makeVisionContext({ maxVisionPdfPages: 4 }))
+
+      const outcome = await harness.engine.retrySkipped(harness.kbId)
+      expect(outcome.queuedCount).toBe(2)
+      await outcome.done
+
+      const docs = await docsByRelPath(harness)
+      expect(docs.get('a.png')).toMatchObject({ status: 'indexed' })
+      expect(docs.get('b.pdf')).toMatchObject({
+        status: 'partial',
+        statusReason: 'vision-page-limit',
+        parsedPages: 2,
+        totalPages: 5,
+      })
+      const afterChunks = await harness.storage.getDocChunks(harness.kbId, beforeDoc!.docId, 0, 10)
+      expect(afterChunks.map(chunk => chunk.content)).toEqual(beforeChunks.map(chunk => chunk.content))
+      const events = await readKnowledgeEvents(neutralKnowledgeRootPath(harness.profileDir, harness.kbId))
+      expect(events.some(event => event.kind === 'file_skipped' && event.detail === 'knowledge-vision-disabled')).toBe(true)
+    } finally {
+      await harness.dispose()
+    }
+  }, 30_000)
+
+  it('skips the second candidate query and file_error when cancelled during stopSequence', async () => {
+    const realStorage = createKnowledgeStorageClient()
+    let queryCalls = 0
+    const storage: KnowledgeStorageClient = {
+      ...realStorage,
+      listRetryableSkippedDocs: (kbId, hash, vision) => {
+        queryCalls += 1
+        return realStorage.listRetryableSkippedDocs(kbId, hash, vision)
+      },
+    }
+    const stopGate = Promise.withResolvers<void>()
+    const stopStarted = Promise.withResolvers<void>()
+    let fetchCalls = 0
+    const harness = createVisionHarness('kb-retry-stopseq-cancel-', {
+      storage,
+      cancelOrganizerForKb: async () => {
+        stopStarted.resolve()
+        await stopGate.promise
+      },
+      fetchImpl: async () => {
+        fetchCalls += 1
+        return new Response(JSON.stringify({ choices: [{ message: { content: VISION_TRANSCRIPT_TEXT } }] }), { status: 200 })
+      },
+    })
+    try {
+      writeFileSync(join(harness.sourceDir, 'scan.png'), PNG_BYTES)
+      await harness.start()
+      await seedRetryableDoc(harness, 'scan.png', 'needs-vision')
+
+      const outcome = await harness.engine.retrySkipped(harness.kbId)
+      expect(outcome.queuedCount).toBe(1)
+      await stopStarted.promise
+      await harness.engine.cancelRetrySkipped(harness.kbId)
+      stopGate.resolve()
+      await outcome.done
+
+      expect(queryCalls).toBe(1)
+      expect(fetchCalls).toBe(0)
+      const events = await readKnowledgeEvents(neutralKnowledgeRootPath(harness.profileDir, harness.kbId))
+      expect(events.some(event => event.kind === 'file_error')).toBe(false)
+      await expect(harness.engine.syncNow(harness.kbId)).resolves.toBeUndefined()
+    } finally {
+      stopGate.resolve()
       await harness.dispose()
     }
   }, 30_000)

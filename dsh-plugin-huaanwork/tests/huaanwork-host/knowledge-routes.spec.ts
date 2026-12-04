@@ -1649,4 +1649,18 @@ describe('knowledge.retrySkipped route contract and host close-out (M2-2 Task 6)
       await harness.close()
     }
   }, 60_000)
+
+  it('releases maintainingIds synchronously when retrySkipped has zero candidates', async () => {
+    const harness = await createRetryHostHarness()
+    try {
+      writeFileSync(join(harness.sourceDir, 'doc.md'), '# 标题\n正文')
+      await harness.host.sync(harness.kbId)
+
+      const accepted = await harness.host.retrySkipped(harness.kbId)
+      expect(accepted).toEqual({ accepted: true, queuedCount: 0 })
+      await expect(harness.host.sync(harness.kbId)).resolves.toBeUndefined()
+    } finally {
+      await harness.close()
+    }
+  }, 60_000)
 })

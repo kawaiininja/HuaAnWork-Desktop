@@ -3782,6 +3782,16 @@ describe('Electron desktop runtime', () => {
       expect(electron.nativeImage.createFromBuffer).not.toHaveBeenCalled()
     })
 
+    it('validates renderPdfPages inputs directly on ElectronDesktopRuntime before constructing a window', async () => {
+      const { ElectronDesktopRuntime } = await import('../src/electron-runtime.ts')
+      const runtime = new ElectronDesktopRuntime(async () => {})
+      await expect(runtime.renderPdfPages({ pdfBase64: KNOWLEDGE_PDF_BASE64, pages: [] })).rejects.toThrow(/1 to 3/)
+      await expect(runtime.renderPdfPages({ pdfBase64: KNOWLEDGE_PDF_BASE64, pages: [1, 2, 3, 4] })).rejects.toThrow(/1 to 3/)
+      await expect(runtime.renderPdfPages({ pdfBase64: KNOWLEDGE_PDF_BASE64, pages: [1], timeoutMs: 100 })).rejects.toThrow(/timeoutMs/)
+      await expect(runtime.renderPdfPages({ pdfBase64: 'not-base64!', pages: [1] })).rejects.toThrow(/base64/)
+      expect(electron.browserWindowConstructor).not.toHaveBeenCalled()
+    })
+
     it.each(['quit', 'dispose', 'adopt'] as const)('%s cancels active and queued work itself and cannot destroy a successor window', async action => {
       vi.useFakeTimers()
       vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin')

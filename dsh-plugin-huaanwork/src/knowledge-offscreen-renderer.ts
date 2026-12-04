@@ -22,7 +22,7 @@
  */
 
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs'
-import { KNOWLEDGE_OFFSCREEN_MAX_DECODED_BYTES, readKnowledgePdfOperatorList } from './knowledge-offscreen.ts'
+import { computePdfRenderScale, KNOWLEDGE_OFFSCREEN_MAX_DECODED_BYTES, readKnowledgePdfOperatorList } from './knowledge-offscreen.ts'
 // @ts-expect-error -- pdf.worker.mjs 不随包提供类型声明;副作用导入安装 globalThis.pdfjsWorker。
 import { WorkerMessageHandler } from 'pdfjs-dist/legacy/build/pdf.worker.mjs'
 
@@ -182,11 +182,10 @@ async function renderPdfPages(
         // a partial operator stream as a successful blank/partial canvas.
         await readKnowledgePdfOperatorList(page)
         const unscaled = page.getViewport({ scale: 1 })
-        const longestEdge = Math.max(unscaled.width, unscaled.height)
-        const scale = longestEdge > maxEdgePx ? maxEdgePx / longestEdge : 1
+        const scale = computePdfRenderScale(unscaled.width, unscaled.height, maxEdgePx)
         const viewport = page.getViewport({ scale })
-        const width = Math.max(1, Math.round(viewport.width))
-        const height = Math.max(1, Math.round(viewport.height))
+        const width = Math.min(maxEdgePx, Math.max(1, Math.round(viewport.width)))
+        const height = Math.min(maxEdgePx, Math.max(1, Math.round(viewport.height)))
         const canvas = document.createElement('canvas')
         canvas.width = width
         canvas.height = height

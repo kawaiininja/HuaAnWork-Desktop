@@ -549,6 +549,71 @@ describe('graceful degradation mapping (I-4)', () => {
     expect(pdfResult.transcribedVisionPages).toBe(0)
   })
 
+  test('an RPC rejection with knowledge-native-unavailable maps images and PDFs to vision-native-unavailable without HTTP', async () => {
+    const fetchCalls: FetchCall[] = []
+    let scaleCalls = 0
+    let renderCalls = 0
+    const rpcUnavailable: KnowledgeNativeCapability = {
+      revealInFolder: async () => undefined,
+      scaleImageForVision: async () => {
+        scaleCalls += 1
+        throw new Error('knowledge-native-unavailable')
+      },
+      renderPdfPages: async () => {
+        renderCalls += 1
+        throw new Error('knowledge-native-unavailable')
+      },
+    }
+    const transcriber = createTranscriber({
+      native: rpcUnavailable,
+      fetchImpl: recordingFetch(fetchCalls, () => chatResponse('never')),
+    })
+
+    const imageResult = await transcriber.transcribe(makeInput(imageWork('.png', 'image/png')))
+    expect(imageResult.status).toBe('skipped')
+    expect(imageResult.statusReason).toBe('vision-native-unavailable')
+    expect(imageResult.extractConfigHash).toBe(BASELINE_HASH)
+    expect(imageResult.transcribedVisionPages).toBe(0)
+
+    scaleCalls = 0
+    const embeddedScanResult = await transcriber.transcribe(
+      makeInput(pdfWork({ totalPages: 3, visionPages: embeddedPages([1, 2, 3]) })),
+    )
+    expect(embeddedScanResult.status).toBe('skipped')
+    expect(embeddedScanResult.statusReason).toBe('vision-native-unavailable')
+    expect(embeddedScanResult.extractConfigHash).toBe(BASELINE_HASH)
+    expect(scaleCalls).toBe(1)
+
+    const embeddedMixedResult = await transcriber.transcribe(
+      makeInput(pdfWork({ totalPages: 2, textSections: [textPage(1, '正文')], visionPages: embeddedPages([2]) })),
+    )
+    expect(embeddedMixedResult.status).toBe('partial')
+    expect(embeddedMixedResult.statusReason).toBe('vision-native-unavailable')
+    expect(embeddedMixedResult.extractMode).toBe('mixed')
+    expect(embeddedMixedResult.sections).toEqual([textPage(1, '正文')])
+    expect(embeddedMixedResult.extractConfigHash).toBe(BASELINE_HASH)
+
+    renderCalls = 0
+    const scanRenderResult = await transcriber.transcribe(
+      makeInput(pdfWork({ totalPages: 4, visionPages: scanPages(4) })),
+    )
+    expect(scanRenderResult.status).toBe('skipped')
+    expect(scanRenderResult.statusReason).toBe('vision-native-unavailable')
+    expect(scanRenderResult.extractConfigHash).toBe(BASELINE_HASH)
+    expect(renderCalls).toBe(1)
+
+    const mixedRenderResult = await transcriber.transcribe(
+      makeInput(pdfWork({ totalPages: 2, textSections: [textPage(1, '正文')], visionPages: scanPages(1, 2) })),
+    )
+    expect(mixedRenderResult.status).toBe('partial')
+    expect(mixedRenderResult.statusReason).toBe('vision-native-unavailable')
+    expect(mixedRenderResult.extractMode).toBe('mixed')
+    expect(mixedRenderResult.sections).toEqual([textPage(1, '正文')])
+    expect(mixedRenderResult.extractConfigHash).toBe(BASELINE_HASH)
+
+    expect(fetchCalls).toHaveLength(0)
+  })
+
   test('allowNetwork false with a public endpoint maps to vision-network-blocked without any transport call', async () => {
     const imageFetch: FetchCall[] = []
     const imageTranscriber = createTranscriber({

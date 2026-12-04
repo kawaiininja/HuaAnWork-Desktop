@@ -65,6 +65,7 @@ import {
   KNOWLEDGE_OFFSCREEN_TIMEOUT_MS,
   KNOWLEDGE_VISION_MAX_EDGE_PX,
   readKnowledgeImageHeader,
+  validateRenderPdfPagesInput,
   validateScaleImageInput,
 } from './knowledge-offscreen.ts'
 import type { ArtifactRef } from './client-huaanwork/rpc-types.ts'
@@ -1179,9 +1180,11 @@ export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCap
     input: KnowledgePdfRenderInput,
     signal?: AbortSignal,
   ): Promise<readonly KnowledgePdfRenderedPage[]> {
-    const deadlineMs = Date.now() + (input.timeoutMs ?? KNOWLEDGE_OFFSCREEN_TIMEOUT_MS)
+    if (this.quitting || signal?.aborted) throw new Error(KNOWLEDGE_ABORTED)
+    const validated = validateRenderPdfPagesInput(input)
+    const deadlineMs = Date.now() + (validated.timeoutMs ?? KNOWLEDGE_OFFSCREEN_TIMEOUT_MS)
     return await this.scheduleKnowledgeVisionTask(
-      taskSignal => this.performKnowledgePdfRender(input, taskSignal),
+      taskSignal => this.performKnowledgePdfRender(validated, taskSignal),
       signal,
       deadlineMs,
     )

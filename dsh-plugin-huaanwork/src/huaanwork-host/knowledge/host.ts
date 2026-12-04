@@ -569,6 +569,7 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
    */
   function notifySettingsChanged(): void {
     for (const kbId of [...records.keys()]) {
+      if (deletingIds.has(kbId)) continue
       void refreshStats(kbId).then(
         () => {
           if (!disposed) notifyChanged(kbId)
@@ -1013,6 +1014,10 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
     } catch (error) {
       maintainingIds.delete(kbId)
       throw error
+    }
+    if (queuedCount === 0) {
+      maintainingIds.delete(kbId)
+      return { accepted: true, queuedCount: 0 }
     }
     void done
       .catch((error: unknown) => {

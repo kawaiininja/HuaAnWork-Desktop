@@ -789,3 +789,21 @@ Expected: 全部退出码 `0`（含 `verify:bundled` 与 `verify:licenses`；不
 - **浏览器边界（如实标注）**：修复前曾以隔离 Vite 预览 + MOCK RPC 驱动真实 `KnowledgeBaseView` 完成点击走查（提交/取消/隐藏/中文错误/失败残留取消复现）。修复后的交互复验因本会话 Browser 面板未打开而**未执行**；组件状态机由 34 项 jsdom 真实渲染测试覆盖（含 A→B→A、重挂载、失败终态、计数归零、取消失败、重复提交）。**MOCK-RPC / jsdom 不替代正式应用、真实模型或 Windows 验收。**
 - **残余 Minor（接受延期，不阻断合并）**：原生清理 100 ms 超时未清完静默（非持久唯一 partition、永不复用）；头部预检严格拒绝带尾部字节的 WebP/TEM；`readKnowledgePdfOperatorList` 依赖 pdfjs 私有 `_renderPageChunk`（版本耦合，仅首次读新页）；尺寸仅比乘积；纯空格文字页过度触发视觉（fail-closed 可恢复）；夹具对象号 99 在 ≥48 页撞号（测试夹具注记）；抛错型字体降级整档 error 属既有 corrupt-PDF 契约；`queuedCount` 为受理语义可大于实处理（UI 用权威 `retryingSkipped`）；取消按钮待引擎 finally 帧才消失（再点幂等）。
 - **仍 PENDING/BLOCKED**：打包体积 `PACKAGED-PENDING`；真实打包离屏零出网/抓包、真实多模态端点、Host 换代/退出残留、Windows 全矩阵按上文矩阵保持未通过标记，不得以无头门禁或 MOCK 证据替换。
+
+### 合并评审校准与收口（2026-12-04 `/receiving-code-review`）
+
+对基于 `merge-base 6a19aaa158` / `HEAD e9ca89f5ae`（含未提交工作区 8 个文件，对应 `HEAD` 之上 7 处修复）的合并评审结论完成源码与测试核验（anti-sycophancy 复核），处置如下：
+
+1. **Important #1（确认）**：保留工作区 8 个未提交修复文件并完成重跑校验与文档收口；本文末仍保持**未执行 `git commit`** 以便审阅 diff 后提交合并。
+2. **Important #2（确认并修复）**：`sync-engine.ts` 新增 `VISION_DISABLED_RETRY_ALERT`（`kind: 'file_skipped'`, `level: 'warn'`, `detail: 'knowledge-vision-disabled'`），在 `runRetryBatch` 进入 `pool.extractFile` 前及 `transcribeVisionWork` / `storage.upsertDocument` 前检查 `!ctx.visionEnabled`，命中后中止本批并保留剩余 `partial` 文档与分片；`tests/huaanwork-host/knowledge-sync-engine.spec.ts` 新增对应回归测试。
+3. **Important #3（部分校准并修复）**：原评审“几乎 100% A4/Letter 扫描件退化”表述偏重——以像素为单位 `MediaBox` 且不超过 `8.38M px` 的扫描 PDF 仍可走内嵌图路径，但以 `72 pt/in` 计量的标准 A4/Letter 页面一旦进入离屏渲染（`595×842` / `612×792`）确实因 `scale = Math.min(1, ...)` 退化为 `1.0`（72 DPI）。已在 `src/knowledge-offscreen.ts` 新增 `KNOWLEDGE_PDF_RENDER_MAX_UPSCALE = 2` 与 `computePdfRenderScale(width, height, maxEdgePx)`（将离屏渲染放大倍率上限限制为 2x 并夹紧至 `[1, maxEdgePx]`，仅作用于 `src/knowledge-offscreen-renderer.ts` 的 `renderPdfPages`；光栅图 `computeScaledDimensions` / `scaleImage` 保持严格不放大），并在 `tests/knowledge-offscreen.spec.ts` 新增边界测试。
+4. **Minor #1（确认并修复）**：`sync-engine.ts` `retrySkipped` 在 `await stopSequence(runtime)` 后检查 `controller.signal.aborted || disposed`，并在 `enqueue` 内通过实时 `getExtractContext()` 复核 `liveCtx.visionEnabled` 后再查询候选，避免取消后仍写入 `file_error` 告警与冗余查询；`tests/huaanwork-host/knowledge-sync-engine.spec.ts` 新增回归测试。
+5. **Minor #2a（确认并修复）**：`src/electron-runtime.ts` `ElectronDesktopRuntime.renderPdfPages` 入口补充 `if (this.quitting || signal?.aborted) throw new Error(KNOWLEDGE_ABORTED)` 与 `validateRenderPdfPagesInput(input)`，使直调 runtime 与 bridge 契约一致；`tests/electron-runtime.spec.ts` 新增入口校验测试。
+6. **Minor #2b（拒绝，YAGNI）**：不在 `performKnowledgeImageScale` 引入额外 WebP 分块缩放机制。
+7. **Minor #3（拒绝）**：不在 `vision.ts` 重复前置 `workNetworkGateError`，保持 `knowledgeHttpFetch` 为单一网络门禁，避免无端更改 `invalid-url` 等既有错误分类。
+8. **Minor #4（撤回）**：保留 `extractors/pdf-text.ts` 中 `originalPdfBytes` 的防御性拷贝，遵循 `pdfjs` `getDocument({ data })` 可能 detach 底层 `ArrayBuffer` 的契约。
+9. **Minor #5（确认并修复）**：`src/client-huaanwork/KnowledgeBaseView.tsx` 在 `retryActive && retryableSkippedCount === 0` 时保留 `<span>正在补全扫描件…</span>` 与取消按钮并排提示；`tests/client-huaanwork/KnowledgeBaseView.spec.tsx` 新增断言覆盖。
+
+- **校准后全量门禁**：`env -u ELECTRON_RUN_AS_NODE corepack yarn check && git diff --check 6a19aaa158`，`2026-12-04 07:41:04–07:44:33 UTC`，**退出码 0**，`GIT_DIFF_CHECK_OK`；`dsh-plugin-huaanwork` 358 文件通过 / 4 跳过（362）、5660 测试通过 / 15 跳过（5675）；`dsh-community-market` 13 文件 / 303 测试；`market-server` 14 文件 / 244 测试；`update-server` 5 文件 / 88 测试；`agent-catalog-server` 7 文件 / 112 测试（CLI 15/15）；`verify-licenses` 705 包（10 bundled）；`verify-operation-reliability` 7 操作 / 18 故障契约；定向 6 文件（`knowledge-offscreen`、`electron-runtime`、`knowledge-vision`、`knowledge-sync-engine`、`knowledge-routes`、`KnowledgeBaseView`）365/365 通过，`knowledge-offscreen-renderer.js` 无 `sharp` 运行时引入且无裸 `pdfjs-dist` import。
+- **既有并发抖动如实记录**：首次重跑全量门禁时曾触发 M1 既有竞态 `tests/huaanwork-host/knowledge-lifecycle.spec.ts:790`（`resumeWatch({ awaitReconcile: false })` 与 `chmodSync(dirA, 0o000)` 并发竞态；本次 M2-2 未改动 `safe-read.ts` 与该测试文件），单独重跑 19/19 通过，随后完整全量门禁复跑 358/362 全绿通过。
+- **未变边界**：上方验收矩阵中标注的 `PACKAGED-PENDING`、`PENDING` 与 `BLOCKED` 实机/打包/Windows 验收项保持不变，均未宣称已通过。

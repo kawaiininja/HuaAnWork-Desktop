@@ -890,7 +890,13 @@ describe("KnowledgeBaseView 知识视图与请求序号", () => {
       "knowledge.list": () => ({
         knowledgeBases: [
           summary({ id: "kb-1", name: "正常库", phase: "watching" }),
-          summary({ id: "kb-2", name: "重建中库", phase: "rebuilding", syncingProgress: { completed: 1, total: 5 } }),
+          summary({
+            id: "kb-2",
+            name: "重建中库",
+            phase: "rebuilding",
+            syncingProgress: { completed: 1, total: 5 },
+            stats: statsWith(2),
+          }),
         ],
       }),
       "knowledge.wikiTree": () => ({ nodes: [] }),
@@ -907,6 +913,7 @@ describe("KnowledgeBaseView 知识视图与请求序号", () => {
     expect(buttonByText(view, "重建索引")?.disabled).toBe(true);
     expect(buttonByText(view, "删除知识库")?.disabled).toBe(true);
     expect(buttonByText(view, "整理待处理")?.disabled).toBe(true);
+    expect(buttonByText(view, "补全此前跳过或截断的扫描件（2 份）")?.disabled).toBe(true);
   });
 
   it("keeps the newer selection when an older docs response arrives late", async () => {
@@ -1020,35 +1027,35 @@ describe("KnowledgeBaseView 视觉补跑与原因文案", () => {
   });
 
   it("renders readable copy for the 6 vision reasons and all 13 legacy Office status reasons", async () => {
-    const reasons: ReadonlyArray<readonly [string, string]> = [
-      ["needs-vision", "未开启视觉转写，该图片或扫描件已跳过"],
-      ["partial-needs-vision", "文字页已入库，扫描页因未开启视觉转写而跳过"],
-      ["vision-page-limit", "视觉转写达到单文件页数上限，仅转写了前若干页"],
-      ["vision-native-unavailable", "视觉转写不可用：本机缺少图像缩放或 PDF 渲染能力"],
-      ["vision-network-blocked", "视觉转写请求被网络策略拦截"],
-      ["vision-failed", "视觉转写失败"],
-      ["legacy-doc-file-coordinates", "旧版 Word 邻接表（文件坐标）暂不支持"],
-      ["legacy-doc-headers-footers-unsupported", "页眉页脚/文本框等辅助内容可能未完整提取，正文仍保留"],
-      ["legacy-doc-fastsave-unsupported", "旧版 Word 快速保存文件暂不支持"],
-      ["legacy-doc-version-unsupported", "旧版 Word 版本暂不支持"],
-      ["legacy-doc-unsupported", "旧版 Word 文档暂不支持"],
-      ["legacy-xls-biff5-unsupported", "旧版 Excel（BIFF5）暂不支持"],
-      ["legacy-xls-unsupported", "旧版 Excel 文档暂不支持"],
-      ["legacy-ppt-incremental-unsupported", "旧版 PPT 增量保存文件暂不支持"],
-      ["legacy-ppt-unsupported", "旧版 PPT 文档暂不支持"],
-      ["legacy-office-container-mismatch", "文件扩展名与内部格式不一致"],
-      ["encrypted", "文件已加密，无法读取内容"],
-      ["corrupt-ole2", "文件结构损坏，无法读取内容"],
-      ["text-truncated", "文本超过单文档提取上限，已截断保留前部内容"],
+    const reasons: ReadonlyArray<readonly [string, "indexed" | "partial" | "skipped", string]> = [
+      ["needs-vision", "skipped", "未开启视觉转写，该图片或扫描件已跳过"],
+      ["partial-needs-vision", "partial", "文字页已入库，扫描页因未开启视觉转写而跳过"],
+      ["vision-page-limit", "partial", "视觉转写达到单文件页数上限，仅转写了前若干页"],
+      ["vision-native-unavailable", "skipped", "视觉转写不可用：本机缺少图像缩放或 PDF 渲染能力"],
+      ["vision-network-blocked", "skipped", "视觉转写请求被网络策略拦截"],
+      ["vision-failed", "skipped", "视觉转写失败"],
+      ["legacy-doc-file-coordinates", "indexed", "旧版 Word 文档已完整提取，引用定位到文件级"],
+      ["legacy-doc-headers-footers-unsupported", "partial", "页眉页脚/文本框等辅助内容可能未完整提取，正文仍保留"],
+      ["legacy-doc-fastsave-unsupported", "skipped", "旧版 Word 快速保存文件暂不支持，已跳过"],
+      ["legacy-doc-version-unsupported", "skipped", "旧版 Word（Word 95 及更早版本）暂不支持，已跳过"],
+      ["legacy-doc-unsupported", "skipped", "旧版 Word 文档暂不支持"],
+      ["legacy-xls-biff5-unsupported", "skipped", "旧版 Excel（BIFF5）暂不支持"],
+      ["legacy-xls-unsupported", "skipped", "旧版 Excel 文档暂不支持"],
+      ["legacy-ppt-incremental-unsupported", "skipped", "旧版 PPT 增量保存文件暂不支持"],
+      ["legacy-ppt-unsupported", "skipped", "旧版 PPT 文档暂不支持"],
+      ["legacy-office-container-mismatch", "skipped", "文件扩展名与内部格式不一致"],
+      ["encrypted", "skipped", "文件已加密，无法读取内容"],
+      ["corrupt-ole2", "skipped", "文件结构损坏，无法读取内容"],
+      ["text-truncated", "partial", "文本超过单文档提取上限，已截断保留前部内容"],
     ];
     stubRpc({
       "knowledge.list": () => ({ knowledgeBases: [summary()] }),
       "knowledge.docs": () => ({
-        docs: reasons.map(([reason], index) =>
+        docs: reasons.map(([reason, docStatus], index) =>
           doc({
             docId: `doc-${String(index)}`,
             relPath: `docs/reason-${String(index)}.pdf`,
-            status: "skipped",
+            status: docStatus,
             statusReason: reason,
           }),
         ),
@@ -1058,10 +1065,11 @@ describe("KnowledgeBaseView 视觉补跑与原因文案", () => {
     const view = await mount();
     await click(buttonByText(view, "文档与索引"));
     const text = view.textContent ?? "";
-    for (const [reason, label] of reasons) {
+    for (const [reason, , label] of reasons) {
       expect(text, reason).toContain(label);
       expect(text, reason).not.toContain(reason);
     }
+    expect(text).toContain("解析说明：旧版 Word 文档已完整提取，引用定位到文件级");
   });
 });
 
@@ -1086,6 +1094,7 @@ describe("KnowledgeBaseView 权威补跑状态机 (D-I2)", () => {
     });
     const view = await mount();
     // 计数为 0 但权威在途：取消入口仍显示，且无重复提交按钮。
+    expect(view.textContent).toContain("正在补全扫描件…");
     expect(buttonByText(view, "取消补跑")).not.toBeNull();
     expect(buttonByText(view, "补全此前跳过或截断的扫描件（0 份）")).toBeNull();
     // 切到 B 再回 A：取消入口恢复。
@@ -1132,14 +1141,15 @@ describe("KnowledgeBaseView 权威补跑状态机 (D-I2)", () => {
 
   it("never latches running for a zero-queuedCount acceptance", async () => {
     stubRpc({
-      "knowledge.list": () => ({ knowledgeBases: [summary({ stats: statsWith(0) })] }),
+      "knowledge.list": () => ({ knowledgeBases: [summary({ stats: statsWith(2) })] }),
       "knowledge.wikiTree": () => ({ nodes: [] }),
       "knowledge.retrySkipped": () => ({ accepted: true, queuedCount: 0 }),
     });
     const view = await mount();
-    // 计数 0 时无提交入口；直接经受理响应验证不会残留取消。
+    await click(buttonByText(view, "补全此前跳过或截断的扫描件（2 份）"));
+    expect(callsOf("knowledge.retrySkipped")).toEqual([[{ id: "kb-1" }]]);
+    expect(view.textContent).toContain("没有需要补全的扫描件");
     expect(buttonByText(view, "取消补跑")).toBeNull();
-    expect(view.textContent).not.toContain("补全此前跳过或截断的扫描件");
   });
 
   it("retains the running cancel entry when a cancel request fails", async () => {
@@ -1157,7 +1167,7 @@ describe("KnowledgeBaseView 权威补跑状态机 (D-I2)", () => {
     expect(view.textContent).toContain("知识库正在执行维护任务，请稍后重试");
   });
 
-  it("disables duplicate submit while a retry is running", async () => {
+  it("disables duplicate submit and other maintenance controls while a retry is running", async () => {
     stubRpc({
       "knowledge.list": () => ({ knowledgeBases: [summary({ retryingSkipped: true, stats: statsWith(3) })] }),
       "knowledge.wikiTree": () => ({ nodes: [] }),
@@ -1165,6 +1175,10 @@ describe("KnowledgeBaseView 权威补跑状态机 (D-I2)", () => {
     const view = await mount();
     const submit = buttonByText(view, "补全此前跳过或截断的扫描件（3 份）");
     expect(submit?.disabled).toBe(true);
+    expect(buttonByText(view, "重命名")?.disabled).toBe(true);
+    expect(buttonByText(view, "同步文件")?.disabled).toBe(true);
+    expect(buttonByText(view, "重建索引")?.disabled).toBe(true);
+    expect(buttonByText(view, "取消补跑")?.disabled).toBe(false);
     await click(submit);
     expect(callsOf("knowledge.retrySkipped")).toEqual([]);
   });

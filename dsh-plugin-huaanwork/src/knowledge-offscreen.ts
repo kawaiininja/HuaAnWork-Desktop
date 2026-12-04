@@ -286,6 +286,26 @@ export function computeScaledDimensions(width: number, height: number, maxEdgePx
   }
 }
 
+/** PDF 页面点坐标(72 pt/in)向 maxEdgePx 光栅化时的最大放大倍率，避免极小页过度放大。 */
+export const KNOWLEDGE_PDF_RENDER_MAX_UPSCALE = 2
+
+/**
+ * 计算 PDF 页(72 pt/in 用户空间)渲染到目标长边上限的缩放因子：
+ * 与位图 `computeScaledDimensions` 不同，A4(595×842 pt) / Letter(612×792 pt)
+ * 在 scale=1 仅 72 DPI，应按 maxEdgePx 适度放大至 ≤ 2× 以保证中文扫描件可读性，
+ * 超大页仍等比缩小至长边 ≤ maxEdgePx。
+ */
+export function computePdfRenderScale(width: number, height: number, maxEdgePx: number): number {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    throw new Error('computePdfRenderScale requires positive finite dimensions')
+  }
+  if (!Number.isInteger(maxEdgePx) || maxEdgePx <= 0) {
+    throw new Error('computePdfRenderScale requires a positive integer maxEdgePx')
+  }
+  const longest = Math.max(width, height)
+  return Math.min(KNOWLEDGE_PDF_RENDER_MAX_UPSCALE, maxEdgePx / longest)
+}
+
 function requireInputObject(method: string, value: unknown): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     throw new Error(`${method} requires an input object`)

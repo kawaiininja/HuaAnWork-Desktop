@@ -75,6 +75,12 @@ const LIST_DOCS_PAGE = 200
 const CLOUD_DEHYDRATED_REASON = 'cloud-placeholder-dehydrated'
 const FILE_TOO_LARGE_REASON = 'file-too-large'
 const MAX_FILES_EXCEEDED_REASON = 'max-files-exceeded'
+const VISION_DISABLED_RETRY_ALERT: AppendKnowledgeEventInput = {
+  kind: 'file_skipped',
+  level: 'warn',
+  summary: '视觉转写已关闭，已停止剩余扫描件补跑',
+  detail: 'knowledge-vision-disabled',
+}
 
 const IGNORED_FILE_NAMES: ReadonlySet<string> = new Set(['.ds_store', 'thumbs.db', 'desktop.ini'])
 const IGNORED_DIRECTORY_NAMES: ReadonlySet<string> = new Set(['.git', 'node_modules', '__pycache__', '.hg', '.svn'])
@@ -1904,10 +1910,11 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
           }
           if (extracted.hashOnly === true) continue
           // I-1 / hy4-2-I-1：重建路径与普通同步同口径——转写结果优先、页数取转写值。
+          const rebuildVisionSignal = runtime.visionAbort.signal
           const transcribed = extracted.visionWork !== undefined && ctx.visionEnabled
-            ? await transcribeVisionWork(runtime, file.relPath, extracted.visionWork, ctx, extracted, alertEvents, runtime.visionAbort.signal)
+            ? await transcribeVisionWork(runtime, file.relPath, extracted.visionWork, ctx, extracted, alertEvents, rebuildVisionSignal)
             : undefined
-          if (!isRuntimeLive(runtime)) {
+          if (!isRuntimeLive(runtime) || rebuildVisionSignal.aborted) {
             throw new KnowledgeSyncError('rebuild-failed', 'knowledge sync engine disposed during rebuild')
           }
           const doc = transcribed ?? extracted.doc
@@ -2036,6 +2043,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
     let skipped = 0
     let failed = 0
     let aborted = controller.signal.aborted
+    let probeLogged = false
     const alerts: AppendKnowledgeEventInput[] = []
     const bump = (): void => {
       if (runtime.progress === undefined) return
@@ -2053,7 +2061,48 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
         size: doc.size,
         mtimeMs: doc.mtimeMs,
       }
+      const probe = probeCloud(file.absPath)
+      if (probe === 'dehydrated') {
+        // 规格 §6.1：补跑阶段若文件已退回未水合云占位，绝不 open() / 触发视觉解析。
+        try {
+          await storage.upsertDocument(kbId, skippedInput(runtime, file, CLOUD_DEHYDRATED_REASON))
+          skipped += 1
+          alerts.push({
+            kind: 'file_skipped',
+            level: 'warn',
+            summary: `跳过文件（${CLOUD_DEHYDRATED_REASON}）: ${doc.relPath}`,
+            detail: CLOUD_DEHYDRATED_REASON,
+            relPath: doc.relPath,
+          })
+        } catch (writeError) {
+          failed += 1
+          const message = maskSecrets(describeError(writeError))
+          alerts.push({
+            kind: 'file_error',
+            level: 'error',
+            summary: `写入失败（${message}）: ${doc.relPath}`,
+            detail: message,
+            relPath: doc.relPath,
+          })
+        }
+        bump()
+        continue
+      }
+      if (probe === 'probe-unavailable' && !probeLogged) {
+        probeLogged = true
+        alerts.push({
+          kind: 'cloud_probe_unavailable',
+          level: 'info',
+          summary: '云盘占位属性探针不可用，按普通本地文件继续索引',
+          detail: 'cloud-placeholder-probe-unavailable',
+        })
+      }
       const ctx = getExtractContext()
+      if (!ctx.visionEnabled) {
+        alerts.push(VISION_DISABLED_RETRY_ALERT)
+        aborted = true
+        break
+      }
       let extracted: ExtractionFileResult
       try {
         extracted = await pool.extractFile(kbId, {
@@ -2066,6 +2115,10 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
           maxVisionPdfPages: ctx.maxVisionPdfPages,
         }, controller.signal)
       } catch (error) {
+        if (controller.signal.aborted || epoch !== runtime.epoch || !isRuntimeLive(runtime)) {
+          aborted = true
+          break
+        }
         failed += 1
         const message = maskSecrets(describeError(error))
         alerts.push({
@@ -2138,6 +2191,11 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
       if (extracted.hashOnly === true) {
         bump()
         continue
+      }
+      if (!getExtractContext().visionEnabled) {
+        alerts.push(VISION_DISABLED_RETRY_ALERT)
+        aborted = true
+        break
       }
       const transcribed = extracted.visionWork !== undefined && ctx.visionEnabled
         ? await transcribeVisionWork(runtime, doc.relPath, extracted.visionWork, ctx, extracted, alerts, visionSignal)
@@ -2262,25 +2320,32 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
       releasePreparation()
       throw error
     }
-    if (docs.length === 0) {
-      releasePreparation()
-      return { queuedCount: 0, done: Promise.resolve() }
-    }
     if (!isRuntimeLive(runtime)) {
       releasePreparation()
       throw new KnowledgeSyncError('knowledge-base-busy', `knowledge base ${kbId} was stopped before retry`)
+    }
+    if (controller.signal.aborted || docs.length === 0) {
+      releasePreparation()
+      return { queuedCount: 0, done: Promise.resolve() }
     }
     const docsSnapshot = [...docs]
     const done = (async (): Promise<void> => {
       try {
         await stopSequence(runtime)
+        if (controller.signal.aborted || disposed) return
         if (!isRuntimeLive(runtime)) {
           throw new KnowledgeSyncError('knowledge-base-busy', `knowledge base ${kbId} was stopped before retry`)
         }
         const runEpoch = runtime.epoch
         await enqueue(runtime, async () => {
+          if (controller.signal.aborted || disposed || !isRuntimeLive(runtime)) return
+          const liveCtx = getExtractContext()
+          if (!liveCtx.visionEnabled) {
+            await appendRuntimeEvent(runtime, VISION_DISABLED_RETRY_ALERT)
+            return
+          }
           // C-I4：旧链停稳后在串行批内重验候选，绝不强制重提已失效的旧快照。
-          const stable = await storage.listRetryableSkippedDocs(kbId, ctx.extractConfigHash, true)
+          const stable = await storage.listRetryableSkippedDocs(kbId, liveCtx.extractConfigHash, true)
           const eligibleKeys = new Set(stable.map(doc => doc.relPath))
           const eligible = docsSnapshot.filter(doc => eligibleKeys.has(doc.relPath))
           await runRetryBatch(runtime, eligible, controller, runEpoch)

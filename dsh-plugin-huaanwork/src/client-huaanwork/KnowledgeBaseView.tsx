@@ -199,10 +199,10 @@ const DOC_STATUS_REASON_LABELS: Readonly<Record<string, string>> = {
   "vision-network-blocked": "视觉转写请求被网络策略拦截（需允许访问该端点）",
   "vision-failed": "视觉转写失败，可稍后重试",
   // 旧版 Office / 损坏 / 截断（M2-1 既有 13 个原因）
-  "legacy-doc-file-coordinates": "旧版 Word 邻接表（文件坐标）暂不支持，正文可能未完整提取",
+  "legacy-doc-file-coordinates": "旧版 Word 文档已完整提取，引用定位到文件级",
   "legacy-doc-headers-footers-unsupported": "页眉页脚/文本框等辅助内容可能未完整提取，正文仍保留",
-  "legacy-doc-fastsave-unsupported": "旧版 Word 快速保存文件暂不支持，正文可能未完整提取",
-  "legacy-doc-version-unsupported": "旧版 Word 版本暂不支持，正文可能未完整提取",
+  "legacy-doc-fastsave-unsupported": "旧版 Word 快速保存文件暂不支持，已跳过",
+  "legacy-doc-version-unsupported": "旧版 Word（Word 95 及更早版本）暂不支持，已跳过",
   "legacy-doc-unsupported": "旧版 Word 文档暂不支持",
   "legacy-xls-biff5-unsupported": "旧版 Excel（BIFF5）暂不支持",
   "legacy-xls-unsupported": "旧版 Excel 文档暂不支持",
@@ -975,12 +975,12 @@ export default function KnowledgeBaseView({
   }, [bases, search]);
 
   const eventRows = useMemo(() => groupSyncBatches(events), [events]);
-  const maintenanceLocked = busy !== null || active?.phase === "rebuilding";
   const activePhase = active?.phase ?? null;
   const retryableSkippedCount = active?.stats.retryableSkippedDocs ?? 0;
   // D-I2：取消入口以权威 retryingSkipped 为准，独立于候选计数；本地待决只覆盖请求—状态帧间隙。
   const retryRunning = active?.retryingSkipped === true;
   const retryActive = retryRunning || retryPending;
+  const maintenanceLocked = busy !== null || active?.phase === "rebuilding" || retryActive;
 
   return (
     <div className="page-view kb-page">
@@ -1138,12 +1138,14 @@ export default function KnowledgeBaseView({
                         <span>有 {retryableSkippedCount} 份扫描件因未开启视觉、视觉失败或超过页数上限被跳过/截断。</span>
                         <span className="hint">{RETRY_SKIPPED_HINT}</span>
                       </>
-                    ) : null}
+                    ) : (
+                      <span>正在补全扫描件…</span>
+                    )}
                     {retryableSkippedCount > 0 ? (
                       <button
                         type="button"
                         className="btn"
-                        disabled={busy !== null || retryActive}
+                        disabled={maintenanceLocked}
                         onClick={() => void runRetrySkipped()}
                       >
                         {busy === "retry" && !retryActive

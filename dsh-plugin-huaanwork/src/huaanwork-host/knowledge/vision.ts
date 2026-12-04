@@ -164,6 +164,10 @@ function nativeUnavailableFailure(): VisionFailure {
   )
 }
 
+function isNativeUnavailableError(error: unknown): boolean {
+  return describeError(error) === 'knowledge-native-unavailable'
+}
+
 function endpointOf(config: ResolvedVisionConfig): ChatEndpoint | undefined {
   const endpoint = config.endpoint
   if (!config.enabled || endpoint === undefined) return undefined
@@ -372,6 +376,7 @@ export function createKnowledgeVisionTranscriber(options: {
       )
     } catch (error) {
       if (args.signal.aborted) throw abortError()
+      if (isNativeUnavailableError(error)) return { ok: false, failure: nativeUnavailableFailure() }
       return {
         ok: false,
         failure: failure('vision-failed', `视觉图片缩放失败：${describeError(error)}`),
@@ -420,7 +425,9 @@ export function createKnowledgeVisionTranscriber(options: {
         format,
         [],
         0,
-        failure('vision-failed', `视觉图片缩放失败：${describeError(error)}`),
+        isNativeUnavailableError(error)
+          ? nativeUnavailableFailure()
+          : failure('vision-failed', `视觉图片缩放失败：${describeError(error)}`),
       )
     }
     if (signal.aborted) throw abortError()
@@ -546,7 +553,9 @@ export function createKnowledgeVisionTranscriber(options: {
         )
       } catch (error) {
         if (signal.aborted) throw abortError()
-        failed = failure('vision-failed', `PDF 离屏渲染失败：${describeError(error)}`)
+        failed = isNativeUnavailableError(error)
+          ? nativeUnavailableFailure()
+          : failure('vision-failed', `PDF 离屏渲染失败：${describeError(error)}`)
         break
       }
       if (signal.aborted) throw abortError()

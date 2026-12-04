@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { buildScannedImagePdf, buildVisionImageHeader } from './fixtures/knowledge/generators.ts'
 import { readKnowledgeImageHeader, validateKnowledgeImageByteLength } from '../src/knowledge-offscreen.ts'
 import {
+  computePdfRenderScale,
   computeScaledDimensions,
   createKnowledgeOffscreenPartition,
   installKnowledgeOffscreenGuards,
@@ -15,6 +16,7 @@ import {
   KNOWLEDGE_OFFSCREEN_MAX_PDF_BYTES,
   KNOWLEDGE_OFFSCREEN_TIMEOUT_MS,
   knowledgeOffscreenWindowOptions,
+  KNOWLEDGE_PDF_RENDER_MAX_UPSCALE,
   KNOWLEDGE_VISION_MAX_EDGE_PX,
   validateRenderPdfPagesInput,
   validateScaleImageInput,
@@ -203,6 +205,40 @@ describe('computeScaledDimensions', () => {
 
   it('never upscales images already within the max edge', () => {
     expect(computeScaledDimensions(800, 600, 1568)).toEqual({ width: 800, height: 600 })
+  })
+})
+
+describe('computePdfRenderScale', () => {
+  it('scales standard A4 and US Letter PDF pages up to maxEdgePx within the 2x cap', () => {
+    const a4Scale = computePdfRenderScale(595.28, 841.89, 1568)
+    expect(a4Scale).toBeGreaterThan(1.8)
+    expect(a4Scale).toBeLessThan(KNOWLEDGE_PDF_RENDER_MAX_UPSCALE)
+    expect(Math.round(595.28 * a4Scale)).toBe(1109)
+    expect(Math.round(841.89 * a4Scale)).toBe(1568)
+
+    const letterScale = computePdfRenderScale(612, 792, 1568)
+    expect(Math.round(612 * letterScale)).toBe(1212)
+    expect(Math.round(792 * letterScale)).toBe(1568)
+  })
+
+  it('downscales oversized pages and caps tiny pages at 2x', () => {
+    const a0Scale = computePdfRenderScale(2384, 3370, 1568)
+    expect(a0Scale).toBeLessThan(1)
+    expect(Math.round(3370 * a0Scale)).toBe(1568)
+
+    const tinyScale = computePdfRenderScale(100, 100, 1568)
+    expect(tinyScale).toBe(2)
+    expect(Math.round(100 * tinyScale)).toBe(200)
+
+    const smallCapScale = computePdfRenderScale(595.28, 841.89, 64)
+    expect(Math.round(841.89 * smallCapScale)).toBe(64)
+  })
+
+  it('rejects invalid page dimensions or non-positive maxEdgePx', () => {
+    expect(() => computePdfRenderScale(0, 842, 1568)).toThrow(/positive finite/)
+    expect(() => computePdfRenderScale(595, -1, 1568)).toThrow(/positive finite/)
+    expect(() => computePdfRenderScale(595, 842, 0)).toThrow(/positive integer/)
+    expect(() => computePdfRenderScale(595, 842, 1568.5)).toThrow(/positive integer/)
   })
 })
 
