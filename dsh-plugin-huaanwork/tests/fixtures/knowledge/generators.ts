@@ -404,6 +404,14 @@ export interface ScannedPdfOptions {
   readonly imageKind?: 'rgb' | 'rgba' | 'gray1'
   /** 生成必然解码失败（DCT 垃圾字节）的图像，回归「安全回退离屏渲染」。 */
   readonly brokenImage?: boolean
+  /** Geometry/content counterexamples; defaults describe an upright, full-page scan. */
+  readonly pageWidth?: number
+  readonly pageHeight?: number
+  readonly pageAttributes?: string
+  readonly imageTransform?: string
+  readonly beforeImage?: string
+  readonly afterImage?: string
+  readonly solidMask?: boolean
 }
 
 function buildScannedImageXObjectData(
@@ -469,12 +477,14 @@ export function buildScannedImagePdf(pageCount: number, options: ScannedPdfOptio
   ]
   const pageContents: Buffer[] = []
   if (mode === 'image') {
-    const image = buildScannedImageXObjectData({
-      width,
-      height,
-      kind: options.imageKind ?? 'rgb',
-      broken: options.brokenImage === true,
-    })
+    const image = options.solidMask === true
+      ? { colorSpace: '/DeviceGray', bitsPerComponent: 1, filter: '/ImageMask true', data: Buffer.from([0]) }
+      : buildScannedImageXObjectData({
+          width,
+          height,
+          kind: options.imageKind ?? 'rgb',
+          broken: options.brokenImage === true,
+        })
     objects.push(Buffer.concat([
       Buffer.from(
         `3 0 obj\n<< /Type /XObject /Subtype /Image /Width ${String(width)} /Height ${String(height)} `
@@ -485,7 +495,8 @@ export function buildScannedImagePdf(pageCount: number, options: ScannedPdfOptio
       image.data,
       Buffer.from('\nendstream\nendobj\n', 'latin1'),
     ]))
-    const drawImage = Buffer.from(`q ${String(width)} 0 0 ${String(height)} 0 0 cm /Im1 Do Q`, 'latin1')
+    const transform = options.imageTransform ?? `${String(width)} 0 0 ${String(height)} 0 0`
+    const drawImage = Buffer.from(`${options.beforeImage ?? ''} q ${transform} cm /Im1 Do Q ${options.afterImage ?? ''}`, 'latin1')
     for (let index = 0; index < pages; index += 1) pageContents.push(drawImage)
   } else {
     const drawVector = Buffer.from('0 0 500 700 re f', 'latin1')
@@ -494,10 +505,12 @@ export function buildScannedImagePdf(pageCount: number, options: ScannedPdfOptio
   for (let index = 0; index < pages; index += 1) {
     const pageObjectNumber = firstPageObjectNumber + index * 2
     const contentObjectNumber = pageObjectNumber + 1
-    const resources = mode === 'image' ? '<< /XObject << /Im1 3 0 R >> >>' : '<< >>'
+    const resources = mode === 'image'
+      ? '<< /XObject << /Im1 3 0 R >> /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >>'
+      : '<< >>'
     objects.push(pdfTextObject(
-      `${String(pageObjectNumber)} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] `
-      + `/Resources ${resources} /Contents ${String(contentObjectNumber)} 0 R >>\nendobj\n`,
+      `${String(pageObjectNumber)} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${String(options.pageWidth ?? width)} ${String(options.pageHeight ?? height)}] `
+      + `${options.pageAttributes ?? ''} /Resources ${resources} /Contents ${String(contentObjectNumber)} 0 R >>\nendobj\n`,
     ))
     objects.push(pdfStreamObject(contentObjectNumber, pageContents[index] ?? Buffer.alloc(0)))
   }

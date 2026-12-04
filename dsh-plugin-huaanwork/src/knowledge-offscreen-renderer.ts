@@ -22,6 +22,7 @@
  */
 
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs'
+import { KNOWLEDGE_OFFSCREEN_MAX_DECODED_BYTES, readKnowledgePdfOperatorList } from './knowledge-offscreen.ts'
 // @ts-expect-error -- pdf.worker.mjs 不随包提供类型声明;副作用导入安装 globalThis.pdfjsWorker。
 import { WorkerMessageHandler } from 'pdfjs-dist/legacy/build/pdf.worker.mjs'
 
@@ -167,6 +168,9 @@ async function renderPdfPages(
     useSystemFonts: false,
     disableFontFace: true,
     isOffscreenCanvasSupported: false,
+    isImageDecoderSupported: false,
+    maxImageSize: Math.floor(KNOWLEDGE_OFFSCREEN_MAX_DECODED_BYTES / 4),
+    stopAtErrors: true,
   } as PdfDocumentInitParameters)
   try {
     const documentProxy = await loadingTask.promise
@@ -174,6 +178,9 @@ async function renderPdfPages(
     for (const pageNumber of pages) {
       const page = await documentProxy.getPage(pageNumber)
       try {
+        // Validate complete decoding before render: pdfjs can otherwise finish
+        // a partial operator stream as a successful blank/partial canvas.
+        await readKnowledgePdfOperatorList(page)
         const unscaled = page.getViewport({ scale: 1 })
         const longestEdge = Math.max(unscaled.width, unscaled.height)
         const scale = longestEdge > maxEdgePx ? maxEdgePx / longestEdge : 1

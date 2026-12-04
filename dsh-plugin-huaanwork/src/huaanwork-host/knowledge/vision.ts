@@ -136,7 +136,7 @@ function normalizeRequestTimeout(value: number | undefined): number {
 /** 注入更小正整数仅测试缝；非法值回落共享硬常量 `MAX_VISION_PDF_PAGES = 50`。 */
 function normalizePageLimit(value: number | undefined): number {
   if (value === undefined || !Number.isFinite(value) || value < 1) return MAX_VISION_PDF_PAGES
-  return Math.max(1, Math.trunc(value))
+  return Math.min(MAX_VISION_PDF_PAGES, Math.max(1, Math.trunc(value)))
 }
 
 function abortError(): Error {
@@ -324,13 +324,26 @@ export function createKnowledgeVisionTranscriber(options: {
   /** 全局串行队列尾：每个任务的 settle（含拒绝）后下一个才启动，严格并发 1。 */
   let tail: Promise<unknown> = Promise.resolve()
 
-  function enqueue<T>(task: () => Promise<T>): Promise<T> {
-    const run = tail.then(task)
-    tail = run.then(
-      () => undefined,
-      () => undefined,
-    )
-    return run
+  function enqueue(input: VisionTranscribeInput): Promise<VisionTranscribeResult> {
+    if (disposed || input.signal?.aborted === true) return Promise.reject(abortError())
+    const controller = new AbortController()
+    activeControllers.add(controller)
+    const result = Promise.withResolvers<VisionTranscribeResult>()
+    const onAbort = (): void => { result.reject(abortError()) }
+    const onExternalAbort = (): void => { controller.abort() }
+    controller.signal.addEventListener('abort', onAbort, { once: true })
+    input.signal?.addEventListener('abort', onExternalAbort, { once: true })
+    const cleanup = (): void => {
+      activeControllers.delete(controller)
+      controller.signal.removeEventListener('abort', onAbort)
+      input.signal?.removeEventListener('abort', onExternalAbort)
+    }
+    // Caller cancellation settles immediately, including queued work. The tail
+    // follows actual execution, NOT the caller's result, so a canceled queued
+    // job can never let its successor overlap the still-running predecessor.
+    const run = tail.then(() => transcribeInner(input, controller.signal))
+    tail = run.then(result.resolve, result.reject).then(cleanup)
+    return result.promise
   }
 
   async function transcribeEmbeddedImage(args: {
@@ -628,40 +641,19 @@ export function createKnowledgeVisionTranscriber(options: {
     }
   }
 
-  function transcribeInner(input: VisionTranscribeInput): Promise<VisionTranscribeResult> {
-    if (disposed || input.signal?.aborted === true) return Promise.reject(abortError())
+  function transcribeInner(input: VisionTranscribeInput, signal: AbortSignal): Promise<VisionTranscribeResult> {
+    if (disposed || signal.aborted) return Promise.reject(abortError())
     const endpoint = endpointOf(input.visionConfig)
     if (endpoint === undefined) {
       return Promise.reject(new Error('knowledge vision transcription requires an enabled vision model'))
     }
-    const controller = new AbortController()
-    activeControllers.add(controller)
-    const external = input.signal
-    const onExternalAbort = (): void => controller.abort()
-    external?.addEventListener('abort', onExternalAbort, { once: true })
-    const cleanup = (): void => {
-      activeControllers.delete(controller)
-      external?.removeEventListener('abort', onExternalAbort)
-    }
-    return (async () => {
-      try {
-        if (disposed || external?.aborted === true) {
-          controller.abort()
-          throw abortError()
-        }
-        if (input.visionWork.kind === 'image') {
-          return await transcribeImageWork(input, endpoint, controller.signal)
-        }
-        return await transcribePdfWork(input, endpoint, controller.signal)
-      } finally {
-        cleanup()
-      }
-    })()
+    if (input.visionWork.kind === 'image') return transcribeImageWork(input, endpoint, signal)
+    return transcribePdfWork(input, endpoint, signal)
   }
 
   return {
     transcribe(input: VisionTranscribeInput): Promise<VisionTranscribeResult> {
-      return enqueue(() => transcribeInner(input))
+      return enqueue(input)
     },
     async dispose(): Promise<void> {
       disposed = true

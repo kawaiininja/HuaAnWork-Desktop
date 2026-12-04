@@ -685,7 +685,119 @@ describe('knowledge vision extraction handoff (M2-2 Task 4)', () => {
     expect(blank.visionWork).toBeUndefined()
   })
 
-  it('extracts a dominant embedded page image as PNG from page.objs and shared g_* commonObjs', async () => {
+  it.each([1, 29, 30])('retains a nonvisual %i-character page as text', async (length) => {
+    const text = 'A'.repeat(length)
+    const doc = await extractFromBuffer({ buffer: buildMultiPageAsciiPdf([text]), ext: '.pdf', visionEnabled: true })
+    expect(doc).toMatchObject({ status: 'indexed', parsedPages: 1, totalPages: 1 })
+    expect(doc.sections).toEqual([{ headingPath: '', locator: { kind: 'page', page: 1, mode: 'text' }, text }])
+    expect(doc.visionWork).toBeUndefined()
+  })
+
+  it('retains short text among blank/long pages and applies the existing text budget', async () => {
+    const pages = ['', 'X', 'A'.repeat(29), 'B'.repeat(30)]
+    const doc = await extractFromBuffer({ buffer: buildMultiPageAsciiPdf(pages), ext: '.pdf' })
+    expect(doc.parsedPages).toBe(3)
+    expect(doc.sections.map(section => section.text)).toEqual(pages.slice(1))
+    const capped = await extractFromBuffer({ buffer: buildMultiPageAsciiPdf(pages), ext: '.pdf', maxDocTextBytes: 10 })
+    expect(capped).toMatchObject({ status: 'partial', statusReason: 'text-truncated', parsedPages: 2 })
+    expect(capped.sections.map(section => section.text).join('')).toBe(`X${'A'.repeat(9)}`)
+  })
+
+  it.each([
+    ['small image with short label', { imageTransform: '80 0 0 60 100 100', afterImage: 'BT /F1 12 Tf 20 20 Td (SECRET LABEL) Tj ET' }],
+    ['full image with short label', { afterImage: 'BT /F1 12 Tf 20 20 Td (SECRET LABEL) Tj ET' }],
+    ['additional vector', { afterImage: '0 0 100 100 re f' }],
+    ['rotated page', { pageAttributes: '/Rotate 90' }],
+    ['cropped page', { pageAttributes: '/CropBox [100 100 500 500]' }],
+    ['clip', { beforeImage: '0 0 400 300 re W n' }],
+    ['mirrored image', { imageTransform: '-800 0 0 600 800 0' }],
+    ['extra transform', { beforeImage: '1 0 0 1 20 20 cm' }],
+    ['non-equivalent aspect ratio', { pageWidth: 612, pageHeight: 792, imageTransform: '612 0 0 792 0 0' }],
+    ['image exceeds visible page', { pageWidth: 612, pageHeight: 792 }],
+  ] as const)('renders the full page rather than extracting an unsafe XObject: %s', async (_label, options) => {
+    const bytes = buildScannedImagePdf(1, options)
+    const doc = await extractFromBuffer({ buffer: Buffer.from(bytes), ext: '.pdf', visionEnabled: true })
+    const work = doc.visionWork
+    if (work === undefined || work.kind !== 'pdf') throw new Error('expected visual fallback')
+    expect(work.visionPages.map(candidate => candidate.page)).toEqual([1])
+    expect(work.visionPages[0]?.embeddedImage).toBeUndefined()
+    expect(work.pdfBytes).toBeDefined()
+    expect(Buffer.from(work.pdfBytes!).equals(bytes)).toBe(true)
+  })
+
+  it('detects the real pdfjs solid-color image mask instead of indexing it as blank', async () => {
+    const doc = await extractFromBuffer({
+      buffer: buildScannedImagePdf(1, { solidMask: true, imageWidth: 1, imageHeight: 1, pageWidth: 800, pageHeight: 600, imageTransform: '800 0 0 600 0 0' }),
+      ext: '.pdf', visionEnabled: true,
+    })
+    expect(doc).toMatchObject({ status: 'skipped', statusReason: 'needs-vision' })
+    expect(doc.visionWork).toMatchObject({ kind: 'pdf', visionPages: [{ page: 1 }] })
+    expect(doc.visionWork?.kind === 'pdf' && doc.visionWork.pdfBytes).toBeTruthy()
+  })
+
+  it.each([
+    'paintImageMaskXObjectGroup', 'paintInlineImageXObjectGroup', 'paintImageMaskXObjectRepeat',
+    'paintSolidColorImageMask', 'closeStroke', 'eoFillStroke', 'closeFillStroke', 'closeEOFillStroke', 'rawFillPath',
+    'unknown-future-visual-op',
+  ])('conservatively detects visual operator %s without permitting direct extraction', async (name) => {
+    blockOptionalCanvasAddon()
+    const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs')
+    const ops = pdfjs.OPS as unknown as Record<string, number>
+    const page = {
+      _renderPageChunk: (_chunk: unknown) => undefined,
+      async getOperatorList() {
+        this._renderPageChunk({ lastChunk: true })
+        return { fnArray: [ops[name] ?? 9999], argsArray: [[]] }
+      },
+    }
+    const detection = await detectVisualPage(pdfjs as unknown as Parameters<typeof detectVisualPage>[0], page)
+    expect(detection.visual).toBe(true)
+    expect(detection.imageObjects).toEqual([])
+  })
+
+  it('rejects a real over-limit PDF image before resolving any decoded image object', async () => {
+    blockOptionalCanvasAddon()
+    const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs')
+    pdfjs.GlobalWorkerOptions.workerSrc = pathToFileURL(createRequire(import.meta.url).resolve('pdfjs-dist/legacy/build/pdf.worker.mjs')).href
+    const scratchTask = pdfjs.getDocument({ data: Uint8Array.from(buildMultiPageAsciiPdf([''])) })
+    const page = await (await scratchTask.promise).getPage(1)
+    const prototype = Object.getPrototypeOf(page) as { getOperatorList: () => Promise<{ fnArray: number[]; argsArray: unknown[][] }> }
+    const original = prototype.getOperatorList
+    const errors: string[] = []
+    const decodedBytes: number[] = []
+    prototype.getOperatorList = async function (this: typeof page) {
+      try {
+        const list = await original.call(this)
+        for (let index = 0; index < list.fnArray.length; index += 1) {
+          if (list.fnArray[index] !== pdfjs.OPS.paintImageXObject) continue
+          const id = String(list.argsArray[index]?.[0])
+          const image = await readPdfObjectWithTimeout(id.startsWith('g_') ? this.commonObjs : this.objs, id, 1000) as { data?: Uint8Array } | undefined
+          if (image?.data !== undefined) decodedBytes.push(image.data.byteLength)
+        }
+        return list
+      } catch (error) {
+        errors.push(String(error))
+        throw error
+      }
+    }
+    try {
+      // ~8.85M pixels: controlled ~26MB RGB fixture, not an OOM-scale probe.
+      for (const visionEnabled of [false, true]) {
+        const doc = await extractFromBuffer({ buffer: buildScannedImagePdf(1, { imageWidth: 3050, imageHeight: 2900 }), ext: '.pdf', visionEnabled })
+        expect(doc).toMatchObject({ status: 'skipped', statusReason: 'needs-vision' })
+        if (visionEnabled) expect(doc.visionWork).toMatchObject({ kind: 'pdf', visionPages: [{ page: 1 }] })
+      }
+      expect(decodedBytes).toEqual([])
+      // pdfjs 6.5 can resolve an incomplete list before rejecting its capability;
+      // the product must detect incomplete delivery, not depend on that rejection.
+      expect(errors.every(error => error.includes('maximum allowed size'))).toBe(true)
+    } finally {
+      prototype.getOperatorList = original
+      await scratchTask.destroy()
+    }
+  })
+
+  it('extracts an equivalent whole-page image as PNG from page.objs and shared g_* commonObjs', async () => {
     const doc = await extractFromBuffer({ buffer: buildScannedImagePdf(2), ext: '.pdf', visionEnabled: true })
     expect(doc).toMatchObject({
       status: 'skipped',

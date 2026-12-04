@@ -5,6 +5,7 @@
  * 拦截表现与 partition 对抗探针在 Task 3 用真实 Electron 实测。
  */
 import { describe, expect, it, vi } from 'vitest'
+import { buildScannedImagePdf } from './fixtures/knowledge/generators.ts'
 import {
   computeScaledDimensions,
   createKnowledgeOffscreenPartition,
@@ -21,6 +22,25 @@ import {
 } from '../src/knowledge-offscreen.ts'
 
 const PARTITION = 'huaanwork-kb-vision-test'
+
+it('rejects an oversized PDF image in the real offscreen pdfjs path before canvas allocation', async () => {
+  await import('../src/knowledge-offscreen-renderer.ts')
+  const bridge = (globalThis as unknown as {
+    __huaanworkKnowledgeOffscreen: {
+      pushPdfChunk(base64: string): void
+      renderPdfPages(pages: number[], maxEdge: number): Promise<unknown>
+      dispose(): void
+    }
+  }).__huaanworkKnowledgeOffscreen
+  // Tiny DCT stream, huge declared dimensions; never allocate the claimed bitmap.
+  const bytes = buildScannedImagePdf(1, { imageWidth: 6000, imageHeight: 6000, brokenImage: true })
+  bridge.pushPdfChunk(bytes.toString('base64'))
+  try {
+    await expect(bridge.renderPdfPages([1], 1568)).rejects.toThrow(/incomplete PDF operator list|maximum allowed size/u)
+  } finally {
+    bridge.dispose()
+  }
+})
 
 function fakeSession(): {
   session: KnowledgeOffscreenSessionLike

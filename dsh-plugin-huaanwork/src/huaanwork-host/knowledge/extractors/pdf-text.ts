@@ -14,7 +14,7 @@
  * 页级策略（M2-2）：视觉页是**合取**（规格 §6.3）——先数非空白字符，
  * `>= MIN_TEXT_PAGE_CHARS` 的页一律当文字页（不再取操作符）；只有少字页
  * 才取 `getOperatorList()`，命中图像或绘图操作符才是视觉页；少字且无
- * 图像/绘图（含纯空白）当普通空页，不记 `needs-vision`。少字页的操作符流
+ * 图像/绘图的非空正文仍保留为文字页，只有真正空白才当空页。少字页的操作符流
  * 解析失败时按视觉页 fail-closed，绝不静默丢弃可能需要视觉转写的内容。
  *
  * 视觉页在 `visionEnabled === true` 时把页坐标放进 `visionWork.visionPages`，
@@ -34,6 +34,7 @@ import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { deflateSync } from 'node:zlib'
 
+import { readKnowledgePdfOperatorList } from '../../../knowledge-offscreen.ts'
 import { MAX_DOC_TEXT_BYTES, MAX_VISION_WORK_EMBEDDED_BYTES, toIndependentUint8Array } from '../types.ts'
 import type { ExtractedDocument, ExtractedSection, ExtractionVisionWork, PdfVisionCandidate, PdfVisionEmbeddedImage } from '../types.ts'
 import { truncateToUtf8Bytes } from './text.ts'
@@ -104,6 +105,9 @@ export interface PdfObjectReadSource {
 }
 
 interface PdfPageProxy {
+  readonly view: readonly number[]
+  readonly rotate: number
+  readonly userUnit: number
   getTextContent(): Promise<PdfTextContent>
   getOperatorList(): Promise<PdfOperatorList>
   readonly objs: PdfObjectReadSource
@@ -191,17 +195,28 @@ const IMAGE_OPERATOR_NAMES = [
   'paintInlineImageXObject',
   'paintImageMaskXObject',
   'paintImageXObjectRepeat',
+  'paintImageMaskXObjectGroup',
+  'paintInlineImageXObjectGroup',
+  'paintImageMaskXObjectRepeat',
+  'paintSolidColorImageMask',
 ] as const
 
-/** 视觉页命中的绘图指令操作符。 */
-const DRAWING_OPERATOR_NAMES = [
-  'paintFormXObjectBegin',
-  'constructPath',
-  'stroke',
-  'fill',
-  'eoFill',
-  'fillStroke',
-  'shadingFill',
+/** Only known state/text/metadata operations can prove a low-text page nonvisual.
+ * Every drawing variant and unknown opcode falls back conservatively. Text is
+ * retained independently; these operators do not qualify an image shortcut. */
+const NONVISUAL_OPERATOR_NAMES = [
+  'dependency', 'save', 'restore', 'transform', 'setLineWidth', 'setLineCap',
+  'setLineJoin', 'setMiterLimit', 'setDash', 'setRenderingIntent', 'setFlatness',
+  'setGState', 'beginText', 'endText', 'setCharSpacing', 'setWordSpacing',
+  'setHScale', 'setLeading', 'setFont', 'setTextRenderingMode', 'setTextRise',
+  'moveText', 'setLeadingMoveText', 'setTextMatrix', 'nextLine', 'showText',
+  'showSpacedText', 'nextLineShowText', 'nextLineSetSpacingShowText', 'setCharWidth',
+  'setCharWidthAndBounds', 'setStrokeColorSpace', 'setFillColorSpace',
+  'setStrokeColor', 'setStrokeColorN', 'setFillColor', 'setFillColorN',
+  'setStrokeGray', 'setFillGray', 'setStrokeRGBColor', 'setFillRGBColor',
+  'setStrokeCMYKColor', 'setFillCMYKColor', 'setStrokeTransparent', 'setFillTransparent',
+  'markPoint', 'markPointProps', 'beginMarkedContent', 'beginMarkedContentProps',
+  'endMarkedContent', 'beginCompat', 'endCompat',
 ] as const
 
 /** 单页嵌图「主导整页」的最小像素数（对齐 pdfjs 全局图像缓存的 250000 阈值）。 */
@@ -381,6 +396,7 @@ interface PdfVisualDetection {
   readonly imageObjects: readonly { readonly objId: string; readonly width: number; readonly height: number }[]
   /** 存在非 XObject 图像操作（内联/蒙版/重复绘制），不可直取整页主图。 */
   readonly hasOtherImageOps: boolean
+  readonly operatorList?: PdfOperatorList
 }
 
 /**
@@ -396,12 +412,12 @@ export async function detectVisualPage(
 ): Promise<PdfVisualDetection> {
   let operatorList: PdfOperatorList
   try {
-    operatorList = await page.getOperatorList()
+    operatorList = await readKnowledgePdfOperatorList(page)
   } catch {
     return { visual: true, imageObjects: [], hasOtherImageOps: false }
   }
   const imageCodes = resolveOperatorCodes(pdfjs.OPS, IMAGE_OPERATOR_NAMES)
-  const drawingCodes = resolveOperatorCodes(pdfjs.OPS, DRAWING_OPERATOR_NAMES)
+  const nonvisualCodes = resolveOperatorCodes(pdfjs.OPS, NONVISUAL_OPERATOR_NAMES)
   const paintImageXObject = pdfjs.OPS['paintImageXObject']
   const imageObjects: { objId: string; width: number; height: number }[] = []
   let visual = false
@@ -423,27 +439,48 @@ export async function detectVisualPage(
       } else {
         hasOtherImageOps = true
       }
-    } else if (drawingCodes.has(code)) {
+    } else if (!nonvisualCodes.has(code)) {
       visual = true
     }
   }
-  return { visual, imageObjects, hasOtherImageOps }
+  return { visual, imageObjects, hasOtherImageOps, operatorList }
 }
 
-/**
- * 选择可直取的整页主嵌图：唯一一个 `paintImageXObject`、像素数达到「主导整页」
- * 阈值、且 raw `width * height * 4` 不越过单文档嵌图上限。
- */
+/** Prove equivalence, not dominance: only an upright, proportional whole-page
+ * image with one CTM and no other drawing, text, clip, mask, form or state change
+ * may bypass rendering. Unsupported geometry deliberately takes the PDF path. */
 function pickEmbeddedImageCandidate(
+  pdfjs: PdfJsModule,
+  page: PdfPageProxy,
   detection: PdfVisualDetection,
   maxEmbeddedBytes: number,
 ): { readonly objId: string; readonly width: number; readonly height: number } | undefined {
   if (detection.hasOtherImageOps || detection.imageObjects.length !== 1) return undefined
   const candidate = detection.imageObjects[0]
-  if (candidate === undefined) return undefined
+  const list = detection.operatorList
+  if (candidate === undefined || list === undefined) return undefined
+  if (!Number.isSafeInteger(candidate.width) || !Number.isSafeInteger(candidate.height)
+    || candidate.width <= 0 || candidate.height <= 0) return undefined
   const pixels = candidate.width * candidate.height
-  if (!Number.isFinite(pixels) || pixels < MIN_EMBEDDED_IMAGE_PIXELS) return undefined
+  if (!Number.isSafeInteger(pixels) || pixels < MIN_EMBEDDED_IMAGE_PIXELS) return undefined
   if (pixels * 4 > MAX_VISION_WORK_EMBEDDED_BYTES || pixels * 4 > maxEmbeddedBytes) return undefined
+  const [x, y, width, height] = page.view
+  if (page.rotate !== 0 || page.userUnit !== 1 || page.view.length !== 4
+    || x !== 0 || y !== 0 || width === undefined || height === undefined
+    || !Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return undefined
+  if (Math.abs(candidate.width / candidate.height - width / height) > 1e-6) return undefined
+  const operations = list.fnArray.map((code, index) => ({ code, args: list.argsArray[index] }))
+    .filter(op => op.code !== pdfjs.OPS['dependency'])
+  if (operations[0]?.code === pdfjs.OPS['save'] && operations.at(-1)?.code === pdfjs.OPS['restore']) {
+    operations.shift()
+    operations.pop()
+  }
+  if (operations.length !== 2 || operations[0]?.code !== pdfjs.OPS['transform']
+    || operations[1]?.code !== pdfjs.OPS['paintImageXObject']) return undefined
+  const transform = operations[0]?.args
+  const expected = [width, 0, 0, height, 0, 0]
+  if (!Array.isArray(transform) || transform.length !== 6
+    || transform.some((value, index) => value !== expected[index])) return undefined
   return candidate
 }
 
@@ -454,7 +491,7 @@ async function tryExtractEmbeddedImage(
   detection: PdfVisualDetection,
   maxEmbeddedBytes: number,
 ): Promise<PdfVisionEmbeddedImage | undefined> {
-  const candidate = pickEmbeddedImageCandidate(detection, maxEmbeddedBytes)
+  const candidate = pickEmbeddedImageCandidate(pdfjs, page, detection, maxEmbeddedBytes)
   if (candidate === undefined) return undefined
   const registry = candidate.objId.startsWith('g_') ? page.commonObjs : page.objs
   const image = await readPdfObjectWithTimeout(registry, candidate.objId, PDF_VISION_OBJECT_TIMEOUT_MS)
@@ -507,6 +544,12 @@ export async function extractPdfTextDocument(
       useSystemFonts: false,
       isOffscreenCanvasSupported: false,
       isImageDecoderSupported: false,
+      // Enforced by pdfjs before raw image allocation, even with vision disabled.
+      // Strict errors are essential: silently removing an oversized image would
+      // otherwise turn a scan into an indexed blank page. This is a per-image
+      // budget, not an aggregate bound over all images on a page or in caches.
+      maxImageSize: Math.floor(MAX_VISION_WORK_EMBEDDED_BYTES / 4),
+      stopAtErrors: true,
     })
   } catch (error) {
     if (isPdfPasswordError(error)) {
@@ -567,13 +610,17 @@ export async function extractPdfTextDocument(
           if (detection.visual) {
             needsVisionPages += 1
             if (visionEnabled) {
-              let embeddedImage = await tryExtractEmbeddedImage(pdfjs, page, detection, maxEmbeddedBytes)
+              let embeddedImage = text.trim() === ''
+                ? await tryExtractEmbeddedImage(pdfjs, page, detection, maxEmbeddedBytes)
+                : undefined
               if (embeddedImage !== undefined && embeddedBytes + embeddedImage.bytes.byteLength > maxEmbeddedBytes) {
                 embeddedImage = undefined
               }
               if (embeddedImage !== undefined) embeddedBytes += embeddedImage.bytes.byteLength
               visionPages.push(embeddedImage === undefined ? { page: pageNumber } : { page: pageNumber, embeddedImage })
             }
+          } else {
+            textPage = countNonWhitespace(text) > 0
           }
         }
       } finally {

@@ -404,6 +404,15 @@ describe('PDF offscreen render batching', () => {
 })
 
 describe('MAX_VISION_PDF_PAGES truncation', () => {
+  test.each([[100, 50], [50.9, 50], [1.9, 1], [-1, 50], [NaN, 50], [Infinity, 50]])(
+    'clamps injected limit %s to %s pages without changing the canonical input hash', async (limit, expected) => {
+      const fetchCalls: FetchCall[] = []
+      const transcriber = createTranscriber({ native: fakeNative().native, fetchImpl: recordingFetch(fetchCalls, () => chatResponse('text')) })
+      const result = await transcriber.transcribe(makeInput(pdfWork({ visionPages: scanPages(51) }), { maxVisionPdfPages: limit }))
+      expect(fetchCalls).toHaveLength(expected)
+      expect(result).toMatchObject({ status: 'partial', statusReason: 'vision-page-limit', transcribedVisionPages: expected, extractConfigHash: VISION_HASH })
+    },
+  )
   test('maxVisionPdfPages = 2 on a five page scan transcribes only the first two pages', async () => {
     const { native, calls } = fakeNative()
     const fetchCalls: FetchCall[] = []
@@ -681,6 +690,60 @@ describe('graceful degradation mapping (I-4)', () => {
 })
 
 describe('cancellation', () => {
+  test('rejects canceled queued B while A is held and keeps successor C behind A', async () => {
+    const entered = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const calls: FetchCall[] = []
+    const transcriber = createTranscriber({
+      native: fakeNative().native,
+      fetchImpl: recordingFetch(calls, async (_call, index) => {
+        if (index === 0) { entered.resolve(); await release.promise }
+        return chatResponse('text')
+      }),
+    })
+    const a = transcriber.transcribe(makeInput(imageWork('.png', 'image/png'), { kbId: 'A' }))
+    await entered.promise
+    const controller = new AbortController()
+    const b = transcriber.transcribe(makeInput(imageWork('.png', 'image/png'), { kbId: 'B', signal: controller.signal }))
+      .then(() => 'unexpected success', (error: unknown) => (error as Error).name)
+    const c = transcriber.transcribe(makeInput(imageWork('.png', 'image/png'), { kbId: 'C' }))
+    controller.abort()
+    try {
+      const outcome = await Promise.race([b, new Promise<string>(resolve => setTimeout(() => resolve('still queued'), 50))])
+      expect(outcome).toBe('AbortError')
+      expect(calls).toHaveLength(1)
+    } finally {
+      release.resolve()
+      await Promise.all([a, b, c])
+      await transcriber.dispose()
+    }
+    expect(calls).toHaveLength(2)
+  })
+
+  test.each(['render', 'http'] as const)('dispose cancels in-flight %s and already-queued work at the actual boundary', async (boundary) => {
+    const entered = Promise.withResolvers<AbortSignal>()
+    const hang = (signal?: AbortSignal): Promise<never> => new Promise((_resolve, reject) => {
+      if (signal === undefined) { reject(new Error('missing signal')); return }
+      entered.resolve(signal)
+      if (signal.aborted) reject(signal.reason)
+      else signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+    })
+    const calls: FetchCall[] = []
+    const native = fakeNative(boundary === 'render' ? { render: async (_input, signal) => hang(signal) } : {}).native
+    const transcriber = createTranscriber({
+      native,
+      fetchImpl: recordingFetch(calls, call => boundary === 'http' ? hang(call.init?.signal ?? undefined) : chatResponse('never')),
+    })
+    const active = transcriber.transcribe(makeInput(pdfWork({ visionPages: scanPages(1) }))).catch((error: unknown) => error)
+    const signal = await entered.promise
+    const queued = transcriber.transcribe(makeInput(pdfWork({ visionPages: scanPages(1) }))).catch((error: unknown) => error)
+    await transcriber.dispose()
+    expect(signal.aborted).toBe(true)
+    expect(await active).toMatchObject({ name: 'AbortError' })
+    expect(await queued).toMatchObject({ name: 'AbortError' })
+    expect(calls).toHaveLength(boundary === 'http' ? 1 : 0)
+  })
+
   test('an aborted input signal rejects in-flight work without a failure result', async () => {
     const transcriber = createTranscriber({
       native: fakeNative().native,

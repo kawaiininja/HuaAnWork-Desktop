@@ -22,6 +22,34 @@ export const KNOWLEDGE_OFFSCREEN_MAX_PAGES_PER_BATCH = 3
 export const KNOWLEDGE_OFFSCREEN_TIMEOUT_MS = 30_000
 /** 源 PDF 文件上限(50 MB);base64 上界约 67 MB,Host→主进程一次整包传入。 */
 export const KNOWLEDGE_OFFSCREEN_MAX_PDF_BYTES = 50 * 1024 * 1024
+/** Logical RGBA decode budget per image, not a whole-process RSS guarantee. */
+export const KNOWLEDGE_OFFSCREEN_MAX_DECODED_BYTES = 128 * 1024 * 1024
+
+/** pdfjs 6.5 marks a failed operator stream lastChunk and resolves the public
+ * getOperatorList promise BEFORE rejecting it. Require an actual final chunk,
+ * not the synthetic completion flag, so strict decoder failures cannot appear
+ * as blank or partially rendered success. This adapter is for a fresh page's
+ * first operator-list read; a missing/changed internal seam fails closed. */
+export async function readKnowledgePdfOperatorList<T>(page: { getOperatorList(): Promise<T> }): Promise<T> {
+  const target = page as typeof page & { _renderPageChunk?: (...args: unknown[]) => void }
+  const original = target._renderPageChunk
+  if (typeof original !== 'function') throw new Error('incomplete PDF operator list: completion hook unavailable')
+  const wasOwn = Object.hasOwn(target, '_renderPageChunk')
+  let completed = false
+  target._renderPageChunk = function (...args: unknown[]): void {
+    const chunk = args[0] as { lastChunk?: boolean } | undefined
+    if (chunk?.lastChunk === true) completed = true
+    original.apply(this, args)
+  }
+  try {
+    const list = await page.getOperatorList()
+    if (!completed) throw new Error('incomplete PDF operator list: decoding failed')
+    return list
+  } finally {
+    if (wasOwn) target._renderPageChunk = original
+    else delete target._renderPageChunk
+  }
+}
 
 const BASE64_PATTERN = /^[A-Za-z0-9+/]*={0,2}$/u
 /** 50 MB 源文件对应的 base64 字符上界(4 * ceil(bytes / 3))。 */
