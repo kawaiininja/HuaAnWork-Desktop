@@ -168,3 +168,49 @@ it("keeps the host's effective value after the optimistic clamp", async () => {
   expect(rpc).toHaveBeenCalledWith("settings.set", { max_concurrent_turns: 7 });
   expect(input.value).toBe("5");
 });
+
+it("preserves supports_vision when editing an existing model's name/key (B-I5)", async () => {
+  const visionModel = {
+    id: "vlm",
+    name: "视觉模型",
+    base_url: "http://127.0.0.1:11434/v1",
+    model: "vlm",
+    api_key: "sk-old",
+    supports_vision: true,
+  };
+  const settings: ModelSettingsPayload = { ...BASE_SETTINGS, models: [visionModel], active_model_id: "vlm" };
+  let saved: ModelSettingsPayload | undefined;
+  rpc.mockImplementation(async (method, params) => {
+    if (method === "settings.get") return settings;
+    if (method === "settings.set") {
+      saved = params as ModelSettingsPayload;
+      return { ...settings, ...saved };
+    }
+    return settings;
+  });
+  const view = await mountSettings();
+  const editButton = Array.from(view.querySelectorAll("button")).find(
+    (button) => button.textContent?.trim() === "编辑",
+  );
+  expect(editButton).toBeDefined();
+  await act(async () => {
+    editButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+  // 仅改名称，不动其它字段。
+  const nameInput = view.querySelector<HTMLInputElement>('input[placeholder="显示名，可空"]');
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+  await act(async () => {
+    setter?.call(nameInput, "改名后的视觉模型");
+    nameInput?.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const form = view.querySelector("form.model-form");
+  await act(async () => {
+    form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  });
+  expect(saved?.models?.[0]).toMatchObject({
+    id: "vlm",
+    name: "改名后的视觉模型",
+    api_key: "sk-old",
+    supports_vision: true,
+  });
+});
