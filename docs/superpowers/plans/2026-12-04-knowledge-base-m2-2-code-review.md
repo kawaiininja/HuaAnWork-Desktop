@@ -625,3 +625,26 @@
 
 - **R-4 裁定：选 A（Owner 2026-12-05 亲裁）** — 本轮不动共享 `mask-secrets.ts`，另开独立安全脱敏任务根治 `WEB_URL` 尾随中文吞并并同批核查 `session-models.ts:63`；同时记录 Gemini 4 复核提醒：切分边界优先按全角/CJK 标点界符（如 `（）`。，；：「」【】《》、！？`\u3000`）截断，避免粗暴排除全部汉字导致合法中文路径后的 `?token=` 脱离 `maskUrl` 脱敏。
 - **R-5 裁定：选 A（Owner 2026-12-05 亲裁）** — 维持 `vision.ts:249` 现状并延后；同时记录 Gemini 4 复核校准：`enqueue()`（`vision.ts:339–341`）在信号中止时已同步以 `AbortError` 结束调用方 Promise（无调用方可见归类差异），且 `sync-engine.ts` 全部 3 处 `rotateRuntimeVision`（`:1566`/`:1612`/`:1680`）均与 `runtime.epoch += 1` 同步绑定（`prepareFile:993` 当前无活跃漏口）。
+
+## 十一、合并前收尾（2026-12-05，HEAD 锚定门禁与 owner 合并裁定）
+
+### 11.1 HEAD 锚定的完整根门禁凭据
+
+- **为什么重跑：** §10.7 的权威凭据（`06:12:10–06:15:39 UTC`，Desktop `5682/5697`）之后分支又落了 `7885ea9e03`（`tests/electron-runtime.spec.ts` +32 行离屏 fail-closed 守卫测试、`AGENTS.md` 1 行措辞）。按「修复后源码变化不得沿用旧绿」口径，旧凭据不覆盖 HEAD，合并前必须重跑。
+- **命令与环境：** `corepack yarn check`；`ELECTRON_RUN_AS_NODE` 实测为 unset（等价于 `env -u ELECTRON_RUN_AS_NODE`）；未与任何其它含 `verify:aa` 的命令并发。
+- **时间线与退出码：** `2026-12-05 07:02:34–07:06:06 UTC`，**`GATE_EXIT=0`**（显式记录 `$?`，未用管道吞码）。
+- **计数（逐腿取自落盘日志，非转录旧稿）：** Desktop **358 文件通过 / 4 跳过（362）**、**5685 测试通过 / 15 跳过（5700）**——较 §10.7 恰 **+3**，与 HEAD 新增守卫测试数一致；`dsh-community-market` 13 文件 / 303 测试；`market-server` 14 文件 / 244 测试；`update-server` 5 文件 / 88 测试；`agent-catalog-server` 7 文件 / 112 测试；15 个 `node --test` 套件全部 `# fail 0`。
+- **范围核实（控制器一手，不止看退出码）：** `tsdown` ×2 + `vite` 生产构建 ×2 + 6 个 `tsc` 项目均执行；`verify-bilingual-docs` 51 记录 / 102 文档、`verify-market-dependency-direction` 552 源文件、`sync-vendored-runtime` huaanwork 341 包 @ `1600d8a1e1`、`verify-layout` @ `1600d8a1e1`、`verify-readme-versions` 4 处版本串、`verify-fabric-docs` 20 文件 / 10 双语对、`verify-market-docs` 12 文件 / 6 双语对 / 4 schema、`verify-runtime-closure` **316 首方节点闭合**、`verify-bundled-runtime` **155 文件 / 10 bundled**、`verify-profile-boot` **两次通过**（`verify:profile` 与 `verify:aa`）、`verify-licenses` **705 包（10 bundled，2 个 LGPL notice）**、`verify-operation-reliability` **7 操作 / 18 故障契约**：全部在日志中可见并通过。
+- **空白/冲突标记：** `git diff --check` 与 `git diff --check 6a19aaa158` 均退出码 **0**。
+- **门禁后工作树：** `git status --short` 为空——build 的图标生成与 `verify:aa` 的制品准备均未污染跟踪文件，无需额外提交或分诊。
+- **凭据落盘：** `.sdd/m2-2-merge/gate-head-7885ea9e03.log`（本地不入库，`/.sdd/` 已在 `.git/info/exclude`）。
+
+### 11.2 Owner 合并裁定（2026-12-05 亲裁，编号续 §10.8 R-4/R-5）
+
+- **R-6 PR 范围：裁定「基座 4 个未推送提交一起进 M2-2 PR」。** 已核实事实：本地 `master`（`6a19aaa158`）领先 `origin/master`（`cedc7245da`，PR #37 合并点）**4 个未推送提交**——`27682a95a6`（dshmarket 刷新到 1.85.2 + AA 制品 main `2211bc1`，含 1.1 MB tgz、补丁与 lockfile）、`a875fdccc4` / `331f8b09bc` / `6a19aaa158`（M2-2 计划评审三轮 docs）；且 `git merge-base master HEAD` = `6a19aaa158`，即这 4 个提交正是本分支基座。GitHub 侧 `master` **未设分支保护**、无强制 required checks，`delete_branch_on_merge=false`。裁定**不**直推 master、**不**拆第二个 PR，全部随本 PR 走 PR CI，以换取门禁覆盖完整；**代价如实登记：** 发布依赖刷新与知识库功能同处一个 PR，范围不纯。
+- **R-7 真机证据缺口：裁定「照 M1-3 / M2-1 先例带 PENDING 合并」。** §八的 macOS 打包 / 包冒烟 / 尺寸 delta / Electron 44 探针 / GUI E2E / 公网 VLM 证据全部锚定 `a485304040`，**未在 HEAD `7885ea9e03` 复跑**；Windows 全量打包 / UI / 尺寸 delta / 端点 / 发布门禁仍 `BLOCKED` / `PENDING`；规格 §11.2 第 2 项物理局域网 VLM 端点仍 `PARTIAL`（命中的是本机双栈抓包 mock）。裁定：无头门禁全绿即达**合并**质量基准，上述项作为**发布门禁**继续跟踪，本节与 PR 描述均不宣称其通过。
+- **R-8 收尾流程 skill：裁定「先跑流程、事后沉淀」。** 本次按现有口径执行「查未提交改动 → 推送建 PR → 盯 PR CI → 合并 master → 盯 master CI → 分支清理与远端本地对齐」，完成后再以本次真实执行（含 R-6 这类基座拓扑坑）为素材写项目级 skill，不在合并前插入未经验证的流程文档。
+
+### 11.3 文档收尾自检
+
+本节全文在 §11.1 门禁之后写入（自指不可避免），沿用 §10.7 方法学另跑文档敏感腿确认最终文档树：`corepack yarn check:whitespace` **退出码 0**、`corepack yarn check:layout` **退出码 0**（含 `verify-readme-versions` 4 处版本串一致、`verify-bilingual-docs` 51 记录 / 102 文档、`sync-vendored-runtime` huaanwork 341 包、`verify-layout` @ `1600d8a1e1`），`git diff --check` **退出码 0**；时间线 `2026-12-05 07:12:48 UTC` 收尾，凭据 `.sdd/m2-2-merge/doc-checks-final.log`。本行退出码为回填（回填只改数字字符，不改空白与布局约束），回填后已复跑同两腿确认仍为 `0`。
