@@ -3932,6 +3932,38 @@ describe('Electron desktop runtime', () => {
       expect(electron.browserWindowConstructor).not.toHaveBeenCalled()
     })
 
+    it('fails closed when nativeImage decoded dimensions disagree with the image header', async () => {
+      const stub = nativeImageStub({ width: 800, height: 601 })
+      electron.nativeImage.createFromBuffer.mockReturnValue(stub)
+      const { ElectronDesktopRuntime } = await import('../src/electron-runtime.ts')
+      const runtime = new ElectronDesktopRuntime(async () => {})
+
+      await expect(runtime.scaleImageForVision!({
+        imageBase64: buildVisionImageHeader('jpeg', 800, 600).toString('base64'),
+        mimeType: 'image/jpeg',
+      })).rejects.toThrow('knowledge-offscreen-render-failed')
+
+      expect(stub.toJPEG).not.toHaveBeenCalled()
+      expect(stub.toPNG).not.toHaveBeenCalled()
+      expect(electron.browserWindowConstructor).not.toHaveBeenCalled()
+    })
+
+    it.each(['jpeg', 'png'] as const)('fails closed when native %s encoding yields an empty buffer', async format => {
+      const stub = nativeImageStub({ width: 800, height: 600 })
+      if (format === 'jpeg') stub.toJPEG.mockReturnValue(Buffer.alloc(0))
+      else stub.toPNG.mockReturnValue(Buffer.alloc(0))
+      electron.nativeImage.createFromBuffer.mockReturnValue(stub)
+      const { ElectronDesktopRuntime } = await import('../src/electron-runtime.ts')
+      const runtime = new ElectronDesktopRuntime(async () => {})
+
+      await expect(runtime.scaleImageForVision!({
+        imageBase64: buildVisionImageHeader(format, 800, 600).toString('base64'),
+        mimeType: format === 'jpeg' ? 'image/jpeg' : 'image/png',
+      })).rejects.toThrow('knowledge-offscreen-render-failed')
+
+      expect(electron.browserWindowConstructor).not.toHaveBeenCalled()
+    })
+
     it.each(['png', 'vp8l'] as const)('keeps potentially transparent native %s content lossless rather than flattening it to black', async format => {
       const stub = nativeImageStub({ width: 800, height: 600 })
       electron.nativeImage.createFromBuffer.mockReturnValue(stub)
