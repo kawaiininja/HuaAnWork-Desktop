@@ -18,7 +18,23 @@ export const MAX_ZIP_ENTRIES = 2_000
 export const MAX_WIKI_FILE_BYTES = 256 * 1024
 export const MAX_WIKI_TOTAL_BYTES = 50 * 1024 * 1024
 export const MAX_VISION_PDF_PAGES = 50
+/**
+ * 单份文档 `visionWork` 嵌图字节硬上限（超出回退离屏渲染，不撑爆 256 MB Worker）。
+ * `extraction-pool.ts` 以同名再导出，提取器侧经本叶子模块共享同一数值。
+ */
+export const MAX_VISION_WORK_EMBEDDED_BYTES = 32 * 1024 * 1024
 export const EXTRACTOR_PIPELINE_VERSION = 'm2-v1'
+
+/**
+ * 把视图安全转为**独立持有**的 `Uint8Array`（`Transferable` 转移前的必经步骤）：
+ * 仅当视图独占整个 `ArrayBuffer`（`byteOffset === 0` 且长度一致）时原样返回，
+ * 否则复制一份，避免转移时把更大的共享池或别处的子视图整体 detach。
+ * 注意 `Buffer#slice` 会返回视图而不是副本，这里用 `Uint8Array.from`。
+ */
+export function toIndependentUint8Array(bytes: Uint8Array): Uint8Array {
+  if (bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength) return bytes
+  return Uint8Array.from(bytes)
+}
 
 export interface KnowledgeBaseRecord {
   readonly id: string
@@ -66,6 +82,8 @@ export type KnowledgeErrorCode =
   | 'index-error'
   | 'rebuild-failed'
   | 'invalid-source-dir'
+  /** 未开启视觉转写时 `knowledge.retrySkipped` 的固定拒绝码（HTTP 409）。 */
+  | 'knowledge-vision-disabled'
 
 export type KnowledgeEventLevel = 'info' | 'warn' | 'error'
 
@@ -127,6 +145,40 @@ export interface ExtractedDocument {
   readonly totalPages?: number
   readonly parsedPages?: number
 }
+
+/** 从 PDF 中优先直取的整页嵌图（当前只产出无损 PNG，JPEG 留给未来 DCT 直通）。 */
+export interface PdfVisionEmbeddedImage {
+  readonly bytes: Uint8Array
+  readonly mimeType: 'image/png' | 'image/jpeg'
+}
+
+/** 单个视觉页候选：`embeddedImage` 缺省表示需由主进程 `renderPdfPages` 离屏渲染。 */
+export interface PdfVisionCandidate {
+  readonly page: number
+  /** 优先抽取出的整页主嵌图（如存在）；缺省表示需走主进程 `renderPdfPages`。 */
+  readonly embeddedImage?: PdfVisionEmbeddedImage
+}
+
+/**
+ * Extraction Worker 交给 Host 视觉流水线的原始素材（M2-2 Task 4 → Task 5）。
+ * 只承载字节与页坐标；转写、截断与状态映射由 `vision.ts` 负责。
+ */
+export type ExtractionVisionWork =
+  | {
+      readonly kind: 'image'
+      readonly ext: '.png' | '.jpg' | '.jpeg' | '.webp'
+      readonly mimeType: 'image/png' | 'image/jpeg' | 'image/webp'
+      readonly imageBytes: Uint8Array
+    }
+  | {
+      readonly kind: 'pdf'
+      readonly totalPages: number
+      readonly textSections: readonly ExtractedSection[]
+      readonly textTruncated: boolean
+      readonly visionPages: readonly PdfVisionCandidate[]
+      /** 仅当存在未提取到整页嵌图的页且 `visionEnabled === true` 时才随消息返回 PDF 原字节，减少跨线程复制。 */
+      readonly pdfBytes?: Uint8Array
+    }
 
 export interface ChunkDraft {
   readonly ordinal: number
@@ -248,6 +300,11 @@ export interface KnowledgeBaseStats {
   readonly pendingOrganizeDocs: number
   readonly failedOrganizeDocs: number
   readonly totalChunks: number
+  /**
+   * 视觉补跑候选数（M2-2 R-1 选 B）：只计六种视觉原因，且仅当视觉转写已开启。
+   * 存储层与 `ZERO_STATS` 恒填 `>= 0` 的整数；旧测试桩可省略。
+   */
+  readonly retryableSkippedDocs?: number
 }
 
 export interface KnowledgeBaseSummary extends KnowledgeBaseRecord {
@@ -256,6 +313,8 @@ export interface KnowledgeBaseSummary extends KnowledgeBaseRecord {
   readonly lastSyncedAt?: string
   readonly lastError?: string
   readonly syncingProgress?: { readonly completed: number; readonly total: number }
+  /** 视觉补跑权威在途标记（D-I2）：受理/准备到 finally 释放期间为 true。 */
+  readonly retryingSkipped?: boolean
 }
 
 export interface OrganizeTombstoneRecord {

@@ -19,6 +19,10 @@ import { randomUUID } from 'node:crypto'
 import { access, mkdir, readdir, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
+import { maskSecrets } from '../../mask-secrets.ts'
+import type { KnowledgeNativeCapability } from '../../runtime.ts'
+import { emptySettings } from '../settings.ts'
+import type { AppSettings } from '../settings.ts'
 import { readKnowledgeEvents } from './events.ts'
 import type { KnowledgeEventFilter } from './events.ts'
 import {
@@ -33,8 +37,11 @@ import { readKnowledgeBases, writeKnowledgeBases } from './registry.ts'
 import { createKnowledgeStorageClient } from './storage-client.ts'
 import type { KnowledgeStorageClient } from './storage-client.ts'
 import { createKnowledgeSyncEngine, KnowledgeSyncError } from './sync-engine.ts'
-import type { KnowledgeSyncEngine, SyncWatchFactory } from './sync-engine.ts'
-import { MAX_KNOWLEDGE_BASES } from './types.ts'
+import type { KnowledgeExtractContext, KnowledgeSyncEngine, SyncWatchFactory } from './sync-engine.ts'
+import { createKnowledgeVisionTranscriber } from './vision.ts'
+import type { VisionTranscriber } from './vision.ts'
+import { computeSettingsExtractConfigHash, resolveVisionModel } from './vision-config.ts'
+import { MAX_KNOWLEDGE_BASES, MAX_VISION_PDF_PAGES } from './types.ts'
 import type {
   ChunkLocator,
   ChunkWindowItem,
@@ -81,6 +88,7 @@ const ZERO_STATS: KnowledgeBaseStats = {
   pendingOrganizeDocs: 0,
   failedOrganizeDocs: 0,
   totalChunks: 0,
+  retryableSkippedDocs: 0,
 }
 
 /** 检索结果（锁定 M1-3 引用面消费契约）。 */
@@ -150,6 +158,13 @@ export interface CreateKnowledgeHostOptions {
   readonly poolOverrideForTest?: ExtractionPool
   readonly afterCommitBeforeReopenForTest?: () => void
   readonly failWikiResetOnceForTest?: () => void
+  /** 视觉原生能力窄接口（主进程离屏渲染 / 图像缩放）；缺席时转写明确降级。 */
+  readonly getKnowledgeNative?: () => KnowledgeNativeCapability | undefined
+  /**
+   * 实时设置读取（M2-2 Task 6）：提取指纹、视觉模型、`allow_network` 与页数上限
+   * 全部按调用时的设置推导，绝不缓存。缺省回落 `emptySettings()`（视觉关闭）。
+   */
+  readonly readSettings?: () => AppSettings
 }
 
 /** M1-2 注入的整理钩子（本任务只负责在维护/删库/退场时回调）。 */
@@ -177,6 +192,19 @@ export interface KnowledgeHost {
   remove(kbId: string): Promise<void>
   sync(kbId: string): Promise<void>
   rebuild(kbId: string): Promise<void>
+  /**
+   * 视觉补跑（M2-2 R-1 选 B）：同步段固定拒绝码校验后非阻塞受理，立即返回
+   * `{ accepted: true, queuedCount }`；后台 `done` 由 host 收口（脱敏日志、
+   * 摘门闩、刷新统计、解锁后通知整理、推送变更），绝不产生未处理拒绝。
+   */
+  retrySkipped(kbId: string): Promise<{ readonly accepted: true; readonly queuedCount: number }>
+  /** 取消在途补跑（`{ cancel: true }` 路由入口）；退场与取消共用同一条收口。 */
+  cancelRetrySkipped(kbId: string): Promise<void>
+  /**
+   * `settings.set` 变更视觉相关字段后的统一重算入口（M2-2 Task 6）：用当前设置
+   * 重算统计（含 `retryableSkippedDocs`）并推力 `knowledge/changed`。
+   */
+  notifySettingsChanged(): void
   listDocs(kbId: string, filter?: ListDocsFilter): Promise<ListDocsResult>
   /** 按 `(kbId, docId)` 读取单条文档记录（`knowledge.reveal` 用）；不存在为 `null`。 */
   getDoc(kbId: string, docId: string): Promise<DocumentRecordSummary | null>
@@ -317,10 +345,32 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
   /** 源目录绑定与创建共享串行链：彻底杜绝并发 `create` 与 `update(sourceDir)` 互相越过父子重叠校验（I-5）。 */
   let bindingChain: Promise<unknown> = Promise.resolve()
 
+  /** 设置读取：测试/第三方宿主未注入时回落空设置（视觉关闭，行为与 M1 一致）。 */
+  const readSettings: () => AppSettings = opts.readSettings ?? (() => emptySettings())
+  /** 唯一视觉转写实例：引擎三路（普通/重建/补跑）共用，内部严格串行。 */
+  const visionTranscriber: VisionTranscriber = createKnowledgeVisionTranscriber({
+    getKnowledgeNative: opts.getKnowledgeNative ?? (() => undefined),
+  })
+
+  /** 按当前设置推导提取上下文（实时读取，绝不缓存 hash / 视觉开关）。 */
+  function currentExtractContext(): KnowledgeExtractContext {
+    const settings = readSettings()
+    const visionConfig = resolveVisionModel(settings)
+    return {
+      extractConfigHash: computeSettingsExtractConfigHash(settings),
+      visionEnabled: visionConfig.enabled,
+      allowNetwork: settings.allow_network === true,
+      visionConfig,
+      maxVisionPdfPages: MAX_VISION_PDF_PAGES,
+    }
+  }
+
   const engine: KnowledgeSyncEngine = createKnowledgeSyncEngine({
     profileDir,
     storage,
     pool,
+    getExtractContext: currentExtractContext,
+    visionTranscriber,
     // 控制器裁决 M-4：整理取消也委托引擎停机序列；钩子可在 start 前后注入。
     cancelOrganizerForKb: async (kbId: string) => {
       await organizerHooks?.cancelForKb(kbId)
@@ -437,6 +487,7 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
       ...(state?.progress === undefined || (basePhase !== 'syncing' && basePhase !== 'rebuilding')
         ? {}
         : { syncingProgress: { completed: state.progress.completed, total: state.progress.total } }),
+      ...(state?.retryingSkipped === true ? { retryingSkipped: true } : {}),
     }
   }
 
@@ -499,12 +550,33 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
 
   async function refreshStats(kbId: string): Promise<KnowledgeBaseStats> {
     try {
-      const stats = await storage.getStats(kbId)
+      const ctx = currentExtractContext()
+      const stats = await storage.getStats(kbId, {
+        currentExtractConfigHash: ctx.extractConfigHash,
+        visionEnabled: ctx.visionEnabled,
+      })
       statsCache.set(kbId, stats)
       return stats
     } catch {
       const cached = statsCache.get(kbId) ?? ZERO_STATS
       return cached
+    }
+  }
+
+  /**
+   * `settings.set` 变更视觉相关字段后的统一入口：按当前设置重算每库统计并推
+   * `knowledge/changed`（路由不得自行重算）。异常只告警，绝不影响设置写入结果。
+   */
+  function notifySettingsChanged(): void {
+    if (disposed) return
+    for (const kbId of [...records.keys()]) {
+      if (deletingIds.has(kbId)) continue
+      void refreshStats(kbId).then(
+        () => {
+          if (!disposed) notifyChanged(kbId)
+        },
+        () => undefined,
+      )
     }
   }
 
@@ -914,6 +986,62 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
       }
     }
     if (!disposed) notifyChanged(kbId)
+  }
+
+  /**
+   * 视觉补跑宿主入口（M2-2 Task 6 / S5-I-2 / S5-I-4）。
+   *
+   * 同步段：注册表 / 删除中 / 维护中 / 视觉开关四处固定拒绝；通过后 `maintainingIds`
+   * 门闩一直覆盖到 `done` 落定。后台收口顺序钉死：`.catch()`（脱敏日志，绝不把
+   * 已受理改判成路由失败）→ `.then()`（先摘门闩 → 刷新统计 → 解锁后通知整理 →
+   * 推送变更）。错误落盘由引擎侧完成，host 不写引擎私有 runtime。
+   */
+  async function retrySkipped(kbId: string): Promise<{ readonly accepted: true; readonly queuedCount: number }> {
+    await waitRegistryLoaded()
+    assertNotDisposed()
+    requireRecord(kbId)
+    assertNotDeleting(kbId)
+    assertNotMaintaining(kbId)
+    if (!currentExtractContext().visionEnabled) {
+      throw new KnowledgeSyncError('knowledge-vision-disabled', 'knowledge vision transcription is disabled')
+    }
+    let queuedCount: number
+    let done: Promise<void>
+    maintainingIds.add(kbId)
+    try {
+      const outcome = await engine.retrySkipped(kbId)
+      queuedCount = outcome.queuedCount
+      done = outcome.done
+    } catch (error) {
+      maintainingIds.delete(kbId)
+      throw error
+    }
+    if (queuedCount === 0) {
+      maintainingIds.delete(kbId)
+      return { accepted: true, queuedCount: 0 }
+    }
+    void done
+      .catch((error: unknown) => {
+        // 脱敏日志；绝不把已受理的补跑改判成路由失败。
+        console.warn(`[knowledge] retrySkipped background failed for ${kbId}: ${maskSecrets(String(error))}`)
+      })
+      .then(async () => {
+        maintainingIds.delete(kbId)
+        await refreshStats(kbId).catch(() => undefined)
+        const phase = engine.getState(kbId)?.phase
+        if (queuedCount > 0 && phase !== 'wiki-reset-pending' && phase !== 'index-error') {
+          notifyOrganizerPending(kbId)
+        }
+        if (!disposed) notifyChanged(kbId)
+      })
+    return { accepted: true, queuedCount }
+  }
+
+  /** 取消在途补跑：与退场共用引擎收口，`maintainingIds` 仍由同一条 `done` 链释放。 */
+  async function cancelRetrySkipped(kbId: string): Promise<void> {
+    await waitRegistryLoaded()
+    requireRecord(kbId)
+    await engine.cancelRetrySkipped(kbId)
   }
 
   async function listDocs(kbId: string, filter?: ListDocsFilter): Promise<ListDocsResult> {
@@ -1424,6 +1552,8 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
     tasks.push(engine.dispose())
     tasks.push(pool.dispose(EXTRACTION_POOL_DISPOSE_BUDGET_MS))
     tasks.push(storage.dispose(STORAGE_DISPOSE_BUDGET_MS))
+    // 视觉转写器退场（只发 abort，立即返回）与引擎并行，纳入 1 秒预算。
+    tasks.push(visionTranscriber.dispose().catch(() => undefined))
     // I-1 修复：等待正在进行的原子注册表写入落盘，避免退场中途中断。
     tasks.push(registryChain.catch(() => undefined))
     const hooks = organizerHooks
@@ -1454,6 +1584,9 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
     remove,
     sync,
     rebuild,
+    retrySkipped,
+    cancelRetrySkipped,
+    notifySettingsChanged,
     listDocs,
     getDoc,
     wikiTree,

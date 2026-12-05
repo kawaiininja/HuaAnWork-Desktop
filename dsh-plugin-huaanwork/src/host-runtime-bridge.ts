@@ -12,8 +12,15 @@ import type {
 import type { ArtifactRef } from './client-huaanwork/rpc-types.ts'
 import { isArtifactFrameName } from './artifact-window.ts'
 import { HostRpc } from './host-rpc.ts'
+import { validateRenderPdfPagesInput, validateScaleImageInput } from './knowledge-offscreen.ts'
 import { isSinglePathSegment } from './path-segment.ts'
 import { parseDesktopPlatformLoginRequest } from './platform-login.ts'
+
+/**
+ * 视觉 RPC 超时:主进程渲染预算 30 s(含注入),RPC 放宽到 35 s,让主进程先完成
+ * 窗口销毁与 partition 缓存清理,再把失败交给 Host(不触碰 HostRpc 的 30 s 默认值)。
+ */
+const KNOWLEDGE_NATIVE_RPC_TIMEOUT_MS = 35_000
 
 export type RuntimeSnapshot = Pick<DesktopRuntime, 'platform' | 'locale'> & {
   updates: Omit<DesktopUpdateAdapter, 'request' | 'confirmDownload' | 'showManualCheckResult' | 'downloadAndOpen' | 'notify'>
@@ -82,11 +89,11 @@ export function createHostRuntime(
   const trayPublishers = new Map<string, () => Promise<void>>()
   const trackSetup = (task: Promise<unknown>) => { if (booting) setup.push(task) }
   const shellSpecs = new Map<string, DesktopShellSpec>()
-  const send = <T = void>(method: string, args: unknown[] = [], signal?: AbortSignal): Promise<T> => {
+  const send = <T = void>(method: string, args: unknown[] = [], signal?: AbortSignal, timeoutMs?: number): Promise<T> => {
     const interactive = ['update:confirmDownload', 'update:showManualCheckResult', 'update:downloadAndOpen',
       'native:pickDirectory', 'native:exportDiagnostics', 'native:requestConfirmedRestart',
       'native:saveArtifact'].includes(method)
-    const task = rpc.call<T>(method, args, signal, interactive ? 0 : undefined)
+    const task = rpc.call<T>(method, args, signal, timeoutMs ?? (interactive ? 0 : undefined))
     calls.add(task)
     // Report fire-and-forget failures without creating an unhandled rejection.
     void task.then(() => calls.delete(task), error => { calls.delete(task); process.stderr.write(`${String(error)}\n`) })
@@ -115,6 +122,11 @@ export function createHostRuntime(
   // 知识库原生能力:默认隔离 Host 的唯一装配点;只转发,不加任何行为。
   const knowledgeNativeMethods: KnowledgeNativeCapability = {
     revealInFolder: path => send('native:revealKnowledgePath', [path]),
+    // 视觉缩放与离屏渲染:30 s 渲染预算之后才由 35 s RPC 超时接管失败。
+    scaleImageForVision: (input, signal) =>
+      send('native:scaleKnowledgeImage', [input], signal, KNOWLEDGE_NATIVE_RPC_TIMEOUT_MS),
+    renderPdfPages: (input, signal) =>
+      send('native:renderKnowledgePdfPages', [input], signal, KNOWLEDGE_NATIVE_RPC_TIMEOUT_MS),
   }
   const runtime: ConfirmedRestartRuntime & KeepAwakeRuntime & ArtifactNativeCapability & KnowledgeNativeCapability & SystemResumeRuntime = {
     platform: snapshot.platform,
@@ -297,7 +309,10 @@ export function narrowArtifactNativeCapability(
     : undefined
 }
 
-/** 检查唯一的窄方法后返回知识库原生能力;缺失即未装配(无头环境由路由明确报 503)。 */
+/**
+ * 检查唯一必需的窄方法后返回知识库原生能力;缺失即未装配(无头环境由路由明确报 503)。
+ * 视觉方法仍按方法名在调用点判空(老桩只实现 revealInFolder 不受影响)。
+ */
 export function narrowKnowledgeNativeCapability(
   runtime: DesktopRuntime,
 ): KnowledgeNativeCapability | undefined {
@@ -390,12 +405,28 @@ export function bindNativeRuntime(rpc: HostRpc, runtime: DesktopRuntime): HostNa
   handle('native:openProfileCreateWindow', ([id]) => runtime.openProfileCreateWindow({
     onSubmit: name => callback(`${id}:submit`, [name]), onCancel: () => report(callback(`${id}:cancel`)),
   }))
-  // 知识库「在文件夹中显示」:缺窄方法即无头装配,按明确错误拒绝,绝不回落打开文件。
-  handle('native:revealKnowledgePath', ([path]) => {
-    if (typeof path !== 'string' || path === '') throw new Error('native:revealKnowledgePath requires a path')
+  // 知识库「在文件夹中显示」与视觉能力:缺窄方法即无头装配,按明确错误拒绝,
+  // 绝不回落打开文件。视觉 RPC 先严格校验入参,再判空方法,最后透传 signal。
+  const knowledgeCapability = (): KnowledgeNativeCapability => {
     const capability = narrowKnowledgeNativeCapability(runtime)
     if (capability === undefined) throw new Error('knowledge-native-unavailable')
-    return capability.revealInFolder(path)
+    return capability
+  }
+  handle('native:revealKnowledgePath', ([path]) => {
+    if (typeof path !== 'string' || path === '') throw new Error('native:revealKnowledgePath requires a path')
+    return knowledgeCapability().revealInFolder(path)
+  })
+  handle('native:scaleKnowledgeImage', ([input], signal) => {
+    const validated = validateScaleImageInput(input)
+    const capability = knowledgeCapability()
+    if (typeof capability.scaleImageForVision !== 'function') throw new Error('knowledge-native-unavailable')
+    return capability.scaleImageForVision(validated, signal)
+  })
+  handle('native:renderKnowledgePdfPages', ([input], signal) => {
+    const validated = validateRenderPdfPagesInput(input)
+    const capability = knowledgeCapability()
+    if (typeof capability.renderPdfPages !== 'function') throw new Error('knowledge-native-unavailable')
+    return capability.renderPdfPages(validated, signal)
   })
   handle('shell:schedule', ([id, data, locale, theme, remoteControl, setupSettings]) => {
     if (shells.has(id)) throw new Error('Duplicate Host shell')

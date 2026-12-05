@@ -17,6 +17,7 @@ import {
   getStats,
   listDocs,
   listPendingOrganizeDocs,
+  listRetryableSkippedDocs,
   markOrganizedAtomic,
   openCommittedKnowledgeDb,
   openKnowledgeDb,
@@ -990,6 +991,235 @@ describe('knowledge SQLite storage, rebuild commit-point, and Storage Worker', (
           cnOpened.db.close()
         }
       }
+    } finally {
+      db.close()
+    }
+  })
+
+  it('counts and lists only vision-retryable skipped docs (R-1 option B): drift group is hash-gated, transient group is not', () => {
+    const kbDir = makeStorageTempDir('kb-retryable-')
+    const opened = openKnowledgeDb(kbDir)
+    expect(opened.ok).toBe(true)
+    if (!opened.ok) return
+    const { db } = opened
+    try {
+      const seed = (relPath: string, status: 'skipped' | 'partial', statusReason: string, hash: string): void => {
+        upsertDocumentWithChunks(db, {
+          relPath,
+          normPath: relPath,
+          sha256: `sha-${relPath}`,
+          size: 1,
+          mtimeMs: 1,
+          format: relPath.split('.').at(-1) ?? 'bin',
+          extractMode: 'none',
+          extractConfigHash: hash,
+          status,
+          statusReason,
+          chunks: [],
+        })
+      }
+      const current = 'cfg-current-vision'
+      // 视觉漂移门控组：旧指纹 + needs-vision / partial-needs-vision / vision-page-limit。
+      seed('scan.pdf', 'skipped', 'needs-vision', 'cfg-old')
+      seed('mixed.pdf', 'partial', 'partial-needs-vision', 'cfg-old')
+      seed('limited.pdf', 'partial', 'vision-page-limit', 'cfg-old')
+      // 同指纹的漂移组原因：内容没变，也不是瞬态失败，绝不重跑。
+      seed('same.pdf', 'skipped', 'needs-vision', current)
+      // 瞬态可恢复失败组：不受指纹门控（I-3）。
+      seed('blocked.pdf', 'partial', 'vision-network-blocked', current)
+      seed('failed.png', 'skipped', 'vision-failed', 'cfg-old')
+      seed('native.png', 'skipped', 'vision-native-unavailable', current)
+      // R-1 选 B：text-truncated 与旧版办公 / 未知格式绝不进补跑集。
+      seed('big.txt', 'partial', 'text-truncated', 'cfg-old')
+      seed('legacy.doc', 'skipped', 'legacy-doc-unsupported', 'cfg-old')
+      seed('photo.gif', 'skipped', 'unsupported-format', 'cfg-old')
+      seed('footer.docx', 'partial', 'legacy-doc-headers-footers-unsupported', 'cfg-old')
+
+      const stats = getStats(db, { currentExtractConfigHash: current, visionEnabled: true })
+      expect(stats.retryableSkippedDocs).toBe(6)
+      expect(listRetryableSkippedDocs(db, current, true).map(doc => doc.relPath).sort()).toEqual([
+        'blocked.pdf',
+        'failed.png',
+        'limited.pdf',
+        'mixed.pdf',
+        'native.png',
+        'scan.pdf',
+      ])
+
+      // 视觉关闭：绝不暴露可补跑集；旧调用面（无 opts）恒填整数 0，不破坏既有测试桩。
+      expect(getStats(db, { currentExtractConfigHash: current, visionEnabled: false }).retryableSkippedDocs).toBe(0)
+      expect(getStats(db).retryableSkippedDocs).toBe(0)
+      expect(listRetryableSkippedDocs(db, current, false)).toEqual([])
+    } finally {
+      db.close()
+    }
+  })
+
+  it('resets organized_sha256 and organize attempts when status/status_reason/extract_mode/parsed_pages change (S5-I-3 regular path)', () => {
+    const kbDir = makeStorageTempDir('kb-same-content-')
+    const opened = openKnowledgeDb(kbDir)
+    expect(opened.ok).toBe(true)
+    if (!opened.ok) return
+    const { db } = opened
+    try {
+      const base = {
+        relPath: 'scan.pdf',
+        normPath: 'scan.pdf',
+        sha256: 'sha-same',
+        size: 10,
+        mtimeMs: 1,
+        format: 'pdf',
+        extractMode: 'vision' as const,
+        extractConfigHash: 'cfg-vision',
+        status: 'indexed' as const,
+        totalPages: 2,
+        parsedPages: 2,
+        chunks: [sampleChunk(0, '两页扫描文字')],
+      }
+      const seeded = upsertDocumentWithChunks(db, base)
+      const markOrganized = (): void => {
+        markOrganizedAtomic(db, { docId: seeded.docId, sha256: 'sha-same', wikiNotePath: `docs/${seeded.docId}.md` })
+      }
+      markOrganized()
+
+      // 四项全同：必须继续继承 organized_sha256（保守回归，不得把既有继承能力一并砍掉）。
+      const unchanged = upsertDocumentWithChunks(db, { ...base, chunks: [sampleChunk(0, '两页扫描文字')] })
+      expect(unchanged.docId).toBe(seeded.docId)
+      expect(getDoc(db, seeded.docId)).toMatchObject({ organizedSha256: 'sha-same', organizeAttempts: 0 })
+
+      // 四项任一变化（status / status_reason / extract_mode / parsed_pages）都必须清空整理指纹。
+      const variations = [
+        { ...base, status: 'partial' as const },
+        { ...base, statusReason: 'vision-failed' },
+        { ...base, extractMode: 'mixed' as const },
+        { ...base, parsedPages: 1 },
+        // 评审 §19.3 复现组合：partial + vision-failed + parsedPages 1。
+        { ...base, status: 'partial' as const, statusReason: 'vision-failed', parsedPages: 1 },
+      ]
+      variations.push(
+        { ...base, chunks: [sampleChunk(0, '纠正后的扫描文字')] },
+        { ...base, chunks: [{ ...sampleChunk(0, '两页扫描文字'), locator: { kind: 'line', startLine: 9, endLine: 10 } }] },
+      )
+      for (const variation of variations) {
+        upsertDocumentWithChunks(db, base)
+        markOrganized()
+        expect(getDoc(db, seeded.docId)?.organizedSha256).toBe('sha-same')
+        const res = upsertDocumentWithChunks(db, variation)
+        expect(res.docId).toBe(seeded.docId)
+        expect(getDoc(db, seeded.docId)?.organizedSha256, JSON.stringify(variation)).toBeNull()
+      }
+    } finally {
+      db.close()
+    }
+  })
+
+  it('rebuild staging inherits doc_id and wiki card but drops organized_sha256 on any of the four content columns changing (S5-I-3)', () => {
+    const kbDir = makeStorageTempDir('kb-rebuild-inherit-')
+    mkdirSync(join(kbDir, 'wiki', 'docs'), { recursive: true })
+    const opened = openKnowledgeDb(kbDir)
+    expect(opened.ok).toBe(true)
+    if (!opened.ok) return
+    const base = {
+      relPath: 'scan.pdf',
+      normPath: 'scan.pdf',
+      sha256: 'sha-same',
+      size: 10,
+      mtimeMs: 1,
+      format: 'pdf',
+      extractMode: 'vision' as const,
+      extractConfigHash: 'cfg-same',
+      status: 'indexed' as const,
+      totalPages: 2,
+      parsedPages: 2,
+      chunks: [sampleChunk(0, '两页扫描文字')],
+    }
+    const seeded = upsertDocumentWithChunks(opened.db, base)
+    markOrganizedAtomic(opened.db, { docId: seeded.docId, sha256: 'sha-same', wikiNotePath: `docs/${seeded.docId}.md` })
+    writeFileSync(join(kbDir, 'wiki', 'docs', `${seeded.docId}.md`), '# 可继承卡片\n')
+    opened.db.close()
+
+    const rebuildWith = (patch: Record<string, unknown>) => {
+      const staging = beginRebuildStaging(kbDir)
+      expect(staging.corruptRecovery).toBe(false)
+      staging.upsert({ ...base, ...patch } as Parameters<typeof staging.upsert>[0])
+      const committed = commitRebuildStaging(kbDir, staging)
+      expect(committed.ok).toBe(true)
+      const reopened = openCommittedKnowledgeDb(kbDir)
+      expect(reopened.ok).toBe(true)
+      if (!reopened.ok) throw new Error('reopen failed')
+      try {
+        const doc = getDoc(reopened.db, seeded.docId)
+        if (doc === null) throw new Error('inherited doc missing')
+        return doc
+      } finally {
+        reopened.db.close()
+      }
+    }
+    /** 每次变化组重建前把整理指纹重新点回可继承状态，逐字段独立验证。 */
+    const markOrganizedInMain = (): void => {
+      const current = openCommittedKnowledgeDb(kbDir)
+      expect(current.ok).toBe(true)
+      if (!current.ok) return
+      try {
+        upsertDocumentWithChunks(current.db, base)
+        markOrganizedAtomic(current.db, {
+          docId: seeded.docId,
+          sha256: 'sha-same',
+          wikiNotePath: `docs/${seeded.docId}.md`,
+        })
+        expect(getDoc(current.db, seeded.docId)?.organizedSha256).toBe('sha-same')
+      } finally {
+        current.db.close()
+      }
+    }
+
+    // 四项全同：doc_id / wiki_note_path / organized_sha256 全部继承。
+    const kept = rebuildWith({})
+    expect(kept).toMatchObject({
+      docId: seeded.docId,
+      wikiNotePath: `docs/${seeded.docId}.md`,
+      organizedSha256: 'sha-same',
+    })
+
+    const variations: Array<Record<string, unknown>> = [
+      { status: 'partial' },
+      { statusReason: 'vision-failed' },
+      { extractMode: 'mixed' },
+      { parsedPages: 1 },
+      { chunks: [sampleChunk(0, '纠正后的扫描文字')] },
+      { chunks: [{ ...sampleChunk(0, '两页扫描文字'), locator: { kind: 'page', page: 2, mode: 'vision' } }] },
+      { status: 'partial', statusReason: 'vision-failed', parsedPages: 1 },
+    ]
+    for (const variation of variations) {
+      markOrganizedInMain()
+      const rebuilt = rebuildWith(variation)
+      expect(rebuilt.docId, JSON.stringify(variation)).toBe(seeded.docId)
+      expect(rebuilt.wikiNotePath, JSON.stringify(variation)).toBe(`docs/${seeded.docId}.md`)
+      expect(rebuilt.organizedSha256, JSON.stringify(variation)).toBeNull()
+    }
+  })
+
+  it('inherits organization only for the effective stored transcript after chunk-cap truncation', () => {
+    const opened = openKnowledgeDb(makeStorageTempDir('kb-effective-transcript-'))
+    if (!opened.ok) throw new Error(opened.error)
+    const { db } = opened
+    const input = {
+      relPath: 'scan.pdf', normPath: 'scan.pdf', sha256: 'same-sha', size: 10, mtimeMs: 1,
+      format: 'pdf', extractMode: 'vision' as const, extractConfigHash: 'same-config',
+      status: 'indexed' as const, parsedPages: 2, totalPages: 2,
+      chunks: [sampleChunk(0, 'kept'), sampleChunk(1, 'discarded')],
+    }
+    try {
+      const { docId } = upsertDocumentWithChunks(db, input, { maxChunksPerKb: 1 })
+      const mark = () => markOrganizedAtomic(db, { docId, sha256: input.sha256, wikiNotePath: `docs/${docId}.md` })
+      mark()
+      upsertDocumentWithChunks(db, { ...input, chunks: [sampleChunk(0, 'kept'), sampleChunk(1, 'different discarded')] }, { maxChunksPerKb: 1 })
+      expect(getDoc(db, docId)?.organizedSha256).toBe('same-sha')
+      upsertDocumentWithChunks(db, input, { maxChunksPerKb: 2 })
+      expect(getDoc(db, docId)?.organizedSha256).toBeNull()
+      mark()
+      upsertDocumentWithChunks(db, input, { maxChunksPerKb: 1 })
+      expect(getDoc(db, docId)).toMatchObject({ organizedSha256: null, statusReason: 'chunk-cap-exceeded' })
     } finally {
       db.close()
     }

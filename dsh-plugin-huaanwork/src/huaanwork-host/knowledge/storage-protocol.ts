@@ -93,7 +93,8 @@ export type StorageWorkerRequest =
   | { readonly id: number; readonly op: 'clearOrganizeTombstones'; readonly kbId: string; readonly docIds: readonly string[] }
   | { readonly id: number; readonly op: 'getPendingOrganizeBatch'; readonly kbId: string; readonly nowMs: number; readonly maxDocs?: number; readonly maxBytes?: number }
   | { readonly id: number; readonly op: 'getDocChunks'; readonly kbId: string; readonly docId: string; readonly startOrdinal: number; readonly limit: number }
-  | { readonly id: number; readonly op: 'getStats'; readonly kbId: string }
+  | { readonly id: number; readonly op: 'getStats'; readonly kbId: string; readonly currentExtractConfigHash?: string; readonly visionEnabled?: boolean }
+  | { readonly id: number; readonly op: 'listRetryableSkippedDocs'; readonly kbId: string; readonly currentExtractConfigHash: string; readonly visionEnabled: boolean }
   | { readonly id: number; readonly op: 'checkpoint'; readonly kbId: string }
   | { readonly id: number; readonly op: 'putEmbedding'; readonly kbId: string; readonly chunkId: string; readonly modelKey: string; readonly dims: number; readonly vector: Uint8Array }
   | { readonly id: number; readonly op: 'countEmbeddings'; readonly kbId: string; readonly docId: string }
@@ -123,6 +124,8 @@ export interface StorageResultMap {
   readonly getPendingOrganizeBatch: PendingOrganizePeek
   readonly getDocChunks: readonly ChunkWindowItem[]
   readonly getStats: KnowledgeBaseStats
+  /** 视觉补跑候选（M2-2 R-1 选 B）：与 `getStats().retryableSkippedDocs` 同一 SQL 条件。 */
+  readonly listRetryableSkippedDocs: readonly DocumentRecordSummary[]
   readonly checkpoint: void
   readonly putEmbedding: void
   readonly countEmbeddings: number

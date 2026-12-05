@@ -1,7 +1,9 @@
 import { readFileSync, unlinkSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
+import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { buildVisionImageHeader } from './fixtures/knowledge/generators.ts'
 import type { DesktopShellSpec } from '../src/runtime.ts'
 import { COMPATIBILITY_CHROME_CHANNEL } from '../src/compatibility-chrome-contract.ts'
 import { desktopTrayLabel } from '../src/tray-locale.ts'
@@ -66,6 +68,27 @@ const artifactFs = vi.hoisted(() => {
   return { temporaryContents, writtenTargets, writeFile, rename, rm, reset }
 })
 
+// 知识库视觉离屏渲染的本地资产样本:中文 CID CMap、标准字体与 JBIG2/JPX wasm。
+// node_modules/pdfjs-dist 可解析(createRequire 走真实模块系统),但文件内容由
+// 本表提供,断言的正是「主进程读取本地资产、经内存字典注入页内」这条路径。
+const offscreenFs = vi.hoisted(() => {
+  const rendererSource = 'globalThis.__huaanworkKnowledgeOffscreen = { dispose() {} };'
+  const assetFiles = new Map<string, Buffer>([
+    ['cmaps/UniGB-UCS2-H.bcmap', Buffer.from('cmap-ucs2-h-bytes')],
+    ['cmaps/UniGB-UCS2-V.bcmap', Buffer.from('cmap-ucs2-v-bytes')],
+    ['cmaps/Adobe-GB1-UCS2.bcmap', Buffer.from('cmap-adobe-gb1-bytes')],
+    ['standard_fonts/FoxitSans.pfb', Buffer.from('standard-font-bytes')],
+    ['wasm/jbig2.wasm', Buffer.from('jbig2-wasm-bytes')],
+    ['wasm/openjpeg.wasm', Buffer.from('openjpeg-wasm-bytes')],
+    // 负样本:useWorkerFetch:false 下 QCMS 不走 wasm 色彩管理,不得注入。
+    ['wasm/qcms_bg.wasm', Buffer.from('qcms-wasm-bytes')],
+  ])
+  return { rendererSource, assetFiles }
+})
+
+// 守卫装配断言钩子:记录 installKnowledgeOffscreenGuards 的真实入参并委托原实现。
+const offscreenGuards = vi.hoisted(() => ({ install: vi.fn() }))
+
 const MAIN_WINDOW_STATE_PATH = '/tmp/dsh-desktop-user-data/main-window-state.json'
 const PRODUCT_VERSION = (JSON.parse(
   readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
@@ -109,6 +132,56 @@ vi.mock('node:fs/promises', async (importOriginal) => ({
   rename: artifactFs.rename,
   rm: artifactFs.rm,
 }))
+
+// 知识库离屏渲染产物与本地 pdfjs 资产走内存文件表;其余读取委托真实文件系统。
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>()
+  const assetMarker = '/pdfjs-dist/'
+  const toPathText = (path: string | URL): string => path instanceof URL ? fileURLToPath(path) : path
+  const offscreenRelative = (pathText: string): string | undefined => {
+    const normalized = pathText.replace(/\\/gu, '/')
+    const index = normalized.lastIndexOf(assetMarker)
+    return index < 0 ? undefined : normalized.slice(index + assetMarker.length)
+  }
+  const readFileSync = ((path: string | URL, options?: unknown) => {
+    const pathText = toPathText(path)
+    if (pathText.endsWith('knowledge-offscreen-renderer.js')) return offscreenFs.rendererSource
+    const relativeAsset = offscreenRelative(pathText)
+    if (relativeAsset !== undefined) {
+      const bytes = offscreenFs.assetFiles.get(relativeAsset)
+      if (bytes === undefined) {
+        throw Object.assign(new Error(`ENOENT: no such file or directory, open '${pathText}'`), { code: 'ENOENT' })
+      }
+      return bytes
+    }
+    return actual.readFileSync(path as never, options as never)
+  }) as typeof actual.readFileSync
+  const readdirSync = ((path: string | URL, options?: unknown) => {
+    const relativeDirectory = offscreenRelative(toPathText(path))
+    if (relativeDirectory !== undefined) {
+      const prefix = `${relativeDirectory}/`
+      return [...offscreenFs.assetFiles.keys()]
+        .filter(key => key.startsWith(prefix))
+        .map(key => key.slice(prefix.length))
+    }
+    return actual.readdirSync(toPathText(path) as never, options as never)
+  }) as typeof actual.readdirSync
+  return { ...actual, readFileSync, readdirSync }
+})
+
+vi.mock('../src/knowledge-offscreen.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/knowledge-offscreen.ts')>()
+  return {
+    ...actual,
+    installKnowledgeOffscreenGuards: (
+      session: Parameters<typeof actual.installKnowledgeOffscreenGuards>[0],
+      contents: Parameters<typeof actual.installKnowledgeOffscreenGuards>[1],
+    ) => {
+      offscreenGuards.install(session, contents)
+      return actual.installKnowledgeOffscreenGuards(session, contents)
+    },
+  }
+})
 
 const electron = vi.hoisted(() => {
   const browserWindowOptions: unknown[] = []
@@ -206,6 +279,31 @@ const electron = vi.hoisted(() => {
     loadFile: vi.fn(async () => {}),
     close: vi.fn(),
   }
+  // 知识库视觉离屏窗口:复用单一共享非持久 partition 的 Session,每批 renderPdfPages/
+  // 回退缩放新建一个 BrowserWindow+WebContents;
+  // webContents.session 必须与 session.fromPartition(partition) 严格同一(hy4-2-I-2)。
+  const offscreenSession = {
+    fetch: vi.fn(),
+    webRequest: { onBeforeRequest: vi.fn() },
+    setPermissionCheckHandler: vi.fn(),
+    setPermissionRequestHandler: vi.fn(),
+    clearCache: vi.fn(async () => {}),
+    clearStorageData: vi.fn(async () => {}),
+  }
+  const offscreenContents = {
+    id: 301,
+    session: offscreenSession,
+    executeJavaScript: vi.fn(async (_code: string) => null as unknown),
+    on: vi.fn(),
+    off: vi.fn(),
+    isDestroyed: vi.fn(() => false),
+    setWindowOpenHandler: vi.fn(),
+    mainFrame: { url: 'about:blank' },
+    loadURL: vi.fn(async (_url: string) => {}),
+  }
+  const electronSession = {
+    fromPartition: vi.fn((_partition: string) => offscreenSession),
+  }
   const contentViews: WebContentsView[] = []
   class WebContentsView {
     readonly webContents: typeof webContents | typeof chromeWebContents
@@ -223,7 +321,7 @@ const electron = vi.hoisted(() => {
   }
 
   class BrowserWindow {
-    readonly webContents: typeof webContents | typeof chromeWebContents | typeof fullscreenContents
+    readonly webContents: typeof webContents | typeof chromeWebContents | typeof fullscreenContents | typeof offscreenContents
     readonly contentView = { addChildView: vi.fn(), removeChildView: vi.fn() }
     readonly getContentSize = vi.fn(() => [1280, 840])
     readonly loadFile = vi.fn(async () => {})
@@ -235,7 +333,9 @@ const electron = vi.hoisted(() => {
         ? chromeWebContents
         : partition?.startsWith('huaanwork-artifact-')
           ? fullscreenContents
-          : webContents
+          : partition?.startsWith('huaanwork-kb-vision-')
+            ? offscreenContents
+            : webContents
       browserWindowConstructor(options)
       browserWindowOptions.push(options)
       browserWindowThemeSources.push(nativeTheme.themeSource)
@@ -350,7 +450,10 @@ const electron = vi.hoisted(() => {
     fullscreenLoadURL,
     fullscreenSessionFetch,
     fullscreenWebRequest,
+    offscreenContents,
+    offscreenSession,
     loadURL,
+    session: electronSession,
     sessionFetch,
     dialog,
     Menu: {
@@ -366,7 +469,7 @@ const electron = vi.hoisted(() => {
       setApplicationMenu: vi.fn(),
     },
     menuTemplates,
-    nativeImage: { createFromPath },
+    nativeImage: { createFromPath, createFromBuffer: vi.fn() },
     nativeTheme,
     net: { fetch: vi.fn(), request: vi.fn() },
     Notification,
@@ -441,6 +544,7 @@ vi.mock('electron', () => ({
   nativeImage: electron.nativeImage,
   nativeTheme: electron.nativeTheme,
   net: electron.net,
+  session: electron.session,
   powerSaveBlocker: electron.powerSaveBlocker,
   powerMonitor: electron.powerMonitor,
   Notification: electron.Notification,
@@ -3347,6 +3451,635 @@ describe('Electron desktop runtime', () => {
     expect(electron.webRequest.onBeforeSendHeaders).toHaveBeenLastCalledWith(null)
     await expect(release()).rejects.toThrow('renderer unavailable')
     expect(electron.nativeTheme.themeSource).toBe('light')
+  })
+
+  describe('knowledge vision offscreen rendering', () => {
+    const KNOWLEDGE_PDF_BASE64 = Buffer.from('%PDF-1.4 offscreen probe').toString('base64')
+    const KNOWLEDGE_IMAGE_BASE64 = buildVisionImageHeader('vp8', 900, 600).toString('base64')
+
+    interface NativeImageStub {
+      isEmpty: ReturnType<typeof vi.fn>
+      getSize: ReturnType<typeof vi.fn>
+      resize: ReturnType<typeof vi.fn>
+      toJPEG: ReturnType<typeof vi.fn>
+      toPNG: ReturnType<typeof vi.fn>
+    }
+
+    function nativeImageStub(options: {
+      readonly empty?: boolean
+      readonly width?: number
+      readonly height?: number
+      readonly jpeg?: Buffer
+    }): NativeImageStub {
+      const stub: NativeImageStub = {
+        isEmpty: vi.fn(() => options.empty === true),
+        getSize: vi.fn(() => ({ width: options.width ?? 0, height: options.height ?? 0 })),
+        resize: vi.fn(() => stub),
+        toJPEG: vi.fn(() => options.jpeg ?? Buffer.from('jpeg-bytes')),
+        toPNG: vi.fn(() => Buffer.from('png-bytes')),
+      }
+      return stub
+    }
+
+    function offscreenScripts(): string[] {
+      return electron.offscreenContents.executeJavaScript.mock.calls.map(call => String(call[0]))
+    }
+
+    function renderedWindow(index = 0): InstanceType<typeof electron.BrowserWindow> {
+      return electron.browserWindows[index]!
+    }
+
+    function renderedContents(index = 0): typeof electron.offscreenContents {
+      return renderedWindow(index).webContents as typeof electron.offscreenContents
+    }
+
+    /** 让首次 executeJavaScript(渲染器 bundle 注入)悬挂,其余调用走默认成功路径。 */
+    function holdFirstOffscreenScript(): () => void {
+      let release: (() => void) | undefined
+      let first = true
+      electron.offscreenContents.executeJavaScript.mockImplementation(async (code: string) => {
+        if (first) {
+          first = false
+          await new Promise<void>(resolve => { release = resolve })
+          return null
+        }
+        if (code.includes('.renderPdfPages(')) {
+          const match = /renderPdfPages\((\[[^\]]*\])/u.exec(code)
+          const pages = match === null ? [1] : JSON.parse(match[1]!) as number[]
+          return pages.map(page => ({ page, imageBase64: 'cGFnZQ==', mimeType: 'image/jpeg', width: 612, height: 792 }))
+        }
+        if (code.includes('.scaleImage(')) {
+          return {
+            imageBase64: 'c2NhbGVk',
+            mimeType: code.includes('"image/jpeg"') ? 'image/jpeg' : 'image/png',
+            width: 900,
+            height: 600,
+          }
+        }
+        return null
+      })
+      return () => { release?.() }
+    }
+
+    beforeEach(() => {
+      electron.nativeImage.createFromBuffer.mockReset()
+      electron.session.fromPartition.mockClear()
+      electron.offscreenContents.loadURL.mockReset()
+      electron.offscreenContents.loadURL.mockImplementation(async () => {})
+      electron.offscreenContents.executeJavaScript.mockReset()
+      electron.offscreenContents.executeJavaScript.mockImplementation(async (code: string) => {
+        if (code.includes('.renderPdfPages(')) {
+          const match = /renderPdfPages\((\[[^\]]*\])/u.exec(code)
+          const pages = match === null ? [1] : JSON.parse(match[1]!) as number[]
+          return pages.map(page => ({ page, imageBase64: 'cGFnZQ==', mimeType: 'image/jpeg', width: 612, height: 792 }))
+        }
+        if (code.includes('.scaleImage(')) {
+          return {
+            imageBase64: 'c2NhbGVk',
+            mimeType: code.includes('"image/jpeg"') ? 'image/jpeg' : 'image/png',
+            width: 900,
+            height: 600,
+          }
+        }
+        return null
+      })
+      electron.offscreenSession.webRequest.onBeforeRequest.mockClear()
+      electron.offscreenSession.setPermissionCheckHandler.mockClear()
+      electron.offscreenSession.setPermissionRequestHandler.mockClear()
+      electron.offscreenSession.clearCache.mockReset().mockResolvedValue(undefined)
+      electron.offscreenSession.clearStorageData.mockReset().mockResolvedValue(undefined)
+      electron.offscreenContents.setWindowOpenHandler.mockClear()
+      electron.offscreenContents.on.mockClear()
+      electron.offscreenContents.off.mockClear()
+      offscreenGuards.install.mockClear()
+    })
+
+    it('renders pages in a per-call sandboxed zero-network window with the guard session bound to its partition', async () => {
+      const { ElectronDesktopRuntime } = await import('../src/electron-runtime.ts')
+      const runtime = new ElectronDesktopRuntime(async () => {})
+
+      const rendered = await runtime.renderPdfPages!({ pdfBase64: KNOWLEDGE_PDF_BASE64, pages: [1, 2, 3] })
+
+      expect(rendered.map(entry => entry.page)).toEqual([1, 2, 3])
+      expect(rendered[0]).toMatchObject({ mimeType: 'image/jpeg', width: 612, height: 792 })
+      expect(electron.browserWindowConstructor).toHaveBeenCalledTimes(1)
+
+      const options = electron.browserWindowOptions[0] as { show?: unknown; webPreferences?: Record<string, unknown> }
+      const partition = options.webPreferences?.partition as string
+      expect(partition).toMatch(/^huaanwork-kb-vision-/u)
+      // 与 knowledgeOffscreenWindowOptions(partition) 逐字段一致:无 preload、无额外开关。
+      expect(options).toEqual({
+        show: false,
+        webPreferences: {
+          offscreen: true,
+          sandbox: true,
+          nodeIntegration: false,
+          contextIsolation: true,
+          webSecurity: true,
+          plugins: false,
+          partition,
+        },
+      })
+
+      // hy4-2-I-2:窗口、守卫与 session.fromPartition 必须同源绑定。
+      const window = renderedWindow()
+      const contents = renderedContents()
+      expect(electron.session.fromPartition).toHaveBeenCalledTimes(1)
+      expect(electron.session.fromPartition).toHaveBeenCalledWith(partition)
+      expect(contents.session).toBe(electron.offscreenSession)
+      expect(contents.session).not.toBe(electron.webContents.session)
+      expect(offscreenGuards.install).toHaveBeenCalledTimes(1)
+      const [guardSession, guardContents] = offscreenGuards.install.mock.calls[0]!
+      expect(guardSession).toBe(contents.session)
+      expect(guardSession).toBe(electron.session.fromPartition.mock.results[0]!.value)
+      expect(guardContents).toBe(window.webContents)
+
+      // 全取消守卫:单参数注册(无 urls filter);权限/弹窗/导航全部拒绝。
+      expect(electron.offscreenSession.webRequest.onBeforeRequest).toHaveBeenCalledTimes(1)
+      const registration = electron.offscreenSession.webRequest.onBeforeRequest.mock.calls[0]!
+      expect(registration).toHaveLength(1)
+      expect(electron.offscreenSession.setPermissionCheckHandler).toHaveBeenCalledWith(expect.any(Function))
+      expect(electron.offscreenSession.setPermissionRequestHandler).toHaveBeenCalledWith(expect.any(Function))
+      expect(electron.offscreenContents.setWindowOpenHandler).toHaveBeenCalledWith(expect.any(Function))
+      expect(electron.offscreenContents.on).toHaveBeenCalledWith('will-navigate', expect.any(Function))
+      expect(electron.offscreenContents.on).toHaveBeenCalledWith('will-redirect', expect.any(Function))
+
+      // 守卫先于 about:blank 导航,导航先于任何渲染脚本注入。
+      const guardOrder = electron.offscreenSession.webRequest.onBeforeRequest.mock.invocationCallOrder[0]!
+      const loadOrder = electron.offscreenContents.loadURL.mock.invocationCallOrder[0]!
+      const firstScriptOrder = electron.offscreenContents.executeJavaScript.mock.invocationCallOrder[0]!
+      expect(guardOrder).toBeLessThan(loadOrder)
+      expect(loadOrder).toBeLessThan(firstScriptOrder)
+      expect(electron.offscreenContents.loadURL).toHaveBeenCalledTimes(1)
+      expect(electron.offscreenContents.loadURL).toHaveBeenCalledWith('about:blank')
+
+      // 首个注入是渲染器 bundle;随后是 PDF 分片、离线资产与渲染调用。
+      const scripts = offscreenScripts()
+      expect(scripts[0]).toBe(offscreenFs.rendererSource)
+      expect(scripts.some(script => script.includes('pushPdfChunk('))).toBe(true)
+      expect(scripts[scripts.length - 1]).toContain('renderPdfPages(')
+
+      // 离线资产:中文 CID CMap + JBIG2/OpenJPEG wasm 经内存字典注入,QCMS wasm 不注入。
+      const assetScripts = scripts.filter(script => script.includes('loadAssets('))
+      expect(assetScripts.length).toBeGreaterThan(0)
+      const assetPayload = assetScripts.join('\n')
+      expect(assetPayload).toContain('UniGB-UCS2-H.bcmap')
+      expect(assetPayload).toContain('jbig2.wasm')
+      expect(assetPayload).toContain('openjpeg.wasm')
+      expect(assetPayload).toContain(Buffer.from('cmap-ucs2-h-bytes').toString('base64'))
+      expect(assetPayload).toContain(Buffer.from('jbig2-wasm-bytes').toString('base64'))
+      expect(assetPayload).not.toContain('qcms_bg.wasm')
+
+      // 零出网:除 about:blank 外没有任何导航或网络调用。
+      expect(electron.net.fetch).not.toHaveBeenCalled()
+      expect(electron.sessionFetch).not.toHaveBeenCalled()
+      expect(electron.offscreenSession.fetch).not.toHaveBeenCalled()
+
+      // 每批建窗:渲染结束立即销毁窗口并清理 session cache/storage。
+      expect(window.destroy).toHaveBeenCalledTimes(1)
+      expect(electron.offscreenSession.clearCache).toHaveBeenCalledTimes(1)
+      expect(electron.offscreenSession.clearStorageData).toHaveBeenCalledTimes(1)
+    })
+
+    it('cancels network and websocket requests through the no-filter guard of the offscreen partition', async () => {
+      const { ElectronDesktopRuntime } = await import('../src/electron-runtime.ts')
+      const runtime = new ElectronDesktopRuntime(async () => {})
+      await runtime.renderPdfPages!({ pdfBase64: KNOWLEDGE_PDF_BASE64, pages: [1] })
+
+      const listener = electron.offscreenSession.webRequest.onBeforeRequest.mock.calls[0]![0] as (
+        details: { readonly url: string },
+        callback: (response: { cancel: boolean }) => void,
+      ) => void
+      for (const url of ['https://example.invalid/', 'wss://example.invalid/']) {
+        const callback = vi.fn()
+        listener({ url }, callback)
+        expect(callback).toHaveBeenCalledWith({ cancel: true })
+      }
+      const permissionCheck = electron.offscreenSession.setPermissionCheckHandler.mock.calls[0]![0] as () => boolean
+      expect(permissionCheck()).toBe(false)
+      const permissionRequest = electron.offscreenSession.setPermissionRequestHandler.mock.calls[0]![0] as (
+        contents: unknown,
+        permission: string,
+        callback: (granted: boolean) => void,
+      ) => void
+      const granted = vi.fn()
+      permissionRequest(null, 'media', granted)
+      expect(granted).toHaveBeenCalledWith(false)
+      const windowOpen = electron.offscreenContents.setWindowOpenHandler.mock.calls[0]![0] as () => { action: string }
+      expect(windowOpen()).toEqual({ action: 'deny' })
+      const navigate = electron.offscreenContents.on.mock.calls.find(call => call[0] === 'will-navigate')![1] as (
+        event: { preventDefault(): void },
+      ) => void
+      const preventDefault = vi.fn()
+      navigate({ preventDefault })
+      expect(preventDefault).toHaveBeenCalledTimes(1)
+    })
+
+    it('keeps rendering when the zero-network guard cancels the about:blank navigation', async () => {
+      electron.offscreenContents.loadURL.mockRejectedValueOnce(
+        Object.assign(new Error('ERR_BLOCKED_BY_CLIENT'), { code: 'ERR_BLOCKED_BY_CLIENT' }),
+      )
+      const { ElectronDesktopRuntime } = await import('../src/electron-runtime.ts')
+      const runtime = new ElectronDesktopRuntime(async () => {})
+
+      await expect(runtime.renderPdfPages!({ pdfBase64: KNOWLEDGE_PDF_BASE64, pages: [1] })).resolves.toHaveLength(1)
+      expect(electron.offscreenContents.loadURL).toHaveBeenCalledWith('about:blank')
+      expect(offscreenScripts()[0]).toBe(offscreenFs.rendererSource)
+      expect(renderedWindow().destroy).toHaveBeenCalledTimes(1)
+    })
+
+    it('injects the decoded PDF in bounded chunks instead of one giant script', async () => {
+      const bytes = Buffer.alloc(7 * 1024 * 1024, 7)
+      const pdfBase64 = bytes.toString('base64')
+      const { ElectronDesktopRuntime } = await import('../src/electron-runtime.ts')
+      const runtime = new ElectronDesktopRuntime(async () => {})
+
+      await runtime.renderPdfPages!({ pdfBase64, pages: [1] })
+
+      const scripts = offscreenScripts()
+      const chunkScripts = scripts.filter(script => script.includes('pushPdfChunk('))
+      expect(chunkScripts.length).toBeGreaterThan(1)
+      const decodedChunks = chunkScripts.map(script => {
+        const match = /pushPdfChunk\("([A-Za-z0-9+/=]+)"\)/u.exec(script)
+        expect(match).not.toBeNull()
+        return Buffer.from(match![1]!, 'base64')
+      })
+      expect(Buffer.concat(decodedChunks).equals(bytes)).toBe(true)
+      // 单次 executeJavaScript 有界(≤ 3 MiB base64 + 调用包装),绝不打整包。
+      for (const script of chunkScripts) expect(script.length).toBeLessThanOrEqual(3 * 1024 * 1024 + 128)
+      for (const script of scripts) expect(script.length).toBeLessThan(pdfBase64.length)
+    })
+
+    it('creates one offscreen window per batch on a single shared non-persistent partition and caches static renderer source', async () => {
+      const fsModule = await import('node:fs')
+      const readSpy = vi.spyOn(fsModule, 'readFileSync')
+      const { ElectronDesktopRuntime } = await import('../src/electron-runtime.ts')
+      const { KNOWLEDGE_OFFSCREEN_PARTITION } = await import('../src/knowledge-offscreen.ts')
+      const runtime = new ElectronDesktopRuntime(async () => {})
+
+      await runtime.renderPdfPages!({ pdfBase64: KNOWLEDGE_PDF_BASE64, pages: [1, 2, 3] })
+      await runtime.renderPdfPages!({ pdfBase64: KNOWLEDGE_PDF_BASE64, pages: [4, 5, 6] })
+      await runtime.renderPdfPages!({ pdfBase64: KNOWLEDGE_PDF_BASE64, pages: [7] })
+
+      expect(electron.browserWindowConstructor).toHaveBeenCalledTimes(3)
+      for (const window of electron.browserWindows) expect(window.destroy).toHaveBeenCalledTimes(1)
+      expect(electron.offscreenSession.clearCache).toHaveBeenCalledTimes(3)
+      expect(electron.offscreenSession.clearStorageData).toHaveBeenCalledTimes(3)
+      const partitions = electron.session.fromPartition.mock.calls.map(call => call[0])
+      expect(new Set(partitions)).toEqual(new Set([KNOWLEDGE_OFFSCREEN_PARTITION]))
+      // 每次调用都重新注入 bundle,页内缓冲不跨调用复用;但主进程静态读取只读一次磁盘。
+      const sourceInjections = offscreenScripts().filter(script => script === offscreenFs.rendererSource)
+      expect(sourceInjections).toHaveLength(3)
+      const rendererReads = readSpy.mock.calls.filter(([filePath]) => String(filePath).endsWith('knowledge-offscreen-renderer.js'))
+      expect(rendererReads).toHaveLength(1)
+      readSpy.mockRestore()
+    })
+
+    it('destroys the window and clears the session when the 30 s render budget expires', async () => {
+      vi.useFakeTimers()
+      electron.offscreenContents.executeJavaScript.mockImplementation(async (code: string) => {
+        if (code.includes('.renderPdfPages(')) return await new Promise(() => {})
+        return null
+      })
+      const { ElectronDesktopRuntime } = await import('../src/electron-runtime.ts')
+      const runtime = new ElectronDesktopRuntime(async () => {})
+
+      const render = runtime.renderPdfPages!({ pdfBase64: KNOWLEDGE_PDF_BASE64, pages: [1] })
+      const rejection = expect(render).rejects.toThrow('knowledge-offscreen-timeout')
+      await vi.advanceTimersByTimeAsync(30_000)
+      await rejection
+
+      expect(renderedWindow().destroy).toHaveBeenCalledTimes(1)
+      expect(electron.offscreenSession.clearCache).toHaveBeenCalledTimes(1)
+      expect(electron.offscreenSession.clearStorageData).toHaveBeenCalledTimes(1)
+    })
+
+    it('drops an aborted render while queued without ever creating a window', async () => {
+      const releaseFirst = holdFirstOffscreenScript()
+      const { ElectronDesktopRuntime } = await import('../src/electron-runtime.ts')
+      const runtime = new ElectronDesktopRuntime(async () => {})
+
+      const first = runtime.renderPdfPages!({ pdfBase64: KNOWLEDGE_PDF_BASE64, pages: [1] })
+      await vi.waitFor(() => { expect(electron.browserWindows.length).toBe(1) })
+
+      const controller = new AbortController()
+      const second = runtime.renderPdfPages!({ pdfBase64: KNOWLEDGE_PDF_BASE64, pages: [2] }, controller.signal)
+      const secondRejection = expect(second).rejects.toThrow('aborted')
+      controller.abort()
+      await secondRejection
+      expect(electron.browserWindowConstructor).toHaveBeenCalledTimes(1)
+
+      releaseFirst()
+      await expect(first).resolves.toHaveLength(1)
+      expect(renderedWindow().destroy).toHaveBeenCalledTimes(1)
+    })
+
+    it('aborts an in-flight render and cleans the window immediately', async () => {
+      holdFirstOffscreenScript()
+      const { ElectronDesktopRuntime } = await import('../src/electron-runtime.ts')
+      const runtime = new ElectronDesktopRuntime(async () => {})
+
+      const controller = new AbortController()
+      const render = runtime.renderPdfPages!({ pdfBase64: KNOWLEDGE_PDF_BASE64, pages: [1] }, controller.signal)
+      const rejection = expect(render).rejects.toThrow('aborted')
+      await vi.waitFor(() => { expect(electron.browserWindows.length).toBe(1) })
+      controller.abort()
+      await rejection
+
+      expect(renderedWindow().destroy).toHaveBeenCalledTimes(1)
+      expect(electron.offscreenSession.clearCache).toHaveBeenCalledTimes(1)
+      expect(electron.offscreenSession.clearStorageData).toHaveBeenCalledTimes(1)
+    })
+
+    it('rejects queued and new vision work after immediate quit without caller abort', async () => {
+      const { ElectronDesktopRuntime } = await import('../src/electron-runtime.ts')
+      const runtime = new ElectronDesktopRuntime(async () => {})
+      const pending = runtime.renderPdfPages({ pdfBase64: KNOWLEDGE_PDF_BASE64, pages: [1] })
+      runtime.prepareToQuit()
+      await expect(pending).rejects.toThrow('aborted')
+      await expect(runtime.renderPdfPages({ pdfBase64: KNOWLEDGE_PDF_BASE64, pages: [1] })).rejects.toThrow('aborted')
+      await expect(runtime.scaleImageForVision({ imageBase64: KNOWLEDGE_IMAGE_BASE64, mimeType: 'image/webp' })).rejects.toThrow('aborted')
+      expect(electron.browserWindowConstructor).not.toHaveBeenCalled()
+      expect(electron.nativeImage.createFromBuffer).not.toHaveBeenCalled()
+    })
+
+    it('validates renderPdfPages inputs directly on ElectronDesktopRuntime before constructing a window', async () => {
+      const { ElectronDesktopRuntime } = await import('../src/electron-runtime.ts')
+      const runtime = new ElectronDesktopRuntime(async () => {})
+      await expect(runtime.renderPdfPages({ pdfBase64: KNOWLEDGE_PDF_BASE64, pages: [] })).rejects.toThrow(/1 to 3/)
+      await expect(runtime.renderPdfPages({ pdfBase64: KNOWLEDGE_PDF_BASE64, pages: [1, 2, 3, 4] })).rejects.toThrow(/1 to 3/)
+      await expect(runtime.renderPdfPages({ pdfBase64: KNOWLEDGE_PDF_BASE64, pages: [1], timeoutMs: 100 })).rejects.toThrow(/timeoutMs/)
+      await expect(runtime.renderPdfPages({ pdfBase64: 'not-base64!', pages: [1] })).rejects.toThrow(/base64/)
+      expect(electron.browserWindowConstructor).not.toHaveBeenCalled()
+    })
+
+    it.each(['quit', 'dispose', 'adopt'] as const)('%s cancels active and queued work itself and cannot destroy a successor window', async action => {
+      vi.useFakeTimers()
+      vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin')
+      const releaseOldScript = holdFirstOffscreenScript()
+      const { ElectronDesktopRuntime } = await import('../src/electron-runtime.ts')
+      const runtime = new ElectronDesktopRuntime(async () => {})
+      const dispose = runtime.schedule(spec)
+      if (action === 'adopt') await runtime.mountScheduled()
+      const offset = electron.browserWindows.length
+      const outcomes: string[] = []
+      const first = runtime.renderPdfPages({ pdfBase64: KNOWLEDGE_PDF_BASE64, pages: [1] })
+        .catch((error: Error) => { outcomes.push(error.message) })
+      await vi.advanceTimersByTimeAsync(0)
+      const second = runtime.renderPdfPages({ pdfBase64: KNOWLEDGE_PDF_BASE64, pages: [2] })
+        .catch((error: Error) => { outcomes.push(error.message) })
+      if (action === 'quit') runtime.prepareToQuit()
+      else if (action === 'dispose') await dispose()
+      else {
+        runtime.beginHostShellAdoption()
+        runtime.schedule({ ...spec })
+        runtime.completeHostShellAdoption()
+      }
+      await vi.advanceTimersByTimeAsync(300)
+      expect(outcomes).toEqual(['aborted', 'aborted'])
+      await Promise.all([first, second])
+      expect(electron.browserWindows).toHaveLength(offset + 1)
+      expect(renderedWindow(offset).destroy).toHaveBeenCalledTimes(1)
+      expect(electron.offscreenSession.clearCache).toHaveBeenCalledTimes(1)
+      expect(electron.offscreenSession.clearStorageData).toHaveBeenCalledTimes(1)
+      if (action !== 'quit') {
+        const releaseNewScript = holdFirstOffscreenScript()
+        const successor = runtime.renderPdfPages({ pdfBase64: KNOWLEDGE_PDF_BASE64, pages: [3] })
+        await vi.advanceTimersByTimeAsync(0)
+        releaseOldScript()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(renderedWindow(offset + 1).destroy).not.toHaveBeenCalled()
+        releaseNewScript()
+        await expect(successor).resolves.toHaveLength(1)
+      }
+    })
+
+    it.each([
+      ['clearCache', 'reject'], ['clearCache', 'hang'],
+      ['clearStorageData', 'reject'], ['clearStorageData', 'hang'],
+    ] as const)('bounds %s %s cleanup independently and releases the queue within the exit budget', async (method, failure) => {
+      vi.useFakeTimers()
+      electron.offscreenSession[method].mockImplementationOnce(() => failure === 'hang'
+        ? new Promise<void>(() => {}) : Promise.reject(new Error('cleanup failed')))
+      const { ElectronDesktopRuntime } = await import('../src/electron-runtime.ts')
+      const runtime = new ElectronDesktopRuntime(async () => {})
+      const results: unknown[] = []
+      const first = runtime.renderPdfPages({ pdfBase64: KNOWLEDGE_PDF_BASE64, pages: [1] }).then(value => results.push(value))
+      const second = runtime.renderPdfPages({ pdfBase64: KNOWLEDGE_PDF_BASE64, pages: [2] }).then(value => results.push(value))
+      await vi.advanceTimersByTimeAsync(300)
+      expect(results).toHaveLength(2)
+      await Promise.all([first, second])
+      expect(electron.offscreenSession.clearCache).toHaveBeenCalledTimes(2)
+      expect(electron.offscreenSession.clearStorageData).toHaveBeenCalledTimes(2)
+      for (const window of electron.browserWindows) expect(window.destroy).toHaveBeenCalledTimes(1)
+    })
+
+    it('bounds hanging cleanup after abort even when window destruction throws', async () => {
+      vi.useFakeTimers()
+      holdFirstOffscreenScript()
+      electron.offscreenSession.clearCache.mockImplementationOnce(() => new Promise<void>(() => {}))
+      const { ElectronDesktopRuntime } = await import('../src/electron-runtime.ts')
+      const runtime = new ElectronDesktopRuntime(async () => {})
+      const controller = new AbortController()
+      let error: Error | undefined
+      const first = runtime.renderPdfPages({ pdfBase64: KNOWLEDGE_PDF_BASE64, pages: [1] }, controller.signal)
+        .catch((cause: Error) => { error = cause })
+      await vi.advanceTimersByTimeAsync(0)
+      renderedWindow().destroy.mockImplementationOnce(() => { throw new Error('already destroyed') })
+      controller.abort()
+      let completed = false
+      const second = runtime.renderPdfPages({ pdfBase64: KNOWLEDGE_PDF_BASE64, pages: [2] }).then(() => { completed = true })
+      await vi.advanceTimersByTimeAsync(300)
+      expect(error?.message).toBe('aborted')
+      expect(completed).toBe(true)
+      await Promise.all([first, second])
+      expect(electron.offscreenSession.clearStorageData).toHaveBeenCalledTimes(2)
+    })
+
+    it('scales a nativeImage to the 1568 px vision edge without any offscreen window', async () => {
+      const resizedJpeg = Buffer.from('resized-jpeg')
+      electron.nativeImage.createFromBuffer.mockReturnValue(nativeImageStub({ width: 3_136, height: 1_568, jpeg: resizedJpeg }))
+      const { ElectronDesktopRuntime } = await import('../src/electron-runtime.ts')
+      const runtime = new ElectronDesktopRuntime(async () => {})
+
+      const bytes = buildVisionImageHeader('jpeg', 3136, 1568)
+      const result = await runtime.scaleImageForVision!({ imageBase64: bytes.toString('base64'), mimeType: 'image/jpeg' })
+
+      expect(electron.nativeImage.createFromBuffer).toHaveBeenCalledWith(bytes)
+      const stub = electron.nativeImage.createFromBuffer.mock.results[0]!.value as NativeImageStub
+      expect(stub.resize).toHaveBeenCalledWith({ width: 1_568, height: 784 })
+      expect(stub.toJPEG).toHaveBeenCalledWith(85)
+      expect(result).toEqual({
+        imageBase64: resizedJpeg.toString('base64'),
+        mimeType: 'image/jpeg',
+        width: 1_568,
+        height: 784,
+      })
+      expect(electron.browserWindowConstructor).not.toHaveBeenCalled()
+      expect(electron.offscreenContents.executeJavaScript).not.toHaveBeenCalled()
+    })
+
+    it('seals already-small native images as JPEG without resizing', async () => {
+      electron.nativeImage.createFromBuffer.mockReturnValue(nativeImageStub({ width: 800, height: 600 }))
+      const { ElectronDesktopRuntime } = await import('../src/electron-runtime.ts')
+      const runtime = new ElectronDesktopRuntime(async () => {})
+
+      const result = await runtime.scaleImageForVision!({ imageBase64: buildVisionImageHeader('jpeg', 800, 600).toString('base64'), mimeType: 'image/jpeg' })
+
+      const stub = electron.nativeImage.createFromBuffer.mock.results[0]!.value as NativeImageStub
+      expect(stub.resize).not.toHaveBeenCalled()
+      expect(result).toMatchObject({ mimeType: 'image/jpeg', width: 800, height: 600 })
+      expect(electron.browserWindowConstructor).not.toHaveBeenCalled()
+    })
+
+    it('fails closed when nativeImage decoded dimensions disagree with the image header', async () => {
+      const stub = nativeImageStub({ width: 800, height: 601 })
+      electron.nativeImage.createFromBuffer.mockReturnValue(stub)
+      const { ElectronDesktopRuntime } = await import('../src/electron-runtime.ts')
+      const runtime = new ElectronDesktopRuntime(async () => {})
+
+      await expect(runtime.scaleImageForVision!({
+        imageBase64: buildVisionImageHeader('jpeg', 800, 600).toString('base64'),
+        mimeType: 'image/jpeg',
+      })).rejects.toThrow('knowledge-offscreen-render-failed')
+
+      expect(stub.toJPEG).not.toHaveBeenCalled()
+      expect(stub.toPNG).not.toHaveBeenCalled()
+      expect(electron.browserWindowConstructor).not.toHaveBeenCalled()
+    })
+
+    it.each(['jpeg', 'png'] as const)('fails closed when native %s encoding yields an empty buffer', async format => {
+      const stub = nativeImageStub({ width: 800, height: 600 })
+      if (format === 'jpeg') stub.toJPEG.mockReturnValue(Buffer.alloc(0))
+      else stub.toPNG.mockReturnValue(Buffer.alloc(0))
+      electron.nativeImage.createFromBuffer.mockReturnValue(stub)
+      const { ElectronDesktopRuntime } = await import('../src/electron-runtime.ts')
+      const runtime = new ElectronDesktopRuntime(async () => {})
+
+      await expect(runtime.scaleImageForVision!({
+        imageBase64: buildVisionImageHeader(format, 800, 600).toString('base64'),
+        mimeType: format === 'jpeg' ? 'image/jpeg' : 'image/png',
+      })).rejects.toThrow('knowledge-offscreen-render-failed')
+
+      expect(electron.browserWindowConstructor).not.toHaveBeenCalled()
+    })
+
+    it.each(['png', 'vp8l'] as const)('keeps potentially transparent native %s content lossless rather than flattening it to black', async format => {
+      const stub = nativeImageStub({ width: 800, height: 600 })
+      electron.nativeImage.createFromBuffer.mockReturnValue(stub)
+      const { ElectronDesktopRuntime } = await import('../src/electron-runtime.ts')
+      const runtime = new ElectronDesktopRuntime(async () => {})
+      const result = await runtime.scaleImageForVision({
+        imageBase64: buildVisionImageHeader(format, 800, 600).toString('base64'),
+        mimeType: format === 'png' ? 'image/png' : 'image/webp',
+      })
+      expect(result.mimeType).toBe('image/png')
+      expect(result.imageBase64).toBe(Buffer.from('png-bytes').toString('base64'))
+      expect(stub.toJPEG).not.toHaveBeenCalled()
+    })
+
+    it.each(['png', 'jpeg', 'vp8', 'vp8l', 'vp8x'] as const)('rejects oversized %s headers before native decoding or creating a window', async format => {
+      const { ElectronDesktopRuntime } = await import('../src/electron-runtime.ts')
+      const runtime = new ElectronDesktopRuntime(async () => {})
+      await expect(runtime.scaleImageForVision({
+        imageBase64: buildVisionImageHeader(format, 6000, 6000).toString('base64'),
+        mimeType: format === 'png' ? 'image/png' : format === 'jpeg' ? 'image/jpeg' : 'image/webp',
+      })).rejects.toThrow(/decoded/u)
+      expect(electron.nativeImage.createFromBuffer).not.toHaveBeenCalled()
+      expect(electron.browserWindowConstructor).not.toHaveBeenCalled()
+    })
+
+    it('does not trust a MIME label or unknown bytes to bypass header preflight', async () => {
+      const { ElectronDesktopRuntime } = await import('../src/electron-runtime.ts')
+      const runtime = new ElectronDesktopRuntime(async () => {})
+      for (const bytes of [Buffer.from('unknown'), buildVisionImageHeader('png', 800, 600)]) {
+        await expect(runtime.scaleImageForVision({ imageBase64: bytes.toString('base64'), mimeType: 'image/jpeg' }))
+          .rejects.toThrow(/header|mimeType/u)
+      }
+      expect(electron.nativeImage.createFromBuffer).not.toHaveBeenCalled()
+    })
+
+    it.each([true, false])('starts the scale deadline before native decoding (empty=%s)', async empty => {
+      vi.useFakeTimers()
+      electron.nativeImage.createFromBuffer.mockImplementation(() => {
+        vi.setSystemTime(Date.now() + 30_001)
+        return nativeImageStub({ empty, width: 800, height: 600 })
+      })
+      const { ElectronDesktopRuntime } = await import('../src/electron-runtime.ts')
+      const runtime = new ElectronDesktopRuntime(async () => {})
+      await expect(runtime.scaleImageForVision({ imageBase64: buildVisionImageHeader('png', 800, 600).toString('base64'), mimeType: 'image/png' }))
+        .rejects.toThrow('knowledge-offscreen-timeout')
+      expect(electron.browserWindowConstructor).not.toHaveBeenCalled()
+    })
+
+    it('falls back to the zero-network canvas bridge for formats nativeImage cannot decode', async () => {
+      electron.nativeImage.createFromBuffer.mockReturnValue(nativeImageStub({ empty: true }))
+      const { ElectronDesktopRuntime } = await import('../src/electron-runtime.ts')
+      const runtime = new ElectronDesktopRuntime(async () => {})
+
+      const result = await runtime.scaleImageForVision!({
+        imageBase64: KNOWLEDGE_IMAGE_BASE64,
+        mimeType: 'image/webp',
+        maxEdgePx: 1_024,
+      })
+
+      expect(result).toEqual({ imageBase64: 'c2NhbGVk', mimeType: 'image/png', width: 900, height: 600 })
+      expect(electron.browserWindowConstructor).toHaveBeenCalledTimes(1)
+      const options = electron.browserWindowOptions[0] as { show?: unknown; webPreferences?: Record<string, unknown> }
+      expect(options.show).toBe(false)
+      expect((options.webPreferences?.partition as string)).toMatch(/^huaanwork-kb-vision-/u)
+      const scaleScripts = offscreenScripts().filter(script => script.includes('.scaleImage('))
+      expect(scaleScripts).toHaveLength(1)
+      // 页内收到 Uint8Array 的 base64 与 mimeType,由 createImageBitmap(Blob) 解码。
+      expect(scaleScripts[0]).toContain(JSON.stringify(KNOWLEDGE_IMAGE_BASE64))
+      expect(scaleScripts[0]).toContain('"image/webp"')
+      expect(scaleScripts[0]).toContain('1024')
+      expect(renderedWindow().destroy).toHaveBeenCalledTimes(1)
+      expect(electron.offscreenSession.clearCache).toHaveBeenCalledTimes(1)
+    })
+
+    it('rejects malformed mimeType returned from the offscreen scaleImage bridge', async () => {
+      electron.nativeImage.createFromBuffer.mockReturnValue(nativeImageStub({ empty: true }))
+      electron.offscreenContents.executeJavaScript.mockImplementation(async (code: string) => {
+        if (code.includes('.scaleImage(')) return { imageBase64: 'c2NhbGVk', mimeType: 'image/gif', width: 900, height: 600 }
+        return null
+      })
+      const { ElectronDesktopRuntime } = await import('../src/electron-runtime.ts')
+      const runtime = new ElectronDesktopRuntime(async () => {})
+      await expect(runtime.scaleImageForVision!({
+        imageBase64: KNOWLEDGE_IMAGE_BASE64,
+        mimeType: 'image/webp',
+      })).rejects.toThrow('knowledge-offscreen-render-failed')
+    })
+
+    it('drops a queued WebP fallback on abort without creating a window', async () => {
+      electron.nativeImage.createFromBuffer.mockReturnValue(nativeImageStub({ empty: true }))
+      const { ElectronDesktopRuntime } = await import('../src/electron-runtime.ts')
+      const runtime = new ElectronDesktopRuntime(async () => {})
+      const controller = new AbortController()
+      controller.abort()
+
+      await expect(runtime.scaleImageForVision!(
+        { imageBase64: KNOWLEDGE_IMAGE_BASE64, mimeType: 'image/webp' },
+        controller.signal,
+      )).rejects.toThrow('aborted')
+      expect(electron.browserWindowConstructor).not.toHaveBeenCalled()
+    })
+
+    it('pins the page-side renderer red lines (BinaryDataFactory, canvas: null, no data URL images)', () => {
+      const source = readFileSync(new URL('../src/knowledge-offscreen-renderer.ts', import.meta.url), 'utf8')
+      // 零出网渲染契约:内存 BinaryDataFactory + useWasm 开启 + canvas context 渲染。
+      expect(source).toContain('BinaryDataFactory')
+      expect(source).toContain('useWorkerFetch: false')
+      expect(source).toContain('useWasm: true')
+      expect(source).toContain('canvas: null')
+      expect(source).toContain('isOffscreenCanvasSupported: false')
+      expect(source).toContain('pdfjs-dist/legacy/build/pdf.worker.mjs')
+      // WebP 回退必须 createImageBitmap(Blob),绝不走 img.src = dataUrl(会被全取消守卫拦截)。
+      expect(source).toContain('createImageBitmap(new Blob(')
+      expect(source).not.toMatch(/img\.src/u)
+      expect(source).not.toMatch(/from\s+['"]sharp['"]/u)
+    })
   })
 })
 

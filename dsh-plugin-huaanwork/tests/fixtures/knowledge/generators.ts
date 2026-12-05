@@ -7,7 +7,7 @@
  * 这里仅再导出，保证 Vitest 与 Task 7 打包冒烟共用同一份字节实现。
  */
 
-import { deflateRawSync } from 'node:zlib'
+import { deflateRawSync, deflateSync } from 'node:zlib'
 
 export { buildMinimalChineseCidPdf } from '../../../src/huaanwork-host/knowledge/pdf-fixture.ts'
 
@@ -37,6 +37,45 @@ function crc32(buffer: Buffer): number {
     crc = (CRC32_TABLE[(crc ^ byte) & 0xff] ?? 0) ^ (crc >>> 8)
   }
   return (crc ^ 0xffff_ffff) >>> 0
+}
+
+export function buildVisionImageHeader(format: 'png' | 'jpeg' | 'vp8' | 'vp8l' | 'vp8x', width: number, height: number): Buffer {
+  if (format === 'png') {
+    const bytes = Buffer.alloc(33)
+    Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex').copy(bytes)
+    bytes.writeUInt32BE(width, 16)
+    bytes.writeUInt32BE(height, 20)
+    bytes[24] = 8
+    bytes[25] = 6
+    bytes.writeUInt32BE(crc32(bytes.subarray(12, 29)), 29)
+    return bytes
+  }
+  if (format === 'jpeg') {
+    const bytes = Buffer.from('ffd8ffe000044142ffc0000b080000000001011100ffd9', 'hex')
+    bytes.writeUInt16BE(height, 13)
+    bytes.writeUInt16BE(width, 15)
+    return bytes
+  }
+  const payload = Buffer.alloc(format === 'vp8l' ? 6 : 10)
+  if (format === 'vp8') {
+    Buffer.from('1000009d012a', 'hex').copy(payload)
+    payload.writeUInt16LE(width, 6)
+    payload.writeUInt16LE(height, 8)
+  } else if (format === 'vp8l') {
+    payload[0] = 0x2f
+    payload.writeUInt32LE(((width - 1) | ((height - 1) << 14)) >>> 0, 1)
+  } else {
+    payload.writeUIntLE(width - 1, 4, 3)
+    payload.writeUIntLE(height - 1, 7, 3)
+  }
+  const bytes = Buffer.alloc(20 + payload.length)
+  bytes.write('RIFF', 0)
+  bytes.writeUInt32LE(bytes.length - 8, 4)
+  bytes.write('WEBP', 8)
+  bytes.write(format === 'vp8' ? 'VP8 ' : format === 'vp8l' ? 'VP8L' : 'VP8X', 12)
+  bytes.writeUInt32LE(payload.length, 16)
+  payload.copy(bytes, 20)
+  return bytes
 }
 
 export interface ZipFixtureEntry {
@@ -359,7 +398,256 @@ export function buildPasswordProtectedPdf(): Buffer {
   return Buffer.from(body + xref + trailer, 'latin1')
 }
 
-/** 构造多页 ASCII / 空白混合 PDF（空字符串页触发 `needs-vision`，用于预算与早停回归）。 */
+/** 以二进制安全的对象表装配最小 PDF（M2-2 视觉样本共用的 xref/trailer 写入器）。 */
+function assemblePdfObjectBuffers(objects: readonly Buffer[]): Buffer {
+  const header = Buffer.from('%PDF-1.4\n', 'latin1')
+  const chunks: Buffer[] = [header]
+  const offsets: number[] = [0]
+  let offset = header.byteLength
+  for (const object of objects) {
+    offsets.push(offset)
+    chunks.push(object)
+    offset += object.byteLength
+  }
+  const xrefPosition = offset
+  let xref = `xref\n0 ${String(objects.length + 1)}\n0000000000 65535 f \n`
+  for (let index = 1; index < offsets.length; index += 1) {
+    xref += `${String(offsets[index]).padStart(10, '0')} 00000 n \n`
+  }
+  const trailer = `trailer\n<< /Size ${String(objects.length + 1)} /Root 1 0 R >>\nstartxref\n${String(xrefPosition)}\n%%EOF\n`
+  chunks.push(Buffer.from(xref + trailer, 'latin1'))
+  return Buffer.concat(chunks)
+}
+
+/** 二进制内容流对象：`N 0 obj\n<< /Length n >>\nstream\n<bytes>\nendstream\nendobj\n`。 */
+function pdfStreamObject(objectNumber: number, data: Buffer): Buffer {
+  return Buffer.concat([
+    Buffer.from(`${String(objectNumber)} 0 obj\n<< /Length ${String(data.byteLength)} >>\nstream\n`, 'latin1'),
+    data,
+    Buffer.from('\nendstream\nendobj\n', 'latin1'),
+  ])
+}
+
+function pdfTextObject(body: string): Buffer {
+  return Buffer.from(body, 'latin1')
+}
+
+export const MIXED_PDF_FIRST_PAGE_TEXT = 'A'.repeat(40)
+
+export interface ScannedPdfOptions {
+  /** `image`（默认）画真实 `/Subtype /Image` XObject；`vector` 只画 `0 0 500 700 re f`。 */
+  readonly mode?: 'image' | 'vector'
+  readonly imageWidth?: number
+  readonly imageHeight?: number
+  /** 图像色彩类型：RGB 8bpc / DeviceRGBA 8bpc / DeviceGray 1bpc（`GRAYSCALE_1BPP`）。 */
+  readonly imageKind?: 'rgb' | 'rgba' | 'gray1'
+  /** 生成必然解码失败（DCT 垃圾字节）的图像，回归「安全回退离屏渲染」。 */
+  readonly brokenImage?: boolean
+  /** Geometry/content counterexamples; defaults describe an upright, full-page scan. */
+  readonly pageWidth?: number
+  readonly pageHeight?: number
+  readonly pageAttributes?: string
+  readonly imageTransform?: string
+  readonly beforeImage?: string
+  readonly afterImage?: string
+  readonly solidMask?: boolean
+}
+
+function buildScannedImageXObjectData(
+  source: { readonly width: number; readonly height: number; readonly kind: 'rgb' | 'rgba' | 'gray1'; readonly broken: boolean },
+): { readonly colorSpace: string; readonly bitsPerComponent: number; readonly filter: string; readonly data: Buffer } {
+  if (source.broken) {
+    return {
+      colorSpace: '/DeviceRGB',
+      bitsPerComponent: 8,
+      filter: '/Filter /DCTDecode',
+      data: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01]),
+    }
+  }
+  if (source.kind === 'gray1') {
+    const rowBytes = (source.width + 7) >> 3
+    const raw = Buffer.alloc(rowBytes * source.height)
+    for (let y = 0; y < source.height; y += 1) {
+      for (let column = 0; column < rowBytes; column += 1) {
+        raw[y * rowBytes + column] = (column + y) % 2 === 0 ? 0xaa : 0x55
+      }
+    }
+    // 首字节全 1（8 个白像素），便于断言 1bpp 展开的首行像素。
+    if (raw.byteLength > 0) raw[0] = 0xff
+    return { colorSpace: '/DeviceGray', bitsPerComponent: 1, filter: '/Filter /FlateDecode', data: deflateSync(raw) }
+  }
+  const components = source.kind === 'rgba' ? 4 : 3
+  const raw = Buffer.alloc(source.width * source.height * components)
+  for (let y = 0; y < source.height; y += 1) {
+    const rowStart = y * source.width * components
+    for (let x = 0; x < source.width; x += 1) {
+      const pixelStart = rowStart + x * components
+      raw[pixelStart] = (x + y) & 0xff
+      raw[pixelStart + 1] = (x * 2 + y) & 0xff
+      raw[pixelStart + 2] = (x + y * 2) & 0xff
+      if (components === 4) raw[pixelStart + 3] = 255
+    }
+  }
+  return {
+    colorSpace: source.kind === 'rgba' ? '/DeviceRGBA' : '/DeviceRGB',
+    bitsPerComponent: 8,
+    filter: '/Filter /FlateDecode',
+    data: deflateSync(raw),
+  }
+}
+
+/**
+ * M2-2 扫描件样本：`pageCount` 页，每页要么画整页 XObject 图像（各页复用同一图像），
+ * 要么只画矢量绘图指令（`0 0 500 700 re f`）。非空白字符恒为 0。
+ */
+export function buildScannedImagePdf(pageCount: number, options: ScannedPdfOptions = {}): Buffer {
+  const pages = Math.max(1, Math.trunc(pageCount))
+  const width = Math.max(1, Math.trunc(options.imageWidth ?? 800))
+  const height = Math.max(1, Math.trunc(options.imageHeight ?? 600))
+  const mode = options.mode ?? 'image'
+  const firstPageObjectNumber = mode === 'image' ? 4 : 3
+  const kids: string[] = []
+  for (let index = 0; index < pages; index += 1) {
+    kids.push(`${String(firstPageObjectNumber + index * 2)} 0 R`)
+  }
+  const objects: Buffer[] = [
+    pdfTextObject('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n'),
+    pdfTextObject(`2 0 obj\n<< /Type /Pages /Kids [${kids.join(' ')}] /Count ${String(pages)} >>\nendobj\n`),
+  ]
+  const pageContents: Buffer[] = []
+  if (mode === 'image') {
+    const image = options.solidMask === true
+      ? { colorSpace: '/DeviceGray', bitsPerComponent: 1, filter: '/ImageMask true', data: Buffer.from([0]) }
+      : buildScannedImageXObjectData({
+          width,
+          height,
+          kind: options.imageKind ?? 'rgb',
+          broken: options.brokenImage === true,
+        })
+    objects.push(Buffer.concat([
+      Buffer.from(
+        `3 0 obj\n<< /Type /XObject /Subtype /Image /Width ${String(width)} /Height ${String(height)} `
+        + `/ColorSpace ${image.colorSpace} /BitsPerComponent ${String(image.bitsPerComponent)} ${image.filter} `
+        + `/Length ${String(image.data.byteLength)} >>\nstream\n`,
+        'latin1',
+      ),
+      image.data,
+      Buffer.from('\nendstream\nendobj\n', 'latin1'),
+    ]))
+    const transform = options.imageTransform ?? `${String(width)} 0 0 ${String(height)} 0 0`
+    const drawImage = Buffer.from(`${options.beforeImage ?? ''} q ${transform} cm /Im1 Do Q ${options.afterImage ?? ''}`, 'latin1')
+    for (let index = 0; index < pages; index += 1) pageContents.push(drawImage)
+  } else {
+    const drawVector = Buffer.from('0 0 500 700 re f', 'latin1')
+    for (let index = 0; index < pages; index += 1) pageContents.push(drawVector)
+  }
+  for (let index = 0; index < pages; index += 1) {
+    const pageObjectNumber = firstPageObjectNumber + index * 2
+    const contentObjectNumber = pageObjectNumber + 1
+    const resources = mode === 'image'
+      ? '<< /XObject << /Im1 3 0 R >> /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >>'
+      : '<< >>'
+    objects.push(pdfTextObject(
+      `${String(pageObjectNumber)} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${String(options.pageWidth ?? width)} ${String(options.pageHeight ?? height)}] `
+      + `${options.pageAttributes ?? ''} /Resources ${resources} /Contents ${String(contentObjectNumber)} 0 R >>\nendobj\n`,
+    ))
+    objects.push(pdfStreamObject(contentObjectNumber, pageContents[index] ?? Buffer.alloc(0)))
+  }
+  return assemblePdfObjectBuffers(objects)
+}
+
+/**
+ * M2-2 混合样本：第 1 页 40 个 `A`（> 30 非空白字符）正文，第 2/3 页只有矢量绘图指令。
+ * 用于校准预算早停、合取视觉页与 N-9 关闭视觉回归。
+ */
+export function buildMixedTextAndScannedPdf(): Buffer {
+  const firstPageObjectNumber = 4
+  const objects: Buffer[] = [
+    pdfTextObject('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n'),
+    pdfTextObject(
+      `2 0 obj\n<< /Type /Pages /Kids [${String(firstPageObjectNumber)} 0 R ${String(firstPageObjectNumber + 2)} 0 R `
+      + `${String(firstPageObjectNumber + 4)} 0 R] /Count 3 >>\nendobj\n`,
+    ),
+    pdfTextObject('3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n'),
+  ]
+  const contents = [
+    `BT /F1 12 Tf 72 720 Td (${MIXED_PDF_FIRST_PAGE_TEXT}) Tj ET`,
+    '0 0 500 700 re f',
+    '0 0 500 700 re f',
+  ]
+  for (let index = 0; index < contents.length; index += 1) {
+    const pageObjectNumber = firstPageObjectNumber + index * 2
+    const contentObjectNumber = pageObjectNumber + 1
+    const resources = index === 0 ? '<< /Font << /F1 3 0 R >> >>' : '<< >>'
+    objects.push(pdfTextObject(
+      `${String(pageObjectNumber)} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] `
+      + `/Resources ${resources} /Contents ${String(contentObjectNumber)} 0 R >>\nendobj\n`,
+    ))
+    objects.push(pdfStreamObject(contentObjectNumber, Buffer.from(contents[index] ?? '', 'latin1')))
+  }
+  return assemblePdfObjectBuffers(objects)
+}
+
+/**
+ * M2-2 合取负例：同一页既有 > 30 个非空白字符正文，也有内联图像（`BI ... ID ... EI`）。
+ * 按「视觉页是合取」必须当文字页处理，绝不进 `visionPages`。
+ */
+export function buildTextPageWithInlineImagePdf(): Buffer {
+  // 偶数像素字节，避免二进制数据里出现 `EI`（0x45 0x49）干扰内联图像结束标记。
+  const inlinePixels = Buffer.from(Array.from({ length: 4 * 4 * 3 }, (_, index) => (index * 2) % 256))
+  const content = Buffer.concat([
+    Buffer.from(`BT /F1 12 Tf 72 720 Td (${MIXED_PDF_FIRST_PAGE_TEXT}) Tj ET\nq 4 0 0 4 0 0 cm BI /W 4 /H 4 /CS /RGB /BPC 8 ID `, 'latin1'),
+    inlinePixels,
+    Buffer.from(' EI Q\n', 'latin1'),
+  ])
+  const objects: Buffer[] = [
+    pdfTextObject('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n'),
+    pdfTextObject('2 0 obj\n<< /Type /Pages /Kids [4 0 R] /Count 1 >>\nendobj\n'),
+    pdfTextObject('3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n'),
+    pdfTextObject('4 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>\nendobj\n'),
+    pdfStreamObject(5, content),
+  ]
+  return assemblePdfObjectBuffers(objects)
+}
+
+export interface DanglingFontPdfPage {
+  readonly text: string
+  /** 缺省 true：`/F1 99 0 R` 悬空引用（对象 99 不存在）；false 指向真实 Helvetica 字体对象。 */
+  readonly dangling?: boolean
+}
+
+/**
+ * M2-2 stopAtErrors 反例：悬空字体引用在 pdfjs 严格模式被 errorFont 兜底，
+ * 正文抽取为空但操作符流仍含 showText；空串页只有空内容流（无文字操作符，真空白）。
+ */
+export function buildDanglingFontPdf(pages: readonly DanglingFontPdfPage[]): Buffer {
+  const firstPageObjectNumber = 4
+  const kids = pages.map((_, index) => `${String(firstPageObjectNumber + index * 2)} 0 R`)
+  const objects: Buffer[] = [
+    pdfTextObject('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n'),
+    pdfTextObject(`2 0 obj\n<< /Type /Pages /Kids [${kids.join(' ')}] /Count ${String(pages.length)} >>\nendobj\n`),
+    pdfTextObject('3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n'),
+  ]
+  for (let index = 0; index < pages.length; index += 1) {
+    const pageObjectNumber = firstPageObjectNumber + index * 2
+    const contentObjectNumber = pageObjectNumber + 1
+    const page = pages[index] ?? { text: '' }
+    const escaped = page.text.replace(/\\/gu, '\\\\').replace(/\(/gu, '\\(').replace(/\)/gu, '\\)')
+    const stream = escaped === '' ? '' : `BT /F1 12 Tf 72 720 Td (${escaped}) Tj ET`
+    const fontRef = page.dangling === false ? '3 0 R' : '99 0 R'
+    objects.push(pdfTextObject(
+      `${String(pageObjectNumber)} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] `
+      + `/Resources << /Font << /F1 ${fontRef} >> >> /Contents ${String(contentObjectNumber)} 0 R >>\nendobj\n`,
+    ))
+    objects.push(pdfStreamObject(contentObjectNumber, Buffer.from(stream, 'latin1')))
+  }
+  return assemblePdfObjectBuffers(objects)
+}
+
+/**
+ * 构造多页 ASCII / 空白混合 PDF。空字符串页只有空内容流（无图像/绘图指令），
+ * M2-2 起按普通空页处理（不记 `needs-vision`），用于空白页与预算回归。
+ */
 export function buildMultiPageAsciiPdf(pages: readonly string[]): Buffer {
   const pageCount = pages.length
   const fontObjNum = 3

@@ -39,6 +39,7 @@ import {
 import type { AgentCatalogSecurity } from './agent-package/catalog-security.ts'
 import type { AgentPackageHost, AgentPackageListResult as HostAgentPackageListResult } from './agent-package/host.ts'
 import { isSameOriginLoopbackRequest } from './loopback.ts'
+import { getKnowledgeHost } from './knowledge/host-ref.ts'
 import { hasGit, listTree } from './native.ts'
 import { addPlugin, listPlugins, PluginCommandError, removePlugin, type PluginPnpmCapability } from './plugins-host.ts'
 import { getAgentPackageHost, getAgentsDirectory } from './sessions.ts'
@@ -744,6 +745,17 @@ export const ROUTE_TABLE: readonly RouteTableEntry[] = [
         }
       }
       const written = await writeHuaanworkSettings(ctx.profileDir, req.body)
+      // M2-2 Task 6：视觉模型 / 激活模型 / 公网开关变化会改变提取指纹或转写可用性，
+      // 由 Host 统一重算统计（含 retryableSkippedDocs）并推 knowledge/changed；
+      // 路由不在这里重算 hash，Host 缺席（测试桩/装配早期）时静默跳过。
+      if (
+        Object.prototype.hasOwnProperty.call(paramObj, 'models')
+        || Object.prototype.hasOwnProperty.call(paramObj, 'active_model_id')
+        || Object.prototype.hasOwnProperty.call(paramObj, 'knowledge_vision_model_id')
+        || Object.prototype.hasOwnProperty.call(paramObj, 'allow_network')
+      ) {
+        getKnowledgeHost()?.notifySettingsChanged()
+      }
       // F1(GUI 3.4):保存含 max_concurrent_turns 的写入后主动排空一次用户队列——
       // 上限恢复时等待项无需等活动回合释放;调度器按当前上限/根写者自检,
       // 名额已满或上限调低时是 no-op。运行时上下文缺席(装配早期)时静默跳过,
@@ -1822,7 +1834,7 @@ export const ROUTE_TABLE: readonly RouteTableEntry[] = [
   // 专家团(设计 §14):定义 CRUD/可用性与当前 Host generation 的运行投影。
   ...expertTeamRoutes,
 
-  // 知识库(规格 §9.3):16 条表内路由。经 getKnowledgeHost()/organizer 门面取实例,
+  // 知识库(规格 §9.3):17 条表内路由。经 getKnowledgeHost()/organizer 门面取实例,
   // 不捕获 knowledge effect 局部变量。
   ...knowledgeRoutes,
 ]

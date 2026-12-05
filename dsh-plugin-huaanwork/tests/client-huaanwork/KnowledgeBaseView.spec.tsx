@@ -137,6 +137,18 @@ async function mount(props: Partial<KnowledgeBaseViewProps> = {}): Promise<HTMLD
   return container;
 }
 
+async function unmountView(): Promise<void> {
+  if (root !== undefined) {
+    const target = root;
+    await act(async () => {
+      target.unmount();
+    });
+  }
+  container?.remove();
+  root = undefined;
+  container = undefined;
+}
+
 async function rerenderView(props: Partial<KnowledgeBaseViewProps> = {}): Promise<void> {
   if (root === undefined) throw new Error("KnowledgeBaseView not mounted");
   const full: KnowledgeBaseViewProps = {
@@ -890,7 +902,13 @@ describe("KnowledgeBaseView 知识视图与请求序号", () => {
       "knowledge.list": () => ({
         knowledgeBases: [
           summary({ id: "kb-1", name: "正常库", phase: "watching" }),
-          summary({ id: "kb-2", name: "重建中库", phase: "rebuilding", syncingProgress: { completed: 1, total: 5 } }),
+          summary({
+            id: "kb-2",
+            name: "重建中库",
+            phase: "rebuilding",
+            syncingProgress: { completed: 1, total: 5 },
+            stats: statsWith(2),
+          }),
         ],
       }),
       "knowledge.wikiTree": () => ({ nodes: [] }),
@@ -907,6 +925,7 @@ describe("KnowledgeBaseView 知识视图与请求序号", () => {
     expect(buttonByText(view, "重建索引")?.disabled).toBe(true);
     expect(buttonByText(view, "删除知识库")?.disabled).toBe(true);
     expect(buttonByText(view, "整理待处理")?.disabled).toBe(true);
+    expect(buttonByText(view, "补全此前跳过或截断的扫描件（2 份）")?.disabled).toBe(true);
   });
 
   it("keeps the newer selection when an older docs response arrives late", async () => {
@@ -945,5 +964,368 @@ describe("KnowledgeBaseView 知识视图与请求序号", () => {
     await flush();
     expect(view.textContent).toContain("docs/second.md");
     expect(view.textContent).not.toContain("docs/first.md");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// M2-2 Task 6：视觉补跑入口与全部视觉 / 旧版 Office 原因文案
+// ---------------------------------------------------------------------------
+
+const RETRY_HINT =
+  "仅补跑因未开视觉、视觉失败或超过 50 页上限跳过/截断的扫描件；超 10 MB / 500 片文本上限的文档请使用重建索引";
+
+function statsWith(retryableSkippedDocs?: number): KnowledgeBaseSummaryWire["stats"] {
+  return {
+    ...summary().stats,
+    ...(retryableSkippedDocs === undefined ? {} : { retryableSkippedDocs }),
+  };
+}
+
+describe("KnowledgeBaseView 视觉补跑与原因文案", () => {
+  it("renders the retry banner only for a positive count and wires retry + cancel", async () => {
+    let retryable: number | undefined = 3;
+    let running = false;
+    stubRpc({
+      "knowledge.list": () => ({
+        knowledgeBases: [summary({ stats: statsWith(retryable), ...(running ? { retryingSkipped: true } : {}) })],
+      }),
+      "knowledge.wikiTree": () => ({ nodes: [] }),
+      "knowledge.retrySkipped": (params) => {
+        if ((params as { cancel?: boolean } | undefined)?.cancel === true) {
+          running = false;
+          return { accepted: true, queuedCount: 0 };
+        }
+        running = true;
+        return { accepted: true, queuedCount: 3 };
+      },
+    });
+    const view = await mount();
+    const retryButton = buttonByText(view, "补全此前跳过或截断的扫描件（3 份）");
+    expect(retryButton).not.toBeNull();
+    expect(view.textContent).toContain(RETRY_HINT);
+
+    await click(retryButton);
+    expect(callsOf("knowledge.retrySkipped")).toEqual([[{ id: "kb-1" }]]);
+    const cancelButton = buttonByText(view, "取消补跑");
+    expect(cancelButton).not.toBeNull();
+    await click(cancelButton);
+    expect(callsOf("knowledge.retrySkipped")).toEqual([
+      [{ id: "kb-1" }],
+      [{ id: "kb-1", cancel: true }],
+    ]);
+
+    // 为 0 或未提供时整个提示条与按钮都不显示。
+    retryable = 0;
+    await rerenderView({ knowledgeChangeSignal: 1 });
+    expect(view.textContent).not.toContain("补全此前跳过或截断的扫描件");
+    expect(view.textContent).not.toContain(RETRY_HINT);
+    retryable = undefined;
+    await rerenderView({ knowledgeChangeSignal: 2 });
+    expect(view.textContent).not.toContain("补全此前跳过或截断的扫描件");
+  });
+
+  it("unlocks maintenance after a no-op cancel without any knowledge/changed push (G4-I2)", async () => {
+    let running = true;
+    stubRpc({
+      "knowledge.list": () => ({
+        knowledgeBases: [summary({ stats: statsWith(3), ...(running ? { retryingSkipped: true } : {}) })],
+      }),
+      "knowledge.wikiTree": () => ({ nodes: [] }),
+      "knowledge.retrySkipped": (params) => {
+        // 补跑恰在点击前结束：宿主走幂等 no-op，返回 200 且不发 knowledge/changed。
+        expect((params as { cancel?: boolean } | undefined)?.cancel).toBe(true);
+        running = false;
+        return { accepted: true, queuedCount: 0 };
+      },
+    });
+    const view = await mount();
+    expect(buttonByText(view, "取消补跑")).not.toBeNull();
+    expect(buttonByText(view, "同步文件")?.disabled).toBe(true);
+    const listCallsBefore = callsOf("knowledge.list").length;
+
+    await click(buttonByText(view, "取消补跑"));
+
+    // 绝不推进 knowledgeChangeSignal：解锁只能来自取消成功后的主动刷新。
+    expect(callsOf("knowledge.list").length).toBeGreaterThan(listCallsBefore);
+    expect(buttonByText(view, "取消补跑")).toBeNull();
+    expect(buttonByText(view, "同步文件")?.disabled).toBe(false);
+    expect(view.textContent).toContain("已取消补跑");
+  });
+
+  it("humanizes knowledge-vision-disabled instead of rendering the raw code", async () => {
+    stubRpc({
+      "knowledge.list": () => ({ knowledgeBases: [summary({ stats: statsWith(2) })] }),
+      "knowledge.wikiTree": () => ({ nodes: [] }),
+      "knowledge.retrySkipped": () => {
+        throw Object.assign(new Error("knowledge-vision-disabled"), { code: "knowledge-vision-disabled" });
+      },
+    });
+    const view = await mount();
+    await click(buttonByText(view, "补全此前跳过或截断的扫描件（2 份）"));
+    expect(view.textContent).toContain("未开启视觉转写，请先在设置中启用视觉模型");
+    expect(view.textContent).not.toContain("knowledge-vision-disabled");
+  });
+
+  it("renders readable copy for the 6 vision reasons and all 13 legacy Office status reasons", async () => {
+    const reasons: ReadonlyArray<readonly [string, "indexed" | "partial" | "skipped", string]> = [
+      ["needs-vision", "skipped", "未开启视觉转写，该图片或扫描件已跳过"],
+      ["partial-needs-vision", "partial", "文字页已入库，扫描页因未开启视觉转写而跳过"],
+      ["vision-page-limit", "partial", "视觉转写达到单文件页数上限，仅转写了前若干页"],
+      ["vision-native-unavailable", "skipped", "视觉转写不可用：本机缺少图像缩放或 PDF 渲染能力"],
+      ["vision-network-blocked", "skipped", "视觉转写请求被网络策略拦截"],
+      ["vision-failed", "skipped", "视觉转写失败"],
+      ["legacy-doc-file-coordinates", "indexed", "旧版 Word 文档已完整提取，引用定位到文件级"],
+      ["legacy-doc-headers-footers-unsupported", "partial", "页眉页脚/文本框等辅助内容可能未完整提取，正文仍保留"],
+      ["legacy-doc-fastsave-unsupported", "skipped", "旧版 Word 快速保存文件暂不支持，已跳过"],
+      ["legacy-doc-version-unsupported", "skipped", "旧版 Word（Word 95 及更早版本）暂不支持，已跳过"],
+      ["legacy-doc-unsupported", "skipped", "旧版 Word 文档暂不支持"],
+      ["legacy-xls-biff5-unsupported", "skipped", "旧版 Excel（BIFF5）暂不支持"],
+      ["legacy-xls-unsupported", "skipped", "旧版 Excel 文档暂不支持"],
+      ["legacy-ppt-incremental-unsupported", "skipped", "旧版 PPT 增量保存文件暂不支持"],
+      ["legacy-ppt-unsupported", "skipped", "旧版 PPT 文档暂不支持"],
+      ["legacy-office-container-mismatch", "skipped", "文件扩展名与内部格式不一致"],
+      ["encrypted", "skipped", "文件已加密，无法读取内容"],
+      ["corrupt-ole2", "skipped", "文件结构损坏，无法读取内容"],
+      ["text-truncated", "partial", "文本超过单文档提取上限，已截断保留前部内容"],
+    ];
+    stubRpc({
+      "knowledge.list": () => ({ knowledgeBases: [summary()] }),
+      "knowledge.docs": () => ({
+        docs: reasons.map(([reason, docStatus], index) =>
+          doc({
+            docId: `doc-${String(index)}`,
+            relPath: `docs/reason-${String(index)}.pdf`,
+            status: docStatus,
+            statusReason: reason,
+          }),
+        ),
+        total: reasons.length,
+      }),
+    });
+    const view = await mount();
+    await click(buttonByText(view, "文档与索引"));
+    const text = view.textContent ?? "";
+    for (const [reason, , label] of reasons) {
+      expect(text, reason).toContain(label);
+      expect(text, reason).not.toContain(reason);
+    }
+    expect(text).toContain("解析说明：旧版 Word 文档已完整提取，引用定位到文件级");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// M2-2 final D-I2：权威 retryingSkipped 状态机（取消入口独立于候选计数）
+// ---------------------------------------------------------------------------
+
+function cardByName(scope: ParentNode, name: string): HTMLButtonElement | null {
+  const match = Array.from(scope.querySelectorAll("button.kb-card")).find(
+    (button) => button.querySelector(".kb-card-name")?.textContent === name,
+  );
+  return (match as HTMLButtonElement | undefined) ?? null;
+}
+
+describe("KnowledgeBaseView 权威补跑状态机 (D-I2)", () => {
+  it("restores cancel from retryingSkipped on remount and A→B→A even with zero candidates", async () => {
+    const kbA = summary({ id: "kb-1", name: "库A", retryingSkipped: true, stats: statsWith(0) });
+    const kbB = summary({ id: "kb-2", name: "库B", stats: statsWith(0) });
+    stubRpc({
+      "knowledge.list": () => ({ knowledgeBases: [kbA, kbB] }),
+      "knowledge.wikiTree": () => ({ nodes: [] }),
+    });
+    const view = await mount();
+    // 计数为 0 但权威在途：取消入口仍显示，且无重复提交按钮。
+    expect(view.textContent).toContain("正在补全扫描件…");
+    expect(buttonByText(view, "取消补跑")).not.toBeNull();
+    expect(buttonByText(view, "补全此前跳过或截断的扫描件（0 份）")).toBeNull();
+    // 切到 B 再回 A：取消入口恢复。
+    await click(cardByName(view, "库B"));
+    expect(buttonByText(view, "取消补跑")).toBeNull();
+    await click(cardByName(view, "库A"));
+    expect(buttonByText(view, "取消补跑")).not.toBeNull();
+    // 真正卸载并重新挂载：从权威线缆恢复。
+    await unmountView();
+    const remounted = await mount();
+    expect(remounted.textContent).toContain("正在补全扫描件…");
+    expect(buttonByText(remounted, "取消补跑")).not.toBeNull();
+  });
+
+  it("restores cancel across real unmount while retryPending was latched locally", async () => {
+    let running = false;
+    stubRpc({
+      "knowledge.list": () => ({
+        knowledgeBases: [summary({ id: "kb-1", name: "库A", ...(running ? { retryingSkipped: true } : {}), stats: statsWith(2) })],
+      }),
+      "knowledge.wikiTree": () => ({ nodes: [] }),
+      "knowledge.retrySkipped": () => {
+        running = true;
+        return { accepted: true, queuedCount: 2 };
+      },
+    });
+    const view = await mount();
+    await click(buttonByText(view, "补全此前跳过或截断的扫描件（2 份）"));
+    expect(buttonByText(view, "取消补跑")).not.toBeNull();
+
+    await unmountView();
+    const remounted = await mount();
+    expect(buttonByText(remounted, "取消补跑")).not.toBeNull();
+  });
+
+  it("clears cancel on a failure terminal while candidates remain and re-enables submit", async () => {
+    let running = true;
+    stubRpc({
+      "knowledge.list": () => ({
+        knowledgeBases: [summary({ stats: statsWith(2), ...(running ? { retryingSkipped: true } : {}) })],
+      }),
+      "knowledge.wikiTree": () => ({ nodes: [] }),
+    });
+    const view = await mount();
+    expect(buttonByText(view, "取消补跑")).not.toBeNull();
+    const submit = buttonByText(view, "补全此前跳过或截断的扫描件（2 份）");
+    expect(submit?.disabled).toBe(true);
+    // 失败终态：权威标记清除，候选仍 >0，取消消失、提交恢复可用。
+    running = false;
+    await rerenderView({ knowledgeChangeSignal: 1 });
+    expect(buttonByText(view, "取消补跑")).toBeNull();
+    expect(buttonByText(view, "补全此前跳过或截断的扫描件（2 份）")?.disabled).toBe(false);
+  });
+
+  it("keeps cancel when a settings change zeroes the candidate count mid-run", async () => {
+    let count = 2;
+    stubRpc({
+      "knowledge.list": () => ({ knowledgeBases: [summary({ retryingSkipped: true, stats: statsWith(count) })] }),
+      "knowledge.wikiTree": () => ({ nodes: [] }),
+    });
+    const view = await mount();
+    expect(buttonByText(view, "取消补跑")).not.toBeNull();
+    count = 0;
+    await rerenderView({ knowledgeChangeSignal: 1 });
+    expect(buttonByText(view, "取消补跑")).not.toBeNull();
+  });
+
+  it("never latches running for a zero-queuedCount acceptance", async () => {
+    stubRpc({
+      "knowledge.list": () => ({ knowledgeBases: [summary({ stats: statsWith(2) })] }),
+      "knowledge.wikiTree": () => ({ nodes: [] }),
+      "knowledge.retrySkipped": () => ({ accepted: true, queuedCount: 0 }),
+    });
+    const view = await mount();
+    await click(buttonByText(view, "补全此前跳过或截断的扫描件（2 份）"));
+    expect(callsOf("knowledge.retrySkipped")).toEqual([[{ id: "kb-1" }]]);
+    expect(view.textContent).toContain("没有需要补全的扫描件");
+    expect(buttonByText(view, "取消补跑")).toBeNull();
+  });
+
+  it("retains the running cancel entry when a cancel request fails", async () => {
+    stubRpc({
+      "knowledge.list": () => ({ knowledgeBases: [summary({ retryingSkipped: true, stats: statsWith(2) })] }),
+      "knowledge.wikiTree": () => ({ nodes: [] }),
+      "knowledge.retrySkipped": () => {
+        throw Object.assign(new Error("knowledge-base-busy"), { code: "knowledge-base-busy" });
+      },
+    });
+    const view = await mount();
+    await click(buttonByText(view, "取消补跑"));
+    // 取消失败：权威在途不变，取消入口仍在，错误可读。
+    expect(buttonByText(view, "取消补跑")).not.toBeNull();
+    expect(view.textContent).toContain("知识库正在执行维护任务，请稍后重试");
+  });
+
+  it("disables duplicate submit and other maintenance controls while a retry is running", async () => {
+    stubRpc({
+      "knowledge.list": () => ({ knowledgeBases: [summary({ retryingSkipped: true, stats: statsWith(3) })] }),
+      "knowledge.wikiTree": () => ({ nodes: [] }),
+    });
+    const view = await mount();
+    const submit = buttonByText(view, "补全此前跳过或截断的扫描件（3 份）");
+    expect(submit?.disabled).toBe(true);
+    expect(buttonByText(view, "重命名")?.disabled).toBe(true);
+    expect(buttonByText(view, "同步文件")?.disabled).toBe(true);
+    expect(buttonByText(view, "重建索引")?.disabled).toBe(true);
+    expect(buttonByText(view, "取消补跑")?.disabled).toBe(false);
+    await click(submit);
+    expect(callsOf("knowledge.retrySkipped")).toEqual([]);
+  });
+
+  it("ignores late retrySkipped resolve/reject responses after switching bases and switching back (D2-M2)", async () => {
+    let settleFirst!: { resolve: (value: { accepted: boolean; queuedCount: number }) => void; reject: (error: Error) => void };
+    let settleSecond!: { resolve: (value: { accepted: boolean; queuedCount: number }) => void; reject: (error: Error) => void };
+    let callIndex = 0;
+    const kbA = summary({ id: "kb-1", name: "库A", stats: statsWith(2) });
+    const kbB = summary({ id: "kb-2", name: "库B", stats: statsWith(1) });
+    stubRpc({
+      "knowledge.list": () => ({ knowledgeBases: [kbA, kbB] }),
+      "knowledge.wikiTree": () => ({ nodes: [] }),
+      "knowledge.retrySkipped": () => new Promise((resolve, reject) => {
+        callIndex += 1;
+        if (callIndex === 1) settleFirst = { resolve, reject };
+        else settleSecond = { resolve, reject };
+      }),
+    });
+    const view = await mount();
+    await act(async () => {
+      buttonByText(view, "补全此前跳过或截断的扫描件（2 份）")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    // 切到 库B：在 库A 晚到成功前/后均不污染 库B 的按钮或提示。
+    await click(cardByName(view, "库B"));
+    await act(async () => {
+      settleFirst.resolve({ accepted: true, queuedCount: 2 });
+    });
+    await flush();
+    expect(buttonByText(view, "取消补跑")).toBeNull();
+    expect(view.textContent).not.toContain("已开始补全");
+    expect(buttonByText(view, "补全此前跳过或截断的扫描件（1 份）")?.disabled).toBe(false);
+
+    // 再发起 库B 补跑，迅速 B → A → B 后让旧请求失败，断言新视图不出现错误或残留待决。
+    await act(async () => {
+      buttonByText(view, "补全此前跳过或截断的扫描件（1 份）")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await click(cardByName(view, "库A"));
+    await click(cardByName(view, "库B"));
+    await act(async () => {
+      settleSecond.reject(Object.assign(new Error("knowledge-vision-disabled"), { code: "knowledge-vision-disabled" }));
+    });
+    await flush();
+    expect(view.textContent).not.toContain("未开启视觉转写");
+    expect(buttonByText(view, "取消补跑")).toBeNull();
+    expect(buttonByText(view, "补全此前跳过或截断的扫描件（1 份）")?.disabled).toBe(false);
+  });
+
+  it("ignores late cancel responses after switching bases (D2-M2)", async () => {
+    let resolveCancel!: (value: { accepted: boolean; queuedCount: number }) => void;
+    const kbA = summary({ id: "kb-1", name: "库A", retryingSkipped: true, stats: statsWith(2) });
+    const kbB = summary({ id: "kb-2", name: "库B", stats: statsWith(0) });
+    stubRpc({
+      "knowledge.list": () => ({ knowledgeBases: [kbA, kbB] }),
+      "knowledge.wikiTree": () => ({ nodes: [] }),
+      "knowledge.retrySkipped": () => new Promise((resolve) => { resolveCancel = resolve; }),
+    });
+    const view = await mount();
+    await act(async () => {
+      buttonByText(view, "取消补跑")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await click(cardByName(view, "库B"));
+    await act(async () => {
+      resolveCancel({ accepted: true, queuedCount: 0 });
+    });
+    await flush();
+    expect(view.textContent).not.toContain("已取消补跑");
+    expect(buttonByText(view, "取消补跑")).toBeNull();
+  });
+
+  it("disables retry submit while phase is source-unavailable while keeping reselect and cancel available", async () => {
+    let retryingSkipped = false;
+    stubRpc({
+      "knowledge.list": () => ({
+        knowledgeBases: [summary({ phase: "source-unavailable", retryingSkipped, stats: statsWith(2) })],
+      }),
+      "knowledge.wikiTree": () => ({ nodes: [] }),
+    });
+    const view = await mount();
+    expect(buttonByText(view, "补全此前跳过或截断的扫描件（2 份）")?.disabled).toBe(true);
+    expect(buttonByText(view, "重新选择文件夹")?.disabled).toBe(false);
+
+    retryingSkipped = true;
+    await rerenderView({ knowledgeChangeSignal: 1 });
+    expect(buttonByText(view, "取消补跑")?.disabled).toBe(false);
   });
 });

@@ -761,6 +761,8 @@ export type KnowledgeBaseStatsWire = {
   pendingOrganizeDocs: number
   failedOrganizeDocs: number
   totalChunks: number
+  /** 视觉补跑候选数（M2-2）：为 0 或未提供时维护页不显示补跑入口。 */
+  retryableSkippedDocs?: number
 }
 
 /** `knowledge/changed` 携带的库摘要；`syncingProgress` 只在同步/重建相位出现。 */
@@ -776,6 +778,8 @@ export type KnowledgeBaseSummaryWire = {
   lastSyncedAt?: string
   lastError?: string
   syncingProgress?: { completed: number; total: number }
+  /** 视觉补跑权威在途标记（D-I2）：取消入口据此恢复，独立于候选计数。 */
+  retryingSkipped?: boolean
 }
 
 /** `events.jsonl` 中的一条记录（`knowledge/event` 原样携带已落盘记录）。 */

@@ -16,6 +16,8 @@ export type ModelEntry = {
   base_url: string;
   model: string;
   api_key: string;
+  /** 既有视觉能力标记（M2-2）：编辑现有模型时必须原样保留，不在本表单新增控件。 */
+  supports_vision?: boolean;
 };
 
 export type ModelSettingsPayload = {
@@ -95,6 +97,7 @@ type Draft = {
   model: string;
   api_key: string;
   existing: boolean;
+  supports_vision?: boolean;
 };
 
 type Props = {
@@ -440,6 +443,8 @@ export default function Settings({
       base_url: draft.base_url.trim() || DEFAULT_BASE_URL,
       model: draft.model.trim(),
       api_key: draft.api_key,
+      // B-I5：只覆盖本表单拥有的字段，保留既有 supports_vision，避免静默关闭视觉。
+      ...(draft.supports_vision === undefined ? {} : { supports_vision: draft.supports_vision }),
     };
     const nextModels = draft.existing
       ? models.map((item) => (item.id === entry.id ? entry : item))
@@ -559,6 +564,7 @@ export default function Settings({
                               model: entry.model,
                               api_key: entry.api_key,
                               existing: true,
+                              ...(entry.supports_vision === undefined ? {} : { supports_vision: entry.supports_vision }),
                             })
                           }
                         >

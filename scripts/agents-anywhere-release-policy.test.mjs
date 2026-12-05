@@ -100,6 +100,24 @@ test('pins the AA staging type graph while keeping the active runtime peer range
   assert.equal(staged.resolutions.react, '18.3.1')
 })
 
+test('maps the AA 2.2 schemastery line to its matching cosmokit', t => {
+  const { root } = fixture(t)
+  const packagePath = join(root, 'staged-2-2')
+  mkdirSync(packagePath)
+  writeFileSync(join(packagePath, 'package.json'), JSON.stringify({
+    version: '2.2.0', scripts: {},
+    peerDependencies: {},
+    devDependencies: {
+      '@deepseek-ai/dsh-session': '0.2.3-alpha.2',
+      '@deepseek-ai/schemastery': '3.20.0-alpha.1',
+    },
+  }))
+  patchManifest(packagePath, {}, version)
+  const staged = JSON.parse(readFileSync(join(packagePath, 'package.json'), 'utf8'))
+  assert.equal(staged.resolutions['@deepseek-ai/schemastery'], '3.20.0-alpha.1')
+  assert.equal(staged.resolutions['@deepseek-ai/cosmokit'], '1.10.0-alpha.1')
+})
+
 test('rejects a workspace manifest pinned to a previous AA artifact', t => {
   const { root, patch } = fixture(t)
   patch('dsh-plugin-huaanwork/package.json', data => { data.dependencies[AA_PACKAGE] = 'file:../vendor/agents-anywhere/old.tgz' })

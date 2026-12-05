@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, test } from 'vitest'
@@ -195,6 +195,57 @@ describe('settings logic ported from sidecar', () => {
     expect(mergeSettings(full, { guard_mode: 'ask' }).guard_mode).toBe('ask')
   })
 
+  test('parseSettings and emptySettings expose knowledge_vision_model_id defaulting to empty', () => {
+    expect(emptySettings().knowledge_vision_model_id).toBe('')
+    expect(parseSettings({}).knowledge_vision_model_id).toBe('')
+    // 既有字段全部保留：空对象解析应与 emptySettings() 完全相等（含新字段）。
+    expect(parseSettings({})).toEqual(emptySettings())
+    expect(parseSettings({ knowledge_vision_model_id: '  v1  ' }).knowledge_vision_model_id).toBe('v1')
+    expect(parseSettings({ knowledge_vision_model_id: 42 }).knowledge_vision_model_id).toBe('')
+    expect(parseSettings({ knowledge_vision_model_id: null }).knowledge_vision_model_id).toBe('')
+  })
+
+  test('mergeSettings updates and clears knowledge_vision_model_id without touching other fields', () => {
+    const current = parseSettings({ model: 'qwen' })
+    expect(current.knowledge_vision_model_id).toBe('')
+    const picked = mergeSettings(current, { knowledge_vision_model_id: '  v1  ' })
+    expect(picked.knowledge_vision_model_id).toBe('v1')
+    expect(picked.model).toBe('qwen')
+    expect(mergeSettings(picked, { theme: 'dark' }).knowledge_vision_model_id).toBe('v1')
+    expect(mergeSettings(picked, { knowledge_vision_model_id: '' }).knowledge_vision_model_id).toBe('')
+    expect(mergeSettings(picked, { knowledge_vision_model_id: '   ' }).knowledge_vision_model_id).toBe('')
+    // 非字符串忽略而不是清空。
+    expect(mergeSettings(picked, { knowledge_vision_model_id: 7 }).knowledge_vision_model_id).toBe('v1')
+  })
+
+  test('parseSettings omits supports_vision unless an entry explicitly enables it', () => {
+    const base = { id: 'a', name: 'A', base_url: 'http://127.0.0.1:11434/v1', model: 'qwen', api_key: '' }
+    const plain = parseSettings({ models: [base] })
+    expect('supports_vision' in plain.models[0]!).toBe(false)
+    expect('supports_vision' in parseSettings({}).models[0]!).toBe(false)
+    const enabled = parseSettings({ models: [{ ...base, supports_vision: true }] })
+    expect(enabled.models[0]!.supports_vision).toBe(true)
+    // 非布尔值与显式 false 都归一为「未勾选」（键不出现，保持既有条目结构）。
+    expect('supports_vision' in parseSettings({ models: [{ ...base, supports_vision: false }] }).models[0]!).toBe(false)
+    expect('supports_vision' in parseSettings({ models: [{ ...base, supports_vision: 'yes' }] }).models[0]!).toBe(false)
+    expect('supports_vision' in parseSettings({ models: [{ ...base, supports_vision: 1 }] }).models[0]!).toBe(false)
+  })
+
+  test('mergeSettings keeps supports_vision across unrelated writes and drops it when unchecked', () => {
+    const visionEntry = {
+      id: 'v1',
+      name: 'Vision',
+      base_url: 'http://127.0.0.1:11434/v1',
+      model: 'vlm',
+      api_key: '',
+      supports_vision: true,
+    }
+    const current = parseSettings({ models: [visionEntry], active_model_id: 'v1' })
+    expect(mergeSettings(current, { theme: 'dark' }).models[0]!.supports_vision).toBe(true)
+    const unchecked = mergeSettings(current, { models: [{ ...visionEntry, supports_vision: false }] })
+    expect('supports_vision' in unchecked.models[0]!).toBe(false)
+  })
+
   test('parseSettings defaults agents directory fields to empty', () => {
     const parsed = parseSettings({})
     expect(parsed.agents_host).toBe('')
@@ -356,6 +407,43 @@ describe('settings disk storage in profileDir', () => {
       expect((await readHuaanworkSettings(dir)).agents_catalog_publish_token).toBe('publish-secret')
       const raw = JSON.parse(readFileSync(join(dir, 'huaanwork-settings.json'), 'utf8')) as Record<string, unknown>
       expect(raw.agents_catalog_publish_token).toBe('publish-secret')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('supports_vision true survives a write/read cycle and the file stays mode 0o600', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hw-settings-test-'))
+    try {
+      const written = await writeHuaanworkSettings(dir, {
+        models: [
+          {
+            id: 'v1',
+            name: 'Vision',
+            base_url: 'http://127.0.0.1:11434/v1',
+            model: 'vlm',
+            api_key: 'k',
+            supports_vision: true,
+          },
+        ],
+        active_model_id: 'v1',
+        knowledge_vision_model_id: 'v1',
+      })
+      expect(written.models[0]!.supports_vision).toBe(true)
+      expect(written.knowledge_vision_model_id).toBe('v1')
+
+      const settingsPath = join(dir, 'huaanwork-settings.json')
+      const raw = JSON.parse(readFileSync(settingsPath, 'utf8')) as {
+        models: { supports_vision?: boolean }[]
+        knowledge_vision_model_id?: string
+      }
+      expect(raw.models[0]!.supports_vision).toBe(true)
+      expect(raw.knowledge_vision_model_id).toBe('v1')
+      if (process.platform !== 'win32') expect(statSync(settingsPath).mode & 0o777).toBe(0o600)
+
+      const readBack = await readHuaanworkSettings(dir)
+      expect(readBack.models[0]!.supports_vision).toBe(true)
+      expect(readBack.knowledge_vision_model_id).toBe('v1')
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

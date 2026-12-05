@@ -342,7 +342,12 @@ export async function apply(ctx: Context, config: HuaanworkHostConfig): Promise<
   // 再注销 host/ref 与登记 id provider，最后 ≤1s 并行退场；tools effect 仍在其后
   // 注册，执行工具时经 getKnowledgeHost() 取本实例。生产接线必须自己 start。
   ctx.effect(() => {
-    const knowledgeHost = createKnowledgeHost({ profileDir: config.profileDir })
+    const knowledgeHost = createKnowledgeHost({
+      profileDir: config.profileDir,
+      // M2-2 Task 6：视觉原生能力与实时设置都由组合期同一 routeCtx/设置源注入。
+      getKnowledgeNative: () => routeCtx.knowledgeNative,
+      readSettings: () => readHuaanworkSettingsSync(config.profileDir),
+    })
     const organizer = createKnowledgeOrganizer({
       profileDir: config.profileDir,
       dshHome: config.dshHome,

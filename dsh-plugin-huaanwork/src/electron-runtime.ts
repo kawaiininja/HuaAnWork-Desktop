@@ -4,20 +4,24 @@ import {
   app,
   BrowserWindow,
   dialog,
+  nativeImage,
   nativeTheme,
   net,
   Notification,
   powerMonitor,
   powerSaveBlocker,
+  session,
   shell,
 } from 'electron'
 import type { WebContents } from 'electron'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { existsSync, readdirSync } from 'node:fs'
 import { rename, rm, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { RemoteControlOffer, remoteControlOfferCopy } from './remote-control-offer.ts'
 import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { desktopTerminalStateDirectory, openDesktopTerminal } from './desktop-terminal.ts'
@@ -48,7 +52,22 @@ import type {
   DesktopTrayItemRegistration,
   DesktopUpdateAdapter,
   KnowledgeNativeCapability,
+  KnowledgePdfRenderInput,
+  KnowledgePdfRenderedPage,
+  KnowledgeVisionImageOutput,
+  KnowledgeVisionScaleInput,
 } from './runtime.ts'
+import {
+  computeScaledDimensions,
+  installKnowledgeOffscreenGuards,
+  KNOWLEDGE_OFFSCREEN_PARTITION,
+  knowledgeOffscreenWindowOptions,
+  KNOWLEDGE_OFFSCREEN_TIMEOUT_MS,
+  KNOWLEDGE_VISION_MAX_EDGE_PX,
+  readKnowledgeImageHeader,
+  validateRenderPdfPagesInput,
+  validateScaleImageInput,
+} from './knowledge-offscreen.ts'
 import type { ArtifactRef } from './client-huaanwork/rpc-types.ts'
 import type { RendererBootReport } from './renderer-boot-contract.ts'
 import type { SystemResumeRuntime } from './host-runtime-bridge.ts'
@@ -107,6 +126,138 @@ export function desktopProductVersion(moduleUrl: string = import.meta.url): stri
 /** Resolve the CommonJS preload emitted beside the Electron runtime bundle. */
 export function desktopPreloadPath(moduleUrl: string = import.meta.url): string {
   return fileURLToPath(new URL('./preload.cjs', moduleUrl))
+}
+
+/** 离屏渲染页内桥的全局名;与 knowledge-offscreen-renderer.ts 的暴露名一致。 */
+const KNOWLEDGE_OFFSCREEN_BRIDGE = 'globalThis.__huaanworkKnowledgeOffscreen'
+/** 页内注入分片上限(3 MiB base64,落入计划的 2–4 MiB 区间):禁止整包 ~67 MB 塞入单次 executeJavaScript。 */
+const KNOWLEDGE_OFFSCREEN_INJECTION_CHUNK_BASE64_LENGTH = 3 * 1024 * 1024
+/** 视觉 JPEG 质量,与页内 canvas.toDataURL('image/jpeg', 0.85) 一致。 */
+const KNOWLEDGE_VISION_JPEG_QUALITY = 85
+const KNOWLEDGE_OFFSCREEN_FAILURE = 'knowledge-offscreen-render-failed'
+const KNOWLEDGE_ABORTED = 'aborted'
+const KNOWLEDGE_OFFSCREEN_TIMEOUT = 'knowledge-offscreen-timeout'
+
+/** 页内渲染器 bundle 的构建产物定位:构建树取同目录;源码/Vitest 树回退包根 lib/。 */
+export function knowledgeOffscreenRendererPath(moduleUrl: string = import.meta.url): string {
+  const builtinUrl = new URL('./knowledge-offscreen-renderer.js', moduleUrl)
+  if (existsSync(builtinUrl)) return fileURLToPath(builtinUrl)
+  let directory = dirname(fileURLToPath(moduleUrl))
+  for (let depth = 0; depth < 8; depth += 1) {
+    if (existsSync(join(directory, 'package.json'))) {
+      return join(directory, 'lib', 'knowledge-offscreen-renderer.js')
+    }
+    const parent = dirname(directory)
+    if (parent === directory) break
+    directory = parent
+  }
+  throw new Error('dsh-plugin-desktop: could not locate the knowledge offscreen renderer artifact')
+}
+
+interface KnowledgeOffscreenAssetPayload {
+  readonly kind: 'cMapUrl' | 'standardFontDataUrl' | 'wasmUrl'
+  readonly filename: string
+  readonly base64: string
+}
+
+/**
+ * 本地 pdfjs 离线资产清单:CMap、StandardFonts 与 JBIG2/OpenJPEG wasm 预读进内存,
+ * 每次建窗时按有界批次注入页内字典(`useWorkerFetch: false` 的唯一取数入口)。
+ * `qcms_bg.wasm` 不注入:该路径下 pdfjs `QCMS.setOptions` 直接禁用 wasm 色彩管理
+ * (hy4-2-N-5),只有 jbig2/openjpeg 会经 `FetchBinaryData` 工厂取数。
+ */
+const KNOWLEDGE_OFFSCREEN_ASSET_SOURCES: ReadonlyArray<{
+  readonly kind: KnowledgeOffscreenAssetPayload['kind']
+  readonly directory: string
+  readonly allow: (filename: string) => boolean
+}> = [
+  { kind: 'cMapUrl', directory: 'cmaps', allow: filename => filename.endsWith('.bcmap') },
+  { kind: 'standardFontDataUrl', directory: 'standard_fonts', allow: filename => filename.endsWith('.pfb') || filename.endsWith('.ttf') },
+  { kind: 'wasmUrl', directory: 'wasm', allow: filename => filename === 'jbig2.wasm' || filename === 'openjpeg.wasm' },
+]
+
+/** 从本地 node_modules/pdfjs-dist 预读全部必需离线资产(base64 供页内注入)。 */
+function loadKnowledgeOffscreenAssets(): readonly KnowledgeOffscreenAssetPayload[] {
+  const packageRoot = dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json'))
+  const assets: KnowledgeOffscreenAssetPayload[] = []
+  for (const source of KNOWLEDGE_OFFSCREEN_ASSET_SOURCES) {
+    const directory = join(packageRoot, source.directory)
+    for (const filename of readdirSync(directory).sort()) {
+      if (!source.allow(filename)) continue
+      assets.push({ kind: source.kind, filename, base64: readFileSync(join(directory, filename)).toString('base64') })
+    }
+  }
+  return assets
+}
+
+/** 把资产列表压成每次 executeJavaScript ≤ 3 MiB base64 的有界批次。 */
+function* batchKnowledgeOffscreenAssets(
+  assets: readonly KnowledgeOffscreenAssetPayload[],
+): Generator<readonly KnowledgeOffscreenAssetPayload[]> {
+  let batch: KnowledgeOffscreenAssetPayload[] = []
+  let size = 0
+  for (const asset of assets) {
+    if (batch.length > 0 && size + asset.base64.length > KNOWLEDGE_OFFSCREEN_INJECTION_CHUNK_BASE64_LENGTH) {
+      yield batch
+      batch = []
+      size = 0
+    }
+    batch.push(asset)
+    size += asset.base64.length
+  }
+  if (batch.length > 0) yield batch
+}
+
+/**
+ * 按 4 字符对齐的 base64 边界流式切片（每片精确 ≤ 3 MiB），避免整包解码 Buffer
+ * 与全量 chunk 数组同时驻留主进程堆。调用方须先经 validateRenderPdfPagesInput 校验。
+ */
+function* iterKnowledgeOffscreenPdfChunks(pdfBase64: string): Generator<string> {
+  const chunkLength = KNOWLEDGE_OFFSCREEN_INJECTION_CHUNK_BASE64_LENGTH
+    - (KNOWLEDGE_OFFSCREEN_INJECTION_CHUNK_BASE64_LENGTH % 4)
+  for (let offset = 0; offset < pdfBase64.length; offset += chunkLength) {
+    yield pdfBase64.slice(offset, offset + chunkLength)
+  }
+}
+
+function requireImageBase64(value: unknown): string {
+  if (typeof value !== 'string' || value.length === 0) throw new Error(KNOWLEDGE_OFFSCREEN_FAILURE)
+  return value
+}
+
+function requirePixelDimension(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) throw new Error(KNOWLEDGE_OFFSCREEN_FAILURE)
+  return value
+}
+
+/** 校验页内桥返回的渲染结果,坏形状绝不透传为 RPC 成功。 */
+function parseKnowledgePdfRenderedPages(value: unknown): readonly KnowledgePdfRenderedPage[] {
+  if (!Array.isArray(value) || value.length === 0) throw new Error(KNOWLEDGE_OFFSCREEN_FAILURE)
+  return value.map((entry: unknown): KnowledgePdfRenderedPage => {
+    if (entry === null || typeof entry !== 'object') throw new Error(KNOWLEDGE_OFFSCREEN_FAILURE)
+    const page = entry as Record<string, unknown>
+    if (page.mimeType !== 'image/jpeg') throw new Error(KNOWLEDGE_OFFSCREEN_FAILURE)
+    return {
+      page: requirePixelDimension(page.page),
+      imageBase64: requireImageBase64(page.imageBase64),
+      mimeType: 'image/jpeg',
+      width: requirePixelDimension(page.width),
+      height: requirePixelDimension(page.height),
+    }
+  })
+}
+
+/** 校验页内桥返回的缩放结果。 */
+function parseKnowledgeScaledImage(value: unknown): KnowledgeVisionImageOutput {
+  if (value === null || typeof value !== 'object') throw new Error(KNOWLEDGE_OFFSCREEN_FAILURE)
+  const entry = value as Record<string, unknown>
+  if (entry.mimeType !== 'image/jpeg' && entry.mimeType !== 'image/png') throw new Error(KNOWLEDGE_OFFSCREEN_FAILURE)
+  return {
+    imageBase64: requireImageBase64(entry.imageBase64),
+    mimeType: entry.mimeType,
+    width: requirePixelDimension(entry.width),
+    height: requirePixelDimension(entry.height),
+  }
 }
 
 const PRODUCT_VERSION = desktopProductVersion()
@@ -230,6 +381,14 @@ export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCap
   private removeArtifactAccessHeader: (() => void) | undefined
   /** 打开请求在实例内串行;不复用其他窗口的 listener 或模块级状态。 */
   private artifactOpenTask: Promise<void> = Promise.resolve()
+  /** 视觉缩放/PDF 离屏渲染的串行队列;任一时刻至多一个离屏窗口存活。 */
+  private knowledgeVisionTask: Promise<void> = Promise.resolve()
+  private readonly knowledgeVisionControllers = new Set<AbortController>()
+  private knowledgeOffscreenRelease: (() => Promise<void>) | undefined
+  /** 本地 pdfjs 离线资产缓存(进程级;与用户文档数据无关,不跨任务携带页内内容)。 */
+  private knowledgeOffscreenAssets: readonly KnowledgeOffscreenAssetPayload[] | undefined
+  /** 页内渲染器 IIFE 源码缓存(进程级静态构建产物,与用户文档数据无关)。 */
+  private knowledgeOffscreenRendererSource: string | undefined
 
   constructor(
     private readonly restart: (target?: 'recovery' | 'safe-mode') => Promise<void>,
@@ -354,8 +513,9 @@ export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCap
     }
     this.scheduled = spec
     generation.adoptSpec(spec)
-    // Host handover 后旧的 Artifact 窗口属于上一代 Shell;按同一释放路径关闭。
+    // Host handover must invalidate queued work as well as the old windows.
     this.releaseArtifactWindow()
+    this.cancelKnowledgeVisionTasks()
     this.remoteOffer = this.createRemoteControlOffer(spec)
     if (this.platform !== 'linux') nativeTheme.themeSource = spec.readThemeSource()
     this.rebuildTrayMenu()
@@ -371,6 +531,7 @@ export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCap
       // bridge afterwards must not destroy the generation adopted by its successor.
       if (disposed || this.activeShellDisposer !== dispose) return
       disposed = true
+      this.cancelKnowledgeVisionTasks()
       try {
         await this.mountTask
       } finally {
@@ -965,6 +1126,293 @@ export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCap
     shell.showItemInFolder(path)
   }
 
+  /**
+   * @inheritdoc
+   *
+   * 优先走 `nativeImage`(PNG/JPEG 零窗口、零网络);`createFromBuffer` 解码为空
+   * (典型为 WebP)时回退到同一零出网离屏画布桥,页内只用
+   * `createImageBitmap(new Blob([...]))`,绝不 `img.src = dataUrl`。
+   */
+  async scaleImageForVision(
+    input: KnowledgeVisionScaleInput,
+    signal?: AbortSignal,
+  ): Promise<KnowledgeVisionImageOutput> {
+    const deadlineMs = Date.now() + KNOWLEDGE_OFFSCREEN_TIMEOUT_MS
+    if (this.quitting || signal?.aborted) throw new Error(KNOWLEDGE_ABORTED)
+    input = validateScaleImageInput(input)
+    const maxEdgePx = input.maxEdgePx ?? KNOWLEDGE_VISION_MAX_EDGE_PX
+    const bytes = Buffer.from(input.imageBase64, 'base64')
+    const header = readKnowledgeImageHeader(bytes)
+    if (header.mimeType !== input.mimeType) throw new Error('scaleImageForVision mimeType does not match the image header')
+    if (Date.now() >= deadlineMs) throw new Error(KNOWLEDGE_OFFSCREEN_TIMEOUT)
+    const image = nativeImage.createFromBuffer(bytes)
+    if (Date.now() >= deadlineMs) throw new Error(KNOWLEDGE_OFFSCREEN_TIMEOUT)
+    if (!image.isEmpty()) {
+      const size = image.getSize()
+      if (size.width * size.height !== header.width * header.height) throw new Error(KNOWLEDGE_OFFSCREEN_FAILURE)
+      const scaled = computeScaledDimensions(size.width, size.height, maxEdgePx)
+      const output = scaled.width === size.width && scaled.height === size.height
+        ? image
+        : image.resize({ width: scaled.width, height: scaled.height })
+      // JPEG is opaque; preserve alpha in every other native format.
+      const mimeType = header.mimeType === 'image/jpeg' ? 'image/jpeg' : 'image/png'
+      const encoded = mimeType === 'image/jpeg' ? output.toJPEG(KNOWLEDGE_VISION_JPEG_QUALITY) : output.toPNG()
+      // 原生编码失败会返回空缓冲;绝不带着非零宽高把空图交给模型(fail closed)。
+      if (output.isEmpty() || encoded.byteLength === 0) throw new Error(KNOWLEDGE_OFFSCREEN_FAILURE)
+      const imageBase64 = encoded.toString('base64')
+      if (Date.now() >= deadlineMs) throw new Error(KNOWLEDGE_OFFSCREEN_TIMEOUT)
+      return { imageBase64, mimeType, width: scaled.width, height: scaled.height }
+    }
+    return await this.scheduleKnowledgeVisionTask(
+      taskSignal => this.performKnowledgeImageScale(input, maxEdgePx, taskSignal),
+      signal,
+      deadlineMs,
+    )
+  }
+
+  /**
+   * @inheritdoc
+   *
+   * 每批新建并销毁一个沙箱离屏窗口（复用单一专用非持久 partition 以界定 Electron
+   * ContextMap）；渲染完成/超时/中止/异常后立即销毁窗口并清空 session cache/storage,
+   * 窗口与页内数据跨调用零复用。已知限制:50 页纯视觉且嵌图全败的最坏路径须 ≈17 批,
+   * 每批重传整份 pdfBase64 并重解析——属累计 IPC/CPU 代价,不是峰值内存。
+   */
+  async renderPdfPages(
+    input: KnowledgePdfRenderInput,
+    signal?: AbortSignal,
+  ): Promise<readonly KnowledgePdfRenderedPage[]> {
+    if (this.quitting || signal?.aborted) throw new Error(KNOWLEDGE_ABORTED)
+    const validated = validateRenderPdfPagesInput(input)
+    const deadlineMs = Date.now() + (validated.timeoutMs ?? KNOWLEDGE_OFFSCREEN_TIMEOUT_MS)
+    return await this.scheduleKnowledgeVisionTask(
+      taskSignal => this.performKnowledgePdfRender(validated, taskSignal),
+      signal,
+      deadlineMs,
+    )
+  }
+
+  /** 单批 PDF 离屏渲染:流式 3 MiB base64 分片注入、页内桥逐页出图。 */
+  private async performKnowledgePdfRender(
+    input: KnowledgePdfRenderInput,
+    signal: AbortSignal,
+  ): Promise<readonly KnowledgePdfRenderedPage[]> {
+    const maxEdgePx = input.maxEdgePx ?? KNOWLEDGE_VISION_MAX_EDGE_PX
+    const pages = [...input.pages]
+    const assets = this.knowledgeOffscreenAssetsPayload()
+    return await this.withKnowledgeOffscreenPage(signal, async contents => {
+      // 按 4 字符对齐的 base64 切片流式推入,避免主进程额外滞留全量解码 Buffer 与全部分片数组。
+      for (const chunk of iterKnowledgeOffscreenPdfChunks(input.pdfBase64)) {
+        signal.throwIfAborted()
+        await this.awaitKnowledgeOffscreenStep(
+          contents.executeJavaScript(`${KNOWLEDGE_OFFSCREEN_BRIDGE}.pushPdfChunk(${JSON.stringify(chunk)})`),
+          signal,
+        )
+      }
+      for (const batch of batchKnowledgeOffscreenAssets(assets)) {
+        signal.throwIfAborted()
+        await this.awaitKnowledgeOffscreenStep(
+          contents.executeJavaScript(`${KNOWLEDGE_OFFSCREEN_BRIDGE}.loadAssets(${JSON.stringify(batch)})`),
+          signal,
+        )
+      }
+      signal.throwIfAborted()
+      const result: unknown = await this.awaitKnowledgeOffscreenStep(
+        contents.executeJavaScript(
+          `${KNOWLEDGE_OFFSCREEN_BRIDGE}.renderPdfPages(${JSON.stringify(pages)}, ${maxEdgePx})`,
+        ),
+        signal,
+      )
+      return parseKnowledgePdfRenderedPages(result)
+    })
+  }
+
+  /** WebP 回退缩放:在零出网离屏页内用 createImageBitmap(Blob) + canvas 出图（保留 PNG alpha）。 */
+  private async performKnowledgeImageScale(
+    input: KnowledgeVisionScaleInput,
+    maxEdgePx: number,
+    signal: AbortSignal,
+  ): Promise<KnowledgeVisionImageOutput> {
+    return await this.withKnowledgeOffscreenPage(signal, async contents => {
+      signal.throwIfAborted()
+      const result: unknown = await this.awaitKnowledgeOffscreenStep(
+        contents.executeJavaScript(
+          `${KNOWLEDGE_OFFSCREEN_BRIDGE}.scaleImage(${JSON.stringify(input.imageBase64)}, ${JSON.stringify(input.mimeType)}, ${maxEdgePx})`,
+        ),
+        signal,
+      )
+      return parseKnowledgeScaledImage(result)
+    })
+  }
+
+  /** 每次渲染/回退缩放新建一个复用专用非持久 partition 的沙箱离屏窗口;结束即销毁并清理缓存。 */
+  private async withKnowledgeOffscreenPage<T>(
+    signal: AbortSignal,
+    work: (contents: WebContents) => Promise<T>,
+  ): Promise<T> {
+    signal.throwIfAborted()
+    const partition = KNOWLEDGE_OFFSCREEN_PARTITION
+    const offscreenSession = session.fromPartition(partition)
+    const window = new BrowserWindow(knowledgeOffscreenWindowOptions(partition))
+    let cleanup: Promise<void> | undefined
+    let disposeGuards: (() => void) | undefined
+    const release = (): Promise<void> => {
+      if (cleanup !== undefined) return cleanup
+      if (this.knowledgeOffscreenRelease === release) this.knowledgeOffscreenRelease = undefined
+      const report = (cause: unknown): void => {
+        this.logError(`dsh-plugin-desktop: failed to clean the knowledge vision session: ${cause instanceof Error ? cause.message : String(cause)}`)
+      }
+      // 先解绑导航监听再销毁窗口(对齐 releaseArtifactWindow):取消路径直接调 release(),
+      // 若留到 finally 才解绑就会作用于已销毁的 WebContents。disposer 自身幂等。
+      try { disposeGuards?.() } catch (cause) { report(cause) }
+      try {
+        if (!window.isDestroyed()) window.destroy()
+      } catch (cause) { report(cause) }
+      cleanup = (async () => {
+        let timer: ReturnType<typeof setTimeout> | undefined
+        try {
+          // Independent cleanup attempts share 100 ms, leaving room in the one-second exit budget.
+          await Promise.race([
+            Promise.all([
+              Promise.resolve().then(() => offscreenSession.clearCache()).catch(report),
+              Promise.resolve().then(() => offscreenSession.clearStorageData()).catch(report),
+            ]),
+            new Promise<void>(resolve => { timer = setTimeout(resolve, 100) }),
+          ])
+        } finally {
+          if (timer !== undefined) clearTimeout(timer)
+        }
+      })()
+      return cleanup
+    }
+    this.knowledgeOffscreenRelease = release
+    try {
+      disposeGuards = installKnowledgeOffscreenGuards(offscreenSession, window.webContents)
+      signal.throwIfAborted()
+      try {
+        // 真 Electron 探针已实测:无 filter 全取消守卫下 about:blank 仍可加载,
+        // 故默认走这条顺序;若被取消(或悬挂于预算)则回退到窗口自带的默认
+        // about:blank 文档直接注入——绝不给 onBeforeRequest 增加 scheme 白名单。
+        await this.awaitKnowledgeOffscreenStep(window.webContents.loadURL('about:blank'), signal)
+      } catch {
+        // 中止会在下一行显式抛出;守卫取消/导航失败时默认文档仍可注入。
+      }
+      signal.throwIfAborted()
+      const rendererSource = this.knowledgeOffscreenRendererPayload()
+      await this.awaitKnowledgeOffscreenStep(window.webContents.executeJavaScript(rendererSource), signal)
+      signal.throwIfAborted()
+      return await work(window.webContents)
+    } finally {
+      await release()
+    }
+  }
+
+  /** 与 signal/timeout 竞速的单步:中止时立即以 reason 结束,不等悬挂的页内调用。 */
+  private async awaitKnowledgeOffscreenStep<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
+    signal.throwIfAborted()
+    return await new Promise<T>((resolve, reject) => {
+      const onAbort = (): void => {
+        reject(signal.reason instanceof Error ? signal.reason : new Error(KNOWLEDGE_ABORTED))
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+      pending.then(
+        value => {
+          signal.removeEventListener('abort', onAbort)
+          resolve(value)
+        },
+        (error: unknown) => {
+          signal.removeEventListener('abort', onAbort)
+          reject(error)
+        },
+      )
+    })
+  }
+
+  /**
+   * 视觉任务的串行队列与预算闸门:入队前与轮到执行前都检查 abort;
+   * 排队中被 abort/超时立即 reject 且绝不建窗;执行中 abort/超时经
+   * 内部 AbortController 传播,由任务自身的 finally 完成销毁与清理。
+   */
+  private scheduleKnowledgeVisionTask<T>(
+    work: (signal: AbortSignal) => Promise<T>,
+    signal: AbortSignal | undefined,
+    deadlineMs: number,
+  ): Promise<T> {
+    const abortedError = (): Error => new Error(KNOWLEDGE_ABORTED)
+    if (this.quitting || signal?.aborted) return Promise.reject(abortedError())
+    const controller = new AbortController()
+    this.knowledgeVisionControllers.add(controller)
+    const previous = this.knowledgeVisionTask
+    return new Promise<T>((resolve, reject) => {
+      let settled = false
+      let started = false
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const onAbort = (): void => { controller.abort(abortedError()) }
+      const onTaskAbort = (): void => {
+        if (!started) settle(() => { reject(controller.signal.reason) })
+      }
+      const timeout = (): void => { controller.abort(new Error(KNOWLEDGE_OFFSCREEN_TIMEOUT)) }
+      const settle = (settleWith: () => void): void => {
+        if (settled) return
+        settled = true
+        if (timer !== undefined) {
+          clearTimeout(timer)
+          timer = undefined
+        }
+        signal?.removeEventListener('abort', onAbort)
+        controller.signal.removeEventListener('abort', onTaskAbort)
+        this.knowledgeVisionControllers.delete(controller)
+        settleWith()
+      }
+      controller.signal.addEventListener('abort', onTaskAbort, { once: true })
+      const remaining = deadlineMs - Date.now()
+      if (remaining <= 0) {
+        timeout()
+        return
+      }
+      timer = setTimeout(timeout, remaining)
+      signal?.addEventListener('abort', onAbort, { once: true })
+      const queued = previous.then(async () => {
+        started = true
+        if (settled || this.quitting || controller.signal.aborted) throw abortedError()
+        if (Date.now() >= deadlineMs) throw new Error(KNOWLEDGE_OFFSCREEN_TIMEOUT)
+        return await work(controller.signal)
+      })
+      this.knowledgeVisionTask = queued.then(() => undefined, () => undefined)
+      queued.then(
+        value => {
+          settle(() => {
+            // 预算闸门按「handler 进入起算」:即使任务恰在截止后完成也不得算成功。
+            if (controller.signal.aborted && controller.signal.reason instanceof Error) {
+              reject(controller.signal.reason)
+              return
+            }
+            resolve(value)
+          })
+        },
+        (error: unknown) => { settle(() => { reject(error) }) },
+      )
+    })
+  }
+
+  /** 本地 pdfjs 离线资产的进程级缓存;只缓存不随文档变化的静态资产字节。 */
+  private knowledgeOffscreenAssetsPayload(): readonly KnowledgeOffscreenAssetPayload[] {
+    this.knowledgeOffscreenAssets ??= loadKnowledgeOffscreenAssets()
+    return this.knowledgeOffscreenAssets
+  }
+
+  /** 页内渲染器 bundle 源码的进程级缓存;避免每批重复读盘 3+ MB。 */
+  private knowledgeOffscreenRendererPayload(): string {
+    this.knowledgeOffscreenRendererSource ??= readFileSync(knowledgeOffscreenRendererPath(), 'utf8')
+    return this.knowledgeOffscreenRendererSource
+  }
+
+  private cancelKnowledgeVisionTasks(): void {
+    for (const controller of this.knowledgeVisionControllers) controller.abort(new Error(KNOWLEDGE_ABORTED))
+    this.knowledgeVisionControllers.clear()
+    void this.knowledgeOffscreenRelease?.()
+  }
+
   /** @inheritdoc */
   async saveArtifact(input: {
     downloadName: string
@@ -1011,6 +1459,7 @@ export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCap
   prepareToQuit(): void {
     this.quitting = true
     this.releaseArtifactWindow()
+    this.cancelKnowledgeVisionTasks()
     this.generation?.stopRendererRecovery()
     this.generation?.closePlatformLogin()
     this.stopRendererBootMonitoring()

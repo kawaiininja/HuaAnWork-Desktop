@@ -67,6 +67,8 @@ interface MarkdownNode {
 const HUMANIZED_KNOWLEDGE_ERRORS: Readonly<Record<string, string>> = {
   "kb-removed": "知识库已删除，请刷新列表",
   "knowledge-base-removed": "知识库已删除，请刷新列表",
+  "knowledge-base-not-found": "知识库不存在或已被删除",
+  "knowledge-base-deleting": "知识库正在删除，请稍后重试",
   "version-mismatch": "内容已更新，已回落显示保存时的摘录",
   versionMismatch: "内容已更新，已回落显示保存时的摘录",
   "chunk-missing": "切片已不存在，已回落显示保存时的摘录",
@@ -75,6 +77,7 @@ const HUMANIZED_KNOWLEDGE_ERRORS: Readonly<Record<string, string>> = {
   "path-invalid": "文件路径不合法",
   "wiki-reset-pending": "知识视图待重置，请重试继续完成",
   "knowledge-base-busy": "知识库正在执行维护任务，请稍后重试",
+  "knowledge-vision-disabled": "未开启视觉转写，请先在设置中启用视觉模型",
   "source-unavailable": "知识库源文件夹不可用，请重新选择",
   "index-error": "知识库索引异常，请重试同步",
   "blocked-no-model": "未配置可用模型，自动整理已暂停",

@@ -5,14 +5,16 @@
  *
  * 装配生产接线（真实 KnowledgeHost + Storage Worker + Extraction Worker + SyncEngine +
  * KnowledgeOrganizer + TurnScheduler），只用 fake AgentHandle 驱动整理槽，不调用模型：
- * - 16 条路由的顶层键集合与错误码；
+ * - 16 条 M1-3 路由的顶层键集合与错误码，以及 M2-2 第 17 条 `knowledge.retrySkipped`；
  * - `knowledge.chunk` 四分支结构化响应；
  * - `organize` 非阻塞返回、后台异常不产生未处理拒绝、`organizeCancel` 不排手动队列；
  * - `wikiTree` 可读名 / 符号链接拒绝 / reset pending 拒绝；
  * - `wikiFile` 版本指纹、`reveal` 的 getDoc 与边界拒绝；
  * - `knowledge/changed` 合并帧与 `quarantined-errors` 只覆 `watching`。
  */
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -21,6 +23,9 @@ import type { Agent, AgentCancelCause, AgentHandle, CreateAgentOptions } from '@
 
 import type { RpcEvent } from '../../src/client-huaanwork/rpc-types.ts'
 import { emptyAttachments } from '../../src/huaanwork-guardrails/agent-attachments.ts'
+import { createExtractionPool } from '../../src/huaanwork-host/knowledge/extraction-pool.ts'
+import { computeExtractConfigHash } from '../../src/huaanwork-host/knowledge/extractors/extract-config.ts'
+import type { AppSettings } from '../../src/huaanwork-host/settings.ts'
 import {
   createKnowledgeHost,
   type KnowledgeHost,
@@ -48,6 +53,7 @@ import type { SessionRuntimeContext } from '../../src/huaanwork-host/sessions.ts
 import { createTurnScheduler, type TurnScheduler } from '../../src/huaanwork-host/turn-scheduler.ts'
 import type { KnowledgeNativeCapability } from '../../src/runtime.ts'
 import { neutralKnowledgeWikiRootPath } from '../../src/huaanwork-host/workspace-state.ts'
+import { buildMixedTextAndScannedPdf } from '../fixtures/knowledge/generators.ts'
 
 // ---------------------------------------------------------------------------
 // 夹具
@@ -1143,4 +1149,641 @@ describe('list phase derivation', () => {
       await harness.dispose()
     }
   })
+})
+
+// ---------------------------------------------------------------------------
+// 8. M2-2 Task 6：knowledge.retrySkipped 宿主收口与解锁后整理
+// ---------------------------------------------------------------------------
+
+const VISION_HOST_SETTINGS = {
+  models: [{
+    id: 'vlm-entry',
+    name: '视觉模型',
+    // 固定不可达端口：瞬态视觉失败路径绝不依赖本机是否恰好跑着 Ollama。
+    base_url: 'http://127.0.0.1:9/v1',
+    model: 'vlm-model',
+    api_key: 'sk-vlm-test-key',
+    supports_vision: true,
+  }],
+  active_model_id: 'vlm-entry',
+  // `readSettings` 直接返回对象时也必须带全字段：缺键会被解析成「失效视觉 id」而关闭转写。
+  knowledge_vision_model_id: '',
+  allow_network: false,
+}
+
+interface RetryHostHarness {
+  readonly root: string
+  readonly profileDir: string
+  readonly sourceDir: string
+  readonly kbId: string
+  readonly host: KnowledgeHost
+  readonly storage: KnowledgeStorageClient
+  readonly setSettings: (next: Record<string, unknown>) => void
+  /** 下次 `abortAndDrainKb` 抛一次带密钥的错误（整批失败 + 脱敏回归）。 */
+  readonly armDrainFailure: () => void
+  /** 累计 `abortAndDrainKb` 调用次数（C-I2 过期取消 no-op 回归）。 */
+  readonly drainCalls: () => number
+  readonly close: () => Promise<void>
+}
+
+function fakeVisionNative(): KnowledgeNativeCapability {
+  return {
+    revealInFolder: async () => undefined,
+    scaleImageForVision: async () => ({ imageBase64: 'scaled', mimeType: 'image/jpeg', width: 640, height: 480 }),
+    renderPdfPages: async (input) => input.pages.map(page => ({
+      page,
+      imageBase64: `rendered-${String(page)}`,
+      mimeType: 'image/jpeg' as const,
+      width: 640,
+      height: 480,
+    })),
+  }
+}
+
+async function createRetryHostHarness(opts: {
+  readonly settings?: Record<string, unknown>
+} = {}): Promise<RetryHostHarness> {
+  const root = makeRoot('kb-retry-host-')
+  const profileDir = join(root, 'profile')
+  const sourceDir = join(root, 'source')
+  mkdirSync(profileDir, { recursive: true })
+  mkdirSync(sourceDir, { recursive: true })
+  let settings = structuredClone(opts.settings ?? VISION_HOST_SETTINGS)
+  writeFileSync(join(profileDir, 'huaanwork-settings.json'), `${JSON.stringify(settings, null, 2)}\n`)
+  const storage = createKnowledgeStorageClient()
+  const realPool = createExtractionPool({ maxWorkers: 1 })
+  let drainFailures = 0
+  let drainCalls = 0
+  const pool = {
+    ...realPool,
+    abortAndDrainKb: async (kbId: string): Promise<void> => {
+      drainCalls += 1
+      if (drainFailures > 0) {
+        drainFailures -= 1
+        // 脱敏回归：错误文本带 Authorization 与 sk- 形态密钥，落盘/日志必须只剩 ****。
+        throw new Error('knowledge-test: drain failed Authorization: Bearer sk-live-abcdefghijklmnop')
+      }
+      return realPool.abortAndDrainKb(kbId)
+    },
+  }
+  const host = createKnowledgeHost({
+    profileDir,
+    storageOverrideForTest: storage,
+    poolOverrideForTest: pool,
+    readSettings: () => settings as unknown as AppSettings,
+    getKnowledgeNative: () => fakeVisionNative(),
+    debounceMs: 60_000,
+    writeStableMs: 0,
+    reconcileIntervalMs: 600_000,
+    watchFactory: () => createFakeWatcher(),
+  })
+  await host.start()
+  const kbId = (await host.create({ name: '补跑库', sourceDir, autoOrganize: false })).id
+  await host.update(kbId, { watchPaused: true })
+  return {
+    root,
+    profileDir,
+    sourceDir,
+    kbId,
+    host,
+    storage,
+    setSettings(next) {
+      settings = next
+      writeFileSync(join(profileDir, 'huaanwork-settings.json'), `${JSON.stringify(next, null, 2)}\n`)
+    },
+    armDrainFailure() {
+      drainFailures = 1
+    },
+    drainCalls: () => drainCalls,
+    async close() {
+      await host.dispose()
+      await realPool.dispose()
+      await storage.dispose(900)
+    },
+  }
+}
+
+/** 按真实文件元数据播种「旧指纹 + needs-vision」的可补跑行（等价旧版本落库）。 */
+async function seedHostRetryableDoc(
+  harness: RetryHostHarness,
+  relPath: string,
+  opts: { readonly statusReason?: string; readonly hash?: string } = {},
+): Promise<string> {
+  const info = statSync(join(harness.sourceDir, relPath), { bigint: true })
+  const result = await harness.storage.upsertDocument(harness.kbId, {
+    relPath,
+    normPath: relPath,
+    sha256: `seed-sha-${relPath}`,
+    size: Number(info.size),
+    mtimeMs: Number(info.mtimeMs),
+    format: relPath.split('.').at(-1) ?? 'bin',
+    extractMode: 'none',
+    extractConfigHash: opts.hash ?? computeExtractConfigHash({ pipelineVersion: 'm1-v1' }),
+    status: 'skipped',
+    statusReason: opts.statusReason ?? 'needs-vision',
+    chunks: [],
+  })
+  return result.docId
+}
+
+/** 本地视觉 chat/completions 端点：零公网，可立即应答或挂起直到客户端 abort。 */
+async function startVisionChatServer(opts: { hang?: boolean } = {}): Promise<{
+  readonly baseUrl: string
+  readonly close: () => Promise<void>
+}> {
+  const server = createServer((req, res) => {
+    if (req.method !== 'POST') {
+      res.writeHead(404)
+      res.end()
+      return
+    }
+    if (opts.hang === true) {
+      // 不响应、不结束；客户端取消 / 退场后 socket 关闭，server.close 才能落定。
+      req.resume()
+      return
+    }
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({ choices: [{ message: { content: '扫描页转写正文：季度合规指引。' } }] }))
+  })
+  await new Promise<void>((resolve) => {
+    server.listen(0, '127.0.0.1', () => resolve())
+  })
+  const address = server.address() as AddressInfo
+  return {
+    baseUrl: `http://127.0.0.1:${String(address.port)}/v1`,
+    close: () => new Promise<void>((resolve) => {
+      server.close(() => resolve())
+      // 残留 keep-alive 连接不应拖住退场。
+      server.closeAllConnections()
+    }),
+  }
+}
+
+function settingsWithBaseUrl(baseUrl: string): Record<string, unknown> {
+  return {
+    ...structuredClone(VISION_HOST_SETTINGS),
+    models: [{
+      id: 'vlm-entry',
+      name: '视觉模型',
+      base_url: baseUrl,
+      model: 'vlm-model',
+      api_key: 'sk-vlm-test-key',
+      supports_vision: true,
+    }],
+  }
+}
+
+describe('knowledge.retrySkipped route contract and host close-out (M2-2 Task 6)', () => {
+  it('registers the 109th route as POST /huaanwork/knowledge/retrySkipped and maps rejection codes', async () => {
+    expect(ROUTE_TABLE).toHaveLength(109)
+    const route = ROUTE_TABLE.find(entry => entry.method === 'knowledge.retrySkipped')
+    expect(route).toBeDefined()
+    expect(route).toMatchObject({ http: 'POST', path: '/huaanwork/knowledge/retrySkipped' })
+
+    const harness = await createHarness()
+    try {
+      // 未注册库：404 knowledge-base-not-found（先于视觉门控）。
+      await expect(route!.handler(
+        { params: {}, body: { id: 'missing-kb' }, query: new URLSearchParams() } as never,
+        harness.routeCtx,
+      )).rejects.toMatchObject({ status: 404, code: 'knowledge-base-not-found' })
+
+      // 默认设置未启用视觉：409 knowledge-vision-disabled。
+      await expect(route!.handler(
+        { params: {}, body: { id: harness.kbId }, query: new URLSearchParams() } as never,
+        harness.routeCtx,
+      )).rejects.toMatchObject({ status: 409, code: 'knowledge-vision-disabled' })
+    } finally {
+      await harness.dispose()
+    }
+  })
+
+  it('accepts retrySkipped then consumes a whole-batch failure: masked log, cleared lock, visible event and lastError (S5-I-4)', async () => {
+    const harness = await createRetryHostHarness()
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason)
+    }
+    process.on('unhandledRejection', onUnhandled)
+    const changed: KnowledgeBaseSummary[] = []
+    const offChanged = harness.host.onChanged(summary => changed.push(summary))
+    try {
+      writeFileSync(join(harness.sourceDir, 'doc.md'), '# 补跑文档\n正文内容')
+      await seedHostRetryableDoc(harness, 'doc.md')
+      // 只在补跑停机序列里注入整批失败（harness 创建时的 pauseWatch 不武装）。
+      harness.armDrainFailure()
+
+      const accepted = await harness.host.retrySkipped(harness.kbId)
+      expect(accepted).toEqual({ accepted: true, queuedCount: 1 })
+
+      await vi.waitFor(() => {
+        const summary = harness.host.get(harness.kbId)
+        expect(summary?.lastError ?? '').not.toBe('')
+      }, { timeout: 5_000 })
+      const summary = harness.host.get(harness.kbId)
+      expect(summary?.lastError).toContain('****')
+      expect(summary?.lastError).not.toContain('sk-live-abcdefghijklmnop')
+
+      // host 侧只消费拒绝并写脱敏日志；绝不把已受理的补跑改判成路由失败。
+      expect(warnSpy.mock.calls.some(call =>
+        String(call[0]).includes('retrySkipped background failed')
+        && String(call[0]).includes('****')
+        && !String(call[0]).includes('sk-live-abcdefghijklmnop'),
+      )).toBe(true)
+
+      // 门闩已摘除：后续 sync 不再 knowledge-base-busy。
+      await expect(harness.host.sync(harness.kbId)).resolves.toBeUndefined()
+
+      // 用户可见面：整理事件页能按 alerts 读到整批失败（无 relPath、level error）。
+      const alerts = await harness.host.getEvents(harness.kbId, { filter: 'alerts' })
+      const failure = alerts.find(event => event.kind === 'file_error' && event.summary.includes('补全扫描件失败'))
+      expect(failure).toBeDefined()
+      expect(failure?.level).toBe('error')
+      expect(failure?.relPath).toBeUndefined()
+
+      // knowledge/changed 摘要携带脱敏后的 lastError。
+      await vi.waitFor(() => {
+        expect(changed.some(frame => (frame.lastError ?? '').includes('****'))).toBe(true)
+      }, { timeout: 5_000 })
+
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 20)
+      })
+      expect(unhandled).toEqual([])
+    } finally {
+      offChanged()
+      process.off('unhandledRejection', onUnhandled)
+      warnSpy.mockRestore()
+      await harness.close()
+    }
+  }, 60_000)
+
+  it('admits the organize batch only after the retry lock is released (S5-I-2)', async () => {
+    const chat = await startVisionChatServer()
+    const harness = await createRetryHostHarness({ settings: settingsWithBaseUrl(chat.baseUrl) })
+    try {
+      writeFileSync(join(harness.sourceDir, 'mixed.pdf'), buildMixedTextAndScannedPdf())
+      const docId = await seedHostRetryableDoc(harness, 'mixed.pdf')
+      const doc = await harness.host.getDoc(harness.kbId, docId)
+      if (doc === null) throw new Error('seeded doc missing')
+      const marked = await harness.host.markOrganizeProcessed(harness.kbId, docId, doc.sha256)
+      expect(marked.updated).toBe(true)
+
+      const events: RpcEvent[] = []
+      const scheduler = createTurnScheduler({
+        maxConcurrentTurns: () => 1,
+        modelExists: () => true,
+        now: () => Date.now(),
+      })
+      const sessionRoots = new Map<string, string>()
+      const sessionToolAllow = new Map<string, readonly string[]>()
+      const sessionModels = new Map<string, string>()
+      const createAgent = vi.fn(async (createOptions: CreateAgentOptions): Promise<AgentHandle> => {
+        const idle = deferred<void>()
+        void idle.promise.catch(() => undefined)
+        const agent = {
+          id: createOptions.sessionId,
+          followup: vi.fn(),
+          whenIdle: () => idle.promise,
+          cancel: (cause: AgentCancelCause) => {
+            if (!idle.settled) idle.reject(new Error(`agent-canceled: ${String(cause)}`))
+          },
+        } as unknown as Agent
+        const dispose = vi.fn(async () => undefined)
+        const handle = { agent, dispose } as unknown as AgentHandle
+        await createOptions.setup?.({
+          systemPrompt: { context: vi.fn(() => () => undefined) },
+        } as never, agent)
+        return handle
+      })
+      const organizer = createKnowledgeOrganizer({
+        profileDir: harness.profileDir,
+        dshHome: join(harness.root, 'dsh'),
+        host: harness.host,
+        scheduler,
+        sessionRoots,
+        sessionToolAllow,
+        sessionModels,
+        attachments: emptyAttachments(),
+        createAgent: createAgent as unknown as (options: CreateAgentOptions) => Promise<AgentHandle>,
+        releaseSlot: (sessionId: string) => scheduler.release(sessionId),
+        now: () => Date.now(),
+        timeoutMs: () => 600_000,
+        onEventCommitted: (kbId, record) => {
+          events.push({ event: 'knowledge/event', kbId, record })
+        },
+      })
+      harness.host.setOrganizerHooks({
+        cancelForKb: id => organizer.cancelForKb(id, 'maintenance'),
+        cancelAll: () => organizer.cancelAll(),
+        notifyPending: () => {
+          void organizer.scheduleEvaluate().catch(() => undefined)
+        },
+      })
+      // 自动整理开：Stage 2 命中候选的必要条件（本库不手动开整理）。
+      await harness.host.update(harness.kbId, { autoOrganize: true })
+      const openSpy = vi.spyOn(harness.host, 'openOrganizeBatch')
+      try {
+        const accepted = await harness.host.retrySkipped(harness.kbId)
+        expect(accepted).toEqual({ accepted: true, queuedCount: 1 })
+
+        // 解锁后必须真的开批：maintaining 期间的通知会被候选筛静默吞掉。
+        await vi.waitFor(() => {
+          expect(openSpy).toHaveBeenCalledWith(harness.kbId, expect.any(Number))
+        }, { timeout: 15_000 })
+        const rebuilt = await harness.host.getDoc(harness.kbId, docId)
+        expect(rebuilt).toMatchObject({ status: 'indexed', organizedSha256: null })
+      } finally {
+        openSpy.mockRestore()
+        await organizer.cancelAll()
+      }
+    } finally {
+      await harness.close()
+      await chat.close()
+    }
+  }, 60_000)
+
+  it('rejects a concurrent update/sync/rebuild while retrying, and cancels through host.cancelRetrySkipped', async () => {
+    // 无响应服务：视觉请求挂起直到取消，制造稳定的维护窗口。
+    const chat = await startVisionChatServer({ hang: true })
+    const harness = await createRetryHostHarness({ settings: settingsWithBaseUrl(chat.baseUrl) })
+    try {
+      writeFileSync(join(harness.sourceDir, 'mixed.pdf'), buildMixedTextAndScannedPdf())
+      await seedHostRetryableDoc(harness, 'mixed.pdf')
+
+      const accepted = await harness.host.retrySkipped(harness.kbId)
+      expect(accepted.queuedCount).toBe(1)
+      await vi.waitFor(() => {
+        expect(harness.host.get(harness.kbId)?.syncingProgress).toBeDefined()
+      }, { timeout: 5_000 })
+
+      await expect(harness.host.update(harness.kbId, { watchPaused: false }))
+        .rejects.toThrow(/knowledge-base-busy/u)
+      await expect(harness.host.sync(harness.kbId)).rejects.toThrow(/knowledge-base-busy/u)
+      await expect(harness.host.rebuild(harness.kbId)).rejects.toThrow(/knowledge-base-busy/u)
+
+      await harness.host.cancelRetrySkipped(harness.kbId)
+      await vi.waitFor(() => {
+        expect(harness.host.get(harness.kbId)?.syncingProgress).toBeUndefined()
+        expect(harness.host.get(harness.kbId)?.phase).not.toBe('syncing')
+      }, { timeout: 10_000 })
+      const doc = (await harness.host.listDocs(harness.kbId)).docs.find(entry => entry.relPath === 'mixed.pdf')
+      expect(doc).toMatchObject({ status: 'skipped', statusReason: 'needs-vision' })
+      // 取消与退场同样走收口：门闩释放后可继续正常操作。
+      await expect(harness.host.update(harness.kbId, { watchPaused: true })).resolves.toBeDefined()
+    } finally {
+      await harness.close()
+      await chat.close()
+    }
+  }, 60_000)
+
+  it('recomputes retryableSkippedDocs through notifySettingsChanged after the vision toggle (I-3)', async () => {
+    const harness = await createRetryHostHarness()
+    const frames: KnowledgeBaseSummary[] = []
+    const offChanged = harness.host.onChanged(summary => frames.push(summary))
+    // 合并窗口 200 ms；静默后再清空帧，确保后续帧只可能来自 notifySettingsChanged。
+    const settle = async (): Promise<void> => {
+      await new Promise<void>((resolve) => { setTimeout(resolve, 400) })
+      frames.length = 0
+    }
+    try {
+      writeFileSync(join(harness.sourceDir, 'mixed.pdf'), buildMixedTextAndScannedPdf())
+      // 端点拒绝连接 → 瞬态 vision-failed；该行不受指纹门控，只受 visionEnabled 门控。
+      await harness.host.sync(harness.kbId)
+      // 绝不调 host.list()：它无条件 refreshStats，会让本测试对 notifySettingsChanged 空洞。
+      await vi.waitFor(() => {
+        expect(harness.host.get(harness.kbId)?.stats.retryableSkippedDocs).toBe(1)
+      }, { timeout: 5_000 })
+      await settle()
+
+      const disabled = structuredClone(VISION_HOST_SETTINGS) as Record<string, unknown>
+      disabled['models'] = [{
+        id: 'vlm-entry',
+        name: '普通模型',
+        base_url: 'http://127.0.0.1:11434/v1',
+        model: 'text-model',
+        api_key: '',
+      }]
+      harness.setSettings(disabled)
+      harness.host.notifySettingsChanged()
+      // 推送帧比缓存晚一个合并窗口：先等帧，再断言 get() 缓存（全程不调 list()）。
+      await vi.waitFor(() => {
+        expect(frames.some(frame => frame.stats.retryableSkippedDocs === 0)).toBe(true)
+      }, { timeout: 5_000 })
+      expect(harness.host.get(harness.kbId)?.stats.retryableSkippedDocs).toBe(0)
+      await settle()
+
+      harness.setSettings(structuredClone(VISION_HOST_SETTINGS) as Record<string, unknown>)
+      harness.host.notifySettingsChanged()
+      // 推送帧比缓存晚一个合并窗口：先等帧，再断言 get() 缓存（全程不调 list()）。
+      await vi.waitFor(() => {
+        expect(frames.some(frame => frame.stats.retryableSkippedDocs === 1)).toBe(true)
+      }, { timeout: 5_000 })
+      expect(harness.host.get(harness.kbId)?.stats.retryableSkippedDocs).toBe(1)
+    } finally {
+      offChanged()
+      await harness.close()
+    }
+  }, 60_000)
+
+  it('route-level stale cancel is a no-op and never drains an unrelated normal sync (C-I2/D-M1)', async () => {
+    const harness = await createRetryHostHarness()
+    const unregister = setKnowledgeHost(harness.host)
+    const route = ROUTE_TABLE.find(entry => entry.method === 'knowledge.retrySkipped')
+    const ctx = {
+      profileDir: harness.profileDir,
+      emit: () => undefined,
+      logger: () => undefined,
+    } as unknown as RouteContext
+    try {
+      writeFileSync(join(harness.sourceDir, 'doc.md'), '# 标题\n正文内容')
+      await harness.host.sync(harness.kbId)
+      const drainsBefore = harness.drainCalls()
+      // 无在途补跑时经路由 cancel 分支晚到取消：必须幂等 no-op，绝不排空 Worker。
+      const result = await route!.handler(
+        { params: {}, body: { id: harness.kbId, cancel: true }, query: new URLSearchParams() } as never,
+        ctx,
+      )
+      expect(result).toEqual({ accepted: true, queuedCount: 0 })
+      expect(harness.drainCalls()).toBe(drainsBefore)
+      // 接班普通同步不受影响：新文件照常入库。
+      writeFileSync(join(harness.sourceDir, 'doc2.md'), '# 新文件\n正文')
+      await harness.host.sync(harness.kbId)
+      const docs = await harness.host.listDocs(harness.kbId)
+      expect(docs.docs.some(doc => doc.relPath === 'doc2.md' && doc.status === 'indexed')).toBe(true)
+    } finally {
+      unregister()
+      await harness.close()
+    }
+  }, 60_000)
+
+  it('settings.set notifies the knowledge host for vision fields and stays silent for unrelated fields (G4-I4)', async () => {
+    const harness = await createRetryHostHarness()
+    const unregister = setKnowledgeHost(harness.host)
+    const route = ROUTE_TABLE.find(entry => entry.method === 'settings.set')
+    const ctx = {
+      profileDir: harness.profileDir,
+      emit: () => undefined,
+      logger: () => undefined,
+    } as unknown as RouteContext
+    const frames: KnowledgeBaseSummary[] = []
+    const offChanged = harness.host.onChanged(summary => frames.push(summary))
+    const quiet = async (): Promise<void> => {
+      await new Promise<void>((resolve) => { setTimeout(resolve, 400) })
+    }
+    try {
+      writeFileSync(join(harness.sourceDir, 'mixed.pdf'), buildMixedTextAndScannedPdf())
+      await harness.host.sync(harness.kbId)
+      await vi.waitFor(() => {
+        expect(harness.host.get(harness.kbId)?.stats.retryableSkippedDocs).toBe(1)
+      }, { timeout: 5_000 })
+      await quiet()
+      frames.length = 0
+
+      // harness 的 readSettings 是内存缝：先同步路由将要持久化的同一份设置，
+      // 再断言「只有路由调用才产生推送帧」，避免把 setSettings 误当通知源。
+      const disabled = structuredClone(VISION_HOST_SETTINGS) as Record<string, unknown>
+      disabled['models'] = [{
+        id: 'vlm-entry',
+        name: '普通模型',
+        base_url: 'http://127.0.0.1:11434/v1',
+        model: 'text-model',
+        api_key: '',
+      }]
+      harness.setSettings(disabled)
+      await quiet()
+      expect(frames).toEqual([])
+      expect(harness.host.get(harness.kbId)?.stats.retryableSkippedDocs).toBe(1)
+
+      await route!.handler(
+        { params: {}, body: { models: disabled['models'] }, query: new URLSearchParams() } as never,
+        ctx,
+      )
+      await vi.waitFor(() => {
+        expect(frames.some(frame => frame.stats.retryableSkippedDocs === 0)).toBe(true)
+      }, { timeout: 5_000 })
+
+      // 无关字段负例：写盘成功但绝不触发知识库重算/推送，缓存保持上一次结果。
+      frames.length = 0
+      harness.setSettings(structuredClone(VISION_HOST_SETTINGS) as Record<string, unknown>)
+      await quiet()
+      expect(frames).toEqual([])
+      await route!.handler(
+        { params: {}, body: { max_concurrent_turns: 3 }, query: new URLSearchParams() } as never,
+        ctx,
+      )
+      await quiet()
+      expect(frames).toEqual([])
+      expect(harness.host.get(harness.kbId)?.stats.retryableSkippedDocs).toBe(0)
+    } finally {
+      offChanged()
+      unregister()
+      await harness.close()
+    }
+  }, 60_000)
+
+  it('maps retrySkipped rejections to 409 source-unavailable and knowledge-base-busy at the route layer (G4-I4)', async () => {
+    const chat = await startVisionChatServer({ hang: true })
+    const harness = await createRetryHostHarness({ settings: settingsWithBaseUrl(chat.baseUrl) })
+    const unregister = setKnowledgeHost(harness.host)
+    const route = ROUTE_TABLE.find(entry => entry.method === 'knowledge.retrySkipped')
+    const ctx = {
+      profileDir: harness.profileDir,
+      emit: () => undefined,
+      logger: () => undefined,
+    } as unknown as RouteContext
+    try {
+      writeFileSync(join(harness.sourceDir, 'mixed.pdf'), buildMixedTextAndScannedPdf())
+      await seedHostRetryableDoc(harness, 'mixed.pdf')
+      // 在途补跑已占维护锁：第二次受理必须 409 knowledge-base-busy。
+      const accepted = await harness.host.retrySkipped(harness.kbId)
+      expect(accepted.queuedCount).toBe(1)
+      await expect(route!.handler(
+        { params: {}, body: { id: harness.kbId }, query: new URLSearchParams() } as never,
+        ctx,
+      )).rejects.toMatchObject({ status: 409, code: 'knowledge-base-busy' })
+      await harness.host.cancelRetrySkipped(harness.kbId)
+      await vi.waitFor(() => {
+        expect(harness.host.get(harness.kbId)?.retryingSkipped).not.toBe(true)
+      }, { timeout: 5_000 })
+
+      // 源目录不可读：409 source-unavailable（先于视觉门控与候选查询）。
+      chmodSync(harness.sourceDir, 0o000)
+      await harness.host.sync(harness.kbId)
+      await expect(route!.handler(
+        { params: {}, body: { id: harness.kbId }, query: new URLSearchParams() } as never,
+        ctx,
+      )).rejects.toMatchObject({ status: 409, code: 'source-unavailable' })
+      chmodSync(harness.sourceDir, 0o700)
+    } finally {
+      unregister()
+      await harness.close()
+      await chat.close()
+    }
+  }, 60_000)
+
+  it('propagates authoritative retryingSkipped through list/changed and clears it on cancel and failure terminal (D-I2)', async () => {
+    const chat = await startVisionChatServer({ hang: true })
+    const harness = await createRetryHostHarness({ settings: settingsWithBaseUrl(chat.baseUrl) })
+    const changed: KnowledgeBaseSummary[] = []
+    const offChanged = harness.host.onChanged(summary => changed.push(summary))
+    try {
+      writeFileSync(join(harness.sourceDir, 'mixed.pdf'), buildMixedTextAndScannedPdf())
+      await seedHostRetryableDoc(harness, 'mixed.pdf')
+      const accepted = await harness.host.retrySkipped(harness.kbId)
+      expect(accepted.queuedCount).toBe(1)
+      // 在途（视觉挂起）：list/get/changed 均携带权威 retryingSkipped=true。
+      await vi.waitFor(() => {
+        expect(harness.host.get(harness.kbId)?.retryingSkipped).toBe(true)
+      }, { timeout: 5_000 })
+      expect((await harness.host.list()).find(entry => entry.id === harness.kbId)?.retryingSkipped).toBe(true)
+      await vi.waitFor(() => {
+        expect(changed.some(frame => frame.id === harness.kbId && frame.retryingSkipped === true)).toBe(true)
+      }, { timeout: 5_000 })
+      // 取消后 finally 释放：权威标记清除，候选仍在（计数>0 也不残留假进行中）。
+      await harness.host.cancelRetrySkipped(harness.kbId)
+      await vi.waitFor(() => {
+        expect(harness.host.get(harness.kbId)?.retryingSkipped).not.toBe(true)
+      }, { timeout: 5_000 })
+      expect((await harness.host.list()).find(entry => entry.id === harness.kbId)?.stats.retryableSkippedDocs).toBe(1)
+    } finally {
+      offChanged()
+      await harness.close()
+      await chat.close()
+    }
+  }, 60_000)
+
+  it('clears retryingSkipped on a whole-batch failure terminal while candidates remain (D-I2)', async () => {
+    const harness = await createRetryHostHarness()
+    try {
+      writeFileSync(join(harness.sourceDir, 'mixed.pdf'), buildMixedTextAndScannedPdf())
+      await seedHostRetryableDoc(harness, 'mixed.pdf')
+      harness.armDrainFailure()
+      const accepted = await harness.host.retrySkipped(harness.kbId)
+      expect(accepted.queuedCount).toBe(1)
+      await vi.waitFor(() => {
+        expect(harness.host.get(harness.kbId)?.lastError ?? '').not.toBe('')
+      }, { timeout: 5_000 })
+      const summary = harness.host.get(harness.kbId)
+      expect(summary?.retryingSkipped).not.toBe(true)
+      expect(summary?.stats.retryableSkippedDocs).toBe(1)
+    } finally {
+      await harness.close()
+    }
+  }, 60_000)
+
+  it('releases maintainingIds synchronously when retrySkipped has zero candidates', async () => {
+    const harness = await createRetryHostHarness()
+    try {
+      writeFileSync(join(harness.sourceDir, 'doc.md'), '# 标题\n正文')
+      await harness.host.sync(harness.kbId)
+
+      const accepted = await harness.host.retrySkipped(harness.kbId)
+      expect(accepted).toEqual({ accepted: true, queuedCount: 0 })
+      await expect(harness.host.sync(harness.kbId)).resolves.toBeUndefined()
+    } finally {
+      await harness.close()
+    }
+  }, 60_000)
 })

@@ -18,7 +18,7 @@
  * `import type`，相对导入保留 `.ts` 后缀。
  */
 
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import {
   closeSync,
   existsSync,
@@ -246,12 +246,12 @@ export interface PendingOrganizeBatchQuery {
   readonly maxBytes?: number
 }
 
-/** 重建期间从旧库只读抽出的 `doc_id` / Wiki 语义快照（规格 §6.4）。 */
+/** 重建期间从旧库只读抽出的 `doc_id` / Wiki 语义快照（规格 §6.4 / S5-I-3）。 */
 interface RebuildSnapshotDoc {
   readonly docId: string
   readonly wikiNotePath: string | null
   readonly organizedSha256: string | null
-  readonly extractConfigHash: string
+  readonly contentFingerprint: string
 }
 
 interface RebuildSnapshot {
@@ -262,6 +262,7 @@ interface RebuildSnapshot {
 
 /** 一次文档写入所需的全量文档级状态（调用方算出继承值）。 */
 interface DocumentWritePlan {
+  readonly contentFingerprint: string | null
   readonly docId: string
   readonly wikiNotePath: string | null
   readonly organizedSha256: string | null
@@ -695,15 +696,38 @@ function deleteDocumentRow(
   return true
 }
 
-function planForExistingDocument(db: DatabaseSync, relPath: string, input: UpsertDocumentInput): DocumentWritePlan {
+function contentFingerprint(metadata: readonly unknown[], chunks: Iterable<readonly unknown[]>): string {
+  const hash = createHash('sha256').update(JSON.stringify(metadata))
+  for (const chunk of chunks) hash.update('\n').update(JSON.stringify(chunk))
+  return hash.digest('hex')
+}
+
+function locatorEntries(locator: ChunkLocator): readonly (readonly [string, unknown])[] {
+  return Object.entries(locator).sort(([left], [right]) => left.localeCompare(right))
+}
+
+function storedContentFingerprint(db: DatabaseSync, row: Record<string, SQLOutputValue>): string {
+  const chunks = db.prepare(
+    'SELECT ordinal, heading_path, locator_json, content FROM chunks WHERE doc_id = ? ORDER BY ordinal',
+  ).all(text(row['doc_id']))
+  return contentFingerprint([
+    row['sha256'], row['extract_config_hash'], row['status'], row['status_reason'],
+    row['extract_mode'], row['parsed_pages'], row['total_pages'],
+  ], chunks.map(chunk => [
+    chunk['ordinal'], chunk['heading_path'], locatorEntries(parseLocator(chunk['locator_json'])), chunk['content'],
+  ]))
+}
+
+function planForExistingDocument(db: DatabaseSync, relPath: string): DocumentWritePlan {
   const row = db.prepare(
     `SELECT doc_id, sha256, extract_config_hash, wiki_note_path, organized_sha256, organize_attempts,
-            organize_retry_after, last_organize_error
+            organize_retry_after, last_organize_error, status, status_reason, extract_mode, parsed_pages, total_pages
        FROM documents WHERE rel_path = ?`,
   ).get(relPath)
   if (row === undefined) {
     return {
       docId: randomUUID(),
+      contentFingerprint: null,
       wikiNotePath: null,
       organizedSha256: null,
       organizeAttempts: 0,
@@ -711,16 +735,14 @@ function planForExistingDocument(db: DatabaseSync, relPath: string, input: Upser
       lastOrganizeError: null,
     }
   }
-  // M-3 修复：同时比较 `sha256` 与 `extract_config_hash`，避免提取配置升级后沿用旧整理指纹。
-  const sameContent = text(row['sha256']) === input.sha256
-    && text(row['extract_config_hash']) === input.extractConfigHash
   return {
     docId: text(row['doc_id']),
+    contentFingerprint: storedContentFingerprint(db, row),
     wikiNotePath: textOrNull(row['wiki_note_path']),
-    organizedSha256: sameContent && textOrNull(row['organized_sha256']) === input.sha256 ? input.sha256 : null,
-    organizeAttempts: sameContent ? integer(row['organize_attempts']) : 0,
-    organizeRetryAfter: sameContent ? integerOrNull(row['organize_retry_after']) : null,
-    lastOrganizeError: sameContent ? textOrNull(row['last_organize_error']) : null,
+    organizedSha256: textOrNull(row['organized_sha256']),
+    organizeAttempts: integer(row['organize_attempts']),
+    organizeRetryAfter: integerOrNull(row['organize_retry_after']),
+    lastOrganizeError: textOrNull(row['last_organize_error']),
   }
 }
 
@@ -751,12 +773,23 @@ function writeDocument(
     const perDocCap = Math.min(allowance, MAX_CHUNKS_PER_DOC)
     const chunks = input.chunks.slice(0, perDocCap)
     const chunkCapExceeded = chunks.length < input.chunks.length
+    const status = chunkCapExceeded ? 'partial' : input.status
+    const statusReason = chunkCapExceeded ? 'chunk-cap-exceeded' : (input.statusReason ?? null)
+    // Organizer inheritance must compare the effective stored transcript, not nondeterministic source metadata alone.
+    const sameContent = plan.contentFingerprint === contentFingerprint([
+      input.sha256, input.extractConfigHash, status, statusReason, input.extractMode,
+      input.parsedPages ?? null, input.totalPages ?? null,
+    ], [...chunks].sort((a, b) => a.ordinal - b.ordinal).map(chunk => [
+      chunk.ordinal, chunk.headingPath, locatorEntries(chunk.locator), chunk.content,
+    ]))
+    const organizedSha256 = sameContent && plan.organizedSha256 === input.sha256 ? input.sha256 : null
+    const organizeAttempts = sameContent ? plan.organizeAttempts : 0
+    const organizeRetryAfter = sameContent ? plan.organizeRetryAfter : null
+    const lastOrganizeError = sameContent ? plan.lastOrganizeError : null
 
     db.prepare('DELETE FROM chunks_fts WHERE rowid IN (SELECT rowid FROM chunks WHERE doc_id = ?)').run(plan.docId)
     db.prepare('DELETE FROM chunks WHERE doc_id = ?').run(plan.docId)
 
-    const status = chunkCapExceeded ? 'partial' : input.status
-    const statusReason = chunkCapExceeded ? 'chunk-cap-exceeded' : (input.statusReason ?? null)
     const exists = db.prepare('SELECT 1 AS present FROM documents WHERE doc_id = ?').get(plan.docId) !== undefined
     if (exists) {
       db.prepare(
@@ -768,8 +801,8 @@ function writeDocument(
       ).run(
         input.relPath, input.normPath, input.sha256, input.size, input.mtimeMs,
         input.format, input.extractMode, input.extractConfigHash, status, statusReason,
-        plan.wikiNotePath, plan.organizedSha256, plan.organizeAttempts, plan.organizeRetryAfter,
-        plan.lastOrganizeError, now, input.parsedPages ?? null, input.totalPages ?? null, plan.docId,
+        plan.wikiNotePath, organizedSha256, organizeAttempts, organizeRetryAfter,
+        lastOrganizeError, now, input.parsedPages ?? null, input.totalPages ?? null, plan.docId,
       )
     } else {
       db.prepare(
@@ -781,8 +814,8 @@ function writeDocument(
       ).run(
         plan.docId, input.relPath, input.normPath, input.sha256, input.size, input.mtimeMs,
         input.format, input.extractMode, input.extractConfigHash, status, statusReason,
-        plan.wikiNotePath, plan.organizedSha256, plan.organizeAttempts, plan.organizeRetryAfter,
-        plan.lastOrganizeError, now, input.parsedPages ?? null, input.totalPages ?? null,
+        plan.wikiNotePath, organizedSha256, organizeAttempts, organizeRetryAfter,
+        lastOrganizeError, now, input.parsedPages ?? null, input.totalPages ?? null,
       )
     }
 
@@ -825,7 +858,7 @@ export function upsertDocumentWithChunks(
   opts?: UpsertDocumentOptions,
 ): UpsertDocumentResult {
   const maxChunksPerKb = clampInteger(opts?.maxChunksPerKb, MAX_CHUNKS_PER_KB, 0, Number.MAX_SAFE_INTEGER)
-  const plan = planForExistingDocument(db, input.relPath, input)
+  const plan = planForExistingDocument(db, input.relPath)
   return writeDocument(db, input, plan, maxChunksPerKb)
 }
 
@@ -1089,7 +1122,40 @@ export function getDocChunks(
   ).all(docId, start, take).map(chunkWindowItem)
 }
 
-export function getStats(db: DatabaseSync): KnowledgeBaseStats {
+interface GetStatsOptions {
+  /** 当前设置推导的提取配置指纹；缺省表示无法证明视觉漂移可补跑。 */
+  readonly currentExtractConfigHash?: string
+  /** 视觉转写开关：`true` 才统计补跑候选（瞬态失败组同样受此门控）。 */
+  readonly visionEnabled?: boolean
+}
+
+/**
+ * 视觉补跑候选的两段联合条件（M2-2 R-1 选 B / I-3）：
+ * - 视觉漂移门控组：`extract_config_hash <> ?` 且原因为三种「当时没开 / 超页数上限」；
+ * - 瞬态可恢复失败组：**不受**指纹门控（网络 / 原生 / 失败可原地重试），仍受
+ *   `visionEnabled === true` 门控；
+ * - 严格排除 `text-truncated` 与旧版办公损坏 / 不支持原因（M2-1 边界）。
+ */
+const RETRYABLE_VISION_REASONS = `'needs-vision', 'partial-needs-vision', 'vision-page-limit'`
+const TRANSIENT_VISION_REASONS = `'vision-failed', 'vision-native-unavailable', 'vision-network-blocked'`
+
+function retryableSkippedSql(): string {
+  const transient = `(d.status IN ('skipped', 'partial') AND d.status_reason IN (${TRANSIENT_VISION_REASONS}))`
+  return `(d.extract_config_hash <> ? AND d.status IN ('skipped', 'partial') AND d.status_reason IN (${RETRYABLE_VISION_REASONS})) OR ${transient}`
+}
+
+function countRetryableSkippedDocs(
+  db: DatabaseSync,
+  currentExtractConfigHash: string,
+  visionEnabled: boolean,
+): number {
+  if (!visionEnabled || currentExtractConfigHash === '') return 0
+  return integer(db.prepare(
+    `SELECT COUNT(*) AS total FROM documents d WHERE ${retryableSkippedSql()}`,
+  ).get(currentExtractConfigHash)?.['total'])
+}
+
+export function getStats(db: DatabaseSync, opts?: GetStatsOptions): KnowledgeBaseStats {
   const counts: Record<string, number> = {}
   for (const row of db.prepare('SELECT status, COUNT(*) AS total FROM documents GROUP BY status').all()) {
     counts[text(row['status'])] = integer(row['total'])
@@ -1105,6 +1171,7 @@ export function getStats(db: DatabaseSync): KnowledgeBaseStats {
   const partial = counts['partial'] ?? 0
   const skipped = counts['skipped'] ?? 0
   const errors = counts['error'] ?? 0
+  const currentHash = opts?.currentExtractConfigHash
   return {
     totalDocs: summary + partial + skipped + errors,
     indexedDocs: summary,
@@ -1114,7 +1181,28 @@ export function getStats(db: DatabaseSync): KnowledgeBaseStats {
     pendingOrganizeDocs,
     failedOrganizeDocs,
     totalChunks,
+    retryableSkippedDocs: currentHash === undefined
+      ? 0
+      : countRetryableSkippedDocs(db, currentHash, opts?.visionEnabled === true),
   }
+}
+
+/**
+ * 视觉补跑候选清单：与 `getStats` 的 `retryableSkippedDocs` 严格同一 SQL 条件
+ * （R-1 选 B），按 `rel_path` 升序返回以固定补跑顺序。
+ */
+export function listRetryableSkippedDocs(
+  db: DatabaseSync,
+  currentExtractConfigHash: string,
+  visionEnabled: boolean,
+): readonly DocumentRecordSummary[] {
+  if (!visionEnabled || currentExtractConfigHash === '') return []
+  return db.prepare(
+    `SELECT ${DOCUMENT_SUMMARY_COLUMNS}
+       FROM documents d
+      WHERE ${retryableSkippedSql()}
+      ORDER BY d.rel_path ASC`,
+  ).all(currentExtractConfigHash).map(documentSummary)
 }
 
 // ---------------------------------------------------------------------------
@@ -1329,13 +1417,15 @@ function readSnapshotFromDb(db: DatabaseSync): RebuildSnapshot {
   assertHealthy(db)
   const docs = new Map<string, RebuildSnapshotDoc>()
   for (const row of db.prepare(
-    'SELECT doc_id, rel_path, wiki_note_path, organized_sha256, extract_config_hash FROM documents',
+    `SELECT doc_id, rel_path, sha256, wiki_note_path, organized_sha256, extract_config_hash,
+            status, status_reason, extract_mode, parsed_pages, total_pages
+       FROM documents`,
   ).all()) {
     docs.set(text(row['rel_path']), {
       docId: text(row['doc_id']),
       wikiNotePath: textOrNull(row['wiki_note_path']),
       organizedSha256: textOrNull(row['organized_sha256']),
-      extractConfigHash: text(row['extract_config_hash']),
+      contentFingerprint: storedContentFingerprint(db, row),
     })
   }
   // I-12：正常重建保留 `wiki/`，必须把旧库已存在的整理墓碑一并迁移到新库。
@@ -1509,12 +1599,9 @@ export function beginRebuildStaging(kbDir: string, existingLiveDb?: DatabaseSync
       const docId = inherited?.docId ?? randomUUID()
       const plan: DocumentWritePlan = {
         docId,
+        contentFingerprint: inherited?.contentFingerprint ?? null,
         wikiNotePath: inherited?.wikiNotePath ?? null,
-        organizedSha256: inherited !== undefined
-          && inherited.organizedSha256 !== null
-          && inherited.organizedSha256 === input.sha256
-          && inherited.extractConfigHash === input.extractConfigHash
-          && isUsableWikiCard(kbDir, docId)
+        organizedSha256: inherited !== undefined && isUsableWikiCard(kbDir, docId)
           ? inherited.organizedSha256
           : null,
         organizeAttempts: 0,
