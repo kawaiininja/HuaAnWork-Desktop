@@ -8,7 +8,7 @@ This list records package names, versions, licenses, and how each package ships.
 | Package | Version | License | Bundling |
 | --- | --- | --- | --- |
 | @agentclientprotocol/sdk | 1.4.0 | Apache-2.0 | installed |
-| @agents-anywhere/dsh-bridge-next | 2.1.0-desktop.c46f5479651eb.r7f334f77 | MIT | installed |
+| @agents-anywhere/dsh-bridge-next | 2.2.0-desktop.c2211bc1e4ac2.r7f334f77 | Apache-2.0 | installed |
 | @anthropic-ai/sdk | 0.129.0 | MIT | installed |
 | @aws-sdk/client-bedrock-runtime | 3.1127.0 | Apache-2.0 | installed |
 | @aws-sdk/core | 3.978.1 | Apache-2.0 | installed |
@@ -479,7 +479,7 @@ This list records package names, versions, licenses, and how each package ships.
 | diff | 9.0.0 | BSD-3-Clause | installed |
 | dijkstrajs | 1.0.3 | MIT | installed |
 | dsh-community-market | 0.1.0-dev.0 | MIT | installed |
-| dshmarket | 1.73.7 | MIT | installed |
+| dshmarket | 1.85.2 | MIT | installed |
 | ecdsa-sig-formatter | 1.0.11 | Apache-2.0 | installed |
 | ee-first | 1.1.1 | MIT | installed |
 | emoji-regex | 8.0.0 | MIT | installed |
