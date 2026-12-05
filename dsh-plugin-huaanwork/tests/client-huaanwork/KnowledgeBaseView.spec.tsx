@@ -1024,6 +1024,34 @@ describe("KnowledgeBaseView 视觉补跑与原因文案", () => {
     expect(view.textContent).not.toContain("补全此前跳过或截断的扫描件");
   });
 
+  it("unlocks maintenance after a no-op cancel without any knowledge/changed push (G4-I2)", async () => {
+    let running = true;
+    stubRpc({
+      "knowledge.list": () => ({
+        knowledgeBases: [summary({ stats: statsWith(3), ...(running ? { retryingSkipped: true } : {}) })],
+      }),
+      "knowledge.wikiTree": () => ({ nodes: [] }),
+      "knowledge.retrySkipped": (params) => {
+        // 补跑恰在点击前结束：宿主走幂等 no-op，返回 200 且不发 knowledge/changed。
+        expect((params as { cancel?: boolean } | undefined)?.cancel).toBe(true);
+        running = false;
+        return { accepted: true, queuedCount: 0 };
+      },
+    });
+    const view = await mount();
+    expect(buttonByText(view, "取消补跑")).not.toBeNull();
+    expect(buttonByText(view, "同步文件")?.disabled).toBe(true);
+    const listCallsBefore = callsOf("knowledge.list").length;
+
+    await click(buttonByText(view, "取消补跑"));
+
+    // 绝不推进 knowledgeChangeSignal：解锁只能来自取消成功后的主动刷新。
+    expect(callsOf("knowledge.list").length).toBeGreaterThan(listCallsBefore);
+    expect(buttonByText(view, "取消补跑")).toBeNull();
+    expect(buttonByText(view, "同步文件")?.disabled).toBe(false);
+    expect(view.textContent).toContain("已取消补跑");
+  });
+
   it("humanizes knowledge-vision-disabled instead of rendering the raw code", async () => {
     stubRpc({
       "knowledge.list": () => ({ knowledgeBases: [summary({ stats: statsWith(2) })] }),

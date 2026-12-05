@@ -58,9 +58,20 @@ function normalizeTimeoutMs(value: number): number {
   return Math.max(1, Math.trunc(value))
 }
 
+/** `readCappedBytes` 对 NaN/Infinity 永不截断，故与超时同口径先归一。 */
+function normalizeMaxResponseBytes(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value)) return DEFAULT_MAX_RESPONSE_BYTES
+  return Math.max(0, Math.trunc(value))
+}
+
 function describeError(error: unknown): string {
   if (error instanceof Error) return error.message || error.name
   return String(error)
+}
+
+/** `maskUrl` 只脱敏可解析的 URL，畸形地址原样返回；回显前必须先剥掉 `//user:pass@`。 */
+function withoutUserInfo(raw: string): string {
+  return raw.replace(/\/\/[^/\s]*@/u, '//')
 }
 
 /** 取消响应体（错误/重定向分支绝不读取正文；取消失败不影响已确定的错误结果）。 */
@@ -102,7 +113,7 @@ export async function knowledgeHttpFetch(opts: KnowledgeHttpFetchOptions): Promi
   try {
     url = new URL(opts.url)
   } catch {
-    return { ok: false, reason: 'invalid-url', error: maskSecrets(`无效的请求地址：${opts.url || '(空)'}`) }
+    return { ok: false, reason: 'invalid-url', error: maskSecrets(`无效的请求地址：${withoutUserInfo(opts.url) || '(空)'}`) }
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
     return {
@@ -111,7 +122,10 @@ export async function knowledgeHttpFetch(opts: KnowledgeHttpFetchOptions): Promi
       error: maskSecrets(`不支持的协议（仅允许 http/https）：${url.protocol}`),
     }
   }
-  const blocked = workNetworkGateError({ allowNetwork: opts.allowNetwork, baseUrl: opts.url })
+  // 传 origin 而非原始 URL：门禁只读 hostname（判定等价），同时剥掉内嵌凭据与查询串。
+  // 残留（裁定项见评审 §10.8 R-4）：maskSecrets 的 WEB_URL 仍会把尾随中文吞进 URL，
+  // 默认端口端点的主机名被 punycode 化并截断句子；属共享 mask-secrets.ts 的既有缺陷。
+  const blocked = workNetworkGateError({ allowNetwork: opts.allowNetwork, baseUrl: url.origin })
   if (blocked !== null) {
     return { ok: false, reason: 'network-blocked', error: maskSecrets(blocked) }
   }
@@ -155,7 +169,7 @@ export async function knowledgeHttpFetch(opts: KnowledgeHttpFetchOptions): Promi
   }
 
   try {
-    const capped = await readCappedBytes(response.body, opts.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES)
+    const capped = await readCappedBytes(response.body, normalizeMaxResponseBytes(opts.maxResponseBytes))
     return { ok: true, status: response.status, bytes: capped.bytes, truncated: capped.truncated }
   } catch (error: unknown) {
     const cancelled = abortResult(callerSignal, timeoutSignal, url.host, timeoutMs)

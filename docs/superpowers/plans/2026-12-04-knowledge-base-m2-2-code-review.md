@@ -344,4 +344,284 @@
 - 计数：desktop 358 文件 / 4 跳过、**5674 通过 / 15 跳过**；community-market 303；market-server 14/244；update-server 5/88；agent-catalog-server 7/112；verify-bundled 155 文件 / 10 bundled；verify-licenses 705 包（10 bundled，2 LGPL notice）；verify-operation-reliability 7 操作 / 18 故障契约。
 - 另（§7.5）：typecheck 0、定向 8 文件 462 用例 0、build 0、verify:bundled 0、真 Electron 44 探针 0。
 
-**合并前状态：** 3 项 Important + 14 Minor 闭合，5 Minor 延期登记（owner 亲裁），完整根门禁绿（receipt 落盘），工作区待提交。真机/打包/Windows 发布门禁仍 `PENDING`/`BLOCKED`，不以无头门禁或探针替换。
+**合并前状态：** 3 项 Important + 14 Minor 闭合，5 Minor 延期登记（owner 亲裁），完整根门禁绿（receipt 落盘），修复已提交为 `787baf9047` / `a485304040`。macOS 真机/打包验收结果见下文 `## 八`；Gemini 4 独立合并前复审见 `## 九`，其校准与修复收口见 `## 十`；Windows 全量打包/真机/发布门禁仍 `PENDING`/`BLOCKED`。
+
+---
+
+## 八、macOS 真机与打包验收（2026-12-05）
+
+本轮针对清洁工作树分支 `feat/knowledge-base-m2-2-vision-transcription-offscreen`（`HEAD a4853040404d3bbc733e648c2b09f367aab41e5e`，merge-base `6a19aaa158b3b4dee402dbfb53e3980732761ff1`）在 macOS `27.0.1`（`Build 26A434`，`arm64`；Node `v22.23.2`；Electron `44.0.0`）补齐真机与打包验收。全部运行时状态严格隔离在 `/tmp/m2-2-real-acceptance-20261205/`，未改动用户生产目录与 `deepseek-harness/`。
+
+### 8.1 打包产物、无头包冒烟与资源检查（PASS）
+
+- **打包构建**：`node scripts/prepare-agents-anywhere-runtime.mjs && env -u ELECTRON_RUN_AS_NODE corepack yarn workspace dsh-plugin-huaanwork package:dir` 退出码 `0`（`afterPack` 与 `@electron/fuses` 通过），产出 `dsh-plugin-huaanwork/dist/mac-arm64/HuaAnWork.app`。
+- **打包运行时冒烟**：`ELECTRON_RUN_AS_NODE=1 .../HuaAnWork.app/Contents/MacOS/HuaAnWork .../Contents/Resources/app/lib/packaged-runtime-smoke.js` 退出码 `0`：
+  `[knowledge-smoke] package files=30562 bytes=915596800 canvasBytes=0 disposeMs=1.2`，`DSH_PACKAGED_RUNTIME_OK`。
+- **打包目录与依赖核查**：
+  - `Contents/Resources/app/lib/knowledge-offscreen-renderer.js` 为 `3,246,602` B（sha256 `b2cb251bdd395e990853f703faacc7ab321453f98b714a8098f2ab191b6f13cf`）；
+  - `node_modules/pdfjs-dist/{cmaps,standard_fonts,wasm}` 分别包含 `169` / `16` / `15` 个静态资源文件；
+  - `node_modules` 中 `@napi-rs/canvas*` 为 `0`；`knowledge-offscreen-renderer.js`、`electron-runtime.js`、`huaanwork-host/{index,knowledge/extraction-worker,knowledge/storage-worker}.js` 零 `sharp` 运行时导入。
+
+### 8.2 打包体积增量测量（`6a19aaa158` 基线 vs `a485304040` 候选，PASS）
+
+使用临时只读工作树构建 merge-base `6a19aaa158`（`30,555` 文件 / `906,218,806` B）后执行 `node dsh-plugin-huaanwork/scripts/legacy-office-spike/measure.mjs compare` 对比候选包（`30,562` 文件 / `915,596,800` B）：
+
+| 指标 | 实测值 | 预算/预期 | 结论 |
+| :--- | :--- | :--- | :--- |
+| `addedFiles` / `addedBytes` | `25` 文件 / `13,399,597` B（`12.78 MiB`） | `<= 1,500` 文件 / `<= 134,217,728` B（`128 MiB`） | `PASS`（`budgetViolations = []`） |
+| `removedFiles` / `removedBytes` | `18` 文件 / `4,162,693` B | tsdown hash 分块替换（1:1 映射新增块） | `PASS` |
+| `changedFiles` / `changedBytes` | `21` 文件 / `+141,090` B | host/worker/client 增量变化 | `PASS` |
+| `netBytes` | `+9,377,994` B（`+8.94 MiB`） | 主体为 `knowledge-offscreen-renderer.js` 与 `.js.map` | `PASS` |
+| `sharp` / `@napi-rs/canvas` 增量 | `0` 新增 / `0` 删除 / `0` 变更（包内既有 `sharp` 资源 `55` 个文件零变化） | 零 `canvas`、零新增 `sharp` | `PASS` |
+| 原生 `.node` 差异 | 仅既有 `fs-ext`：`darwin-arm64` 重编前后字节不变（`62,312` B）；基线临时单架构工作树缺既有 `darwin-x64/electron.abi149.node`（`40,536` B） | 零新增第三方原生插件或 npm 依赖 | `PASS` |
+
+### 8.3 Electron 44 打包 Bundle 离屏压力与安全对抗探针（PASS）
+
+以真实 Electron `44.0.0` 直接加载 `HuaAnWork.app/Contents/Resources/app/lib/electron-runtime.js` 与 `lib/knowledge-offscreen-DD7RjhAd.js`（共 `12` 批次，含 `10×` 中文 CID A4 PDF `1108×1568` JPEG `25,807` B，及 `2×` 3 页分批渲染的 `16,105,695` B / `21,474,260` base64 字符 6 页矢量 PDF，每批 `7` chunk → 完整输出 `6` 页 `1108×1568`）：
+
+- **共享非持久化隔离**：`uniquePartitions = 1`（`huaanwork-kb-vision-shared`）、`uniqueSessionObjects = 1`、`leftoverWindows = 0`、`partitionDirOnDisk = false`；RSS 采样 `148.23 -> 211.41 -> 232.7 -> 277.02 -> 294.2 MB` 平稳收敛。
+- **网络零外发拦截**：离屏页面注入内网代理探针与 `fetch`（本地/外网）、`WebSocket`、`<img>` 请求均被截断（`fetchOutcome = 'rejected:TypeError'`、`externalFetchOutcome = 'rejected:TypeError'`、`wsOutcome = 'error'`、`imgOutcome = 'error'`），本地探测服务 `serverHits = 0`、陷阱代理 `proxyHits = 0`。
+- **`.webp` 与大图缩放回退**：`nativeEmptyOnWebp = true`，离屏 `<canvas>` 成功导出 `1568×784` PNG（`120,260` B，`transparentPixels = 1,178,644`、`opaquePixels = 37,365`、`webpAlphaPreserved = true`）；超宽 `.png`/`.jpg` 分别输出 `1568×1045`。
+
+### 8.4 真实打包应用 `HuaAnWork.app` GUI 端到端验收（`acceptance-report.json`，退出码 `0`）
+
+1. **场景 4.1（`allow_network = true` 离屏渲染与代理零命中，PASS）**：
+   - 知识库 `KB-A`（6 份文档）全部进入 `indexed`（`totalChunks = 14`、`retryableSkippedDocs = 0`），捕获端点共收到 `13` 次调用：`8×` A4 JPEG `1108×1568`、`2×` Letter 混合页 JPEG `1212×1568`、`1×` `.webp`→PNG `1568×784`（保留透明通道）、`1×` PNG `1568×1045`、`1×` JPG `1568×1045`；含 `16,105,695` B 6 页 PDF 分块注入；`orphanAboutBlankTargets = 0`、`trapProxyHits = 0`。
+2. **场景 4.2（`isLanEndpoint` 矩阵 + 真实公网多模态 `k3.1-pro`，规则与公网转写 PASS；本地/局域网模型端点边界如 §8.5）**：
+   - `allow_network = false` 下 4 项网络矩阵全部按预期落库：
+     - `MacBook-Pro-14.local`（双栈 `::1`）：HTTP 200 → `indexed`；
+     - RFC1918 `192.168.1.35`（双栈本机回环捕获服务）：HTTP 200 → `indexed`；
+     - 公网 `https://api.kimi.ai/coding/v1`：`skipped` / `vision-network-blocked`；
+     - HTTP `302` 重定向至公网：首跳后拦截 `skipped` / `vision-network-blocked`。
+   - **非阻塞观察项**：`maskSecrets()`（`dsh-plugin-huaanwork/src/mask-secrets.ts:6,27`）仅剥离 URL 末尾 ASCII 标点 `[),.;]+`，使 `workNetworkGateError` 中紧跟 URL 的中文全角字符被当作 URL 一并编码，告警正文出现 `https://api.kimi.ai/coding/v1/chat/completions%EF%BC%89%E3%80%82%E8%AF%B7%E5%9C%A8 设置...`；记入非阻塞 Minor 观测。
+   - **真实公网多模态端点 `k3.1-pro`（`https://api.kimi.ai/coding/v1`，`allow_network = true`）**：`KB-VLM` 两份文件均实际完成视觉转写并 `indexed`（`alerts = []`）：`chinese-scan-a4.pdf`（`extractMode = 'vision'`，`1/1` 页）完整转写出中文正文与 Markdown 表格（含 `唯一核验码：HA–2026–1205`、`| 研发中心 | 12800元 |`）；`chinese-transparent-large.webp`（`extractMode = 'vision'`）准确转写出`华安知识库透明WebP验收`与`唯一核验码：星桥计划-9527`。
+3. **场景 4.3（`KnowledgeBaseView` UI 走查、`D19` 与 `I-2` 门禁，PASS）**：
+   - 关闭视觉时隐藏补跑横幅（`bannerCount = 0`）；关闭视觉态触发 stale 补跑返回 `409 knowledge-vision-disabled` 且界面报错`未开启视觉转写，请先在设置中启用视觉模型`；提交补跑后显示`取消补跑`并支持 `KB-B -> KB-A -> KB-B` 切库保持状态，取消后保留 `b-mixed.pdf` 第 1 页纯文本分片；`chmod 0o000` 触发 `409 source-unavailable` 且 UI 禁用补跑、展示`重新选择文件夹`并保留 `partial`/`skipped`；恢复权限同步后 UI 补跑完成 `3/3` 全 `indexed`、横幅消失、事件页记录 8 条完整时间线；未知 ID 返回 `404 knowledge-base-not-found`。
+4. **场景 4.4（Host 热重启 `adoptHostShell` 与 `< 1,000 ms` 退出，PASS）**：
+   - 在视觉转写进行中调用 `window.huaanworkAcceptance.restartHost()`：`Host PID 27177 -> 27269`、`sameDocument = true`、`sameMainRun = true`（Main 日志 `mainRunCount = 1`）、`orphanAboutBlankTargets = 0`，随后新增 `post-restart-scan.pdf` 在新 Host + 接管 shell 上顺利完成离屏渲染并 `indexed`。
+   - 两次真实 macOS `Command+Q`（`osascript-cmd-q`，`appleError = null`）：视觉转写进行中退出 **583 ms**（exit `0`），热重启空闲退出 **378 ms**（exit `0`）；每次退出后 `lingeringAfterQuit = 0` 且 `Partitions/huaanwork-kb-vision-shared` 均未落盘。
+
+<details>
+<summary>GUI 关键截图清单（已通过视觉读取核验）与密钥清理核查</summary>
+
+| 截图文件 | 大小 (B) | SHA-256 | 核验状态 |
+| :--- | :--- | :--- | :--- |
+| `01-boot.png` | `183,721` | `3e534dc8e33a456aa56d0ef5221c2bbf55e366c2d60627da00b7b6b0bcb0cbe7` | `PASS`（主界面就绪） |
+| `02-kb-b-retry-banner.png` | `327,395` | `e10d6e4c5d5a8f885d80f1740d1a3e897aa7c9fd6121eeb7a9d64d93a9536ce9` | `PASS`（D19 横幅与可用按钮） |
+| `03-retrying-in-flight.png` | `334,286` | `054c0faa3f3736b6eb827ec5d6a3c79f020febf88a1e04e632785e9d268704af` | `PASS`（同步中 0/3、取消补跑、并发按钮禁用） |
+| `04-source-unavailable-ui.png` | `367,615` | `0c3ce7a5e6211ce9242faa84a1b253c675bbd963516b5330f646c630d8b5555e` | `PASS`（I-2 禁用补跑、重新选择文件夹） |
+| `05-kb-b-docs-indexed.png` | `334,479` | `ef4695a81c8c8a80f273a21d624a5d3a4929c480ff1213418b2d930ec9ded222` | `PASS`（3/3 已索引，混合/视觉提取标签正确） |
+| `06-kb-b-events.png` | `391,686` | `554d3ba9ef763913b762420432de107f166bb2a47701645af6ff252becd840f8` | `PASS`（8 条整理事件完整时间线） |
+
+验收完成后已清理 `/tmp/m2-2-real-acceptance-20261205/` 内所有临时运行时与拷贝配置目录，并对剩余 `44` 个证据文件对照本地 `2` 个生产 `api_key` 执行全量扫描：**`rawKeyHits = 0`**，无残留 `HuaAnWork` 进程，仅保留主工作树。
+
+</details>
+
+### 8.5 诚实验收矩阵与遗留边界
+
+| 验收维度 | macOS 状态 | Windows 状态 | 诚实说明与边界 |
+| :--- | :--- | :--- | :--- |
+| 无头完整根门禁（§7.6 + 复核） | `PASS` | `PENDING` | 本地 macOS 全通过；Windows CI/真机未在本轮运行 |
+| 打包构建 / 运行时冒烟 / 体积增量 | `PASS` | `PENDING` | macOS `addedFiles=25`、`netBytes=8.94 MiB`、零 `sharp`/原生新增；Windows 未打包实测 |
+| 规格 §11.2 项 1：打包离屏与零外发/分块内存 | `PASS` | `PENDING` | macOS 实测通过（12 批 + E2E 13 调用，代理 `0` 命中，无落盘） |
+| 规格 §11.2 项 2：本地/LAN/公网真实 VLM | `PARTIAL` | `BLOCKED` / `PENDING` | macOS 公网真实 `k3.1-pro` 准确完成中文+表格+`.webp` 转写；`.local` 与 `192.168.1.35` 已验证真机路由、HTTP 200 与 `1,568 px` 转写闭环，但对端为本机双栈捕获服务而非独立局域网/本机真实多模态推理服务 |
+| 规格 §11.2 项 3：Host 重启与 `< 1 s` 退出 | `PASS` | `PENDING` | macOS `adoptHostShell` 与两次 `Command+Q`（`583 ms` / `378 ms`）零残留通过 |
+
+**当前总结：** 仓库仅更新本轮验收相关文档，零产品/测试代码改动；macOS 侧打包、离屏隔离、`adoptHostShell` / 退出预算、UI 交互与公网真实 VLM 中文转写已闭环实证，仅本地/局域网真实多模态服务对端记为 `PARTIAL`，Windows 全量打包与真机门禁仍为 `BLOCKED`/`PENDING`。
+
+---
+
+## 九、Gemini 4 独立合并前复审（2026-12-05）
+
+> **审阅模型 / 审核方：** Gemini 4（按 `superpowers:requesting-code-review` 派发 4 个互不重叠的独立只读分面评审子代理，覆盖全部 55 个变更文件与工作区 3 份未提交文档改动，并由主控完成一手源码反证核实与本地无头复验；本文保留 §§1–8 原文用于审计追踪。）
+
+### 9.1 审阅范围与本轮一手只读复验
+
+- **审阅目标：** 分支 `feat/knowledge-base-m2-2-vision-transcription-offscreen`
+  - 共同基线（`master` / merge-base）：`6a19aaa158b3b4dee402dbfb53e3980732761ff1`
+  - 当前 `HEAD`：`a4853040404d3bbc733e648c2b09f367aab41e5e`（另含工作区 `AGENTS.md`、实施计划及本评审文档 3 份未提交修改）
+- **对照依据：**
+  - 设计规格：[`2026-11-24-knowledge-base-design.md`](../specs/2026-11-24-knowledge-base-design.md)（v2.5）
+  - 实施计划：[`2026-11-30-knowledge-base-m2-2-vision-transcription-offscreen.md`](./2026-11-30-knowledge-base-m2-2-vision-transcription-offscreen.md)
+- **本轮一手只读实跑凭据（macOS 本机）：**
+  - `git diff --check 6a19aaa158` 与工作区 `git diff --check`：**通过（`DIFF_CHECK_OK`）**；`deepseek-harness/` 子模块 pin `1600d8a1e1` **零修改**；`git show --stat f4eaf1f7b6` 确认市场补丁例外严格仅改 4 个批准文件（`.yarn/patches/dshmarket-desktop.patch`、`tests/dshmarket-compat.spec.ts`、`tests/package.spec.ts`、`yarn.lock`）。
+  - 零 `sharp` 运行时导入检查与 `dsh-plugin-huaanwork/lib/knowledge-offscreen-renderer.js`（`3,246,602` B）零裸 `pdfjs-dist` / `sharp` 导入检查：**通过（`NO_SHARP_OK`、`BUNDLE_CHECKS_OK`）**。
+  - `corepack yarn workspace dsh-plugin-huaanwork typecheck`：**通过（退出码 `0`）**。
+  - 19 个 M2-2 相关测试文件运行：**19 文件通过，816 passed | 1 skipped**。
+  - `corepack yarn check:whitespace && corepack yarn check:layout`、`verify:closure`、`verify:bundled`（155 文件 / 10 bundled）、`verify:licenses`（705 包 / 10 bundled）、`verify:operations`（7 操作 / 18 故障契约）：**全部通过（退出码 `0`）**。
+- **诚实边界：** 本轮未重跑含 `verify:aa` 的完整根 `corepack yarn check`（且当前工作区仍有未提交文档改动）；真机矩阵中 macOS 本地/局域网真实多模态模型端点仍为 `PARTIAL`（见 §8.5），Windows 全量打包与真机门禁仍为 `PENDING` / `BLOCKED`（属规格 §12 发布门禁，非无头合并阻断项）。
+
+### 9.2 已核实达标部分（Strengths）
+
+1. **零出网离屏与 Electron 原生生命周期**（`knowledge-offscreen.ts`、`knowledge-offscreen-renderer.ts`、`electron-runtime.ts`、`host-runtime-bridge.ts`、`tsdown.config.ts`）：7 项隔离标志、无业务 `preload`、拒绝 `persist:`、单参数无 `urls` filter 全取消 `onBeforeRequest`（完全解耦 `allow_network`）、窗口与守卫同源绑定 `KNOWLEDGE_OFFSCREEN_PARTITION`（闭合 `I-1` Electron v44 `ContextMap` 泄漏）；4 字符对齐流式 base64 分片、WebP PNG alpha 回退保留、2× A4 离屏渲染倍率（光栅严格不放大）、35 s RPC > 30 s 渲染超时、`adoptHostShell`/`createShellDisposer`/`prepareToQuit` 退场清理与 100 ms 缓存清理边界、`lib/knowledge-offscreen-renderer.js` 单文件 IIFE 内联 `pdfjs-dist` 与 `WorkerMessageHandler`（`clean: false`、零 `sharp`）均核实成立。
+2. **PDF 视觉页合取判定、嵌图整页等价与 Worker 隔离**（`extractors/pdf-text.ts`、`extractors/index.ts`、`extraction-worker.ts`、`extraction-pool.ts`）：核对 `pdfjs-dist@6.5.438` 全部 94 个 opcode：`< 30` 非空字符与视觉操作符合取、悬空字体 `textChars === 0 && hasTextOps` fail-closed、`pickEmbeddedImageCandidate` 整页等价证明、`readPdfObjectWithTimeout` 异步回调读取、纯 JS PNG 编码、Transferable 独立切片防 slab 误 detach、表外图片改判 `unsupported-format` 及 `I-3` 诚实注释均已对齐。
+3. **串行视觉转写流水线与设置解析**（`vision.ts`、`vision-config.ts`、`Settings.tsx`）：并发严格为 1、`dispose()` 立即 abort 不阻塞 1 秒退场、`MAX_VISION_PDF_PAGES = 50` 硬钳制与唯一 `computeExtractConfigHash` 委托、三档状态优先级（失败原因 > `text-truncated` > `vision-page-limit`）、单文档 fail-fast、0 页失败回落基线指纹、`truncated` 响应拦截及编辑模型保留 `supports_vision`（未提前交付 M2-3 表单）均核实成立。
+4. **D19 补跑谓词、有效内容继承与路由契约**（`storage-db.ts`、`host.ts`、`knowledge-routes.ts`、`api.ts`、`KnowledgeBaseView.tsx`）：D19 精确 6 视觉原因（漂移组 vs 瞬态组、严格排除 `text-truncated`）、C-I5 有效切片+坐标指纹继承、常规同步不因指纹漂移重跑未改文件（保留 `rebind` 与云占位水合两处例外）、`maintainingIds` 解锁后再通知整理、109 条表内路由四处契约同步、6+13 个 `DOC_STATUS_REASON_LABELS` 文案及 `dshmarket@1.85.2` 窄补丁均核实成立。
+
+### 9.3 问题清单（0 Critical / 6 Important / 9 Minor）
+
+#### Critical（必须修复）
+
+**无。** 四个独立审查面均 0 Critical。
+
+#### Important（合并前应修复；均经一手源码核实，采用 `G4-I*` 编号以区分 §三 已闭合项 `I-1`–`I-3`）
+
+- **`G4-I1`：`knowledgeHttpFetch` 在 `network-blocked` 与 `invalid-url` 路径原样泄漏 URL 内嵌凭据**
+  - **位置：** `dsh-plugin-huaanwork/src/huaanwork-host/knowledge/http-fetch.ts:105, 114–117`（联动 `packages/huaanwork-policy/src/network.ts:84–87` 与 `dsh-plugin-huaanwork/src/mask-secrets.ts:6, 26–40`）
+  - **原因与影响：** `http-fetch.ts:114` 把原始 `opts.url` 传给 `workNetworkGateError`，后者直接拼接 `当前端点为公网地址（${baseUrl}）。请在...`。`maskSecrets` 中 `WEB_URL` 会把紧跟的 `）。请在` 一起匹配进 URL，而 `maskUrl` 仅剥离 ASCII `[),.;]`；当 `opts.url` 无路径（如 `https://alice:hunter2@api.openai.com:8443` 或 `https://alice:hunter2@api.openai.com`）时，`new URL(...)` 抛 `TypeError`，`catch` 原样返回 `raw`，导致 `alice:hunter2` 未脱敏直落事件/告警/日志。同样地，`:105` 回显未解析原始 `opts.url`（如含非法端口 `https://alice:hunter2@host:bad/v1`）也会绕过 `maskUrl` 原样泄漏凭据。
+  - **修法：** `:114` 改为 `workNetworkGateError({ allowNetwork: opts.allowNetwork, baseUrl: url.origin })`（`isLanEndpoint` 仅读 `hostname`，判定等价，且在剥离凭据的同时一并消除 `）。请在` 百分号编码）；`:105` 不回显未解析原始 URL（或先剥离 `//[^/\s]+@` 再脱敏）；在 `knowledge-http-fetch.spec.ts` 补无路径与畸形端口含凭据 URL 的脱敏回归。
+
+- **`G4-I2`：`KnowledgeBaseView` 的 `runRetrySkippedCancel` 漏调 `void loadBases()`，幂等 no-op 取消或漏收推送时界面永久锁死**
+  - **位置：** `dsh-plugin-huaanwork/src/client-huaanwork/KnowledgeBaseView.tsx:748–771`（对比 `runOrganizeCancel:793–809` 与 `sync-engine.ts:2449–2454`）
+  - **原因与影响：** 其余所有变更操作成功后均调用 `void loadBases()`，唯独 `runRetrySkippedCancel` 遗漏。当补跑恰在点击前结束、或 `knowledge/changed` 推送在瞬态断连时丢失，宿主 `cancelRetrySkipped` 走幂等 no-op 返回 200 且**不发 `knowledge/changed`**；客户端 `active.retryingSkipped` 永久保持 `true`，界面提示「已取消补跑」的同时却一直保留「取消补跑」且 `maintenanceLocked` 永久禁用全部维护操作。`KnowledgeBaseView.spec.tsx:1007–1019` 因测试手动推进 `knowledgeChangeSignal` 掩盖了此缺口。
+  - **修法：** 在 `KnowledgeBaseView.tsx:764` 后补 `void loadBases();`，并在 `KnowledgeBaseView.spec.tsx` 补「无 `knowledgeChangeSignal` 推送的 no-op 取消后自动刷新解锁」回归。
+
+- **`G4-I3`：`rebuildIndex` 与常规 `prepareFile` 中途源目录不可读缺 `isSourceDirReadable` 守卫，慢速 VLM 重建断盘会覆盖健康主库**
+  - **位置：** `dsh-plugin-huaanwork/src/huaanwork-host/knowledge/sync-engine.ts:1857–1909, 1949`（`rebuildIndex`）与 `:939–985, 1312–1349`（`prepareFile` / `reconcileInner`）
+  - **原因与影响：** `a485304040` 的 `I-2` 仅守住了 `retrySkipped` / `runRetryBatch`，但 M2-2 在 `rebuildIndex` 与 `prepareFile` 同样引入了耗时可达数分钟的串行 VLM 转写。若 `walkSourceDirectory` 之后发生断盘/卸载/失权：`rebuildIndex` 对后续文件收到 `read-error` 后落 `record-error` 写入空切片 `errorInput`（`chunks: []`）到暂存库并走 `commitRebuild`（`:1949`），**永久覆盖健康主库**；`prepareFile` 同样会用粘滞 `error` 行覆盖剩余文件的已索引/`partial` 切片，违反规格 §6.4 与 §10。
+  - **修法：** `rebuildIndex` 遇 `read-error`（或 `extractFile` 抛错）时复检 `isSourceDirReadable`，不可读则置 `sourceUnavailable`、关 Watcher 并抛 `source-unavailable` 触发 `abortRebuild` 回滚旧库；`prepareFile` 遇 `read-error` 且源不可读时返回 `{ kind: 'source-unavailable' }`，由 `reconcileInner` 调 `markRuntimeSourceUnavailable` 早退保切片；在 `knowledge-sync-engine.spec.ts` 补两条回归测试。
+
+- **`G4-I4`：`notifySettingsChanged` 回归测试实质空洞，且 `settings.set → notifySettingsChanged()` 与路由层 `409 source-unavailable` / `knowledge-base-busy` 缺测**
+  - **位置：** `dsh-plugin-huaanwork/tests/huaanwork-host/knowledge-routes.spec.ts:1337–1359, 1541–1570`、`src/huaanwork-host/routes.ts:751–758`、`src/huaanwork-host/knowledge/host.ts:655–665`
+  - **原因与影响：** `knowledge-routes.spec.ts:1541–1570` 调用 `notifySettingsChanged()` 后只断言 `await harness.host.list()`，而 `host.list()`（`host.ts:655–665`）本身无条件执行 `refreshStats()`——即便删掉 `notifySettingsChanged()` 函数体该测试仍 100% 通过。同时全仓缺乏经 `PUT /huaanwork/settings` 触发 `notifySettingsChanged()` 的集成测试（及无关字段负例），以及 `knowledge.retrySkipped` 路由层 `409 source-unavailable` / `knowledge-base-busy` 断言。
+  - **修法：** 改写 `:1541–1570` 直接断言 `host.get(kbId)` 缓存与 `host.onChanged` 推送帧（不调 `host.list()`）；补 `settings.set` 集成测试与 `knowledge.retrySkipped` 路由层 `409 source-unavailable` / `knowledge-base-busy` 测试。
+
+- **`G4-I5`：多页累计嵌图字节上限（`pdf-text.ts:631`）在现有测试缝下不可达且未真正测试**
+  - **位置：** `dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/pdf-text.ts:472–474, 628–635` 与 `tests/huaanwork-host/knowledge-extractors.spec.ts:916–929`
+  - **原因与影响：** `knowledge-extractors.spec.ts:922` 传入 `maxVisionEmbeddedBytes: 16`，但 `pickEmbeddedImageCandidate`（`pdf-text.ts:474`）对所有 `pixels * 4 >= 1_000_000`（`MIN_EMBEDDED_IMAGE_PIXELS = 250_000`）先判定 `pixels * 4 > maxEmbeddedBytes` 直接返回 `undefined`，导致 `:631` 多页累计 PNG 字节上限判断从未执行；生产路径累计预算耗尽后，后续页仍会先解码再 zlib 编码 PNG 随后丢弃。
+  - **修法：** `:474` 单图 raw 预检固定以 `MAX_VISION_WORK_EMBEDDED_BYTES` 为界，`:628` 增加 `&& embeddedBytes < maxEmbeddedBytes` 早退；更新 `knowledge-extractors.spec.ts:916–929` 以 1 页实际 PNG 字节数作 `maxVisionEmbeddedBytes`，断言第 1 页命中 `embeddedImage`、第 2 页超累计上限回退离屏且带 `pdfBytes`（并保留 16 B 全回退断言）。
+
+- **`G4-I6`：工作区 3 份未提交文档存在失效路径与前后矛盾状态，合并前需收口提交**
+  - **位置：** `AGENTS.md:75`、`docs/superpowers/plans/2026-12-04-knowledge-base-m2-2-code-review.md:347`、`docs/superpowers/plans/2026-11-30-knowledge-base-m2-2-vision-transcription-offscreen.md:743, 748, 791, 797, 809`（对比 `:732–739`）
+  - **原因与影响：** `AGENTS.md:75` 列出不存在的 `dsh-plugin-huaanwork/src/huaanwork-host/knowledge/settings.ts`（实际位于 `dsh-plugin-huaanwork/src/huaanwork-host/settings.ts`）；本评审文档 `:347` 保留 `工作区待提交。`，与 `§八`（`:353` 注明已提交 `HEAD a485304040`）冲突；实施计划 `:743, 748, 791, 797, 809` 仍写 `PACKAGED-PENDING` 与 `未执行 git commit`，与 `:732–739` 的 `2026-12-05` macOS 实测矩阵矛盾。
+  - **修法：** 修正上述三处文档路径与状态表述，随代码修复一并提交保持工作区干净。
+
+#### Minor（建议顺手打磨或登记延后，采用 `G4-M*` 编号，不阻断合并）
+
+- **`G4-M1`**：`dsh-plugin-huaanwork/src/huaanwork-host/knowledge/sync-engine.ts:1914–1915` — `rebuildIndex` 中误粘 `runRetryBatch` 的 `D1-M3` 注释（`rebuildIndex` 不会停止剩余项），且 `const transcribed` 缩进错位为 6 空格。
+- **`G4-M2`**：`dsh-plugin-huaanwork/src/electron-runtime.ts:1255–1301` — `cancelKnowledgeVisionTasks` 先同步 `window.destroy()`，随后 `finally` 再调 `disposeGuards?.()`；将 `disposeGuards?.()` 移入 `release()` 于 `window.destroy()` 前调用更稳妥（对齐 `releaseArtifactWindow`）。
+- **`G4-M3`**：`dsh-plugin-huaanwork/src/electron-runtime.ts:1154–1161` — `nativeImage` 路径缺少 `output.isEmpty()` / `encoded.byteLength === 0` 防护。
+- **`G4-M4`**：`dsh-plugin-huaanwork/src/knowledge-offscreen-renderer.ts:206, 247` — `:247` `finally` 中 `await loadingTask.destroy()` 未 `.catch(() => {})`（teardown 抛错会掩盖原始渲染错）；`:206` 注释写 `Worker isolation`，实际运行在离屏渲染进程（30 s 超时 + 每批销毁）。
+- **`G4-M5`**：`dsh-plugin-huaanwork/src/knowledge-offscreen.ts:155, 257, 319–327` — `requireBase64` 先对超长串跑正则再判 `maxLength`，`MAX_PDF_BASE64_LENGTH` 比 50 MiB 多容 1 字节；`:257` 注释称 `webRequest` 无注销 API（实际是有意保持共享 partition 永久 fail-closed）。
+- **`G4-M6`**：`dsh-plugin-huaanwork/src/huaanwork-host/knowledge/http-fetch.ts:56–64, 120–158` — `maxResponseBytes` 未对 `NaN`/`Infinity` 归一；`normalizeTimeoutMs` 未夹紧 32-bit 定时器上限；已 abort 的 `callerSignal` 可早退；`:137` 可并入 `response.type === 'opaqueredirect'`；`describeError` 可展开 `error.cause`。
+- **`G4-M7`**：`dsh-plugin-huaanwork/src/huaanwork-host/knowledge/extractors/pdf-text.ts:327–348` 与 `vision.ts:240–249` — `encodeDecodedImageToPng` 可交叉校验 `image.width/height === candidate.width/height`；`vision.ts:249` 的 `if (options.signal.aborted)` 提前到 `if (!result.ok)` 前可省去中止后的多余切片。
+- **`G4-M8`**：`dsh-plugin-huaanwork/src/client-huaanwork/KnowledgeBaseView.tsx:1481, 1555` — 重建确认弹窗「确认重建」按钮仅判 `busy !== null` 未用 `maintenanceLocked`；新建库支持格式说明未更新覆盖 M2-1 / M2-2（可随 M2-3 同步）。
+- **`G4-M9`**：小幅生命周期、清理与窄单测补充 — `sync-engine.ts:1547–1562` `haltRuntime` 同步中止 `retryControllers`；`host.ts:570–580` `notifySettingsChanged` 缺 `if (disposed) return` 且有监听者时触发双重 `refreshStats`；`storage-db.ts:1142–1146` `retryableSkippedSql(withHashGate)` 存在死分支；若干旧计数注释（`routes.ts:1837`、`route-contract.spec.ts:8`、`knowledge-routes.spec.ts:407/411`、`electron-runtime.spec.ts:282`）；以及窄单测补充（`knowledge-vision.spec.ts` 的 `image/png` / `textTruncated` / 穿插页、`api.spec.ts` 超时断言、`settings.spec.ts` `api_key` 编辑、`knowledgeLogic.spec.ts` `knowledge-vision-disabled`、`verify-knowledge-offscreen-probe.cjs:133–172` 透明像素与缩放到 `1,568` px 断言）。
+
+### 9.4 评审结论（Assessment）
+
+- **能否合并：修完可以（With fixes）。**
+- **评审理由：** 分支主体架构、零出网离屏隔离、Electron 生命周期、PDF 视觉页合取与整页等价证明、串行转写流水线、D19 补跑谓词与 109 条路由契约整体质量很高（0 Critical），且 `a485304040` 对上一轮 `I-1`–`I-3` 的修复稳固无回归。修完新发现的 6 项 Important（`G4-I1`–`G4-I6`）、提交保持工作区干净并重跑完整 `env -u ELECTRON_RUN_AS_NODE corepack yarn check` 退出码 `0` 后，即达到无头合并质量基准；Windows 全量打包/真机矩阵与物理局域网 VLM 实测继续按规格 §12 作为发布门禁跟踪。
+
+---
+
+## 十、Gemini 4 复审的一手校准与修复收口（2026-12-05 `/receiving-code-review`）
+
+> 本节由控制器对 `## 九` 逐条独立反证后追加；`§§1–9` 原文保留用于审计追踪。校准原则：他方结论一律先查源码/实跑复现，再定严重度与处方；不成立或过度声称的部分明确反驳，不静默照单全收。
+
+### 10.1 复核方法
+
+- **一手源码核对：** 对 6 项 Important 与 9 项 Minor 全部读取被指控位置的当前源码，并对照 merge-base `6a19aaa158` 判定「本分支引入」还是「既有机制」。
+- **变异测试（坐实空洞指控）：** 把被测代码改成 no-op / 删除被测分支，再跑原测试；仍绿即证明测试空洞。修复后重跑同一变异，必须变红才认定回归有效。
+- **实测探针：** 直接以 Node 加载 `mask-secrets.ts` + `@huaanwork/policy/network` 与修复后的 `knowledgeHttpFetch`，打印真实脱敏输出，不靠推断。
+
+### 10.2 Important 逐项校准
+
+| 编号 | 复核结论 | 校准要点 |
+| :--- | :--- | :--- |
+| `G4-I1` | **成立（实测复现凭据泄漏）** | 真正泄漏的两例是「无路径**带端口**」的 `network-blocked` 文案与「畸形端口」的 `invalid-url` 回显。评审所称「无路径无端口也泄漏」**不准确**：该例实际被脱敏，只是 URL 被 punycode 化。 |
+| `G4-I2` | **成立** | `cancelRetrySkipped` 无控制器即幂等 no-op 且不发 `knowledge/changed`；客户端唯一刷新源是推送与显式 `loadBases()`，故漏收推送时 `retryingSkipped` 永久为真、`maintenanceLocked` 锁死全部维护操作。 |
+| `G4-I3` | **成立，但定性需校准** | `read-error → errorInput` 在 merge-base 已存在（base `803/831/1747`），**不是 M2-2 引入的回归**；M2-2 把暴露窗口从秒级拉到分钟级。「永久覆盖」一词**站得住**：`errorInput` 保留 `size/mtimeMs`，而 `planReconcile` 门闩正是 `size+mtimeMs`，`sha256:''` 不触发重提，盘挂回来不会自愈，只能手动重建。 |
+| `G4-I4` | **成立（变异坐实）** | `notifySettingsChanged` 改成直接 `return` 后原测试**仍 100% 通过**：`host.list()` 无条件 `refreshStats()`，断言与通知路径无关。 |
+| `G4-I5` | **成立（变异坐实）** | 删掉累计字节上限判断整段后，名为「caps cumulative embedded bytes」的测试**仍通过**：`maxVisionEmbeddedBytes: 16` 在单图 raw 预检（`pixels*4 >= 1,000,000`）就被拒，累计分支从未执行。 |
+| `G4-I6` | **成立** | `AGENTS.md` 的 `knowledge/settings.ts` 确实不存在（实为 `huaanwork-host/settings.ts`）；评审 `:347`「工作区待提交」与 §八 已提交 `HEAD` 冲突；计划文档多处 `PACKAGED-PENDING` / `未执行 git commit` 与 2026-12-05 实测矩阵矛盾。 |
+
+### 10.3 Important 修复落点
+
+- **`G4-I1`**：`http-fetch.ts` 门禁改传 `url.origin`（`isLanEndpoint` 只读 hostname，判定等价，同时剥掉内嵌凭据与查询串）；`invalid-url` 回显先经 `withoutUserInfo()` 剥 `//user:pass@` 再脱敏。`knowledge-http-fetch.spec.ts` 补 3 条回归（带端口无路径、畸形端口、无端口无路径）+ 1 条 origin 判定等价回归（RFC1918 / 回环 / IPv6 / `.local` 含凭据仍放行，公网仍拒绝）。
+- **`G4-I2`**：`KnowledgeBaseView.tsx` `runRetrySkippedCancel` 成功后补 `void loadBases()`；`KnowledgeBaseView.spec.tsx` 补「**不推进** `knowledgeChangeSignal` 的 no-op 取消后自动刷新解锁」回归（断言 `knowledge.list` 调用次数增加、取消按钮消失、`同步文件` 解除禁用）。
+- **`G4-I3`**：`rebuildIndex` 遇 `read-error` 复检 `isSourceDirReadable`，不可读则置 `sourceUnavailable` 并抛 `source-unavailable`，由既有 catch 走 `abortRebuild` 回滚旧库；`prepareFile` 的 `hashProbe` 与 `extracted` 两处失败分支同样复检，返回新增 `FileOutcome` `source-unavailable`，由 `reconcileInner` 调 `markRuntimeSourceUnavailable` 早退保切片。单文件权限失败仍按规格 §2.3 隔离（源目录可读时照落 error 行）。`knowledge-sync-engine.spec.ts` 补重建中途断盘回滚、普通同步中途断盘不落粘滞 error 行两条回归。
+- **`G4-I4`**：改写 I-3 测试为「先等 `onChanged` 推送帧、再断言 `host.get()` 缓存」，**全程不调 `host.list()`**，并在每次切换前静默 400 ms（> 200 ms 合并窗口）后清空帧，确保帧只可能来自 `notifySettingsChanged`；补 `settings.set` 路由集成测试（视觉字段触发推送 + 无关字段 `max_concurrent_turns` 负例零推送）与 `knowledge.retrySkipped` 路由层 `409 knowledge-base-busy` / `409 source-unavailable` 两例。
+- **`G4-I5`**：单图 raw 预检收敛为只判 `MAX_VISION_WORK_EMBEDDED_BYTES`（解码分配预算），累计编码预算交由调用点判定，并补 `embeddedBytes < maxEmbeddedBytes` 耗尽早退；`pickEmbeddedImageCandidate` / `tryExtractEmbeddedImage` 去掉不再使用的 `maxEmbeddedBytes` 形参。**生产零行为变化**：`maxVisionEmbeddedBytes` 是测试缝，生产恒为 32 MiB，两式等价。测试改为自校准缝值（第 1 页实际 PNG 字节与 +1），分别覆盖累计和分支与早退分支，并保留 16 B 全回退断言。
+- **`G4-I6`**：修正 `AGENTS.md` 路径（并按本波次实际改动补 `storage-db.ts`/`host.ts`/`routes.ts`）；评审 `:347` 改为已提交 `787baf9047` / `a485304040`；计划文档 `:725` 补 macOS 实测 `PASS` 注记，并对 2026-12-04 各历史小节加**历史快照声明**前向指针（不逐句改写历史记录）。
+
+### 10.4 变异测试凭据（修复后回归非空洞）
+
+| 变异 | 修复前 | 修复后 |
+| :--- | :--- | :--- |
+| `notifySettingsChanged`  body 改 `return` | 原测试 **PASS**（空洞） | 改写后测试 **FAIL** |
+| 删除 `pdf-text.ts` 累计字节上限判断 | 原测试 **PASS**（空洞） | 改写后测试 **FAIL**（`visionPages[1].embeddedImage` 非空） |
+| 删除 `sync-engine.ts` 三处 `read-error` 源可读性守卫 | — | 两条新回归 **FAIL**（重建 resolve 而非 reject；同步相位停在 `watching`） |
+| 删除 `runRetrySkippedCancel` 的 `void loadBases()` | — | 新回归 **FAIL**（`expected 1 to be greater than 1`） |
+| 删除 `routes.ts` 的 `getKnowledgeHost()?.notifySettingsChanged()` | — | `settings.set` 集成测试 **FAIL**（等不到推送帧） |
+
+### 10.5 Minor 处置
+
+**已修复：**
+
+- `G4-M1`：`rebuildIndex` 误粘的 `D1-M3` 注释改为如实描述（重建不停剩余项，后续文件按每轮实时 `ctx` 走纯提取），并修正 `const transcribed` 的 6 空格错位缩进。
+- `G4-M2`：`disposeGuards?.()` 移入 `release()` 且在 `window.destroy()` **之前**调用，对齐 `releaseArtifactWindow` 先撤监听再销毁的既有先例；取消路径直接调 `release()` 时不再对已销毁 WebContents 解绑。**位置标注校准**：评审所指 `1255–1301` 实为 `withKnowledgeOffscreenPage`，`cancelKnowledgeVisionTasks` 在 `1404–1408`。
+- `G4-M3`：原生路径补 `output.isEmpty() || encoded.byteLength === 0` fail-closed。**校准**：在 header 预检 + `!image.isEmpty()` 之下实际不可达，但原生路径不经 `parseKnowledgeScaledImage`/`requireImageBase64`，故按外部 API 边界补防护，避免带着非零宽高把空图交给模型。
+- `G4-M4`：`await loadingTask.destroy().catch(() => {})`，teardown 失败不再掩盖原始渲染错；`Worker isolation` 注释改为「每批离屏进程隔离（30 s 超时 + 窗口销毁）」——pdfjs 在本页以 **fake worker 主线程**运行，不存在 Worker 隔离。
+- `G4-M5`：`requireBase64` 先判长度再跑正则；补 padding 感知的精确字节判定，闭合「字符数恰好等于上界且无 padding 时多解出 1 字节」；`webRequest` 注释由「没有注销 API」改为如实的「单监听替换语义，**有意**不撤下全取消守卫以保持共享 partition 永久 fail-closed」。`knowledge-offscreen.spec.ts` 补精确 50 MiB 边界双向断言。
+- `G4-M6`（**部分**）：只修 `maxResponseBytes` 的 NaN/Infinity 归一（`readCappedBytes` 对二者永不截断），与同文件 `normalizeTimeoutMs` 同口径，并补回归。
+- `G4-M7`（**一半**）：`encodeDecodedImageToPng` 增加解码尺寸与操作符声明尺寸的交叉校验，不一致即回退离屏（降采样/部分码流会使整页等价证明失效）。
+- `G4-M8`：重建确认弹窗「确认重建」按钮改判 `maintenanceLocked`；新建库支持格式文案补 `.doc/.xls/.ppt` 与「扫描件 PDF 需配置视觉模型才能转写」。
+- `G4-M9`（**部分**）：`notifySettingsChanged` 补 `if (disposed) return`；删除 `retryableSkippedSql(withHashGate)` 的死参数与死分支（两处调用恒传 `true`）；修正失效计数注释 `routes.ts` 16→17、`route-contract.spec.ts` 108→109，以及 `electron-runtime.spec.ts` 的「每次新建 Session」改为「复用共享非持久 partition，每批新建 BrowserWindow+WebContents」。
+
+**反驳（不修，附技术理由）：**
+
+- **`G4-M9` `haltRuntime` 应同步 abort `retryControllers`：冗余。** `rotateRuntimeVision` 已 abort 在途视觉信号（HTTP 立即中止），`runtime.epoch += 1` 使批次在下一检查点退出，dispose 路径另有全量 abort + clear。再加一次 abort 不改变任何可观测行为。
+- **`G4-M9` `knowledge-routes.spec.ts:407/411` 的「16 条路由」是失效计数：不成立。** 该键集测试实际覆盖 16 个方法，第 17 个 `knowledge.retrySkipped` 另有专属契约测试块。计数与其断言范围一致，不改。
+- **`G4-M6` 把 `response.type === 'opaqueredirect'` 并入 3xx 分支：Node 侧死代码。** 实测本机 Node undici 在 `redirect:'manual'` 下返回 `status=302`、`type='basic'`（`opaqueredirect` 是浏览器 fetch 语义）。现有 `status >= 300 && status < 400` 判定已完整覆盖，不加不可达分支。
+
+**登记延后（不阻断合并）：**
+
+- `G4-M6` 余项：32-bit 定时器夹紧与 pre-aborted 早退**生产不可达**（`host.ts:351` 构造转写器不传 `requestTimeoutMs`，恒为 `DEFAULT_VISION_REQUEST_TIMEOUT_MS = 60_000`）；`describeError` 展开 `error.cause` 属诊断增强。
+- `G4-M7` 余项：`vision.ts` 把 `signal.aborted` 检查提到 `!result.ok` 之前会改变「`network-blocked` 且已中止」的归类（由失败改判中止），属行为变更而非纯优化，需单独裁定与回归（裁定项见 §10.8 R-5）。
+- `G4-M9` 余项：`notifySettingsChanged` 有监听者时的双重 `refreshStats`（`flushChanged` 再算一次）——代价是每库两条 COUNT，改动会引入 `host.get()` 缓存延迟，得不偿失；其余窄单测补充（`knowledge-vision` 的 `image/png` / `textTruncated` / 穿插页、`api.spec` 超时断言、`settings.spec` `api_key` 编辑、`knowledgeLogic` 的 `knowledge-vision-disabled`、探针透明像素与 1,568 px 断言）。
+- **`G4-I1` 残留（共享 helper，爆炸半径超出 M2-2；裁定项见 §10.8 R-4）：** `maskSecrets` 的 `WEB_URL` 会把尾随中文吞进 URL——默认端口端点被 punycode 化（`api.openai.com).xn--3dsv24j`）、带路径端点被百分号编码。修它需改 `mask-secrets.ts` 的 URL 字符类（排除 CJK），影响全产品日志/事件脱敏，留给安全加固波次单独裁定。本轮已把 `http-fetch.ts` 注释改为如实描述该残留，不声称已消除。
+- **范围外同类观察：** `session-models.ts:63` 同样把原始 `endpoint.base_url` 传给 `workNetworkGateError`，属 M2-2 未改动的既有路径，登记给同一加固波次。
+
+### 10.6 附带发现（测试基础设施）
+
+`pdfjs.getDocument({ data })` 会 **detach 入参底层 ArrayBuffer**：同一 `Buffer` 连续传两次 `extractFromBuffer`，第二次必然拿不到 `visionWork`。改写累计预算测试时首次即踩到该假失败，已改为每次调用传 `Buffer.from(buffer)` 独立副本。生产路径不受影响（`pdf-text.ts:546` 已保留 `originalPdfBytes` 防御性拷贝）。
+
+### 10.7 门禁与合并判决
+
+- **定向面：** `knowledge-http-fetch`、`knowledge-extractors`、`knowledge-sync-engine`、`knowledge-routes`、`route-contract`、`KnowledgeBaseView`、`knowledge-offscreen`、`electron-runtime`、`knowledge-vision` 共 9 文件 **473/473 通过**；`dsh-plugin-huaanwork typecheck` 退出码 **0**。
+- **完整根门禁（权威凭据，覆盖代码修复 + §十全文含 §10.8 裁定项 + `AGENTS.md` 债务行的最终树）：** `env -u ELECTRON_RUN_AS_NODE corepack yarn check`，`2026-12-05 06:12:10–06:15:39 UTC`，**退出码 0**；`git diff --check` 与 `git diff --check 6a19aaa158` 均 `OK`；Desktop **358 文件通过 / 4 跳过（362）**、**5682 测试通过 / 15 跳过（5697）**；`dsh-community-market` 13 文件 / 303 测试；`market-server` 14 文件 / 244 测试；`update-server` 5 文件 / 88 测试；`agent-catalog-server` 7 文件 / 112 测试；`verify:bundled` 155 文件 / 10 bundled；`verify:licenses` 705 包（10 bundled，2 个 LGPL notice）；`verify:operations` 7 操作 / 18 故障契约。凭据落盘 `.sdd/m2-2-g4/gate-rulings-final.log`（本地不入库，已加 `.git/info/exclude`）。
+- **中间轮次（同样退出码 0，仅作过程留痕）：** `05:41:22–05:44:51`（`gate-final.log`，代码修复 + §十正文）、`05:45:52–05:49:20`（`gate-docs-final.log`，加 `AGENTS.md` 债务行）、`05:50:15–05:52:26`（`gate-authoritative.log`，`routes.ts` 通知调用变异复验后按字节还原——还原后该文件工作区 diff 仅剩 16→17 注释一行）、`06:08:19–06:11:52`（`gate-rulings.log`，加 §10.8 R-4/R-5）。最后一轮之后又纠正了 R-4 中「带路径端点被百分号编码」的过度声称（origin 已剥路径，该形态只存在于修复前），并同步 `http-fetch.ts` 注释与 `AGENTS.md` 措辞，故以 `06:12:10` 那轮为最终权威凭据。
+- **文档收尾自检：** 本 receipt 文字自身在权威门禁之后写入（自指不可避免），故另跑文档敏感的 `check:whitespace` 与 `check:layout` 确认最终文档树通过：`check:whitespace` 退出码 **0**、`check:layout` 退出码 **0**（含 `verify-readme-versions` 4 处版本串一致）；凭据 `.sdd/m2-2-g4/doc-checks-final.log`。
+- **判决：** 6 项 Important 全部按校准后结论闭合，Minor 按上文「已修复 / 反驳 / 延后」三档处置。**无头层面达到合并质量基准**；Windows 全量打包/真机矩阵与物理局域网 VLM 实测仍按规格 §12 作为发布门禁 `PENDING` / `BLOCKED`，本节不宣称其通过。**Owner 2026-12-05 已亲裁 R-4 选 A、R-5 选 A（均登记延后，不阻断本轮合并，详见 §10.9）。**
+
+### 10.8 需 owner 裁定项（本轮新增，编号续 §五 R-1–R-3）
+
+> 两项均已在 §10.5 登记延后，此处按 §五 体例补齐选项 / 推荐 / 理由，交 owner 拍板。**两项都不阻断本轮无头合并**：`G4-I1` 的凭据泄漏本体已修复并有回归，残留只是文案污染；`G4-M7` 余项是窄竞态下的归类口径。
+
+#### R-4（对应 `G4-I1` 残留）：`maskSecrets` 的 `WEB_URL` 吞尾随中文——用户可见文案污染
+
+- **已核实事实（一手实跑，非推断）：**
+  - `WEB_URL = /https?:\/\/[^\s<>"']+/giu` 会把 URL 后紧跟的中文一并吞进匹配（直到下一个 ASCII 空格），`maskUrl` 的尾随剥离只认 ASCII `[),.;]`，剥不掉 `）。请在`。
+  - 传 `url.origin` 后实测输出：**凡默认端口端点**（无论原 URL 是否带路径，origin 已剥掉路径）→ `当前端点为公网地址（https://api.openai.com).xn--3dsv24j/ 设置 → 权限 …`（主机名被 punycode 化、句子被截断）；**带非默认端口**端点 → `new URL` 因非法端口抛错、`catch` 原样返回，文案完整。「`）。请在` 被百分号编码进路径」是**修复前**传原始 `opts.url` 时的形态，修复后不再出现（origin 无路径）。
+  - **用户可见面已确认：** `vision.ts` 把该文案作为 `failure.message` → `warning` → `sync-engine.ts:887` 拼进告警 `detail` 与 `summary`（`视觉转写失败（${detail}）: ${relPath}`）→ `KnowledgeBaseView.tsx:1455` 直接渲染 `row.record.summary`。故事件页会显示被污染的端点，**不是仅落日志**。文档状态标签走固定 `DOC_STATUS_REASON_LABELS`（`vision-network-blocked` → 「视觉转写请求被网络策略拦截（需允许访问该端点）」），该面不受影响。
+  - **可达性高：** `allow_network` 缺省 `false`，用户填公网 VLM 端点即触发，属默认配置下的常见误配路径。
+  - **同类范围外实例：** `session-models.ts:63` 同样把原始 `endpoint.base_url` 传给 `workNetworkGateError`（M2-2 未改动该文件）。
+- **选项 A（推荐）：** 本轮不动共享 helper，登记为 owner 残余并**单独开一个安全加固/脱敏任务**修 `mask-secrets.ts` 的 URL 字符类（排除 CJK 区段：`\u3000-\u303f` 标点、`\u4e00-\u9fff` 汉字、`\uff00-\uffef` 全角），同批覆盖 `session-models.ts` 同类实例，并补全产品脱敏回归（含「URL 后紧跟中文标点/汉字」「IRI 百分号编码」「既有 `）。` 尾随剥离」三组）。`http-fetch.ts` 注释已如实描述该残留，不声称已消除。
+- **选项 B：** 本轮即在知识库路径绕开共享 helper——`network-blocked` 分支改用 `url.host`（**无 scheme**，`WEB_URL` 根本不匹配，与本文件 `timeout` / `http-error` / `redirect-blocked` 三个分支既有口径一致），自行拼用户指引文案。零共享 helper 改动、立即消除用户可见污染。
+- **选项 C：** 接受现状为永久残余，仅保留注释与债务表登记。
+- **推荐意见：选 A。** 若 owner 认为「默认配置下用户可见坏文案」不可跨里程碑留存，则升级选 B 作为本轮临时止血，A 仍另开任务收口。
+- **理由：** ① 选 B 会把联网门禁的**用户指引文案复制成第二份真相**（`@huaanwork/policy/network` 是 sidecar 与 bundle 共用的单点），策略文案日后改动必然漂移，且只治知识库一处、`session-models.ts` 与全产品日志/事件仍坏；② 选 A 修的是单点根因，一次覆盖所有调用面，符合「修触发源而非放宽/绕过」的既有口径；③ 但 `mask-secrets.ts` 是**全产品脱敏单点**，改 URL 字符类会影响每一条日志/事件/告警的脱敏结果，爆炸半径明确超出 M2-2，按仓库惯例应单独成任务并跑全量门禁 + 脱敏回归，不宜夹带在视觉转写分支里；④ 选 C 不推荐——已确认用户可见且默认路径可达，与「文档诚实 + 不拿未跑证据豁免已核实缺陷」的口径相悖；⑤ 无论选哪项，**凭据泄漏本体已闭合**（`url.origin` + `withoutUserInfo`，4 条回归 + 变异验证），R-4 只决定文案污染的收口时机与落点。
+
+#### R-5（对应 `G4-M7` 余项）：`vision.ts` 是否把 `signal.aborted` 检查提到 `!result.ok` 之前
+
+- **已核实事实：** 当前顺序为「先按 `result.reason` 归类失败 → 再查 `options.signal.aborted`」。提前后，**「请求已失败且调用方恰好已中止」**的窄竞态会由 `vision-network-blocked` / `vision-failed` 改判为抛 `abortError()`。
+- **选项 A（推荐）：** 维持现状，登记延后。
+- **选项 B：** 本轮提前该检查，并补「失败响应 + 已中止信号」竞态回归，明确取消优先于失败归类。
+- **推荐意见：选 A。**
+- **理由：** ① **可观测收益很窄**：`runRetryBatch` 在 `transcribeVisionWork` 之后、写库之前已有 `if (visionSignal.aborted) { aborted = true; break }`（`sync-engine.ts:2263`），取消时**不会**落失败行；`transcribeVisionWork` 的 catch 也已 `if (signal?.aborted === true …) return undefined`。故「取消却留下假失败行」这一实际损害在补跑路径已被挡住；② 既有测试 `knowledge-vision.spec.ts:812`「an aborted input signal rejects in-flight work without a failure result」与 6+ 处 `vision-network-blocked` 归类断言构成现行口径，提前检查属**行为变更而非纯优化**，需专门竞态回归才能安全落地；③ 普通同步 `prepareFile` 转写后只查 `epoch` / `isRuntimeLive`、**未查** `visionAbort.signal.aborted`，若真要收口「取消优先」，该处缺口比 `vision.ts` 的检查顺序更值得先裁定——建议把两者合并成同一个「视觉取消归类口径」任务，而不是只挪一行；④ 该项无用户可达损害证据，不满足本轮必修门槛。
+
+### 10.9 Owner 裁定结果（2026-12-05）
+
+- **R-4 裁定：选 A（Owner 2026-12-05 亲裁）** — 本轮不动共享 `mask-secrets.ts`，另开独立安全脱敏任务根治 `WEB_URL` 尾随中文吞并并同批核查 `session-models.ts:63`；同时记录 Gemini 4 复核提醒：切分边界优先按全角/CJK 标点界符（如 `（）`。，；：「」【】《》、！？`\u3000`）截断，避免粗暴排除全部汉字导致合法中文路径后的 `?token=` 脱离 `maskUrl` 脱敏。
+- **R-5 裁定：选 A（Owner 2026-12-05 亲裁）** — 维持 `vision.ts:249` 现状并延后；同时记录 Gemini 4 复核校准：`enqueue()`（`vision.ts:339–341`）在信号中止时已同步以 `AbortError` 结束调用方 Promise（无调用方可见归类差异），且 `sync-engine.ts` 全部 3 处 `rotateRuntimeVision`（`:1566`/`:1612`/`:1680`）均与 `runtime.epoch += 1` 同步绑定（`prepareFile:993` 当前无活跃漏口）。

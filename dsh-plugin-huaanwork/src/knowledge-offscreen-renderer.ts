@@ -203,7 +203,8 @@ async function renderPdfPages(
     disableFontFace: true,
     isOffscreenCanvasSupported: false,
     isImageDecoderSupported: false,
-    // Dict preflight caps regular images before allocation; JPX codestreams fall back to reducePower + Worker isolation.
+    // Dict preflight caps regular images before allocation; JPX codestreams fall back to
+    // reducePower plus per-batch offscreen process isolation (30 s timeout, window destroyed).
     maxImageSize: Math.floor(KNOWLEDGE_OFFSCREEN_MAX_DECODED_BYTES / 4),
     stopAtErrors: true,
   } as PdfDocumentInitParameters)
@@ -244,7 +245,8 @@ async function renderPdfPages(
     return rendered
   } finally {
     pdfChunks = []
-    await loadingTask.destroy()
+    // teardown 失败绝不掩盖原始渲染错;窗口随批销毁,页内状态无需保留。
+    await loadingTask.destroy().catch(() => {})
   }
 }
 

@@ -915,17 +915,50 @@ describe('knowledge vision extraction handoff (M2-2 Task 4)', () => {
 
   it('caps cumulative embedded bytes with MAX_VISION_WORK_EMBEDDED_BYTES', async () => {
     expect(MAX_VISION_WORK_EMBEDDED_BYTES).toBe(32 * 1024 * 1024)
+    const buffer = buildScannedImagePdf(2)
+    // pdfjs getDocument({ data }) 会 detach 入参底层 ArrayBuffer：每次调用都传独立副本。
+    const full = await extractFromBuffer({ buffer: Buffer.from(buffer), ext: '.pdf', visionEnabled: true })
+    const fullWork = full.visionWork
+    if (fullWork === undefined || fullWork.kind !== 'pdf') throw new Error('expected pdf vision work')
+    // 各页复用同一 XObject，PNG 字节相同；以第 1 页实际字节自校准缝值。
+    const pageBytes = fullWork.visionPages[0]?.embeddedImage?.bytes.byteLength ?? 0
+    expect(pageBytes).toBeGreaterThan(0)
+    expect(fullWork.visionPages.every(candidate => candidate.embeddedImage?.bytes.byteLength === pageBytes)).toBe(true)
+
+    // 缝值 = 第 1 页 PNG + 1：第 1 页命中嵌图，第 2 页触发累计上限并回退离屏。
     const capped = await extractFromBuffer({
-      buffer: buildScannedImagePdf(2),
+      buffer: Buffer.from(buffer),
       ext: '.pdf',
       visionEnabled: true,
-      maxVisionEmbeddedBytes: 16,
+      maxVisionEmbeddedBytes: pageBytes + 1,
     })
     const work = capped.visionWork
     if (work === undefined || work.kind !== 'pdf') throw new Error('expected pdf vision work')
     expect(work.visionPages).toHaveLength(2)
-    expect(work.visionPages.every(candidate => candidate.embeddedImage === undefined)).toBe(true)
+    expect(work.visionPages[0]?.embeddedImage?.bytes.byteLength).toBe(pageBytes)
+    expect(work.visionPages[1]?.embeddedImage).toBeUndefined()
     expect(work.pdfBytes).toBeDefined()
+
+    // 缝值恰好等于第 1 页字节：预算耗尽后第 2 页早退，不再解码/编码。
+    const exhausted = await extractFromBuffer({
+      buffer: Buffer.from(buffer),
+      ext: '.pdf',
+      visionEnabled: true,
+      maxVisionEmbeddedBytes: pageBytes,
+    })
+    const exhaustedWork = exhausted.visionWork
+    if (exhaustedWork === undefined || exhaustedWork.kind !== 'pdf') throw new Error('expected pdf vision work')
+    expect(exhaustedWork.visionPages[0]?.embeddedImage?.bytes.byteLength).toBe(pageBytes)
+    expect(exhaustedWork.visionPages[1]?.embeddedImage).toBeUndefined()
+    expect(exhaustedWork.pdfBytes).toBeDefined()
+
+    // 远小于任何单页 PNG 的预算：两页全部回退离屏渲染。
+    const tiny = await extractFromBuffer({ buffer: Buffer.from(buffer), ext: '.pdf', visionEnabled: true, maxVisionEmbeddedBytes: 16 })
+    const tinyWork = tiny.visionWork
+    if (tinyWork === undefined || tinyWork.kind !== 'pdf') throw new Error('expected pdf vision work')
+    expect(tinyWork.visionPages).toHaveLength(2)
+    expect(tinyWork.visionPages.every(candidate => candidate.embeddedImage === undefined)).toBe(true)
+    expect(tinyWork.pdfBytes).toBeDefined()
   })
 
   it('guards page object reads with has()/callback and a timeout instead of sync get()', async () => {

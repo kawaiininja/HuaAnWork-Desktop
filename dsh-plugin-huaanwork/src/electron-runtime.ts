@@ -1156,7 +1156,10 @@ export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCap
         : image.resize({ width: scaled.width, height: scaled.height })
       // JPEG is opaque; preserve alpha in every other native format.
       const mimeType = header.mimeType === 'image/jpeg' ? 'image/jpeg' : 'image/png'
-      const imageBase64 = (mimeType === 'image/jpeg' ? output.toJPEG(KNOWLEDGE_VISION_JPEG_QUALITY) : output.toPNG()).toString('base64')
+      const encoded = mimeType === 'image/jpeg' ? output.toJPEG(KNOWLEDGE_VISION_JPEG_QUALITY) : output.toPNG()
+      // 原生编码失败会返回空缓冲;绝不带着非零宽高把空图交给模型(fail closed)。
+      if (output.isEmpty() || encoded.byteLength === 0) throw new Error(KNOWLEDGE_OFFSCREEN_FAILURE)
+      const imageBase64 = encoded.toString('base64')
       if (Date.now() >= deadlineMs) throw new Error(KNOWLEDGE_OFFSCREEN_TIMEOUT)
       return { imageBase64, mimeType, width: scaled.width, height: scaled.height }
     }
@@ -1252,12 +1255,16 @@ export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCap
     const offscreenSession = session.fromPartition(partition)
     const window = new BrowserWindow(knowledgeOffscreenWindowOptions(partition))
     let cleanup: Promise<void> | undefined
+    let disposeGuards: (() => void) | undefined
     const release = (): Promise<void> => {
       if (cleanup !== undefined) return cleanup
       if (this.knowledgeOffscreenRelease === release) this.knowledgeOffscreenRelease = undefined
       const report = (cause: unknown): void => {
         this.logError(`dsh-plugin-desktop: failed to clean the knowledge vision session: ${cause instanceof Error ? cause.message : String(cause)}`)
       }
+      // 先解绑导航监听再销毁窗口(对齐 releaseArtifactWindow):取消路径直接调 release(),
+      // 若留到 finally 才解绑就会作用于已销毁的 WebContents。disposer 自身幂等。
+      try { disposeGuards?.() } catch (cause) { report(cause) }
       try {
         if (!window.isDestroyed()) window.destroy()
       } catch (cause) { report(cause) }
@@ -1279,7 +1286,6 @@ export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCap
       return cleanup
     }
     this.knowledgeOffscreenRelease = release
-    let disposeGuards: (() => void) | undefined
     try {
       disposeGuards = installKnowledgeOffscreenGuards(offscreenSession, window.webContents)
       signal.throwIfAborted()
@@ -1297,7 +1303,7 @@ export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCap
       signal.throwIfAborted()
       return await work(window.webContents)
     } finally {
-      try { disposeGuards?.() } finally { await release() }
+      await release()
     }
   }
 

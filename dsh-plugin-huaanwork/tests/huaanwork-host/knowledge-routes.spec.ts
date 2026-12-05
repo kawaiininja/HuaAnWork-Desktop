@@ -1540,12 +1540,22 @@ describe('knowledge.retrySkipped route contract and host close-out (M2-2 Task 6)
 
   it('recomputes retryableSkippedDocs through notifySettingsChanged after the vision toggle (I-3)', async () => {
     const harness = await createRetryHostHarness()
+    const frames: KnowledgeBaseSummary[] = []
+    const offChanged = harness.host.onChanged(summary => frames.push(summary))
+    // 合并窗口 200 ms；静默后再清空帧，确保后续帧只可能来自 notifySettingsChanged。
+    const settle = async (): Promise<void> => {
+      await new Promise<void>((resolve) => { setTimeout(resolve, 400) })
+      frames.length = 0
+    }
     try {
       writeFileSync(join(harness.sourceDir, 'mixed.pdf'), buildMixedTextAndScannedPdf())
       // 端点拒绝连接 → 瞬态 vision-failed；该行不受指纹门控，只受 visionEnabled 门控。
       await harness.host.sync(harness.kbId)
-      let summary = (await harness.host.list()).find(entry => entry.id === harness.kbId)
-      expect(summary?.stats.retryableSkippedDocs).toBe(1)
+      // 绝不调 host.list()：它无条件 refreshStats，会让本测试对 notifySettingsChanged 空洞。
+      await vi.waitFor(() => {
+        expect(harness.host.get(harness.kbId)?.stats.retryableSkippedDocs).toBe(1)
+      }, { timeout: 5_000 })
+      await settle()
 
       const disabled = structuredClone(VISION_HOST_SETTINGS) as Record<string, unknown>
       disabled['models'] = [{
@@ -1557,14 +1567,22 @@ describe('knowledge.retrySkipped route contract and host close-out (M2-2 Task 6)
       }]
       harness.setSettings(disabled)
       harness.host.notifySettingsChanged()
-      summary = (await harness.host.list()).find(entry => entry.id === harness.kbId)
-      expect(summary?.stats.retryableSkippedDocs).toBe(0)
+      // 推送帧比缓存晚一个合并窗口：先等帧，再断言 get() 缓存（全程不调 list()）。
+      await vi.waitFor(() => {
+        expect(frames.some(frame => frame.stats.retryableSkippedDocs === 0)).toBe(true)
+      }, { timeout: 5_000 })
+      expect(harness.host.get(harness.kbId)?.stats.retryableSkippedDocs).toBe(0)
+      await settle()
 
       harness.setSettings(structuredClone(VISION_HOST_SETTINGS) as Record<string, unknown>)
       harness.host.notifySettingsChanged()
-      summary = (await harness.host.list()).find(entry => entry.id === harness.kbId)
-      expect(summary?.stats.retryableSkippedDocs).toBe(1)
+      // 推送帧比缓存晚一个合并窗口：先等帧，再断言 get() 缓存（全程不调 list()）。
+      await vi.waitFor(() => {
+        expect(frames.some(frame => frame.stats.retryableSkippedDocs === 1)).toBe(true)
+      }, { timeout: 5_000 })
+      expect(harness.host.get(harness.kbId)?.stats.retryableSkippedDocs).toBe(1)
     } finally {
+      offChanged()
       await harness.close()
     }
   }, 60_000)
@@ -1597,6 +1615,111 @@ describe('knowledge.retrySkipped route contract and host close-out (M2-2 Task 6)
     } finally {
       unregister()
       await harness.close()
+    }
+  }, 60_000)
+
+  it('settings.set notifies the knowledge host for vision fields and stays silent for unrelated fields (G4-I4)', async () => {
+    const harness = await createRetryHostHarness()
+    const unregister = setKnowledgeHost(harness.host)
+    const route = ROUTE_TABLE.find(entry => entry.method === 'settings.set')
+    const ctx = {
+      profileDir: harness.profileDir,
+      emit: () => undefined,
+      logger: () => undefined,
+    } as unknown as RouteContext
+    const frames: KnowledgeBaseSummary[] = []
+    const offChanged = harness.host.onChanged(summary => frames.push(summary))
+    const quiet = async (): Promise<void> => {
+      await new Promise<void>((resolve) => { setTimeout(resolve, 400) })
+    }
+    try {
+      writeFileSync(join(harness.sourceDir, 'mixed.pdf'), buildMixedTextAndScannedPdf())
+      await harness.host.sync(harness.kbId)
+      await vi.waitFor(() => {
+        expect(harness.host.get(harness.kbId)?.stats.retryableSkippedDocs).toBe(1)
+      }, { timeout: 5_000 })
+      await quiet()
+      frames.length = 0
+
+      // harness 的 readSettings 是内存缝：先同步路由将要持久化的同一份设置，
+      // 再断言「只有路由调用才产生推送帧」，避免把 setSettings 误当通知源。
+      const disabled = structuredClone(VISION_HOST_SETTINGS) as Record<string, unknown>
+      disabled['models'] = [{
+        id: 'vlm-entry',
+        name: '普通模型',
+        base_url: 'http://127.0.0.1:11434/v1',
+        model: 'text-model',
+        api_key: '',
+      }]
+      harness.setSettings(disabled)
+      await quiet()
+      expect(frames).toEqual([])
+      expect(harness.host.get(harness.kbId)?.stats.retryableSkippedDocs).toBe(1)
+
+      await route!.handler(
+        { params: {}, body: { models: disabled['models'] }, query: new URLSearchParams() } as never,
+        ctx,
+      )
+      await vi.waitFor(() => {
+        expect(frames.some(frame => frame.stats.retryableSkippedDocs === 0)).toBe(true)
+      }, { timeout: 5_000 })
+
+      // 无关字段负例：写盘成功但绝不触发知识库重算/推送，缓存保持上一次结果。
+      frames.length = 0
+      harness.setSettings(structuredClone(VISION_HOST_SETTINGS) as Record<string, unknown>)
+      await quiet()
+      expect(frames).toEqual([])
+      await route!.handler(
+        { params: {}, body: { max_concurrent_turns: 3 }, query: new URLSearchParams() } as never,
+        ctx,
+      )
+      await quiet()
+      expect(frames).toEqual([])
+      expect(harness.host.get(harness.kbId)?.stats.retryableSkippedDocs).toBe(0)
+    } finally {
+      offChanged()
+      unregister()
+      await harness.close()
+    }
+  }, 60_000)
+
+  it('maps retrySkipped rejections to 409 source-unavailable and knowledge-base-busy at the route layer (G4-I4)', async () => {
+    const chat = await startVisionChatServer({ hang: true })
+    const harness = await createRetryHostHarness({ settings: settingsWithBaseUrl(chat.baseUrl) })
+    const unregister = setKnowledgeHost(harness.host)
+    const route = ROUTE_TABLE.find(entry => entry.method === 'knowledge.retrySkipped')
+    const ctx = {
+      profileDir: harness.profileDir,
+      emit: () => undefined,
+      logger: () => undefined,
+    } as unknown as RouteContext
+    try {
+      writeFileSync(join(harness.sourceDir, 'mixed.pdf'), buildMixedTextAndScannedPdf())
+      await seedHostRetryableDoc(harness, 'mixed.pdf')
+      // 在途补跑已占维护锁：第二次受理必须 409 knowledge-base-busy。
+      const accepted = await harness.host.retrySkipped(harness.kbId)
+      expect(accepted.queuedCount).toBe(1)
+      await expect(route!.handler(
+        { params: {}, body: { id: harness.kbId }, query: new URLSearchParams() } as never,
+        ctx,
+      )).rejects.toMatchObject({ status: 409, code: 'knowledge-base-busy' })
+      await harness.host.cancelRetrySkipped(harness.kbId)
+      await vi.waitFor(() => {
+        expect(harness.host.get(harness.kbId)?.retryingSkipped).not.toBe(true)
+      }, { timeout: 5_000 })
+
+      // 源目录不可读：409 source-unavailable（先于视觉门控与候选查询）。
+      chmodSync(harness.sourceDir, 0o000)
+      await harness.host.sync(harness.kbId)
+      await expect(route!.handler(
+        { params: {}, body: { id: harness.kbId }, query: new URLSearchParams() } as never,
+        ctx,
+      )).rejects.toMatchObject({ status: 409, code: 'source-unavailable' })
+      chmodSync(harness.sourceDir, 0o700)
+    } finally {
+      unregister()
+      await harness.close()
+      await chat.close()
     }
   }, 60_000)
 

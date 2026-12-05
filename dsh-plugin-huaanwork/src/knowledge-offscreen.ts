@@ -151,7 +151,7 @@ export function readKnowledgeImageHeader(bytes: Uint8Array): KnowledgeImageHeade
 }
 
 const BASE64_PATTERN = /^[A-Za-z0-9+/]*={0,2}$/u
-/** 50 MB 源文件对应的 base64 字符上界(4 * ceil(bytes / 3))。 */
+/** 50 MB 源文件的 base64 字符粗筛上界;无 padding 时同长度可多解出 1 字节,故另有精确字节判定。 */
 const MAX_PDF_BASE64_LENGTH = Math.ceil(KNOWLEDGE_OFFSCREEN_MAX_PDF_BYTES / 3) * 4
 export const KNOWLEDGE_OFFSCREEN_MIN_EDGE_PX = 64
 const MIN_TIMEOUT_MS = 1_000
@@ -254,8 +254,8 @@ export function installKnowledgeOffscreenGuards(
   return () => {
     if (disposed) return
     disposed = true
-    // Electron 的 webRequest 没有注销 API;为保持该非持久 partition fail-closed,
-    // 不恢复放行监听,只解绑随窗口销毁的导航监听。
+    // Electron 的 webRequest 使用单监听替换语义;这里**有意**不撤下全取消守卫,
+    // 让该共享非持久 partition 永久 fail-closed,只解绑随窗口销毁的导航监听。
     contents.off?.('will-navigate', preventNavigation)
     contents.off?.('will-redirect', preventNavigation)
   }
@@ -317,11 +317,15 @@ function requireInputObject(method: string, value: unknown): Record<string, unkn
 }
 
 function requireBase64(method: string, value: unknown, maxLength?: number): string {
-  if (typeof value !== 'string' || value.length === 0 || value.length % 4 !== 0 || !BASE64_PATTERN.test(value)) {
+  if (typeof value !== 'string' || value.length === 0 || value.length % 4 !== 0) {
     throw new Error(`${method} requires base64 content`)
   }
+  // 先判长度再跑正则:超长串不必先被 O(n) 扫描一遍。
   if (maxLength !== undefined && value.length > maxLength) {
     throw new Error(`${method} exceeds the 50 MB source limit`)
+  }
+  if (!BASE64_PATTERN.test(value)) {
+    throw new Error(`${method} requires base64 content`)
   }
   return value
 }
@@ -355,6 +359,10 @@ export function validateScaleImageInput(input: unknown): KnowledgeVisionScaleInp
 export function validateRenderPdfPagesInput(input: unknown): KnowledgePdfRenderInput {
   const value = requireInputObject('renderPdfPages', input)
   const pdfBase64 = requireBase64('renderPdfPages', value.pdfBase64, MAX_PDF_BASE64_LENGTH)
+  const padding = pdfBase64.endsWith('==') ? 2 : pdfBase64.endsWith('=') ? 1 : 0
+  if (pdfBase64.length / 4 * 3 - padding > KNOWLEDGE_OFFSCREEN_MAX_PDF_BYTES) {
+    throw new Error('renderPdfPages exceeds the 50 MB source limit')
+  }
   const pages = value.pages
   if (!Array.isArray(pages) || pages.length === 0 || pages.length > KNOWLEDGE_OFFSCREEN_MAX_PAGES_PER_BATCH) {
     throw new Error(`renderPdfPages requires 1 to ${KNOWLEDGE_OFFSCREEN_MAX_PAGES_PER_BATCH} pages per batch`)

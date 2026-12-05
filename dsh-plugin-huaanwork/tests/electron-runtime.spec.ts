@@ -279,7 +279,8 @@ const electron = vi.hoisted(() => {
     loadFile: vi.fn(async () => {}),
     close: vi.fn(),
   }
-  // 知识库视觉离屏窗口:每次 renderPdfPages/回退缩放都新建一个 Session+WebContents;
+  // 知识库视觉离屏窗口:复用单一共享非持久 partition 的 Session,每批 renderPdfPages/
+  // 回退缩放新建一个 BrowserWindow+WebContents;
   // webContents.session 必须与 session.fromPartition(partition) 严格同一(hy4-2-I-2)。
   const offscreenSession = {
     fetch: vi.fn(),

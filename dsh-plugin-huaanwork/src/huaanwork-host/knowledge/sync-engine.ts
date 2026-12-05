@@ -366,6 +366,7 @@ type FileOutcome =
   | { readonly kind: 'short-circuit' }
   | { readonly kind: 'skipped'; readonly reason: string }
   | { readonly kind: 'failed'; readonly reason: string; readonly error?: string }
+  | { readonly kind: 'source-unavailable' }
   | { readonly kind: 'aborted' }
 
 /** 一次对账的变更计划。 */
@@ -946,6 +947,11 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
         }
         if (action === 'skip') return { kind: 'skipped', reason: hashProbe.reason }
         if (action === 'aborted') return { kind: 'aborted' }
+        // G4-I3：源目录整体不可读时绝不落粘滞 error 行覆盖已索引切片（errorInput 保留
+        // size/mtimeMs，对账门闩不会因盘挂回来而重提）。单文件权限失败仍按 §2.3 隔离。
+        if (hashProbe.reason === 'read-error' && !(await isSourceDirReadable(runtime.record.sourceDir))) {
+          return { kind: 'source-unavailable' }
+        }
         if (action === 'record-error') {
           await storage.upsertDocument(kbId, errorInput(runtime, file, hashProbe.reason))
         }
@@ -974,6 +980,9 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
       }
       if (action === 'skip') return { kind: 'skipped', reason: extracted.reason }
       if (action === 'aborted') return { kind: 'aborted' }
+      if (extracted.reason === 'read-error' && !(await isSourceDirReadable(runtime.record.sourceDir))) {
+        return { kind: 'source-unavailable' }
+      }
       if (action === 'record-error') {
         await storage.upsertDocument(kbId, errorInput(runtime, file, extracted.reason))
       }
@@ -1317,6 +1326,10 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
         notifyStateChanged(runtime)
       }
       if (outcome.kind === 'aborted') return
+      if (outcome.kind === 'source-unavailable') {
+        await markRuntimeSourceUnavailable(runtime)
+        return
+      }
       if (outcome.kind === 'short-circuit') continue
       if (outcome.kind === 'indexed') {
         report.changeCount += 1
@@ -1869,6 +1882,12 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
               // 维护中止/退场：重建必须放弃并回滚旧库（规格 §6.4 提交前失败）。
               throw new KnowledgeSyncError('rebuild-failed', `${file.relPath}: ${extracted.reason}`)
             }
+            // G4-I3：源目录中途不可读必须放弃重建并回滚旧库，绝不用空切片 error 行
+            // 覆盖健康主库（errorInput 保留 size/mtimeMs，盘挂回来也不会自动重提）。
+            if (extracted.reason === 'read-error' && !(await isSourceDirReadable(runtime.record.sourceDir))) {
+              runtime.sourceUnavailable = true
+              throw new KnowledgeSyncError('source-unavailable', 'source directory became unreadable during rebuild')
+            }
             if (action === 'record-too-large') {
               await storage.upsertRebuildDocument(kbId, skippedInput(runtime, file, FILE_TOO_LARGE_REASON))
               skippedFiles += 1
@@ -1911,8 +1930,9 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
           if (extracted.hashOnly === true) continue
           // I-1 / hy4-2-I-1：重建路径与普通同步同口径——转写结果优先、页数取转写值。
           const rebuildVisionSignal = runtime.visionAbort.signal
-          // 若视觉在转写 await 期间被关闭，仍允许已完成的当前文件落库，并在下一份循环处停止剩余项（D1-M3）。
-      const transcribed = extracted.visionWork !== undefined && ctx.visionEnabled
+          // 若视觉在转写 await 期间被关闭，仍允许已完成的当前文件落库；重建不停剩余项，
+          // 后续文件按每轮实时读取的 ctx 走纯提取路径。
+          const transcribed = extracted.visionWork !== undefined && ctx.visionEnabled
             ? await transcribeVisionWork(runtime, file.relPath, extracted.visionWork, ctx, extracted, alertEvents, rebuildVisionSignal)
             : undefined
           if (!isRuntimeLive(runtime) || rebuildVisionSignal.aborted) {

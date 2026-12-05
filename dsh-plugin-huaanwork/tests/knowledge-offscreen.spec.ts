@@ -526,6 +526,12 @@ describe('validateRenderPdfPagesInput', () => {
     // 50 MB 源文件上限的 base64 上界之外一律拒绝,避免跨进程整包失控。
     const oversized = 'A'.repeat(Math.ceil(KNOWLEDGE_OFFSCREEN_MAX_PDF_BYTES / 3) * 4 + 4)
     expect(() => validateRenderPdfPagesInput({ ...valid, pdfBase64: oversized })).toThrow(/50 MB/)
+    // 字符数恰好等于上界时无 padding 会多解出 1 字节,必须按精确字节判定拒绝;
+    // 同长度带 padding 的精确 50 MiB 必须放行。
+    const atCharBound = 'A'.repeat(Math.ceil(KNOWLEDGE_OFFSCREEN_MAX_PDF_BYTES / 3) * 4)
+    expect(() => validateRenderPdfPagesInput({ ...valid, pdfBase64: atCharBound })).toThrow(/50 MB/)
+    const exactLimit = `${atCharBound.slice(0, -1)}=`
+    expect(validateRenderPdfPagesInput({ ...valid, pdfBase64: exactLimit }).pdfBase64).toBe(exactLimit)
   })
 
   it('rejects out-of-range render clamps', () => {

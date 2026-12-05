@@ -568,6 +568,7 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
    * `knowledge/changed`（路由不得自行重算）。异常只告警，绝不影响设置写入结果。
    */
   function notifySettingsChanged(): void {
+    if (disposed) return
     for (const kbId of [...records.keys()]) {
       if (deletingIds.has(kbId)) continue
       void refreshStats(kbId).then(

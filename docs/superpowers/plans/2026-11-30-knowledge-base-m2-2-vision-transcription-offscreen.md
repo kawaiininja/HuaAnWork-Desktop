@@ -722,23 +722,25 @@ Expected: 全部退出码 `0`（含 `verify:bundled` 与 `verify:licenses`；不
 
 - [ ] **Step 2: 登记打包体积与真机验收证据状态（不伪造 PASS）**
 
-- **打包闭包与体积检查（规格 §6.2）**：M2-2 零新增 npm 依赖（`verify:licenses` / `verify:notices` 平凡满足），但新增独立 IIFE `lib/knowledge-offscreen-renderer.js`（内联 `pdfjs-dist` JS 构建，不含全量静态 CMap/Wasm base64）。无头门禁须验证 `verify:bundled` / `verify:licenses` 通过；真实打包 `package:dir` 体积增量（`addedFiles <= 1,500`、`addedBytes <= 134,217,728`）在未实跑平台诚实标为 `PACKAGED-PENDING`。
+- **打包闭包与体积检查（规格 §6.2）**：M2-2 零新增 npm 依赖（`verify:licenses` / `verify:notices` 平凡满足），但新增独立 IIFE `lib/knowledge-offscreen-renderer.js`（内联 `pdfjs-dist` JS 构建，不含全量静态 CMap/Wasm base64）。无头门禁须验证 `verify:bundled` / `verify:licenses` 通过；真实打包 `package:dir` 体积增量（`addedFiles <= 1,500`、`addedBytes <= 134,217,728`）在未实跑平台诚实标为 `PACKAGED-PENDING`（macOS 已于 2026-12-05 实测 `PASS`，见下文矩阵；Windows 仍 `PACKAGED-PENDING`）。
 
 ---
 
 ## Verification & Real-Machine Acceptance (M2-2)
 
 - **无头门禁**：`corepack yarn workspace dsh-plugin-huaanwork typecheck`、`corepack yarn workspace dsh-plugin-huaanwork test`、`env -u ELECTRON_RUN_AS_NODE corepack yarn check`（含 `verify:bundled`、`verify:licenses`）全通过，零 `sharp` 运行时导入，离屏安全守卫与 `knowledge.retrySkipped` 109 路由契约全绿。
-- **打包体积增量**：无头打包前 `PACKAGED-PENDING`（按各平台实测 `package:dir` + `measure` 补齐 `addedFiles <= 1,500`、`addedBytes <= 134,217,728` 实证）。
-- **真机验收矩阵（规格 §11.2，按平台诚实标注）**：
+- **打包体积增量**：macOS `PASS`（2026-12-05 实测 `package:dir` + `measure.mjs compare` 对比 merge-base `6a19aaa158` 与候选 `a485304040`：`addedFiles = 25 <= 1,500`、`addedBytes = 13,399,597` B / `12.78 MiB <= 134,217,728` B、`netBytes = +9,377,994` B，零 `sharp`/`canvas` 增量、零新增原生依赖）；Windows 仍 `PACKAGED-PENDING`。
+- **真机验收矩阵（规格 §11.2，按平台诚实标注；macOS 详细实证与截图清单见 `docs/superpowers/plans/2026-12-04-knowledge-base-m2-2-code-review.md` §八）**：
 
 | 验收项 | macOS | Windows | 说明 |
 | :--- | :--- | :--- | :--- |
-| 1. 真实打包应用（`allow_network = true`）触发扫描 PDF 离屏渲染，`about:blank` + `createImageBitmap` + 抓包/代理确认零请求与分块注入内存平稳 | `PENDING` | `PENDING` | 需真实打包 Electron 验证 |
-| 2. 真实本地/局域网多模态模型（`.local`、RFC1918、公网各一）验证 `isLanEndpoint`、`1,568 px` 长边缩放、`.webp` 回退渲染与转写中文质量 | `BLOCKED`（缺真实多模态模型端点时） / `PENDING` | `BLOCKED` / `PENDING` | 缺外部真实模型端点时不混充通过 |
-| 3. Host 重启切换 (`adoptHostShell`) 与退出 (`prepareToQuit`) 后无残留离屏 `BrowserWindow` 或 partition 缓存 | `PENDING` | `PENDING` | 需真实打包 Electron 验证 |
+| 1. 真实打包应用（`allow_network = true`）触发扫描 PDF 离屏渲染，`about:blank` + `createImageBitmap` + 抓包/代理确认零请求与分块注入内存平稳 | `PASS`（2026-12-05） | `PENDING` | Electron `44.0.0` 12 批压测 + `HuaAnWork.app` 实测 `6` 文件/`14` 分片/`13` 捕获全通过，`.webp` 透明回退保真，陷阱代理 `0` 命中、无持久化目录、RSS `148.23 -> 294.2 MB` |
+| 2. 真实本地/局域网多模态模型（`.local`、RFC1918、公网各一）验证 `isLanEndpoint`、`1,568 px` 长边缩放、`.webp` 回退渲染与转写中文质量 | `PARTIAL`（2026-12-05） | `BLOCKED` / `PENDING` | 公网真实 VLM `k3.1-pro`（`https://api.kimi.ai/coding/v1`）已实测完成扫描 PDF（含 Markdown 表格与`HA–2026–1205`）及透明 `.webp` 中文转写；`.local` 与 `192.168.1.35`（`allow_network = false`）与 302 拦截均实测通过，但本地/LAN 对端为双栈模拟捕获服务而非独立物理机 Ollama/vLLM 真实多模态模型 |
+| 3. Host 重启切换 (`adoptHostShell`) 与退出 (`prepareToQuit`) 后无残留离屏 `BrowserWindow` 或 partition 缓存 | `PASS`（2026-12-05） | `PENDING` | `HuaAnWork.app` 在视觉转写进行中 `restartHost`（PID `27177 -> 27269`）后新增扫描件继续正常转写；两次真实 `Command+Q` 耗时 `583 ms` / `378 ms`（均 `< 1,000 ms`），零残留进程与目录 |
 
 ## 实施收口记录（2026-12-04，无头门禁已闭环）
+
+> **历史快照声明（2026-12-05 补注）：** 本节及其后各 2026-12-04 小节均为当时状态的历史记录，不再逐句改写。其中「打包体积 `PACKAGED-PENDING`」「未执行 `git commit`」「工作区待提交」等表述只描述 2026-12-04 当时状态：macOS 打包体积与真机矩阵已于 2026-12-05 实测更新（见上文验收矩阵与 [`2026-12-04-knowledge-base-m2-2-code-review.md`](./2026-12-04-knowledge-base-m2-2-code-review.md) §八），修复亦已提交为 `787baf9047` / `a485304040`。Windows 全量打包/真机/发布门禁仍 `PENDING` / `BLOCKED`，未宣称通过。
 
 - 功能分支：`feat/knowledge-base-m2-2-vision-transcription-offscreen`。Task 1–6 首轮实现 + 任务级评审、全分支四面终审、统一修复波次、定向复审与完整门禁均已完成。**无头层面可进入合并评审；真实模型 / 打包 / Windows 验收仍按矩阵 PENDING/BLOCKED，不宣称通过。**
 - Task 7 首次失败：已提交测试文件的 EOF 空行，修复提交 `9b8321f860`。工作区 `git diff --check` 不能替代 `git diff --check <merge-base> HEAD`。

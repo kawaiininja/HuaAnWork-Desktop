@@ -762,6 +762,8 @@ export default function KnowledgeBaseView({
       retryPendingIdRef.current = null;
       setRetryPending(false);
       setActionNotice("已取消补跑");
+      // 幂等 no-op 取消不发 knowledge/changed；漏收推送时只能靠这次刷新解锁维护。
+      void loadBases();
     } catch (error) {
       // 取消失败不清除待决/在途：权威 retryingSkipped 仍为真，取消入口保留。
       if (activeIdRef.current === id && seq === retrySeq.current) setActionError(humanizeKnowledgeError(error));
@@ -1478,7 +1480,7 @@ export default function KnowledgeBaseView({
               <button type="button" className="btn" disabled={busy !== null} onClick={() => setRebuildConfirm(false)}>
                 取消
               </button>
-              <button type="button" className="btn primary" disabled={busy !== null} onClick={() => void runRebuild()}>
+              <button type="button" className="btn primary" disabled={maintenanceLocked} onClick={() => void runRebuild()}>
                 确认重建
               </button>
             </div>
@@ -1552,7 +1554,7 @@ export default function KnowledgeBaseView({
             </label>
             <p className="hint">开启后会在后台调用当前模型整理知识视图，可随时在右栏关闭。</p>
             <p className="hint">
-              支持文本、Markdown、.docx/.xlsx/.pptx 与文字型 PDF；单文件 ≤ 50 MB、单库 ≤ 2,000 份；暂不支持音视频。
+              支持文本、Markdown、.docx/.xlsx/.pptx、.doc/.xls/.ppt 与 PDF；扫描件 PDF 需配置视觉模型才能转写。单文件 ≤ 50 MB、单库 ≤ 2,000 份；暂不支持音视频。
             </p>
             {createError !== "" ? (
               <p className="banner error" role="alert">

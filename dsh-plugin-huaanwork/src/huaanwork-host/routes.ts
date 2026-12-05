@@ -1834,7 +1834,7 @@ export const ROUTE_TABLE: readonly RouteTableEntry[] = [
   // 专家团(设计 §14):定义 CRUD/可用性与当前 Host generation 的运行投影。
   ...expertTeamRoutes,
 
-  // 知识库(规格 §9.3):16 条表内路由。经 getKnowledgeHost()/organizer 门面取实例,
+  // 知识库(规格 §9.3):17 条表内路由。经 getKnowledgeHost()/organizer 门面取实例,
   // 不捕获 knowledge effect 局部变量。
   ...knowledgeRoutes,
 ]

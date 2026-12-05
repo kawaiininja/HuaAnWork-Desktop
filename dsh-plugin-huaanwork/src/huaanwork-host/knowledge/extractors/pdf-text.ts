@@ -323,12 +323,18 @@ function buildGray1BppScanlines(source: Uint8Array, width: number, height: numbe
  * 把 `page.objs` / `page.commonObjs` 解出的图像数据转成无损 PNG。
  * 只接受 8bpc `RGB_24BPP` / `RGBA_32BPP` 与 `GRAYSCALE_1BPP`；其余格式、
  * 尺寸异常、数据不足或 raw `width * height * 4` 超限一律返回 `undefined`。
+ * 解码尺寸必须等于操作符声明尺寸，否则整页等价证明失效（降采样/部分码流）。
  */
-function encodeDecodedImageToPng(image: unknown, imageKind: PdfImageKind): Uint8Array | undefined {
+function encodeDecodedImageToPng(
+  image: unknown,
+  imageKind: PdfImageKind,
+  expected: { readonly width: number; readonly height: number },
+): Uint8Array | undefined {
   if (typeof image !== 'object' || image === null) return undefined
   const { width, height, kind, data } = image as PdfDecodedImage
   if (typeof width !== 'number' || typeof height !== 'number') return undefined
   if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) return undefined
+  if (width !== expected.width || height !== expected.height) return undefined
   if (width * height * 4 > MAX_VISION_WORK_EMBEDDED_BYTES) return undefined
   if (!ArrayBuffer.isView(data)) return undefined
   const source = new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
@@ -461,7 +467,6 @@ function pickEmbeddedImageCandidate(
   pdfjs: PdfJsModule,
   page: PdfPageProxy,
   detection: PdfVisualDetection,
-  maxEmbeddedBytes: number,
 ): { readonly objId: string; readonly width: number; readonly height: number } | undefined {
   if (detection.hasOtherImageOps || detection.imageObjects.length !== 1) return undefined
   const candidate = detection.imageObjects[0]
@@ -471,7 +476,8 @@ function pickEmbeddedImageCandidate(
     || candidate.width <= 0 || candidate.height <= 0) return undefined
   const pixels = candidate.width * candidate.height
   if (!Number.isSafeInteger(pixels) || pixels < MIN_EMBEDDED_IMAGE_PIXELS) return undefined
-  if (pixels * 4 > MAX_VISION_WORK_EMBEDDED_BYTES || pixels * 4 > maxEmbeddedBytes) return undefined
+  // 单图 raw 预检只界定解码分配预算；累计编码预算由调用点按 PNG 字节判定。
+  if (pixels * 4 > MAX_VISION_WORK_EMBEDDED_BYTES) return undefined
   const [x, y, width, height] = page.view
   if (page.rotate !== 0 || page.userUnit !== 1 || page.view.length !== 4
     || x !== 0 || y !== 0 || width === undefined || height === undefined
@@ -497,13 +503,12 @@ async function tryExtractEmbeddedImage(
   pdfjs: PdfJsModule,
   page: PdfPageProxy,
   detection: PdfVisualDetection,
-  maxEmbeddedBytes: number,
 ): Promise<PdfVisionEmbeddedImage | undefined> {
-  const candidate = pickEmbeddedImageCandidate(pdfjs, page, detection, maxEmbeddedBytes)
+  const candidate = pickEmbeddedImageCandidate(pdfjs, page, detection)
   if (candidate === undefined) return undefined
   const registry = candidate.objId.startsWith('g_') ? page.commonObjs : page.objs
   const image = await readPdfObjectWithTimeout(registry, candidate.objId, PDF_VISION_OBJECT_TIMEOUT_MS)
-  const bytes = encodeDecodedImageToPng(image, pdfjs.ImageKind)
+  const bytes = encodeDecodedImageToPng(image, pdfjs.ImageKind, candidate)
   return bytes === undefined ? undefined : { bytes, mimeType: 'image/png' }
 }
 
@@ -625,8 +630,9 @@ export async function extractPdfTextDocument(
           if (detection.visual || (textChars === 0 && detection.hasTextOps)) {
             needsVisionPages += 1
             if (visionEnabled) {
-              let embeddedImage = text.trim() === ''
-                ? await tryExtractEmbeddedImage(pdfjs, page, detection, maxEmbeddedBytes)
+              // 累计预算耗尽后不再解码/编码后续页：结果必然被丢弃。
+              let embeddedImage = text.trim() === '' && embeddedBytes < maxEmbeddedBytes
+                ? await tryExtractEmbeddedImage(pdfjs, page, detection)
                 : undefined
               if (embeddedImage !== undefined && embeddedBytes + embeddedImage.bytes.byteLength > maxEmbeddedBytes) {
                 embeddedImage = undefined

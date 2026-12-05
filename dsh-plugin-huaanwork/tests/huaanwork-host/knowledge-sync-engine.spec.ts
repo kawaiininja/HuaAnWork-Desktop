@@ -2938,4 +2938,94 @@ describe('knowledge vision lifecycle cancellation and retry maintenance ownershi
       await harness.dispose()
     }
   }, 30_000)
+
+  it('aborts rebuildIndex mid-flight when sourceDir vanishes and rolls back instead of committing empty error rows (G4-I3)', async () => {
+    let visionCalls = 0
+    const harness = createVisionHarness('kb-rebuild-mid-vanish-', {
+      watchPaused: false,
+      fetchImpl: async () => {
+        visionCalls += 1
+        if (visionCalls === 1) {
+          rmSync(harness.sourceDir, { recursive: true, force: true })
+        }
+        return new Response(JSON.stringify({ choices: [{ message: { content: VISION_TRANSCRIPT_TEXT } }] }), { status: 200 })
+      },
+    })
+    try {
+      writeFileSync(join(harness.sourceDir, 'a-first.png'), PNG_BYTES)
+      writeFileSync(join(harness.sourceDir, 'b-mixed.pdf'), buildMixedTextAndScannedPdf())
+      writeFileSync(join(harness.sourceDir, 'c-later.png'), PNG_BYTES)
+      harness.setContext(makeVisionContext({ visionEnabled: false }))
+      await harness.start()
+      await harness.engine.syncNow(harness.kbId)
+
+      const seedDocs = await docsByRelPath(harness)
+      const seedMixed = seedDocs.get('b-mixed.pdf')!
+      const seedMixedChunks = await mergedChunkText(harness.storage, harness.kbId, seedMixed.docId)
+      expect(seedMixed).toMatchObject({ status: 'partial', statusReason: 'partial-needs-vision' })
+      expect(seedMixedChunks).not.toBe('')
+
+      harness.setContext(makeVisionContext())
+      await expect(harness.engine.rebuildIndex(harness.kbId)).rejects.toThrow(/source-unavailable/u)
+
+      expect(harness.engine.getState(harness.kbId)?.phase).toBe('source-unavailable')
+      // 暂存库已回滚：主库仍是重建前的健康行与切片，绝不被空切片 error 行覆盖。
+      const afterDocs = await docsByRelPath(harness)
+      expect(afterDocs.get('b-mixed.pdf')).toMatchObject({ status: 'partial', statusReason: 'partial-needs-vision', parsedPages: 1 })
+      expect(await mergedChunkText(harness.storage, harness.kbId, seedMixed.docId)).toBe(seedMixedChunks)
+      expect(afterDocs.get('c-later.png')).toMatchObject({ status: 'skipped', statusReason: 'needs-vision' })
+      expect([...afterDocs.values()].some(doc => doc.status === 'error')).toBe(false)
+
+      const events = await readKnowledgeEvents(neutralKnowledgeRootPath(harness.profileDir, harness.kbId))
+      expect(events.some(event => event.kind === 'rebuild_failed')).toBe(true)
+      expect(events.some(event => event.kind === 'rebuild_completed')).toBe(false)
+    } finally {
+      await harness.dispose()
+    }
+  }, 30_000)
+
+  it('stops a normal sync mid-flight when sourceDir vanishes without writing sticky error rows over remaining files (G4-I3)', async () => {
+    let visionCalls = 0
+    const harness = createVisionHarness('kb-sync-mid-vanish-', {
+      watchPaused: false,
+      fetchImpl: async () => {
+        visionCalls += 1
+        if (visionCalls === 1) {
+          rmSync(harness.sourceDir, { recursive: true, force: true })
+        }
+        return new Response(JSON.stringify({ choices: [{ message: { content: VISION_TRANSCRIPT_TEXT } }] }), { status: 200 })
+      },
+    })
+    try {
+      writeFileSync(join(harness.sourceDir, 'keep.md'), '# 保留文档\n正文内容')
+      harness.setContext(makeVisionContext({ visionEnabled: false }))
+      await harness.start()
+      await harness.engine.syncNow(harness.kbId)
+      const seedDocs = await docsByRelPath(harness)
+      const seedKeep = seedDocs.get('keep.md')!
+      expect(seedKeep).toMatchObject({ status: 'indexed' })
+      const seedKeepChunks = await mergedChunkText(harness.storage, harness.kbId, seedKeep.docId)
+      expect(seedKeepChunks).not.toBe('')
+
+      // 两份新文件：第一份转写期间断盘，第二份必须早退而不是落粘滞 error 行。
+      writeFileSync(join(harness.sourceDir, 'a-trigger.png'), PNG_BYTES)
+      writeFileSync(join(harness.sourceDir, 'b-later.png'), PNG_BYTES)
+      harness.setContext(makeVisionContext())
+      await harness.engine.syncNow(harness.kbId)
+
+      expect(harness.engine.getState(harness.kbId)?.phase).toBe('source-unavailable')
+      const afterDocs = await docsByRelPath(harness)
+      expect(afterDocs.get('keep.md')).toMatchObject({ status: 'indexed' })
+      expect(await mergedChunkText(harness.storage, harness.kbId, seedKeep.docId)).toBe(seedKeepChunks)
+      expect(afterDocs.get('a-trigger.png')).toMatchObject({ status: 'indexed' })
+      expect(afterDocs.has('b-later.png')).toBe(false)
+      expect([...afterDocs.values()].some(doc => doc.status === 'error')).toBe(false)
+
+      const events = await readKnowledgeEvents(neutralKnowledgeRootPath(harness.profileDir, harness.kbId))
+      expect(events.some(event => event.kind === 'source_unavailable')).toBe(true)
+      expect(events.some(event => event.kind === 'file_error' && event.relPath === 'b-later.png')).toBe(false)
+    } finally {
+      await harness.dispose()
+    }
+  }, 30_000)
 })

@@ -1139,9 +1139,8 @@ interface GetStatsOptions {
 const RETRYABLE_VISION_REASONS = `'needs-vision', 'partial-needs-vision', 'vision-page-limit'`
 const TRANSIENT_VISION_REASONS = `'vision-failed', 'vision-native-unavailable', 'vision-network-blocked'`
 
-function retryableSkippedSql(withHashGate: boolean): string {
+function retryableSkippedSql(): string {
   const transient = `(d.status IN ('skipped', 'partial') AND d.status_reason IN (${TRANSIENT_VISION_REASONS}))`
-  if (!withHashGate) return transient
   return `(d.extract_config_hash <> ? AND d.status IN ('skipped', 'partial') AND d.status_reason IN (${RETRYABLE_VISION_REASONS})) OR ${transient}`
 }
 
@@ -1152,7 +1151,7 @@ function countRetryableSkippedDocs(
 ): number {
   if (!visionEnabled || currentExtractConfigHash === '') return 0
   return integer(db.prepare(
-    `SELECT COUNT(*) AS total FROM documents d WHERE ${retryableSkippedSql(true)}`,
+    `SELECT COUNT(*) AS total FROM documents d WHERE ${retryableSkippedSql()}`,
   ).get(currentExtractConfigHash)?.['total'])
 }
 
@@ -1201,7 +1200,7 @@ export function listRetryableSkippedDocs(
   return db.prepare(
     `SELECT ${DOCUMENT_SUMMARY_COLUMNS}
        FROM documents d
-      WHERE ${retryableSkippedSql(true)}
+      WHERE ${retryableSkippedSql()}
       ORDER BY d.rel_path ASC`,
   ).all(currentExtractConfigHash).map(documentSummary)
 }

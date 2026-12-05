@@ -198,6 +198,62 @@ describe('knowledgeHttpFetch URL and network gates', () => {
     expect(result.ok).toBe(true)
     expect(calls).toHaveLength(1)
   })
+
+  test('credential-bearing URLs never leak userinfo on the network-blocked or invalid-url paths (G4-I1)', async () => {
+    // 无路径带端口时 WEB_URL 会把尾随中文标点吞进 URL，maskUrl 解析失败后原样返回。
+    const blocked = await knowledgeHttpFetch(
+      fetchOpts({ url: 'https://alice:hunter2@api.openai.com:8443', fetchImpl: async () => new Response('{}') }),
+    )
+    expect(blocked.ok).toBe(false)
+    if (!blocked.ok) {
+      expect(blocked.reason).toBe('network-blocked')
+      expect(blocked.error).not.toContain('hunter2')
+      expect(blocked.error).not.toContain('alice')
+      expect(blocked.error).toContain('api.openai.com:8443')
+      expect(blocked.error).toContain('）。请在')
+    }
+
+    // 畸形端口让 new URL 抛错：invalid-url 回显必须先剥凭据再脱敏。
+    const invalid = await knowledgeHttpFetch(
+      fetchOpts({ url: 'https://alice:hunter2@host:bad/v1', fetchImpl: async () => new Response('{}') }),
+    )
+    expect(invalid.ok).toBe(false)
+    if (!invalid.ok) {
+      expect(invalid.reason).toBe('invalid-url')
+      expect(invalid.error).not.toContain('hunter2')
+      expect(invalid.error).not.toContain('alice')
+    }
+
+    // 无路径无端口：origin 同样不得泄漏凭据（文案 punycode 化属已登记的 maskSecrets 残留）。
+    const noPort = await knowledgeHttpFetch(
+      fetchOpts({ url: 'https://alice:hunter2@api.openai.com', fetchImpl: async () => new Response('{}') }),
+    )
+    expect(noPort.ok).toBe(false)
+    if (!noPort.ok) {
+      expect(noPort.reason).toBe('network-blocked')
+      expect(noPort.error).not.toContain('hunter2')
+      expect(noPort.error).not.toContain('alice')
+    }
+  })
+
+  test('passing origin instead of the raw URL keeps the LAN gate decision unchanged', async () => {
+    for (const url of [
+      'http://alice:hunter2@192.168.1.10:11434/v1',
+      'http://alice:hunter2@127.0.0.1:11434',
+      'http://alice:hunter2@[::1]:8080/v1',
+      'http://alice:hunter2@gpu-box.local:11434/v1',
+    ]) {
+      const result = await knowledgeHttpFetch(
+        fetchOpts({ url, allowNetwork: false, fetchImpl: async () => new Response('{}', { status: 200 }) }),
+      )
+      expect(result.ok).toBe(true)
+    }
+    const publicResult = await knowledgeHttpFetch(
+      fetchOpts({ url: 'https://alice:hunter2@api.openai.com', fetchImpl: async () => new Response('{}') }),
+    )
+    expect(publicResult.ok).toBe(false)
+    if (!publicResult.ok) expect(publicResult.reason).toBe('network-blocked')
+  })
 })
 
 describe('knowledgeHttpFetch redirects, error bodies and caps', () => {
@@ -295,6 +351,23 @@ describe('knowledgeHttpFetch redirects, error bodies and caps', () => {
     if (result.ok) {
       expect(result.truncated).toBe(false)
       expect(new TextDecoder().decode(result.bytes)).toBe('{"choices":[]}')
+    }
+  })
+
+  test('non-finite maxResponseBytes falls back to the default cap instead of reading unbounded (G4-M6)', async () => {
+    for (const maxResponseBytes of [Number.NaN, Number.POSITIVE_INFINITY]) {
+      const result = await knowledgeHttpFetch(
+        fetchOpts({
+          url: BASE_URL,
+          maxResponseBytes,
+          fetchImpl: async () => new Response(new Uint8Array(3 * 1024 * 1024).fill(7), { status: 200 }),
+        }),
+      )
+      expect(result.ok).toBe(true)
+      if (result.ok) {
+        expect(result.bytes.byteLength).toBe(2 * 1024 * 1024)
+        expect(result.truncated).toBe(true)
+      }
     }
   })
 
