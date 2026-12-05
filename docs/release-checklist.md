@@ -101,17 +101,20 @@ Anywhere `main` 的最新提交(唯一例外:`DSH_AA_SOURCE_REF` 是 40 位十�
 
   ```bash
   corepack yarn aa:prepare-release
+  corepack yarn workspace dsh-plugin-huaanwork verify:notices
   corepack yarn test:aa-connector
   corepack yarn test:aa-release
   ```
 
   `aa:prepare-release` 按 `main` 最新提交重建归档制品,并改写 `provenance.json`、制品文件、workspace
-  依赖行与 root `resolutions`,随后重装依赖(`yarn.lock` 随之重解)——**产物、provenance 与这两条测试
-  必须在同一个提交里入库**。`test:aa-connector` 跑的是 `dsh-plugin-huaanwork/node_modules` 里**已安装**的
-  AA 制品,故必须在 `aa:prepare-release` **之后**跑;`test:aa-release` 钉 provenance / resolution /
-  安装版本三者一致(`rejects a prepared artifact after AA main advances` 与 `rejects stale installed
-  code despite updated manifests and provenance` 就是这两条)。两者都已含在 `corepack yarn check` 中,
-  但 **`check` 不能替代 `aa:prepare-release`**:它读的是当前制品,不会替你跟上 `main`。
+  依赖行与 root `resolutions`,随后重装依赖(`yarn.lock` 随之重解);紧接着用 `verify:notices` 刷新
+  `dsh-plugin-huaanwork/THIRD_PARTY_NOTICES.md` 中的 AA 版本与许可证声明 —— **产物、provenance、
+  notices 清单与这两条测试必须在同一个提交里入库**。`test:aa-connector` 跑的是 `dsh-plugin-huaanwork/node_modules`
+  里**已安装**的 AA 制品,故必须在 `aa:prepare-release` **之后**跑;`test:aa-release` 钉 provenance /
+  resolution / 安装版本三者一致(`rejects a prepared artifact after AA main advances` 与 `rejects stale installed
+  code despite updated manifests and provenance` 就是这两条);`corepack yarn check` 中的 `verify:licenses`
+  还会校验 `THIRD_PARTY_NOTICES.md` 的新鲜度。以上校验都已含在 `corepack yarn check` 中,但
+  **`check` 不能替代 `aa:prepare-release` 或 `verify:notices`**:前者只读不写,不会替你跟上 `main` 或刷新 notices。
 - **不得跳过校验发版**:root 的 `dev` / `dev:huaanwork`、`package:dir` / `package:dir:huaanwork` 与
   **全部 `dist:*`** 命令链都在 `market:prepare` 之后紧跟 `corepack yarn aa:prepare-release`,手工流程里
   省掉它只会让后面的打包用上旧制品。签名管线另有一道:`release-mac.ts` 在 `yarn run check` 之前跑

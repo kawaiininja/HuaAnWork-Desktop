@@ -201,7 +201,7 @@
     "verify:profile": "node scripts/verify-profile-boot.mjs",
     "verify:host": "node --test --test-force-exit scripts/huaanwork-host-*.spec.mjs",
     "verify:expert-team": "node scripts/huaanwork-expert-team-smoke.mjs",
-    "verify:licenses": "node scripts/verify-licenses.mjs",
+    "verify:licenses": "node --test scripts/verify-licenses.spec.mjs && node scripts/verify-licenses.mjs",
     "verify:operations": "node scripts/verify-operation-reliability.mjs",
     "verify:notices": "node scripts/verify-licenses.mjs --notices THIRD_PARTY_NOTICES.md",
     "prepare:electron-native": "node scripts/prepare-fs-ext.ts",
