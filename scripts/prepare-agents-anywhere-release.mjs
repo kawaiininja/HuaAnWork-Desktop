@@ -255,6 +255,7 @@ function prepare() {
     assertPreparedAaRelease(root, commit)
     published = true
     console.log(`Agents Anywhere release package prepared from ${commit} (${destination})`)
+    console.log('Run `corepack yarn workspace dsh-plugin-huaanwork verify:notices` to refresh THIRD_PARTY_NOTICES.md before committing.')
   } catch (error) {
     for (const [path, contents] of snapshots) writeFileSync(join(root, path), contents)
     if (targetArtifact && !published) rmSync(targetArtifact, { force: true })

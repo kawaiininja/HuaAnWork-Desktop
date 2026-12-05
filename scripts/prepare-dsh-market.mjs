@@ -87,6 +87,13 @@ export async function prepareMarket(directory, { check = false, fetcher = fetch,
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
   const args = process.argv.slice(2)
   if (args.some(arg => arg !== '--check')) throw new Error('Usage: corepack yarn market:prepare [--check]')
-  const version = await prepareMarket(root, { check: args.includes('--check') })
+  const check = args.includes('--check')
+  const previousVersions = check
+    ? []
+    : MARKET_WORKSPACES.map(workspace => JSON.parse(readFileSync(join(root, workspace, 'package.json'), 'utf8')).dependencies?.dshmarket)
+  const version = await prepareMarket(root, { check })
   console.log(`dshmarket latest verified: ${version} in HuaAnWork`)
+  if (!check && previousVersions.some(previous => previous !== version)) {
+    console.log('Run `corepack yarn workspace dsh-plugin-huaanwork verify:notices` to refresh THIRD_PARTY_NOTICES.md before committing.')
+  }
 }
