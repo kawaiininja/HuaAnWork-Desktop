@@ -36,7 +36,7 @@ import { computeExtractConfigHash } from './extractors/extract-config.ts'
 import { foldAsciiPath, probeCaseSensitiveDir } from './paths.ts'
 import { readKnowledgeBases } from './registry.ts'
 import { walkSourceDirectory } from './safe-read.ts'
-import type { WalkedSourceFile } from './safe-read.ts'
+import type { WalkedSourceFile, WalkSourceDirectoryResult } from './safe-read.ts'
 import { MAX_DOC_TEXT_BYTES, MAX_FILES_PER_KB, MAX_VISION_PDF_PAGES } from './types.ts'
 import type {
   DocumentRecordSummary,
@@ -170,6 +170,7 @@ export interface KnowledgeSyncEngineOptions {
   readonly onEventCommitted?: (kbId: string, event: KnowledgeEventRecord) => void
   readonly afterCommitBeforeReopenForTest?: () => void
   readonly failWikiResetOnceForTest?: () => void
+  readonly walkSourceDirectoryForTest?: typeof walkSourceDirectory
   /**
    * 当前提取上下文（实时读取，绝不缓存）：缺省回落无视觉默认指纹，保持旧调用面。
    */
@@ -360,6 +361,22 @@ async function isSourceDirReadable(sourceDir: string): Promise<boolean> {
   }
 }
 
+async function isWalkedSourceUnavailable(
+  sourceDir: string,
+  walked: WalkSourceDirectoryResult,
+): Promise<boolean> {
+  const rootBroken = walked.skipped.some(entry => entry.relPath === ''
+    && (entry.reason === 'read-error' || entry.reason === 'not-regular-file'))
+  if (rootBroken) return true
+  // 与 G4-I3 同口径：若源目录在 walkSourceDirectory 已完成 readdir 后、子项 lstat/readdir 前失盘或失权，
+  // skipped 只记子路径 read-error 而非 relPath === ''。此处回查 isSourceDirReadable 防止误把整库当作空目录清空，
+  // 同时在根目录可读时保留 §2.3 单文件/单子目录读错隔离。
+  if (walked.skipped.some(entry => entry.reason === 'read-error')) {
+    return !(await isSourceDirReadable(sourceDir))
+  }
+  return false
+}
+
 /** 单文件处理结果（`indexed` 已写库，`skipped`/`failed` 只产生告警）。 */
 type FileOutcome =
   | { readonly kind: 'indexed'; readonly status: string }
@@ -411,6 +428,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
   const onEventCommitted = opts.onEventCommitted
   const getExtractContext = opts.getExtractContext ?? defaultExtractContext
   const visionTranscriber = opts.visionTranscriber
+  const walkDir = opts.walkSourceDirectoryForTest ?? walkSourceDirectory
   /** 每库至多一个在途补跑；`cancelRetrySkipped` / `dispose` 以此中止整批。 */
   const retryControllers = new Map<string, AbortController>()
 
@@ -1162,14 +1180,14 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
       notifyStateChanged(runtime)
     }
 
-    const walked = await walkSourceDirectory(kb.sourceDir, {
+    const walked = await walkDir(kb.sourceDir, {
       caseSensitive: runtime.caseSensitive,
       shouldIgnore: shouldIgnoreSourceEntry,
       shouldAbort: () => runtime.epoch !== epoch || !isRuntimeLive(runtime),
     })
     if (runtime.epoch !== epoch || !isRuntimeLive(runtime)) return
-    const sourceBroken = walked.skipped.some(entry => entry.relPath === ''
-      && (entry.reason === 'read-error' || entry.reason === 'not-regular-file'))
+    const sourceBroken = await isWalkedSourceUnavailable(kb.sourceDir, walked)
+    if (runtime.epoch !== epoch || !isRuntimeLive(runtime)) return
     if (sourceBroken) {
       await markRuntimeSourceUnavailable(runtime)
       return
@@ -1792,7 +1810,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
           // 旧库已损坏时进入损坏恢复重建，不继承旧文档集合。
         }
         await storage.beginRebuild(kbId, kbDir)
-        const walked = await walkSourceDirectory(runtime.record.sourceDir, {
+        const walked = await walkDir(runtime.record.sourceDir, {
           caseSensitive: runtime.caseSensitive,
           shouldIgnore: shouldIgnoreSourceEntry,
           shouldAbort: () => !isRuntimeLive(runtime),
@@ -1800,8 +1818,10 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
         if (!isRuntimeLive(runtime)) {
           throw new KnowledgeSyncError('rebuild-failed', 'knowledge sync engine disposed during rebuild')
         }
-        const sourceBroken = walked.skipped.some(entry => entry.relPath === ''
-          && (entry.reason === 'read-error' || entry.reason === 'not-regular-file'))
+        const sourceBroken = await isWalkedSourceUnavailable(runtime.record.sourceDir, walked)
+        if (!isRuntimeLive(runtime)) {
+          throw new KnowledgeSyncError('rebuild-failed', 'knowledge sync engine disposed during rebuild')
+        }
         if (sourceBroken) {
           runtime.sourceUnavailable = true
           throw new KnowledgeSyncError('source-unavailable', 'source directory became unreadable during rebuild')

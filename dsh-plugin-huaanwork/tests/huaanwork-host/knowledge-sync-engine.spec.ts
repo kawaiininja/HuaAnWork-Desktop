@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { EventEmitter } from 'node:events'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -15,6 +15,7 @@ import {
 import { createExtractionPool } from '../../src/huaanwork-host/knowledge/extraction-pool.ts'
 import type { ExtractionFailureReason, ExtractionPool } from '../../src/huaanwork-host/knowledge/extraction-pool.ts'
 import { computeExtractConfigHash } from '../../src/huaanwork-host/knowledge/extractors/extract-config.ts'
+import { walkSourceDirectory } from '../../src/huaanwork-host/knowledge/safe-read.ts'
 import { createKnowledgeStorageClient } from '../../src/huaanwork-host/knowledge/storage-client.ts'
 import type { KnowledgeStorageClient } from '../../src/huaanwork-host/knowledge/storage-client.ts'
 import {
@@ -1658,6 +1659,7 @@ function createVisionHarness(prefix: string, opts: {
   readonly detectCloudPlaceholder?: (filePath: string) => CloudPlaceholderState
   readonly cancelOrganizerForKb?: (kbId: string) => Promise<void>
   readonly watchPaused?: boolean
+  readonly walkSourceDirectoryForTest?: typeof walkSourceDirectory
 } = {}): VisionHarness {
   const root = makeSyncTempDir(prefix)
   const profileDir = join(root, 'profile')
@@ -1691,6 +1693,7 @@ function createVisionHarness(prefix: string, opts: {
     watchFactory: () => createFakeWatcher(),
     detectCloudPlaceholder: opts.detectCloudPlaceholder ?? (() => 'local'),
     ...(opts.cancelOrganizerForKb === undefined ? {} : { cancelOrganizerForKb: opts.cancelOrganizerForKb }),
+    ...(opts.walkSourceDirectoryForTest === undefined ? {} : { walkSourceDirectoryForTest: opts.walkSourceDirectoryForTest }),
     getExtractContext: () => context,
     visionTranscriber: transcriber,
   })
@@ -3025,6 +3028,136 @@ describe('knowledge vision lifecycle cancellation and retry maintenance ownershi
       expect(events.some(event => event.kind === 'source_unavailable')).toBe(true)
       expect(events.some(event => event.kind === 'file_error' && event.relPath === 'b-later.png')).toBe(false)
     } finally {
+      await harness.dispose()
+    }
+  }, 30_000)
+
+  function makeMidWalkSourceLossWalker(
+    onTrigger: (sourceDir: string) => void,
+    state: { armed: boolean; walkedResult?: Awaited<ReturnType<typeof walkSourceDirectory>> },
+  ): typeof walkSourceDirectory {
+    return async (sourceDir, options) => {
+      if (!state.armed) return await walkSourceDirectory(sourceDir, options)
+      state.armed = false
+      let shouldAbortCalls = 0
+      const result = await walkSourceDirectory(sourceDir, {
+        ...options,
+        shouldAbort: () => {
+          shouldAbortCalls += 1
+          if (shouldAbortCalls === 2) {
+            onTrigger(sourceDir)
+          }
+          return options?.shouldAbort?.() ?? false
+        },
+      })
+      state.walkedResult = result
+      return result
+    }
+  }
+
+  it('guards reconcileInner mid-walk source loss without deleting indexed docs', async () => {
+    const walkerState: { armed: boolean; walkedResult?: Awaited<ReturnType<typeof walkSourceDirectory>> } = { armed: false }
+    const canChmod = process.platform !== 'win32' && process.getuid?.() !== 0
+    const harness = createVisionHarness('kb-sync-midwalk-loss-', {
+      watchPaused: false,
+      walkSourceDirectoryForTest: makeMidWalkSourceLossWalker((dir) => {
+        if (canChmod) chmodSync(dir, 0o000)
+        else rmSync(dir, { recursive: true, force: true })
+      }, walkerState),
+    })
+    try {
+      writeFileSync(join(harness.sourceDir, 'keep.md'), '# 保留文档\n健康内容')
+      harness.setContext(makeVisionContext({ visionEnabled: false }))
+      await harness.start()
+      await harness.engine.syncNow(harness.kbId)
+
+      const seedKeep = (await docsByRelPath(harness)).get('keep.md')
+      expect(seedKeep).toMatchObject({ status: 'indexed' })
+      const seedChunk = await harness.storage.getChunk(harness.kbId, { docId: seedKeep!.docId, ordinal: 0, window: 1 })
+      expect(seedChunk).toMatchObject({ status: 'ok' })
+
+      walkerState.armed = true
+      await harness.engine.syncNow(harness.kbId)
+
+      expect(walkerState.walkedResult?.files).toEqual([])
+      expect(walkerState.walkedResult?.skipped).toEqual([{ relPath: 'keep.md', reason: 'read-error' }])
+      expect(harness.engine.getState(harness.kbId)?.phase).toBe('source-unavailable')
+
+      const afterKeep = (await docsByRelPath(harness)).get('keep.md')
+      expect(afterKeep).toMatchObject({ status: 'indexed', docId: seedKeep!.docId })
+      const afterChunk = await harness.storage.getChunk(harness.kbId, { docId: seedKeep!.docId, ordinal: 0, window: 1 })
+      expect(afterChunk).toMatchObject({ status: 'ok' })
+
+      const events = await readKnowledgeEvents(neutralKnowledgeRootPath(harness.profileDir, harness.kbId))
+      expect(events.some(event => event.kind === 'source_unavailable')).toBe(true)
+      expect(events.some(event => event.kind === 'file_deleted')).toBe(false)
+    } finally {
+      if (canChmod && existsSync(harness.sourceDir)) chmodSync(harness.sourceDir, 0o700)
+      await harness.dispose()
+    }
+  }, 30_000)
+
+  it('aborts rebuildIndex on mid-walk source loss and rolls back staged DB', async () => {
+    const walkerState: { armed: boolean; walkedResult?: Awaited<ReturnType<typeof walkSourceDirectory>> } = { armed: false }
+    const harness = createVisionHarness('kb-rebuild-midwalk-loss-', {
+      watchPaused: false,
+      walkSourceDirectoryForTest: makeMidWalkSourceLossWalker((dir) => {
+        rmSync(dir, { recursive: true, force: true })
+      }, walkerState),
+    })
+    try {
+      writeFileSync(join(harness.sourceDir, 'keep.md'), '# 重建保底\n健康内容')
+      harness.setContext(makeVisionContext({ visionEnabled: false }))
+      await harness.start()
+      await harness.engine.syncNow(harness.kbId)
+
+      const seedKeep = (await docsByRelPath(harness)).get('keep.md')!
+      const seedChunks = await mergedChunkText(harness.storage, harness.kbId, seedKeep.docId)
+      expect(seedKeep).toMatchObject({ status: 'indexed' })
+      expect(seedChunks).not.toBe('')
+
+      walkerState.armed = true
+      await expect(harness.engine.rebuildIndex(harness.kbId)).rejects.toThrow(/source-unavailable/u)
+
+      expect(walkerState.walkedResult?.files).toEqual([])
+      expect(walkerState.walkedResult?.skipped).toEqual([{ relPath: 'keep.md', reason: 'read-error' }])
+      expect(harness.engine.getState(harness.kbId)?.phase).toBe('source-unavailable')
+
+      const afterKeep = (await docsByRelPath(harness)).get('keep.md')
+      expect(afterKeep).toMatchObject({ status: 'indexed', docId: seedKeep.docId })
+      expect(await mergedChunkText(harness.storage, harness.kbId, seedKeep.docId)).toBe(seedChunks)
+
+      const events = await readKnowledgeEvents(neutralKnowledgeRootPath(harness.profileDir, harness.kbId))
+      expect(events.some(event => event.kind === 'rebuild_failed')).toBe(true)
+      expect(events.some(event => event.kind === 'rebuild_completed')).toBe(false)
+    } finally {
+      await harness.dispose()
+    }
+  }, 30_000)
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('isolates a single unreadable subdirectory during walk when sourceDir itself remains readable', async () => {
+    const harness = createVisionHarness('kb-single-subdir-locked-', { watchPaused: true })
+    const lockedSub = join(harness.sourceDir, 'locked-sub')
+    try {
+      mkdirSync(lockedSub, { recursive: true })
+      writeFileSync(join(harness.sourceDir, 'keep.md'), '# 根目录健康文档\n正常索引')
+      writeFileSync(join(lockedSub, 'secret.md'), '不可读子目录文档')
+      chmodSync(lockedSub, 0o000)
+
+      harness.setContext(makeVisionContext({ visionEnabled: false }))
+      await harness.start()
+      await harness.engine.syncNow(harness.kbId)
+
+      expect(harness.engine.getState(harness.kbId)?.phase).toBe('watch-paused')
+      const docs = await docsByRelPath(harness)
+      expect(docs.get('keep.md')).toMatchObject({ status: 'indexed' })
+      expect(docs.has('locked-sub/secret.md')).toBe(false)
+
+      const events = await readKnowledgeEvents(neutralKnowledgeRootPath(harness.profileDir, harness.kbId))
+      expect(events.some(event => event.kind === 'file_skipped' && event.detail === 'read-error' && event.relPath === 'locked-sub')).toBe(true)
+      expect(events.some(event => event.kind === 'source_unavailable')).toBe(false)
+    } finally {
+      if (existsSync(lockedSub)) chmodSync(lockedSub, 0o700)
       await harness.dispose()
     }
   }, 30_000)
