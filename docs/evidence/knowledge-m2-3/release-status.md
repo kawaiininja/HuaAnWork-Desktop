@@ -1,0 +1,112 @@
+# Knowledge Base M2-3 — Release Gate and Package Evidence
+
+- Date: 2026-12-06
+- Branch: `feat/knowledge-base-m2-3-embedding-hybrid-search`
+- Candidate HEAD: `cb721410f9` (feat(client): add knowledge enhancement settings UI for vision and embedding)
+- Package baseline: `e1daae8403` (merge-base of `master` and HEAD; the docs commit is not on `master`)
+- Host: macOS arm64 (os 27.0.0), Node `v22.23.2` (`node -v` on the shell PATH this run used), Yarn `4.18.0` via Corepack
+- Status vocabulary: `PASS` / `PARTIAL` / `PENDING` / `BLOCKED` only. No item was fabricated or upgraded.
+
+## 1. Headless gates (Steps 1-2, executed before this evidence task)
+
+| Command | Exit | Result |
+| --- | --- | --- |
+| 13 targeted knowledge/settings spec files (`vitest run ...`) | not captured as an `EXIT=` line; summary is clean | 13/13 files, 347/347 tests passed, 0 failed, 0 skipped |
+| `tsc -p tsconfig.tests.client.json --noEmit` | `TSC_TESTS_CLIENT_EXIT=0` | PASS |
+| `tsc -p tsconfig.tests.json --noEmit` | `TSC_TESTS_EXIT=0` | PASS |
+| `typecheck` (all tsconfigs) | `TYPECHECK_EXIT=0` | PASS |
+| `env -u ELECTRON_RUN_AS_NODE corepack yarn check` (full root gate) | `CHECK_EXIT=0` | 367 files / 5,801 tests: 5,786 passed, 15 skipped, 0 failed |
+| `git diff --check` | `DIFF_CHECK_EXIT=0` | PASS |
+
+Source logs: `.superpowers/sdd/2026-11-30-knowledge-base-m2-3-embedding-hybrid-search-settings/task-6-step1-tests.log`,
+`task-6-step1-tsc.log`, `task-6-step2-check.log` (local session artifacts, not committed; the summary numbers are quoted here).
+
+## 2. Package size delta — macOS arm64
+
+Baseline inventory `30,561` files / `915,563,996` B; candidate `30,563` files / `915,736,061` B
+(`fileCount`/`totalBytes` of the two inventory JSONs below; the packaged smoke independently reports the same candidate totals).
+
+| Gate | Threshold | Measured | Result |
+| --- | --- | --- | --- |
+| `addedFiles` | ≤ 1,500 | 12 | PASS |
+| `addedBytes` | ≤ 134,217,728 | 3,614,205 | PASS |
+| `removedFiles` | = 0 | 10 | **FAIL as strictly worded** — all 10 are content-hashed tsdown chunk renames (`lib/{routes,sessions,settings,skills,storage-client}-<hash>.js` plus their `.js.map`); each removed path is replaced by a newly hashed chunk, and the `sessions`/`skills` pairs have identical byte sizes. No source, asset, or dependency deletion; this is bundler hash churn inherent to any code change. |
+| `nativeViolations` | = [] | raw 1 → 0 with the tool's documented allowance | Raw measurement flags `node_modules/fs-ext/prebuilds/darwin-arm64/electron.abi149.node` (rebuilt, identical 62,312-byte size, different hash). With `--allow-rebuilt-preexisting-native` (measure.mjs flag; M2-0 precedent in `docs/evidence/knowledge-m2-0/package-delta.json`) it is classified as an allowed identical-size rebuild and `nativeViolations` is empty. |
+
+- `budgetViolations`: `[]`; `changedFiles`: 16; `changedBytes`: +138,979; `netBytes`: +172,065.
+- Added payload is the new `lib/embedding-math-<hash>.js` module (+`.map`) and the renamed chunks; changed files include
+  `lib/client.js` (+18,669 B), `lib/huaanwork-host/index.js` (+30,833 B), `lib/huaanwork-host/knowledge/storage-worker.js` (+9,489 B),
+  and small `skills/nuwa-skill/*` text deltas (market pin moved between merge-base and HEAD).
+- Build hygiene note: the first candidate build accidentally packaged a stale `darwin-x64` fs-ext prebuild left in local
+  `node_modules` (dated 2026-11-29; `prepare-fs-ext` does not cross-compile). It was removed and the candidate rebuilt, so the
+  recorded delta reflects source changes, not local residue.
+- Evidence JSON: `package-baseline-darwin-arm64.json`, `package-candidate-darwin-arm64.json`,
+  `package-delta-darwin-arm64.json` (raw, `ok=false`), `package-delta-darwin-arm64-allowed-rebuild.json`
+  (allowance applied; still `ok=false` solely from the removal gate above).
+
+Package delta status: **PARTIAL** — file/byte budgets PASS; the strict `removedFiles=0` gate is not met due to hashed chunk
+renames, and `nativeViolations=[]` holds only under the documented identical-size rebuilt-prebinary allowance.
+
+## 3. Packaged runtime smoke — PASS
+
+Command (against the freshly built candidate, `asar:false` directory layout):
+
+```
+env -u ELECTRON_RUN_AS_NODE ELECTRON_RUN_AS_NODE=1 \
+  dsh-plugin-huaanwork/dist/mac-arm64/HuaAnWork.app/Contents/MacOS/HuaAnWork \
+  dsh-plugin-huaanwork/dist/mac-arm64/HuaAnWork.app/Contents/Resources/app/lib/packaged-runtime-smoke.js
+```
+
+Exit `0`; output ends with `[knowledge-smoke] package files=30563 bytes=915736061 canvasBytes=0 disposeMs=1.3` and
+`DSH_PACKAGED_RUNTIME_OK`. Full log: `packaged-smoke.log`. This covers packaged knowledge worker extraction (corrupt `.asar`
+isolation, Chinese CID PDF), storage open/upsert, zero `@napi-rs/canvas` bytes, and knowledge-worker dispose `1.3 ms` < 1,000 ms.
+
+## 4. Real-app acceptance matrix
+
+The interactive packaged-app session was not executed in this headless run, so every interactive item below is recorded as
+unrun; nothing is claimed as PASS.
+
+| Item | macOS arm64 | Windows x64 |
+| --- | --- | --- |
+| 启停与门禁 (default `enabled=false` keeps config with zero requests; incomplete fields zero requests; `allow_network=false` local/`127.0.0.1`/`*.local` reachable, public/`.internal` blocked with permission jump) | PENDING — interactive packaged-app session not executed in this headless run | BLOCKED — no Windows host in this run; Windows packaged gates remain blocked since M1-3/M2-2 |
+| 四态检索与引用芯片/预览 (`<95%` → `fts-backfilling`, ≥95% → `hybrid` with non-literal recall, model stopped → `fts-fallback`, disabled → `fts`; chips and preview show the four Chinese states) | PENDING — interactive session not executed | BLOCKED — no Windows host |
+| dims 漂移与历史切回 (same model 1024→1536 re-embeds only missing rows and never fakes `hybrid`; switching back to 1024 reuses old vectors) | PENDING — interactive session not executed | BLOCKED — no Windows host |
+| 维护排空 (rebind/rebuild/retrySkipped/remove drain in-flight backfill first; Windows file-lock residue after delete/rebuild) | PENDING — interactive session not executed (packaged smoke exercises none of these routes) | BLOCKED — no Windows host; file-lock check is Windows-only |
+| 退场 1 秒预算 | PARTIAL — knowledge-worker dispose `1.3 ms` measured inside the packaged smoke (< 1,000 ms budget); full-app `Cmd+Q`/quit budget PENDING (not executed) | BLOCKED — no Windows host |
+| 容量与性能 (`index.sqlite`/WAL bytes, scan timing, serialized FTS, RSS; 50k×1024 reference) | PENDING — interactive session not executed | BLOCKED — no Windows host |
+
+## 5. Referenced prior evidence (statuses unchanged)
+
+- M2-1 advisory re-check and boundary closure: `docs/evidence/knowledge-m2-1/advisory-recheck.md`,
+  `advisory-recheck.json`, `advisory-recheck-closure.json`, `boundary-audit.md`. This cycle has zero dependency changes, so
+  these were cited, not rerun as a new feature task.
+- The 30 synthetic Office samples are the M2-1 headless regression, not `E2E-REAL`; real Microsoft Office VM multi-version,
+  real encryption, and complex headers/footers/text boxes remain `BLOCKED/PENDING`.
+- M2-2 macOS packaging/off-screen-zero-egress/public VLM/restart/exit evidence:
+  `docs/superpowers/plans/2026-12-04-knowledge-base-m2-2-code-review.md` §§8, 10.7, 11. Physical-LAN VLM stays `PARTIAL`; all
+  Windows packaged/UI/size/endpoint/release gates stay `BLOCKED/PENDING`. Nothing here upgrades those statuses.
+
+## 6. R-4 capacity debt (explicit statement)
+
+- No automatic GC of embedding rows whose `model_key` no longer matches the active model: switching models leaves old rows in
+  place (dims drift is handled by targeted re-embedding, not cleanup).
+- `index.sqlite` (and its `-wal`) lives in the user profile, not in the installer; installer size is measured separately above.
+- Rebuild reclaims derived vectors for the active model. No LRU eviction and no size-alert/quota behavior is claimed in this
+  release.
+
+## 7. Known platform-conditional skips
+
+- Step 1 targeted M2-3 suites: 0 skipped — every new M2-3 test ran.
+- Step 2 full gate: 4 skipped files / 15 skipped tests out of 367 files / 5,801 tests (`windows-console-host.spec.ts` 2,
+  `host-liveness-win.spec.ts` 1, `huaanwork-migration-smoke.spec.ts` 1, `market-smoke-live.spec.ts` 2 — Windows-only suites
+  and opt-in live smokes; plus in-file platform-conditional skips in `shell-environment` 1, `desktop-runtime-environment` 4,
+  `package` 1, `safe-mode` 1, `typo-check-pwsh-extract` 1, `windows-volume-diagnostics` 1 — Windows/root semantics on macOS).
+  None of the skipped items is an M2-3 test.
+
+## 8. Status statement
+
+- Merging with `PENDING` items is not a release `PASS`. This document records the evaluated evidence only.
+- `Waived` was not granted; no Owner ruling was made in this task, so no waiver is claimed.
+- The baseline worktree `.sdd/knowledge-m2-3-baseline` (at `e1daae8403`) is a local temporary artifact, ignored via
+  `.git/info/exclude` on this machine, and was removed after the inventories were captured. Cross-machine reruns must ignore
+  or remove it themselves.

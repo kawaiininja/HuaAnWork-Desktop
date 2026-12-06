@@ -1,0 +1,298 @@
+{
+  "schema": "legacy-office-package-delta-v1",
+  "added": [
+    {
+      "path": "lib/embedding-math-CnhiAVJr.js",
+      "kind": "file",
+      "bytes": 8384,
+      "sha256": "809969bc4bc54a23eedbd5ff970998c1cac9fc7082c49fd3081ee5128f98ffe2"
+    },
+    {
+      "path": "lib/embedding-math-CnhiAVJr.js.map",
+      "kind": "file",
+      "bytes": 13766,
+      "sha256": "4ccfefa5e34a2e4cd8fa1c2d4b6d57ae146eafc92d96bf48f2c37fba1568e0cd"
+    },
+    {
+      "path": "lib/routes-BbJPbQRK.js",
+      "kind": "file",
+      "bytes": 372443,
+      "sha256": "09c5ca4f25e16415dc1a1c47da9381ffad24e0c6a3fa427f0843f45312046c55"
+    },
+    {
+      "path": "lib/routes-BbJPbQRK.js.map",
+      "kind": "file",
+      "bytes": 735849,
+      "sha256": "5378d9538056e403215fab7e0f4cb1a8cbee60bad8f41fedd19099c61295fec2"
+    },
+    {
+      "path": "lib/sessions-HPjn2HWt.js",
+      "kind": "file",
+      "bytes": 151863,
+      "sha256": "64740713c239fc5097208c4a8fb08e6482faab2325f369f4cb0f69d27901bc75"
+    },
+    {
+      "path": "lib/sessions-HPjn2HWt.js.map",
+      "kind": "file",
+      "bytes": 302244,
+      "sha256": "856849d8d8b2a8dfccf363d8dca3340428f8c6eede40433f80224d03ed153a5c"
+    },
+    {
+      "path": "lib/settings-CYoB0nBP.js",
+      "kind": "file",
+      "bytes": 12680,
+      "sha256": "8a6fd78b0fa6943a33fe5ef6f19b65d3d7e55703aafb566ccfcb74ae9de1f2d0"
+    },
+    {
+      "path": "lib/settings-CYoB0nBP.js.map",
+      "kind": "file",
+      "bytes": 24183,
+      "sha256": "9cc6af9726c1669c112406c4d47a1f6e1817cfaea7c4aa87ae4a34b82374bb9b"
+    },
+    {
+      "path": "lib/skills-DHLU1iWK.js",
+      "kind": "file",
+      "bytes": 648658,
+      "sha256": "90574f0c02fe811efb95cb9e16ac0722d09e424d0b5c5b600fc0e190eb9eaf61"
+    },
+    {
+      "path": "lib/skills-DHLU1iWK.js.map",
+      "kind": "file",
+      "bytes": 1257032,
+      "sha256": "3f9fdf235655c86754f64139f5ee0c85f5945fb144bce9c114c71f21120748f5"
+    },
+    {
+      "path": "lib/storage-client-c8IvX-Vy.js",
+      "kind": "file",
+      "bytes": 25884,
+      "sha256": "a3d5c20b39c439cb375a136b4a02ba3332e3db6e4bea1a4ddf29d828aeef0cc6"
+    },
+    {
+      "path": "lib/storage-client-c8IvX-Vy.js.map",
+      "kind": "file",
+      "bytes": 61219,
+      "sha256": "5d5156ae8be32787a5838e223c594bd0a957af3abdc1033f31d360710a95d6fb"
+    }
+  ],
+  "removed": [
+    {
+      "path": "lib/routes-CInSehkT.js",
+      "kind": "file",
+      "bytes": 371442,
+      "sha256": "d2d89962ceec29fb76ea59b0f0553a389d861cc43c0a36b7e9ea8d9f53db3429"
+    },
+    {
+      "path": "lib/routes-CInSehkT.js.map",
+      "kind": "file",
+      "bytes": 733149,
+      "sha256": "52073711dfe0e76a88e9d065659dbf2c16697836f44a40d9ce8d1d6494f3cb68"
+    },
+    {
+      "path": "lib/sessions-Da2Qp3oM.js",
+      "kind": "file",
+      "bytes": 151863,
+      "sha256": "39aca4c8b4d0f6cef18e104d6637f8ae5f9480973900781ee6f0678e8c256f7a"
+    },
+    {
+      "path": "lib/sessions-Da2Qp3oM.js.map",
+      "kind": "file",
+      "bytes": 302244,
+      "sha256": "fe299576d6084a21ab73d4e092d83ed5d00444079112c4ce02eb25c13c1f0208"
+    },
+    {
+      "path": "lib/settings-DVfz8qu4.js",
+      "kind": "file",
+      "bytes": 11200,
+      "sha256": "dec7f1301e36777d17f133223229d6e3bf6ae4fe4e543a9196588e8132739a19"
+    },
+    {
+      "path": "lib/settings-DVfz8qu4.js.map",
+      "kind": "file",
+      "bytes": 21395,
+      "sha256": "0510521142d2633125447f5a0f61c6573253bc898dc87d12079bc5729b82419a"
+    },
+    {
+      "path": "lib/skills-CPrSEgx2.js",
+      "kind": "file",
+      "bytes": 648658,
+      "sha256": "8eb95362d9055da3e5e3e3fc6fc19db3b6a5674248bce05204e05a4529c6d438"
+    },
+    {
+      "path": "lib/skills-CPrSEgx2.js.map",
+      "kind": "file",
+      "bytes": 1257032,
+      "sha256": "09b6cd4fb2bafb16088a6bad2b82a353a735cbd0d8d8da8824f34400dd56029c"
+    },
+    {
+      "path": "lib/storage-client-BKhauYyh.js",
+      "kind": "file",
+      "bytes": 25139,
+      "sha256": "f772c831a17d77a262642140cdb869c22e9922aa7d33b602db4f59fd5219c3de"
+    },
+    {
+      "path": "lib/storage-client-BKhauYyh.js.map",
+      "kind": "file",
+      "bytes": 58997,
+      "sha256": "5ca5a1679f566ca4eb31e8d61c5c5812bd836761beb30f3445d2c2db84e05b55"
+    }
+  ],
+  "changed": [
+    {
+      "path": "lib/client.js",
+      "beforeBytes": 2256011,
+      "afterBytes": 2274680,
+      "bytesDelta": 18669,
+      "beforeSha256": "a205c9d9ce0a6602c099f3975a0a8293836b6dcf78cca8de9113894f1d83fdde",
+      "afterSha256": "17813c9d3e85b79d3ba26c100d30ceb92873589acc736172696841d13fceb960"
+    },
+    {
+      "path": "lib/huaanwork-guardrails/limits.js",
+      "beforeBytes": 4928,
+      "afterBytes": 4928,
+      "bytesDelta": 0,
+      "beforeSha256": "1d781c6f614291ce5b2fba18780c6b3a352510b4a27501998ca7eccce3275a43",
+      "afterSha256": "b1b0d6f452daaedbc0b1de94c19fc51844d30b284322f57150ccbe6df0a0bbfe"
+    },
+    {
+      "path": "lib/huaanwork-guardrails/model.js",
+      "beforeBytes": 25958,
+      "afterBytes": 25958,
+      "bytesDelta": 0,
+      "beforeSha256": "867a9024991b8c180909d33e319e58186560a93cdf2dabd790b22b0e7b7ad184",
+      "afterSha256": "9f310e8e8e07b8b01cd9e4cf147991aac876fc0b621de52c945346f1ba9cd4d1"
+    },
+    {
+      "path": "lib/huaanwork-guardrails/skills.js",
+      "beforeBytes": 1211,
+      "afterBytes": 1211,
+      "bytesDelta": 0,
+      "beforeSha256": "78a1bd57219a1164f067921c670071842d16356821120beaf2a193ed95e9452e",
+      "afterSha256": "cdd2d3c1fe01a03b85bfe33771aa292419de0f3220e4d7b523988b3a676a92f4"
+    },
+    {
+      "path": "lib/huaanwork-host/index.js",
+      "beforeBytes": 215389,
+      "afterBytes": 246222,
+      "bytesDelta": 30833,
+      "beforeSha256": "65940235cb63c1288f0b391eaf30e84eb5b04e3f61451f8e4c0a7020dacdd998",
+      "afterSha256": "f49af3572ed2930f01e0138e0600400e5d87d372154200bb8880de348eba214a"
+    },
+    {
+      "path": "lib/huaanwork-host/index.js.map",
+      "beforeBytes": 446856,
+      "afterBytes": 507126,
+      "bytesDelta": 60270,
+      "beforeSha256": "7535e0b0089bedabead23cd0ef3fbe33ef6fe1062430c29c49657dc0a4335b46",
+      "afterSha256": "a2df3d186ff887863546e266062781ebc52127be59b83aad73490be0c8048bab"
+    },
+    {
+      "path": "lib/huaanwork-host/knowledge/storage-worker.js",
+      "beforeBytes": 66936,
+      "afterBytes": 76425,
+      "bytesDelta": 9489,
+      "beforeSha256": "94a35697faf07714023091221c810f18cfdc76643392aef08f90377bb8e2e55c",
+      "afterSha256": "755a42d23ce3d17a1751135adc4de0ef807cce8d0b5e87b9410e151ddd952176"
+    },
+    {
+      "path": "lib/huaanwork-host/knowledge/storage-worker.js.map",
+      "beforeBytes": 131547,
+      "afterBytes": 150294,
+      "bytesDelta": 18747,
+      "beforeSha256": "911ddfc42dff913398768bf39237ac0a77b4aecdc002e4901509bc66889ead6c",
+      "afterSha256": "5b900831c75bdf38a5411c9ea63bc592edd600312680fe807098aada43558ec4"
+    },
+    {
+      "path": "lib/huaanwork-host/market/index.js",
+      "beforeBytes": 13966,
+      "afterBytes": 13966,
+      "bytesDelta": 0,
+      "beforeSha256": "432121bb52253124201df63429ba198f0534ea41fe94e34a699a6b71b54a10b9",
+      "afterSha256": "2ea77f6f2fafd16695a69f4149a853469b57a3770bf30e89715d00477b229e22"
+    },
+    {
+      "path": "lib/main.js",
+      "beforeBytes": 270799,
+      "afterBytes": 270799,
+      "bytesDelta": 0,
+      "beforeSha256": "6b993d280faf8256d55947e9e206b9956397f8ba0ac53955a31c5acdac1a3293",
+      "afterSha256": "69a2ad54a747f5294fe6dd7c2b4d0488425f1bd73f2820981462bd4662114aad"
+    },
+    {
+      "path": "lib/packaged-runtime-smoke.js",
+      "beforeBytes": 47985,
+      "afterBytes": 47985,
+      "bytesDelta": 0,
+      "beforeSha256": "01c069035fcbf08e26964911278abf3b43759ea5a5d900e0a7ba131984c8c056",
+      "afterSha256": "277b6b5987508b83e34d4eda0a756cfba85e2f3cb46f165bd36fb62645030e5e"
+    },
+    {
+      "path": "node_modules/fs-ext/prebuilds/darwin-arm64/electron.abi149.node",
+      "beforeBytes": 62312,
+      "afterBytes": 62312,
+      "bytesDelta": 0,
+      "beforeSha256": "4ae56d75d4838fb2aeff24483065670b7e8dd1e1d89e35594f76e3ed8c4df800",
+      "afterSha256": "08eb7978b7c5af35b731647cd9ebd41255b74183a918dc36d6903b7c59c20024"
+    },
+    {
+      "path": "skills/nuwa-skill/assets/banner.svg",
+      "beforeBytes": 10480,
+      "afterBytes": 10712,
+      "bytesDelta": 232,
+      "beforeSha256": "736247496e61717698ea32e09a17a1b30c5d293b6a870de9f7ff8f974512d724",
+      "afterSha256": "64eb589dfc198d9f3076a397b1e7528db91516fd0129a25f8b2f6ff6615cd0e0"
+    },
+    {
+      "path": "skills/nuwa-skill/LICENSE",
+      "beforeBytes": 1072,
+      "afterBytes": 1093,
+      "bytesDelta": 21,
+      "beforeSha256": "d0952e801d7484cc5344f41cc0378567d20a3c996b784eb97460287adde9ab37",
+      "afterSha256": "f95ab582239aee0ab16d9547c1a1428ec07e26281a75977092852ba4cda951a3"
+    },
+    {
+      "path": "skills/nuwa-skill/scripts/download_subtitles.sh",
+      "beforeBytes": 1806,
+      "afterBytes": 1861,
+      "bytesDelta": 55,
+      "beforeSha256": "6b729f2117c552ca7a35013c0c7b2cac849db7057b7e5b6285d9a89c6ce93598",
+      "afterSha256": "35701e02f9f29a3fcdbb8c554630e47f8980f6b0479117f19173b513b2d1f96e"
+    },
+    {
+      "path": "skills/nuwa-skill/SKILL.md",
+      "beforeBytes": 37639,
+      "afterBytes": 38302,
+      "bytesDelta": 663,
+      "beforeSha256": "29cbfe1fc3d6c84ebc9dca53f692277c9a1c13a09d31ef63b805b4bca0705ca1",
+      "afterSha256": "904d0438f21b17b1b2ea1675851bb3be68d7403c256a92c5256ef09230d4a865"
+    }
+  ],
+  "addedFiles": 12,
+  "removedFiles": 10,
+  "changedFiles": 16,
+  "addedBytes": 3614205,
+  "removedBytes": 3581119,
+  "changedBytes": 138979,
+  "netBytes": 172065,
+  "budget": {
+    "maxAddedFiles": 1500,
+    "maxAddedBytes": 134217728
+  },
+  "budgetViolations": [],
+  "removalViolations": [
+    "removed file without an allowlist: lib/routes-CInSehkT.js",
+    "removed file without an allowlist: lib/routes-CInSehkT.js.map",
+    "removed file without an allowlist: lib/sessions-Da2Qp3oM.js",
+    "removed file without an allowlist: lib/sessions-Da2Qp3oM.js.map",
+    "removed file without an allowlist: lib/settings-DVfz8qu4.js",
+    "removed file without an allowlist: lib/settings-DVfz8qu4.js.map",
+    "removed file without an allowlist: lib/skills-CPrSEgx2.js",
+    "removed file without an allowlist: lib/skills-CPrSEgx2.js.map",
+    "removed file without an allowlist: lib/storage-client-BKhauYyh.js",
+    "removed file without an allowlist: lib/storage-client-BKhauYyh.js.map"
+  ],
+  "nativeViolations": [
+    "native payload added or changed: node_modules/fs-ext/prebuilds/darwin-arm64/electron.abi149.node"
+  ],
+  "rebuiltPreexistingNativeAllowed": [],
+  "ok": false
+}

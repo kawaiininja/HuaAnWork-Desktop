@@ -1,0 +1,5 @@
+Warning: Cannot load "@napi-rs/canvas" package: "Error: @napi-rs/canvas is disabled in knowledge extraction (@napi-rs/canvas)".
+Warning: Cannot polyfill `DOMMatrix`, rendering may be broken.
+Warning: Cannot polyfill `Path2D`, rendering may be broken.
+[knowledge-smoke] package files=30563 bytes=915736061 canvasBytes=0 disposeMs=1.3
+DSH_PACKAGED_RUNTIME_OK
