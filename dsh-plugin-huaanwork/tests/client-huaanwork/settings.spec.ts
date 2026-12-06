@@ -574,7 +574,7 @@ it("re-reads allow_network when returning to the model section", async () => {
   expect(inputByLabel(view, "接口地址（base_url）").value).toBe("https://api.openai.com/v1");
 });
 
-it("shows 配置未完整 when embedding is enabled but base_url or model is missing", async () => {
+it("shows 配置未完整 when embedding is enabled but base_url or model is missing or the URL is malformed", async () => {
   rpc.mockImplementation(async (method) => (method === "settings.get" ? { ...VISION_SETTINGS } : {}));
   const view = await mountSettings();
   const card = kbCard(view);
@@ -585,6 +585,20 @@ it("shows 配置未完整 when embedding is enabled but base_url or model is mis
   expect(card.textContent ?? "").toContain("配置未完整");
 
   await changeText(inputByLabel(view, "模型名称（model）"), "bge-m3");
+  expect(card.textContent ?? "").not.toContain("配置未完整");
+  expect(card.textContent ?? "").toContain("已启用");
+
+  // 宿主会拒绝无法归一的地址（零请求）：UI 不得显示为已启用。
+  await changeText(inputByLabel(view, "接口地址（base_url）"), "not-a-url");
+  expect(card.textContent ?? "").toContain("配置未完整");
+  expect(card.textContent ?? "").not.toContain("已启用");
+
+  await changeText(inputByLabel(view, "接口地址（base_url）"), "ftp://host/v1");
+  expect(card.textContent ?? "").toContain("配置未完整");
+  expect(card.textContent ?? "").not.toContain("已启用");
+
+  // 合法 http(s) 地址恢复已启用状态。
+  await changeText(inputByLabel(view, "接口地址（base_url）"), "https://gpu-box.example/v1");
   expect(card.textContent ?? "").not.toContain("配置未完整");
   expect(card.textContent ?? "").toContain("已启用");
   expect(rpc).not.toHaveBeenCalledWith("knowledge.testEmbedding", expect.anything());

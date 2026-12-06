@@ -158,10 +158,29 @@ function visionStatusText(
   return `已生效：使用所选视觉模型（${modelDisplayName(target)}）`;
 }
 
-/** Embedding 开关三项状态：停用保留配置 / 启用但地址或模型不完整 / 已启用。 */
+/**
+ * Embedding 生效状态的浏览器侧镜像：与宿主 `completeEmbeddingContext` /
+ * `normalizeEmbeddingBaseUrl` 同规则——启用、地址与模型非空，且 base URL 能被
+ * `new URL` 解析为不含凭据、查询串、片段的 http(s) 地址。宿主模块拉
+ * `node:crypto`，因此这里只能内联镜像，不能 import。
+ */
+function isCompleteEmbeddingEndpoint(draft: KnowledgeEmbeddingPayload): boolean {
+  if (!draft.enabled || !draft.base_url.trim() || !draft.model.trim()) return false;
+  try {
+    const url = new URL(draft.base_url.trim());
+    if (url.protocol !== "http:" && url.protocol !== "https:") return false;
+    if (url.username !== "" || url.password !== "") return false;
+    if (url.search !== "" || url.hash !== "") return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Embedding 开关三项状态：停用保留配置 / 启用但配置不完整或地址无效 / 已启用。 */
 function embeddingStatusText(draft: KnowledgeEmbeddingPayload): { readonly text: string; readonly tone: string } {
   if (!draft.enabled) return { text: "已停用，配置已保留", tone: "off" };
-  if (!draft.base_url.trim() || !draft.model.trim()) return { text: "配置未完整", tone: "warn" };
+  if (!isCompleteEmbeddingEndpoint(draft)) return { text: "配置未完整", tone: "warn" };
   return { text: "已启用：语义向量检索参与知识库检索", tone: "on" };
 }
 

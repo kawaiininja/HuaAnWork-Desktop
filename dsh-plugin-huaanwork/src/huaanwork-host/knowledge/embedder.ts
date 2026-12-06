@@ -452,7 +452,7 @@ export function createEmbeddingBackfillController(
       const epoch = configEpoch
       const drain = runKb(entry, epoch, abortController)
       entry.drain = drain
-      void drain.then(() => {
+      const settle = (): void => {
         entry.drain = null
         entry.abortController = null
         activeEntry = null
@@ -468,7 +468,10 @@ export function createEmbeddingBackfillController(
           enqueue(entry)
         }
         queueMicrotask(pump)
-      })
+      }
+      // 可分类错误已由 runKb 交给失败路径；若其自身仍 reject（如错误值无法
+      // 字符串化），也必须清空工位并推进队列，绝不让泵停摆或产生未处理拒绝。
+      void drain.then(settle, settle)
       return
     }
   }

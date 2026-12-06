@@ -1511,8 +1511,12 @@ export function resolveEmbeddingModelState(
 }
 
 /**
- * 批量写入向量（`BEGIN IMMEDIATE` 单事务）：任一条目违反外键或绑定失败都整批
- * `ROLLBACK`，绝不留下半批数据；同一 `(chunk_id, model_key)` 是替换而非新增。
+ * 批量写入向量（`BEGIN IMMEDIATE` 单事务）：写锁在手时先逐条剔除已消失的
+ * `chunk_id`（普通同步重提取会重写该文档的随机切片 id），只写幸存条目——
+ * 写锁让「检查存在 → 插入」之间不可能插入删除，外键竞态被事务关闭而非收窄；
+ * 被跳过的切片静默丢弃、不产生任何事件，会在下次 `listMissing` 补跑时按
+ * 新 id 重新列出。真正的绑定/约束错误仍整批 `ROLLBACK`，绝不留下半批数据；
+ * 同一 `(chunk_id, model_key)` 是替换而非新增。
  */
 export function putEmbeddingsBatch(
   db: DatabaseSync,
@@ -1520,11 +1524,13 @@ export function putEmbeddingsBatch(
   updatedAt: number = Date.now(),
 ): void {
   inImmediateTransaction(db, () => {
+    const chunkExists = db.prepare('SELECT 1 AS present FROM chunks WHERE chunk_id = ?')
     const statement = db.prepare(
       `INSERT OR REPLACE INTO chunk_embeddings (chunk_id, model_key, dims, vector_blob, updated_at)
        VALUES (?, ?, ?, ?, ?)`,
     )
     for (const item of items) {
+      if (chunkExists.get(item.chunkId) === undefined) continue
       statement.run(item.chunkId, item.modelKey, item.dims, item.vector, updatedAt)
     }
   })

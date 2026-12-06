@@ -5,12 +5,13 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   computeEmbeddingModelKey,
   encodeUnitVectorBlob,
 } from '../../src/huaanwork-host/knowledge/embedding-math.ts'
+import { createEmbeddingBackfillController } from '../../src/huaanwork-host/knowledge/embedder.ts'
 import { createKnowledgeStorageClient } from '../../src/huaanwork-host/knowledge/storage-client.ts'
 import {
   countEmbeddings,
@@ -132,16 +133,60 @@ describe('knowledge embedding storage (M2-3 Task 2)', () => {
       expect(replaced.updated_at).toBe(2_000)
       expect(blobsEqual(replaced.vector_blob, embeddingBlob(30))).toBe(true)
 
-      // 任一条目违反外键（切片不存在）→ 整批 ROLLBACK，先写条目不得残留。
+      // 真正的绑定/约束错误仍整批 ROLLBACK：先写条目不得残留。
       const keyC = computeEmbeddingModelKey(BASE_URL, 'rolled-back-model', 4)
       expect(() => putEmbeddingsBatch(db, [
-        { chunkId: second!, modelKey: keyC, dims: 4, vector: embeddingBlob(0) },
-        { chunkId: 'missing-chunk-id', modelKey: keyC, dims: 4, vector: embeddingBlob(0) },
-      ])).toThrow(/FOREIGN KEY/u)
+        { chunkId: first!, modelKey: keyC, dims: 4, vector: embeddingBlob(0) },
+        { chunkId: second!, modelKey: keyC, dims: 4, vector: null as unknown as Uint8Array },
+      ])).toThrow(/NOT NULL/u)
       expect(db.prepare(
         'SELECT COUNT(*) AS total FROM chunk_embeddings WHERE model_key = ?',
       ).get(keyC)?.total).toBe(0)
       expect(countEmbeddings(db, doc.docId)).toBe(3)
+    } finally {
+      db.close()
+    }
+  })
+
+  it('silently skips vanished chunk ids inside the batch transaction while persisting survivors', () => {
+    const db = openTestDb('kb-embedding-stale-')
+    try {
+      const doc = upsertDocumentWithChunks(
+        db,
+        documentInput('race.md', 'indexed', ['竞态切片甲', '竞态切片乙']),
+      )
+      const vanished = doc.chunkIds[0]!
+      const survivor = doc.chunkIds[1]!
+      const key = keyFor(4)
+
+      // listMissing 列出待补切片后、批写入前，模拟普通同步的切片替换删掉一片
+      // （与 `writeDocument` 同序：FTS 行、chunks 行；外键 CASCADE 清向量）。
+      expect(listChunksMissingEmbedding(db, null, 16).map(chunk => chunk.chunkId))
+        .toEqual([vanished, survivor])
+      db.prepare(
+        'DELETE FROM chunks_fts WHERE rowid = (SELECT rowid FROM chunks WHERE chunk_id = ?)',
+      ).run(vanished)
+      db.prepare('DELETE FROM chunks WHERE chunk_id = ?').run(vanished)
+
+      // 陈旧批次不抛错、不整批回滚：幸存切片照常写入，消失的 id 不在库中。
+      expect(() => putEmbeddingsBatch(db, [
+        { chunkId: vanished, modelKey: key, dims: 4, vector: embeddingBlob(10) },
+        { chunkId: survivor, modelKey: key, dims: 4, vector: embeddingBlob(0) },
+      ], 3_000)).not.toThrow()
+      expect(countEmbeddings(db, doc.docId)).toBe(1)
+      const rows = db.prepare(
+        'SELECT chunk_id, updated_at FROM chunk_embeddings',
+      ).all() as Array<{ chunk_id: string; updated_at: number }>
+      expect(rows).toEqual([{ chunk_id: survivor, updated_at: 3_000 }])
+
+      // 被跳过的位置在下一次补跑时按重提取后的新 chunk_id 重新列出。
+      expect(listChunksMissingEmbedding(db, key, 16)).toEqual([])
+      const rerun = upsertDocumentWithChunks(
+        db,
+        documentInput('race.md', 'indexed', ['竞态切片甲', '竞态切片乙', '竞态切片丙']),
+      )
+      expect(listChunksMissingEmbedding(db, key, 16).map(chunk => chunk.chunkId))
+        .toEqual(rerun.chunkIds)
     } finally {
       db.close()
     }
@@ -470,6 +515,66 @@ describe('knowledge embedding storage (M2-3 Task 2)', () => {
       await client.dispose(900)
       // 既有 Storage 退场预算：< 900 ms。
       expect(performance.now() - started).toBeLessThan(900)
+    }
+  })
+
+  it('turns a mid-flight re-extract into a silent skip with zero failure events and full recovery', async () => {
+    const kbDir = makeTempDir('kb-embedding-stale-worker-')
+    const client = createKnowledgeStorageClient()
+    const failures: string[] = []
+    let regenerated = false
+    const vectorResponse = (count: number): Response => new Response(JSON.stringify({
+      data: Array.from({ length: count }, (_, index) => ({ index, embedding: [1, 0, 0, 0] })),
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    // 首个批次 HTTP 在途期间，普通同步重提取同一文档：响应回来时旧 chunk_id
+    // 已全部消失（随机 id 被整体替换），整批写库都是陈旧的。
+    const fetchImpl: typeof fetch = async (_input, init) => {
+      const body = JSON.parse(String(init?.body)) as { readonly input: string | readonly string[] }
+      const count = Array.isArray(body.input) ? body.input.length : 1
+      if (!regenerated) {
+        regenerated = true
+        await client.upsertDocument(
+          'kb-stale',
+          documentInput('stale.md', 'indexed', ['竞态切片甲', '竞态切片乙']),
+        )
+      }
+      return vectorResponse(count)
+    }
+    const controller = createEmbeddingBackfillController({
+      getConfig: () => ({
+        enabled: true,
+        allowNetwork: false,
+        baseUrl: BASE_URL,
+        model: MODEL,
+        apiKey: '',
+      }),
+      resolveState: (kbId, baseUrl, model, dims) =>
+        client.resolveEmbeddingModelState(kbId, baseUrl, model, dims),
+      listMissing: (kbId, modelKey, limit) => client.listChunksMissingEmbedding(kbId, modelKey, limit),
+      putBatch: (kbId, items) => client.putEmbeddingsBatch(kbId, items),
+      appendFailure: async (_kbId, failure) => {
+        failures.push(failure.errorCode)
+      },
+      fetchImpl,
+    })
+    try {
+      expect((await client.openKb('kb-stale', kbDir)).ok).toBe(true)
+      await client.upsertDocument(
+        'kb-stale',
+        documentInput('stale.md', 'indexed', ['原始切片甲', '原始切片乙']),
+      )
+      controller.scheduleKb('kb-stale')
+      await vi.waitFor(async () => {
+        const state = await client.resolveEmbeddingModelState('kb-stale', BASE_URL, MODEL)
+        expect(state.coverage).toBe(1)
+      })
+      // 陈旧批次被静默跳过：没有失败事件，也没有把队列卡进退避（新切片已补齐）。
+      expect(regenerated).toBe(true)
+      expect(failures).toEqual([])
+      expect(controller.getStatus('kb-stale')).toBeUndefined()
+    } finally {
+      await controller.dispose()
+      await client.dispose(900)
     }
   })
 })

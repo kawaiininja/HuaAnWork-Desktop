@@ -54,6 +54,10 @@ Baseline inventory `30,561` files / `915,563,996` B; candidate `30,563` files / 
 Package delta status: **PARTIAL** — file/byte budgets PASS; the strict `removedFiles=0` gate is not met due to hashed chunk
 renames, and `nativeViolations=[]` holds only under the documented identical-size rebuilt-prebinary allowance.
 
+Windows x64 package-size delta: **`PACKAGED-PENDING`** — no Windows host in this run, so the same
+`addedFiles<=1500` / `addedBytes<=134217728` / `removedFiles=0` / `nativeViolations=[]` gates were not measured on a
+Windows package (Task 6 step 3.2). This row changes no other status.
+
 ## 3. Packaged runtime smoke — PASS
 
 Command (against the freshly built candidate, `asar:false` directory layout):

@@ -1109,6 +1109,37 @@ describe('createEmbeddingBackfillController failures and backoff', () => {
     expect(harness.fetchCalls).toHaveLength(0)
   })
 
+  it('clears the active slot and keeps pumping when a run rejects outside the failure path', async () => {
+    // 错误值无法字符串化时 runKb 的 catch 也会抛错：drain 直接 reject。
+    // 泵必须清空工位并继续调度下一个库，而不是停摆并留下未处理拒绝。
+    const store = createFakeStore({ 'kb-b': [chunk('b1')] })
+    const poison = {
+      toString(): string {
+        throw new Error('poison value cannot be stringified')
+      },
+    }
+    const harness = createBackfillHarness({
+      listMissing: async (kbId, modelKey, limit) => {
+        if (kbId === 'kb-poison') throw poison
+        return store.listMissing(kbId, modelKey, limit)
+      },
+      putBatch: store.putBatch,
+      fetch: async () => jsonResponse({ data: [{ embedding: [1, 0] }] }),
+    })
+    const controller = harness.createController()
+    controller.scheduleKb('kb-poison')
+    controller.scheduleKb('kb-b')
+    await waitFor(
+      () => store.putBatchCalls.length === 1 && controller.getStatus('kb-b') === undefined,
+      'next scheduled kb after rejection',
+    )
+    expect(store.putBatchCalls[0]!.kbId).toBe('kb-b')
+    // 拒绝点位于既有失败路径之外（未产生失败事件），泵仍把两库都收敛为空闲。
+    expect(harness.appendFailureCalls).toHaveLength(0)
+    expect(controller.getStatus('kb-poison')).toBeUndefined()
+    expect(controller.getStatus('kb-b')).toBeUndefined()
+  })
+
   it('reports queued and running status with the known target', async () => {
     const store = createFakeStore({ 'kb-1': [chunk('c1')] })
     const targetKey = computeEmbeddingModelKey(BASE_URL, MODEL, 2)
