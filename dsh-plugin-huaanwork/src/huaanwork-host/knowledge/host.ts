@@ -1487,7 +1487,10 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
       embedded = await embedQuery(
         { baseUrl: config.baseUrl, model: config.model, apiKey: config.apiKey },
         query,
-        { allowNetwork: config.allowNetwork },
+        {
+          allowNetwork: config.allowNetwork,
+          ...(opts.embeddingFetch === undefined ? {} : { fetchImpl: opts.embeddingFetch }),
+        },
       )
     } catch {
       // 查询 Embedding 失败（超时 / HTTP 错误 / 公网门禁 / 网络错误）：稳定回退纯 FTS。

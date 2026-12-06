@@ -202,6 +202,8 @@ interface HybridFixtureOptions {
   readonly chunkCount?: number
   /** 合成切片正文；缺省为含查询词「季度合规」的可命中文本。 */
   readonly contents?: readonly string[]
+  /** 注入宿主的 Embedding 测试缝；注入后 `/v1/embeddings` 请求（含检索路径）全部走它。 */
+  readonly embeddingFetch?: typeof fetch
 }
 
 async function createHybridFixture(opts: HybridFixtureOptions = {}): Promise<HybridFixture> {
@@ -257,6 +259,7 @@ async function createHybridFixture(opts: HybridFixtureOptions = {}): Promise<Hyb
     writeStableMs: 0,
     reconcileIntervalMs: 600_000,
     watchFactory: (() => createFakeWatcher()) as SyncWatchFactory,
+    ...(opts.embeddingFetch === undefined ? {} : { embeddingFetch: opts.embeddingFetch }),
   })
 
   let host = openHost()
@@ -306,6 +309,7 @@ async function createHybridFixture(opts: HybridFixtureOptions = {}): Promise<Hyb
         writeStableMs: 0,
         reconcileIntervalMs: 600_000,
         watchFactory: (() => createFakeWatcher()) as SyncWatchFactory,
+        ...(opts.embeddingFetch === undefined ? {} : { embeddingFetch: opts.embeddingFetch }),
       })
       host = reopened
       await host.start()
@@ -983,4 +987,43 @@ describe('knowledge hybrid search: failure visibility and dispose budget', () =>
     expect(elapsed).toBeLessThan(DEFAULT_KNOWLEDGE_DISPOSE_BUDGET_MS)
     await fixture.close()
   }, 20_000)
+})
+
+// ---------------------------------------------------------------------------
+// 9. `embeddingFetch` 测试缝：检索路径的 embedQuery 必须走注入 fetch
+// ---------------------------------------------------------------------------
+
+describe('knowledge hybrid search: embeddingFetch test seam', () => {
+  it('sends the search-path query embedding through the injected embeddingFetch and never touches the real endpoint', async () => {
+    const calls: { url: string; body: string }[] = []
+    const embeddingFetch: typeof fetch = async (input, init) => {
+      calls.push({ url: String(input), body: typeof init?.body === 'string' ? init.body : '' })
+      return new Response(JSON.stringify({
+        data: [{ index: 0, embedding: fixedUnitVector(DIMS) }],
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    const contents = Array.from(
+      { length: 4 },
+      (_, index) => `第 ${String(index)} 号切片：资产盘点记录与固定资产编号`,
+    )
+    const fixture = await createHybridFixture({ contents, embeddingFetch })
+    try {
+      const kbId = await firstKbId(fixture)
+      await seedAllEmbeddings(fixture)
+      // 查询词与文档零字面重叠：命中只能来自注入缝返回的向量臂。
+      expect(await fixture.storage.searchFts(kbId, '混合检索库', '旅行报销指引', 60)).toEqual([])
+      const hits = await fixture.host.search({ kbIds: [kbId], query: '旅行报销指引' })
+      expect(hits.length).toBeGreaterThan(0)
+      expect(hits.every((hit) => hit.searchMode === 'hybrid')).toBe(true)
+
+      // 查询 Embedding 恰好经注入缝发出一次（POST /v1/embeddings），本地真实服务零请求：
+      // 若装配漏传 fetchImpl，查询会穿透到全局 fetch 而此处计数为零。
+      expect(calls).toHaveLength(1)
+      expect(calls[0]?.url).toBe(`${fixture.server.baseUrl}/embeddings`)
+      expect(calls[0]?.body).toContain('旅行报销指引')
+      expect(fixture.server.requestCount()).toBe(0)
+    } finally {
+      await fixture.close()
+    }
+  })
 })
