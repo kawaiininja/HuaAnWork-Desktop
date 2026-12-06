@@ -1133,3 +1133,110 @@ describe('createEmbeddingBackfillController failures and backoff', () => {
     await waitFor(() => controller.getStatus('kb-1') === undefined, 'idle status')
   })
 })
+
+describe('createEmbeddingBackfillController mismatch bound', () => {
+  it('bounds an alternating 1024/1536 endpoint, dedupes the failure, and recovers on a matching response', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const dimsA = 1_024
+    const dimsB = 1_536
+    const keyA = computeEmbeddingModelKey(BASE_URL, MODEL, dimsA)
+    const store = createFakeStore({ 'kb-1': [chunk('c1')] })
+    let fetches = 0
+    let phase = 0
+    let stableDims: number | null = null
+    const harness = createBackfillHarness({
+      listMissing: store.listMissing,
+      putBatch: store.putBatch,
+      // 端点像两个副本轮询：请求间交替返回 1024 / 1536 维。
+      fetch: async () => {
+        fetches += 1
+        const dims = stableDims ?? ((fetches + phase) % 2 === 0 ? dimsA : dimsB)
+        return jsonResponse({ data: [{ embedding: new Array<number>(dims).fill(0.5) }] })
+      },
+    })
+    const controller = harness.createController()
+    controller.scheduleKb('kb-1', { modelKey: keyA, dims: dimsA })
+
+    // 第 1 轮：1536 → 1024 → 1536，连续 3 批失配后收敛到 invalid-response
+    // （上限即 3 批，没多打一次探针；所有失配批次零写库）。
+    await waitFor(() => controller.getStatus('kb-1')?.state === 'backoff', 'discard-cap failure')
+    expect(harness.fetchCalls).toHaveLength(3)
+    expect(store.putBatchCalls).toHaveLength(0)
+    expect(harness.appendFailureCalls).toHaveLength(1)
+    expect(harness.appendFailureCalls[0]!.failure).toMatchObject({
+      errorCode: 'invalid-response',
+      modelKey: keyA,
+    })
+    const failedStatus = controller.getStatus('kb-1')!
+    expect(failedStatus).toMatchObject({
+      state: 'backoff',
+      modelKey: keyA,
+      dims: dimsA,
+      lastErrorCode: 'invalid-response',
+      retryAfterMs: 5_000,
+    })
+    expect(failedStatus.lastError).toContain('不一致')
+
+    // 第 2 轮（同一 epoch）：失配计数延续，首个失配批次即再次失败；
+    // 同一签名的失败事件在去重窗口内不重复追加。
+    phase = 1
+    await vi.advanceTimersByTimeAsync(5_000)
+    await waitFor(() => harness.fetchCalls.length === 4, 'fast-fail retry fetch')
+    await waitFor(() => controller.getStatus('kb-1')?.state === 'backoff', 'second backoff')
+    expect(harness.appendFailureCalls).toHaveLength(1)
+    expect(store.putBatchCalls).toHaveLength(0)
+    expect(controller.getStatus('kb-1')).toMatchObject({ state: 'backoff', retryAfterMs: 15_000 })
+
+    // 端点恢复稳定 1024 维后：后续匹配批次清零失配计数并写库，空轮回到空闲。
+    stableDims = dimsA
+    await vi.advanceTimersByTimeAsync(15_000)
+    await waitFor(() => store.putBatchCalls.length === 1, 'recovery write')
+    await waitFor(() => controller.getStatus('kb-1') === undefined, 'idle after recovery')
+    const items = store.putBatchCalls[0]!.items
+    expect(items.map((item) => item.chunkId)).toEqual(['c1'])
+    expect(items[0]!.modelKey).toBe(keyA)
+    expect(items[0]!.dims).toBe(dimsA)
+    expect(harness.fetchCalls).toHaveLength(5)
+    expect(harness.appendFailureCalls).toHaveLength(1)
+  })
+
+  it('resets the discard counter and failure dedupe when the config epoch changes', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const dimsA = 1_024
+    const dimsB = 1_536
+    const keyA = computeEmbeddingModelKey(BASE_URL, MODEL, dimsA)
+    const store = createFakeStore({ 'kb-1': [chunk('c1')] })
+    let fetches = 0
+    let phase = 0
+    const harness = createBackfillHarness({
+      listMissing: store.listMissing,
+      putBatch: store.putBatch,
+      fetch: async () => {
+        fetches += 1
+        const dims = (fetches + phase) % 2 === 0 ? dimsA : dimsB
+        return jsonResponse({ data: [{ embedding: new Array<number>(dims).fill(0.5) }] })
+      },
+    })
+    const controller = harness.createController()
+    controller.scheduleKb('kb-1', { modelKey: keyA, dims: dimsA })
+    await waitFor(() => controller.getStatus('kb-1')?.state === 'backoff', 'first discard-cap failure')
+    expect(harness.fetchCalls).toHaveLength(3)
+    expect(harness.appendFailureCalls).toHaveLength(1)
+
+    // 新配置 epoch：失败签名与失配计数清零、退避计时器撤销、目标重新选取。
+    phase = 1
+    harness.setConfig(enabledConfig({ apiKey: 'rotated-key-123456' }))
+    controller.updateConfig()
+    expect(controller.getStatus('kb-1')).toBeUndefined()
+    expect(vi.getTimerCount()).toBe(0)
+    controller.scheduleKb('kb-1', { modelKey: keyA, dims: dimsA })
+
+    // 新 epoch 下重新累计满 3 次失配才失败（而不是延续旧 epoch 的计数立即失败）。
+    await waitFor(() => controller.getStatus('kb-1')?.state === 'backoff', 'second discard-cap failure')
+    expect(harness.fetchCalls).toHaveLength(6)
+    expect(store.putBatchCalls).toHaveLength(0)
+    expect(harness.appendFailureCalls).toHaveLength(2)
+    expect(harness.appendFailureCalls[1]!.failure.errorCode).toBe('invalid-response')
+    expect(controller.getStatus('kb-1')).toMatchObject({ state: 'backoff', retryAfterMs: 5_000 })
+  })
+})

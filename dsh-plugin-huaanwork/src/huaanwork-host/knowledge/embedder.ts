@@ -20,9 +20,11 @@
  * drain Promise、`configEpoch` 与目标 `model_key`：只有 `resolveState`
  * 找不到 key 时才走首探（`listMissing(..., null, ...)` 由响应揭示 dims）；
  * 目标 key 已明确后，响应 key/dims 失配的批次丢弃且零写库，并按活体 key
- * 重排。连续错误按 5s → 15s → 60s 退避，失败按
- * `(kbId, modelKey, errorCode)` 聚合去重；`cancelAndDrainKb` 在 abort 后
- * 等待循环退出与在途写库完成才 resolve。
+ * 重排；同一库同一 epoch 连续失配达到上限（3 批）后不再无限重排，改走既有
+ * 失败路径（`invalid-response`，绝不写回响应未报告的 key/dims），让退避、
+ * 事件去重与 `getStatus` lastError 暴露给操作者。连续错误按 5s → 15s → 60s
+ * 退避，失败按 `(kbId, modelKey, errorCode)` 聚合去重；`cancelAndDrainKb` 在
+ * abort 后等待循环退出与在途写库完成才 resolve。
  *
  * 本文件会被 Worker/测试以 `.ts` 源码直接加载（Node type-stripping），因此
  * 不得使用 `enum`、构造器参数属性或 `namespace`；纯类型导入必须写
@@ -51,6 +53,12 @@ export const EMBED_BACKFILL_BATCH_SIZE = 16
 const EMBEDDING_RESPONSE_MAX_BYTES = 4 * 1024 * 1024
 /** 连续错误退避：第 1/2/3+ 次分别等待 5s / 15s / 60s。 */
 const EMBED_BACKOFF_DELAYS_MS: readonly number[] = [5_000, 15_000, 60_000]
+/**
+ * 同一库同一 epoch 内连续失配批次的上限：端点持续交替 key/dims（多副本
+ * 轮询、坏代理）时，达到上限即按 `invalid-response` 进入既有失败路径，
+ * 而不是无上限地「丢弃 → 重排」。
+ */
+const EMBED_BACKFILL_MAX_CONSECUTIVE_DISCARDS = 3
 
 export interface EmbeddingEndpointConfig {
   readonly baseUrl: string
@@ -336,6 +344,8 @@ interface BackfillEntry {
   backoffTimer: ReturnType<typeof setTimeout> | null
   retryAfterMs: number | undefined
   consecutiveErrors: number
+  /** 同一 epoch 内连续失配（丢弃并重排）的批次数；匹配批次、空轮或换 epoch 清零。 */
+  consecutiveDiscards: number
   failureSignature: string | null
   lastErrorCode: string | null
   lastError: string | null
@@ -405,6 +415,7 @@ export function createEmbeddingBackfillController(
         backoffTimer: null,
         retryAfterMs: undefined,
         consecutiveErrors: 0,
+        consecutiveDiscards: 0,
         failureSignature: null,
         lastErrorCode: null,
         lastError: null,
@@ -531,6 +542,7 @@ export function createEmbeddingBackfillController(
         )
         if (!isCurrent(entry, epoch)) return
         if (missing.length === 0) {
+          entry.consecutiveDiscards = 0
           clearFailure(entry)
           entry.state = 'idle'
           return
@@ -561,10 +573,25 @@ export function createEmbeddingBackfillController(
           (entry.target.modelKey !== liveKey || entry.target.dims !== dims)
         ) {
           // 目标 key 已明确（预选或首探后）：失配批次零写库、丢弃，按活体 key 重排。
+          entry.consecutiveDiscards += 1
+          if (entry.consecutiveDiscards >= EMBED_BACKFILL_MAX_CONSECUTIVE_DISCARDS) {
+            // 端点持续交替 key/dims 时收敛到失败路径：进入既有 5s → 15s → 60s
+            // 退避、`(kbId, modelKey, errorCode)` 事件去重与 getStatus lastError，
+            // 而不是每次仅凭网络 RTT 节流地无限「存储读 + HTTP」重排本轮。
+            await recordFailure(
+              entry,
+              'invalid-response',
+              `连续 ${entry.consecutiveDiscards} 批 Embedding 响应模型键/维度与目标不一致，已暂停本轮补跑`,
+              epoch,
+            )
+            return
+          }
           entry.target = { modelKey: liveKey, dims }
           await yieldToEventLoop()
           continue
         }
+        // 批次与目标一致：连续失配计数清零。
+        entry.consecutiveDiscards = 0
         entry.target = { modelKey: liveKey, dims }
         const items: EmbeddingWriteItem[] = missing.map((item, index) => ({
           chunkId: item.chunkId,
@@ -613,6 +640,7 @@ export function createEmbeddingBackfillController(
       // 端点身份已变，旧 target（baseUrl/model 派生）不再有效。
       entry.target = null
       entry.consecutiveErrors = 0
+      entry.consecutiveDiscards = 0
       entry.failureSignature = null
       entry.lastErrorCode = null
       entry.lastError = null
