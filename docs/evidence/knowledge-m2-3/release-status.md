@@ -2,24 +2,21 @@
 
 - Date: 2026-12-06
 - Branch: `feat/knowledge-base-m2-3-embedding-hybrid-search`
-- Candidate HEAD: `cb721410f9` (feat(client): add knowledge enhancement settings UI for vision and embedding)
+- Code HEAD (headless gate): `9c7348f6f3` (`fix(knowledge): reset embedding mismatch discard cap across backoff retries`; the subsequent docs commit adds only review/status docs and is re-verified by `corepack yarn check`)
+- Packaged evidence SHA: `cb721410f9` (`feat(client): add knowledge enhancement settings UI for vision and embedding`) — commits `0b05de8d8c` and `9c7348f6f3` subsequently modified `Settings.tsx`, `embedder.ts`, and `storage-db.ts`, so the macOS package-size delta (`## 2`) and `packaged-smoke.log` (`## 3`) predate those fixes and must be rebuilt/re-run before release
 - Package baseline: `e1daae8403` (merge-base of `master` and HEAD; the docs commit is not on `master`)
 - Host: macOS arm64 (os 27.0.0), Node `v22.23.2` (`node -v` on the shell PATH this run used), Yarn `4.18.0` via Corepack
 - Status vocabulary: `PASS` / `PARTIAL` / `PENDING` / `BLOCKED` only. No item was fabricated or upgraded.
 
-## 1. Headless gates (Steps 1-2, executed before this evidence task)
+## 1. Headless gates (executed sequentially on Code HEAD `9c7348f6f3`)
 
 | Command | Exit | Result |
 | --- | --- | --- |
-| 13 targeted knowledge/settings spec files (`vitest run ...`) | not captured as an `EXIT=` line; summary is clean | 13/13 files, 347/347 tests passed, 0 failed, 0 skipped |
-| `tsc -p tsconfig.tests.client.json --noEmit` | `TSC_TESTS_CLIENT_EXIT=0` | PASS |
-| `tsc -p tsconfig.tests.json --noEmit` | `TSC_TESTS_EXIT=0` | PASS |
-| `typecheck` (all tsconfigs) | `TYPECHECK_EXIT=0` | PASS |
-| `env -u ELECTRON_RUN_AS_NODE corepack yarn check` (full root gate) | `CHECK_EXIT=0` | 367 files / 5,801 tests: 5,786 passed, 15 skipped, 0 failed |
-| `git diff --check` | `DIFF_CHECK_EXIT=0` | PASS |
+| 13 targeted knowledge/settings spec files (`vitest run ...`) | `TARGETED_13_EXIT=0` | 13/13 files, 351/351 tests passed, 0 failed, 0 skipped |
+| `env -u ELECTRON_RUN_AS_NODE corepack yarn check` (full root gate, includes `build` + 6-project `typecheck` + `verify:*` + all workspace tests) | `YARN_CHECK_EXIT=0` | Desktop 363/367 files passed (4 skipped), 5,790 passed / 15 skipped (5,805), 0 failed; `dsh-community-market` 13/303; `market-server` 14/244; `update-server` 5/88; `agent-catalog-server` 7/112; all `node --test` suites (incl. `verify:host` 62/62, `catalog-signing` 13/13, `agent-package-format` 35/35, `skill-format` 50/50, `agent-catalog-admin` 15/15) 0 failed |
+| `git diff --check` | `DIFF_CHECK_EXIT=0` | PASS (`git status --short` clean) |
 
-Source logs: `.superpowers/sdd/2026-11-30-knowledge-base-m2-3-embedding-hybrid-search-settings/task-6-step1-tests.log`,
-`task-6-step1-tsc.log`, `task-6-step2-check.log` (local session artifacts, not committed; the summary numbers are quoted here).
+Note: An earlier headless run on `cb721410f9` (347/347 targeted; 5,786/5,801 Desktop) was superseded by the `9c7348f6f3` rerun above after final-review fixes (`0b05de8d8c` +3 tests, `9c7348f6f3` +1 test). No unverified local-only log files are referenced.
 
 ## 2. Package size delta — macOS arm64
 
@@ -58,7 +55,7 @@ Windows x64 package-size delta: **`PACKAGED-PENDING`** — no Windows host in th
 `addedFiles<=1500` / `addedBytes<=134217728` / `removedFiles=0` / `nativeViolations=[]` gates were not measured on a
 Windows package (Task 6 step 3.2). This row changes no other status.
 
-## 3. Packaged runtime smoke — PASS
+## 3. Packaged runtime smoke — PASS on `cb721410f9` (predates final fixes; re-run required before release)
 
 Command (against the freshly built candidate, `asar:false` directory layout):
 
@@ -116,7 +113,7 @@ unrun; nothing is claimed as PASS.
 
 ## 8. Status statement
 
-- Merging with `PENDING` items is not a release `PASS`. This document records the evaluated evidence only.
+- Merging with `PENDING` items or `cb721410f9`-anchored packaged evidence requires explicit Owner confirmation (following M2-2 precedent) and is not a release `PASS`. This document records the evaluated evidence only; pre-release re-packaging and re-verification on the final commit remain mandatory.
 - `Waived` was not granted; no Owner ruling was made in this task, so no waiver is claimed.
 - The baseline worktree `.sdd/knowledge-m2-3-baseline` (at `e1daae8403`) is a local temporary artifact, ignored via
   `.git/info/exclude` on this machine, and was removed after the inventories were captured. Cross-machine reruns must ignore
