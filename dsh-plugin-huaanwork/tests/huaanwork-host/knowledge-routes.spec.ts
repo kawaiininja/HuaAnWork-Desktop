@@ -1,18 +1,20 @@
 /**
- * M1-3 Task 5：知识库 16 条表内路由、五项后端能力与实时推送。
+ * M1-3 Task 5：知识库表内路由、五项后端能力与实时推送（M2-3 Task 4 增补第 18 条
+ * `knowledge.testEmbedding`，表内路由共 18 条、ROUTE_TABLE 110 条）。
  *
  * 规格依据：`docs/superpowers/specs/2026-11-24-knowledge-base-design.md` §7.1 / §8.3 / §9.3。
  *
  * 装配生产接线（真实 KnowledgeHost + Storage Worker + Extraction Worker + SyncEngine +
  * KnowledgeOrganizer + TurnScheduler），只用 fake AgentHandle 驱动整理槽，不调用模型：
- * - 16 条 M1-3 路由的顶层键集合与错误码，以及 M2-2 第 17 条 `knowledge.retrySkipped`；
+ * - M1-3 路由的顶层键集合与错误码，以及 M2-2 第 17 条 `knowledge.retrySkipped`；
+ * - M2-3 第 18 条 `knowledge.testEmbedding` 的成功/失败线缆、公网门禁与不写设置；
  * - `knowledge.chunk` 四分支结构化响应；
  * - `organize` 非阻塞返回、后台异常不产生未处理拒绝、`organizeCancel` 不排手动队列；
  * - `wikiTree` 可读名 / 符号链接拒绝 / reset pending 拒绝；
  * - `wikiFile` 版本指纹、`reveal` 的 getDoc 与边界拒绝；
  * - `knowledge/changed` 合并帧与 `quarantined-errors` 只覆 `watching`。
  */
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -1334,8 +1336,8 @@ function settingsWithBaseUrl(baseUrl: string): Record<string, unknown> {
 }
 
 describe('knowledge.retrySkipped route contract and host close-out (M2-2 Task 6)', () => {
-  it('registers the 109th route as POST /huaanwork/knowledge/retrySkipped and maps rejection codes', async () => {
-    expect(ROUTE_TABLE).toHaveLength(109)
+  it('keeps knowledge.retrySkipped registered (ROUTE_TABLE now 110) and maps rejection codes', async () => {
+    expect(ROUTE_TABLE).toHaveLength(110)
     const route = ROUTE_TABLE.find(entry => entry.method === 'knowledge.retrySkipped')
     expect(route).toBeDefined()
     expect(route).toMatchObject({ http: 'POST', path: '/huaanwork/knowledge/retrySkipped' })
@@ -1786,4 +1788,183 @@ describe('knowledge.retrySkipped route contract and host close-out (M2-2 Task 6)
       await harness.close()
     }
   }, 60_000)
+})
+
+
+// ---------------------------------------------------------------------------
+// 9. M2-3 Task 4：knowledge.testEmbedding（第 110 条路由）
+// ---------------------------------------------------------------------------
+
+/** 本地 `/v1/embeddings` 假服务：成功返回 8 维单位向量，或按模式伪造失败。 */
+async function startEmbeddingStubServer(opts: {
+  readonly failStatus?: number
+} = {}): Promise<{
+  readonly baseUrl: string
+  readonly requestCount: () => number
+  readonly close: () => Promise<void>
+}> {
+  let requests = 0
+  const server = createServer((req, res) => {
+    req.resume()
+    req.on('end', () => {
+      requests += 1
+      if (opts.failStatus !== undefined) {
+        res.writeHead(opts.failStatus, { 'content-type': 'text/plain' })
+        res.end('sk-live-abcdefghijklmnop upstream failure body')
+        return
+      }
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ data: [{ index: 0, embedding: [1, 0, 0, 0, 0, 0, 0, 0] }] }))
+    })
+  })
+  await new Promise<void>((resolve) => {
+    server.listen(0, '127.0.0.1', () => resolve())
+  })
+  const address = server.address() as AddressInfo
+  return {
+    baseUrl: `http://127.0.0.1:${String(address.port)}/v1`,
+    requestCount: () => requests,
+    close: () => new Promise<void>((resolve) => {
+      server.close(() => resolve())
+      server.closeAllConnections()
+    }),
+  }
+}
+
+describe('knowledge.testEmbedding route contract and wire mapping (M2-3 Task 4)', () => {
+  it('registers the 110th route and serves the success wire keys {ok,dims,latencyMs} without writing settings', async () => {
+    expect(ROUTE_TABLE).toHaveLength(110)
+    const route = ROUTE_TABLE.find(entry => entry.method === 'knowledge.testEmbedding')
+    expect(route).toMatchObject({ http: 'POST', path: '/huaanwork/knowledge/testEmbedding' })
+    const stub = await startEmbeddingStubServer()
+    const harness = await createHarness()
+    try {
+      const settingsPath = join(harness.profileDir, 'huaanwork-settings.json')
+      const before = readFileSync(settingsPath, 'utf8')
+      const result = await route!.handler(
+        {
+          params: {},
+          body: { base_url: stub.baseUrl, model: 'embed-model', api_key: '' },
+          query: new URLSearchParams(),
+        } as never,
+        harness.routeCtx,
+      ) as Record<string, unknown>
+      // R-2：内部 modelKey 绝不跨线缆；成功键恰好 {ok,dims,latencyMs}。
+      expect(routeKeys(result)).toEqual(['dims', 'latencyMs', 'ok'])
+      expect(result['ok']).toBe(true)
+      expect(result['dims']).toBe(8)
+      expect(typeof result['latencyMs']).toBe('number')
+      expect(String(result['latencyMs'])).not.toBe('NaN')
+      expect(stub.requestCount()).toBe(1)
+      // 测试连接绝不写设置。
+      expect(readFileSync(settingsPath, 'utf8')).toBe(before)
+    } finally {
+      await harness.dispose()
+      await stub.close()
+    }
+  })
+
+  it('maps failures to {ok,errorCode,error} with masking, public-network gate and no settings write', async () => {
+    expect(ROUTE_TABLE).toHaveLength(110)
+    const route = ROUTE_TABLE.find(entry => entry.method === 'knowledge.testEmbedding')
+    const stub = await startEmbeddingStubServer({ failStatus: 500 })
+    const harness = await createHarness()
+    try {
+      const settingsPath = join(harness.profileDir, 'huaanwork-settings.json')
+      const before = readFileSync(settingsPath, 'utf8')
+
+      // 公网地址 + allow_network=false：被门禁拦下，零请求。
+      const blocked = await route!.handler(
+        {
+          params: {},
+          body: { base_url: 'https://api.embedding.example.com/v1', model: 'embed-model', api_key: 'sk-secret-value' },
+          query: new URLSearchParams(),
+        } as never,
+        harness.routeCtx,
+      ) as Record<string, unknown>
+      expect(routeKeys(blocked)).toEqual(['error', 'errorCode', 'ok'])
+      expect(blocked['ok']).toBe(false)
+      expect(blocked['errorCode']).toBe('network-blocked')
+      expect(String(blocked['error'])).toContain('仅局域网')
+      expect(JSON.stringify(blocked)).not.toContain('sk-secret-value')
+      expect(stub.requestCount()).toBe(0)
+
+      // 上游 500：只回脱敏状态错，绝不回显响应体或密钥。
+      const upstream = await route!.handler(
+        {
+          params: {},
+          body: { base_url: stub.baseUrl, model: 'embed-model', api_key: 'sk-live-abcdefghijklmnop' },
+          query: new URLSearchParams(),
+        } as never,
+        harness.routeCtx,
+      ) as Record<string, unknown>
+      expect(routeKeys(upstream)).toEqual(['error', 'errorCode', 'ok'])
+      expect(upstream['ok']).toBe(false)
+      expect(upstream['errorCode']).toBe('http-error')
+      expect(String(upstream['error'])).toContain('HTTP 500')
+      expect(JSON.stringify(upstream)).not.toContain('sk-live-abcdefghijklmnop')
+      expect(stub.requestCount()).toBe(1)
+      expect(readFileSync(settingsPath, 'utf8')).toBe(before)
+    } finally {
+      await harness.dispose()
+      await stub.close()
+    }
+  })
+
+  it('rejects malformed request bodies with 400 bad-request', async () => {
+    expect(ROUTE_TABLE).toHaveLength(110)
+    const route = ROUTE_TABLE.find(entry => entry.method === 'knowledge.testEmbedding')
+    const harness = await createHarness()
+    try {
+      await expectRouteError(route!.handler(
+        { params: {}, body: { model: 'embed-model' }, query: new URLSearchParams() } as never,
+        harness.routeCtx,
+      ), 400, 'bad-request')
+      await expectRouteError(route!.handler(
+        { params: {}, body: { base_url: 'http://127.0.0.1:9/v1', model: 'embed-model', api_key: 42 }, query: new URLSearchParams() } as never,
+        harness.routeCtx,
+      ), 400, 'bad-request')
+      await expectRouteError(route!.handler(
+        { params: {}, body: ['not-an-object'], query: new URLSearchParams() } as never,
+        harness.routeCtx,
+      ), 400, 'bad-request')
+    } finally {
+      await harness.dispose()
+    }
+  })
+
+  it('settings.set refreshes the knowledge host on knowledge_embedding but stays silent for unrelated fields', async () => {
+    const harness = await createHarness()
+    const route = ROUTE_TABLE.find(entry => entry.method === 'settings.set')
+    expect(route).toBeDefined()
+    const notify = vi.spyOn(harness.host, 'notifySettingsChanged')
+    try {
+      // 携带 knowledge_embedding：必须走 Host 统一入口换代补跑配置并重排补跑。
+      await route!.handler(
+        {
+          params: {},
+          body: {
+            knowledge_embedding: {
+              enabled: false,
+              base_url: 'http://127.0.0.1:9/v1',
+              model: 'embed-model',
+              api_key: '',
+            },
+          },
+          query: new URLSearchParams(),
+        } as never,
+        harness.routeCtx,
+      )
+      expect(notify).toHaveBeenCalledTimes(1)
+      // 无关字段：写盘成功但绝不触发知识库重算/推送。
+      await route!.handler(
+        { params: {}, body: { max_concurrent_turns: 2 }, query: new URLSearchParams() } as never,
+        harness.routeCtx,
+      )
+      expect(notify).toHaveBeenCalledTimes(1)
+    } finally {
+      notify.mockRestore()
+      await harness.dispose()
+    }
+  })
 })

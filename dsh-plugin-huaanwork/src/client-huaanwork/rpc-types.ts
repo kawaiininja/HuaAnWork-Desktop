@@ -858,6 +858,15 @@ export type KnowledgeWikiCitationWire = {
 
 export type KnowledgeCitationWire = KnowledgeChunkCitationWire | KnowledgeWikiCitationWire
 
+/**
+ * `knowledge.testEmbedding` 的线缆结果（M2-3 Task 4 / R-2）：
+ * 成功 `{ok,dims,latencyMs}`、失败 `{ok,errorCode,error}`；内部 `modelKey` 与
+ * 未映射的 `message` 字段绝不跨线缆，`error` 是经 `maskSecrets` 的短消息。
+ */
+export type TestEmbeddingResult =
+  | { readonly ok: true; readonly dims: number; readonly latencyMs: number }
+  | { readonly ok: false; readonly errorCode: string; readonly error: string }
+
 /** 事件归属会话：token/tool/diff/session 事件携带发起回合的会话 id，前端与收集器据此归因。 */
 export type RpcEvent =
   | { event: "token"; text: string; sessionId?: string; roundKey?: number }

@@ -73,7 +73,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-// —— 与 huaanwork-host/routes.ts ROUTE_TABLE 一一对应的期望表(109 项)——
+// —— 与 huaanwork-host/routes.ts ROUTE_TABLE 一一对应的期望表(110 项)——
 const EXPECTED_ROUTES: Record<string, { http: string; path: string }> = {
   'workspace.open': { http: 'POST', path: '/huaanwork/workspace/open' },
   'workspace.close': { http: 'POST', path: '/huaanwork/workspace/close' },
@@ -182,13 +182,14 @@ const EXPECTED_ROUTES: Record<string, { http: string; path: string }> = {
   'knowledge.events': { http: 'GET', path: '/huaanwork/knowledge/events' },
   'knowledge.chunk': { http: 'GET', path: '/huaanwork/knowledge/chunk' },
   'knowledge.reveal': { http: 'POST', path: '/huaanwork/knowledge/reveal' },
+  'knowledge.testEmbedding': { http: 'POST', path: '/huaanwork/knowledge/testEmbedding' },
   'session.knowledge.get': { http: 'GET', path: '/huaanwork/session/knowledge/get' },
   'session.knowledge.set': { http: 'POST', path: '/huaanwork/session/knowledge/set' },
 }
 
 describe('rpcCall 路由映射', () => {
-  test('全表 109 项与 ROUTE_TABLE 一一对应', () => {
-    expect(Object.keys(ROUTES)).toHaveLength(109)
+  test('全表 110 项与 ROUTE_TABLE 一一对应', () => {
+    expect(Object.keys(ROUTES)).toHaveLength(110)
     const actual = Object.fromEntries(
       Object.entries(ROUTES).map(([method, route]) => [method, { http: route.http, path: route.path }]),
     )
