@@ -36,10 +36,17 @@ Baseline inventory `30,561` files / `915,563,996` B; candidate `30,563` files / 
 - `budgetViolations`: `[]`; `changedFiles`: 16; `changedBytes`: +138,979; `netBytes`: +172,065.
 - Added payload is the new `lib/embedding-math-<hash>.js` module (+`.map`) and the renamed chunks; changed files include
   `lib/client.js` (+18,669 B), `lib/huaanwork-host/index.js` (+30,833 B), `lib/huaanwork-host/knowledge/storage-worker.js` (+9,489 B),
-  and small `skills/nuwa-skill/*` text deltas (market pin moved between merge-base and HEAD).
+  and four `skills/nuwa-skill/*` text deltas totaling +971 B. Those four are local line-ending residue, not source change and
+  not dependency movement: the main worktree's tracked `skills/nuwa-skill/{SKILL.md,LICENSE,assets/banner.svg,scripts/download_subtitles.sh}`
+  are CRLF on disk (Git-clean because `.gitattributes` `* text=auto eol=lf` normalizes them), while the baseline worktree's fresh
+  checkout is LF. The four byte deltas equal the CRLF line counts exactly (+663/+21/+232/+55 = +971 B), the baseline inventory
+  hash equals the `e1daae8403` LF blob (`29cbfe1f…`), and the candidate hash equals the CRLF working-tree file (`904d0438…`).
+  The candidate build packaged them from the main worktree as-is. `dshmarket` is `1.85.2` at both SHAs, and no branch commit
+  touches `dsh-plugin-huaanwork/skills` or any manifest/lockfile; a clean-worktree candidate rebuild would drop these four entries.
 - Build hygiene note: the first candidate build accidentally packaged a stale `darwin-x64` fs-ext prebuild left in local
-  `node_modules` (dated 2026-11-29; `prepare-fs-ext` does not cross-compile). It was removed and the candidate rebuilt, so the
-  recorded delta reflects source changes, not local residue.
+  `node_modules` (dated 2026-11-29; `prepare-fs-ext` does not cross-compile). It was removed and the candidate rebuilt, so that
+  residue is not in the recorded delta. The four `skills/nuwa-skill/*` CRLF entries above remain in the delta as disclosed local
+  line-ending residue; packaging from a clean worktree would drop them.
 - Evidence JSON: `package-baseline-darwin-arm64.json`, `package-candidate-darwin-arm64.json`,
   `package-delta-darwin-arm64.json` (raw, `ok=false`), `package-delta-darwin-arm64-allowed-rebuild.json`
   (allowance applied; still `ok=false` solely from the removal gate above).
