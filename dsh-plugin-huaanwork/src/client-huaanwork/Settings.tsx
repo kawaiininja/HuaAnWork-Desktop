@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { ThemePref } from "./logic/accountStatus.ts";
+import { looksLikeLanUrl } from "./logic/agentsLogic.ts";
+import type { TestEmbeddingResult } from "./rpc-types.ts";
 import { rpcCall } from "./api.ts";
 import QualitySection from "./QualitySection.tsx";
 
@@ -16,8 +18,16 @@ export type ModelEntry = {
   base_url: string;
   model: string;
   api_key: string;
-  /** 既有视觉能力标记（M2-2）：编辑现有模型时必须原样保留，不在本表单新增控件。 */
+  /** 视觉能力标记（M2-2）：模型表单勾选/取消；未定义等同 false。 */
   supports_vision?: boolean;
+};
+
+/** 知识库 Embedding 配置（M2-3）：与宿主 `KnowledgeEmbeddingSettings` 同形，保存时整对象提交。 */
+export type KnowledgeEmbeddingPayload = {
+  enabled: boolean;
+  base_url: string;
+  model: string;
+  api_key: string;
 };
 
 export type ModelSettingsPayload = {
@@ -34,6 +44,10 @@ export type ModelSettingsPayload = {
   guard_mode?: string;
   /** 同时执行的项目任务上限；宿主写入生效值（1–8，缺省 3）。 */
   max_concurrent_turns?: number;
+  /** 知识库视觉转写选用的模型条目 id：缺省 ""（自动跟随当前激活模型）。 */
+  knowledge_vision_model_id?: string;
+  /** 知识库 Embedding 配置：缺省停用；保存必须整对象提交（宿主按整对象替换）。 */
+  knowledge_embedding?: KnowledgeEmbeddingPayload;
 };
 
 const DEFAULT_BASE_URL = "http://127.0.0.1:11434/v1";
@@ -89,6 +103,88 @@ export function applySettingsModels(settings: ModelSettingsPayload): {
     label: modelDisplayName(active, settings.model || "未设置模型"),
   };
 }
+
+/** Embedding 配置的零值：停用且三字段为空（与宿主 `DEFAULT_KNOWLEDGE_EMBEDDING` 一致）。 */
+const EMPTY_KNOWLEDGE_EMBEDDING: KnowledgeEmbeddingPayload = {
+  enabled: false,
+  base_url: "",
+  model: "",
+  api_key: "",
+};
+
+/** 把 `settings.get` 的不确定载荷收敛成完整四字段；非对象整体回到零值。 */
+function normalizeKnowledgeEmbedding(value: unknown): KnowledgeEmbeddingPayload {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return { ...EMPTY_KNOWLEDGE_EMBEDDING };
+  const record = value as Record<string, unknown>;
+  return {
+    enabled: record.enabled === true,
+    base_url: typeof record.base_url === "string" ? record.base_url : "",
+    model: typeof record.model === "string" ? record.model : "",
+    api_key: typeof record.api_key === "string" ? record.api_key : "",
+  };
+}
+
+/**
+ * 生效视觉状态的浏览器侧镜像：与 M2-2 宿主 `resolveVisionModel` 同规则（空 id 跟随
+ * 激活模型；显式 id 只认同时存在且 `supports_vision === true` 的条目），任何不满足
+ * 一律视为未启用，绝不回落普通文本模型。宿主模块 `vision-config.ts` 拉 `node:crypto`，
+ * 因此这里只能内联推导，不能 import。
+ */
+function resolveVisionDisplay(
+  models: ModelEntry[],
+  activeId: string,
+  savedId: string,
+): { readonly savedId: string; readonly enabled: boolean; readonly invalid: boolean } {
+  if (savedId === "") {
+    const active = models.find((entry) => entry.id === activeId);
+    return { savedId, enabled: active?.supports_vision === true, invalid: false };
+  }
+  const target = models.find((entry) => entry.id === savedId);
+  const enabled = target?.supports_vision === true;
+  return { savedId, enabled, invalid: !enabled };
+}
+
+function visionStatusText(
+  state: ReturnType<typeof resolveVisionDisplay>,
+  models: ModelEntry[],
+): string {
+  if (state.savedId === "") {
+    return state.enabled ? "已生效：跟随当前激活模型" : "未启用（当前激活模型不支持视觉）";
+  }
+  if (!state.enabled) {
+    return "未启用（已保存的视觉模型已失效：模型已删除或未勾选视觉支持）";
+  }
+  const target = models.find((entry) => entry.id === state.savedId);
+  return `已生效：使用所选视觉模型（${modelDisplayName(target)}）`;
+}
+
+/** Embedding 开关三项状态：停用保留配置 / 启用但地址或模型不完整 / 已启用。 */
+function embeddingStatusText(draft: KnowledgeEmbeddingPayload): { readonly text: string; readonly tone: string } {
+  if (!draft.enabled) return { text: "已停用，配置已保留", tone: "off" };
+  if (!draft.base_url.trim() || !draft.model.trim()) return { text: "配置未完整", tone: "warn" };
+  return { text: "已启用：语义向量检索参与知识库检索", tone: "on" };
+}
+
+/**
+ * `knowledge.testEmbedding` 稳定 errorCode → 自有中文。已知 code 不展示上游整句
+ * （共享 mask 对默认端口 URL 有尾随中文吞并缺陷）；未知 code 才回落脱敏 `error`。
+ */
+const TEST_EMBEDDING_ERROR_TEXT: Readonly<Record<string, string>> = {
+  "network-blocked": "网络被拦截：当前未允许接入公网，仅本机与局域网端点可用",
+  "invalid-url": "接口地址无效",
+  "invalid-response": "Embedding 响应无效",
+  timeout: "连接超时",
+  aborted: "请求已取消",
+  "network-error": "网络请求失败",
+  "redirect-blocked": "服务返回重定向，已按安全策略拦截",
+  "http-error": "服务返回错误状态",
+};
+
+type EmbeddingTestState =
+  | { readonly status: "idle" }
+  | { readonly status: "pending" }
+  | { readonly status: "ok"; readonly dims: number; readonly latencyMs: number }
+  | { readonly status: "error"; readonly text: string; readonly jump: boolean };
 
 type Draft = {
   id: string;
@@ -352,6 +448,14 @@ export default function Settings({
   const [workAllowNetwork, setWorkAllowNetwork] = useState(false);
   const [keepAwake, setKeepAwakeSetting] = useState(true);
   const [maxConcurrentTurns, setMaxConcurrentTurns] = useState(DEFAULT_MAX_CONCURRENT_TURNS);
+  /** 已保存的视觉模型 id（生效状态只按宿主已持久化的值展示）。 */
+  const [visionSavedId, setVisionSavedId] = useState("");
+  /** 下拉框草稿：点「保存知识库设置」才提交。 */
+  const [visionSelection, setVisionSelection] = useState("");
+  const [embeddingDraft, setEmbeddingDraft] = useState<KnowledgeEmbeddingPayload>({
+    ...EMPTY_KNOWLEDGE_EMBEDDING,
+  });
+  const [embeddingTest, setEmbeddingTest] = useState<EmbeddingTestState>({ status: "idle" });
   const [currentPassword, setCurrentPassword] = useState("");
   const [nextPassword, setNextPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -376,11 +480,35 @@ export default function Settings({
         setWorkAllowNetwork(payload.allow_network === true);
         setKeepAwakeSetting(payload.keep_awake !== false);
         setMaxConcurrentTurns(payload.max_concurrent_turns ?? DEFAULT_MAX_CONCURRENT_TURNS);
+        const visionId =
+          typeof payload.knowledge_vision_model_id === "string" ? payload.knowledge_vision_model_id : "";
+        setVisionSavedId(visionId);
+        setVisionSelection(visionId);
+        setEmbeddingDraft(normalizeKnowledgeEmbedding(payload.knowledge_embedding));
       } catch (error) {
         setStatus(error instanceof Error ? error.message : String(error));
       }
     })();
   }, []);
+
+  /**
+   * 从「权限」等其它分区切回「模型」时重读 `allow_network`：局域网告警必须基于
+   * 最新开关，而不是挂载时的旧值。只刷新开关，不动未保存的 Embedding 草稿。
+   */
+  const previousSection = useRef(section);
+  useEffect(() => {
+    const previous = previousSection.current;
+    previousSection.current = section;
+    if (section !== "model" || previous === "model") return;
+    void (async () => {
+      try {
+        const payload = await rpcCall<ModelSettingsPayload>("settings.get");
+        setWorkAllowNetwork(payload.allow_network === true);
+      } catch (error) {
+        setStatus(error instanceof Error ? error.message : String(error));
+      }
+    })();
+  }, [section]);
 
   /** 公网开关：持久化到 settings.json，并同步 App 侧 composer 的局域网指示。 */
   async function toggleWorkNetwork(next: boolean) {
@@ -480,6 +608,63 @@ export default function Settings({
     }
   }
 
+  /** 测试连接：只读当前草稿，允许停用状态与空 api_key；绝不写设置。 */
+  async function testEmbeddingConnection() {
+    const baseUrl = embeddingDraft.base_url.trim();
+    const model = embeddingDraft.model.trim();
+    if (!baseUrl || !model) {
+      setEmbeddingTest({ status: "error", text: "请先填写接口地址与模型名称", jump: false });
+      return;
+    }
+    setEmbeddingTest({ status: "pending" });
+    try {
+      const result = await rpcCall<TestEmbeddingResult>("knowledge.testEmbedding", {
+        base_url: baseUrl,
+        model,
+        api_key: embeddingDraft.api_key,
+      });
+      if (result.ok) {
+        setEmbeddingTest({ status: "ok", dims: result.dims, latencyMs: result.latencyMs });
+        return;
+      }
+      setEmbeddingTest({
+        status: "error",
+        text: TEST_EMBEDDING_ERROR_TEXT[result.errorCode] ?? result.error,
+        jump: result.errorCode === "network-blocked",
+      });
+    } catch (error) {
+      setEmbeddingTest({
+        status: "error",
+        text: error instanceof Error ? error.message : String(error),
+        jump: false,
+      });
+    }
+  }
+
+  /**
+   * 一次 `settings.set` 同时提交视觉模型 id 与完整四字段 Embedding 配置：宿主按
+   * 整对象替换 `knowledge_embedding`，缺字段会清空同级配置，因此绝不拆开提交。
+   */
+  async function saveKnowledgeSettings() {
+    try {
+      const payload = await rpcCall<ModelSettingsPayload>("settings.set", {
+        knowledge_vision_model_id: visionSelection,
+        knowledge_embedding: { ...embeddingDraft },
+      });
+      const savedVisionId =
+        typeof payload.knowledge_vision_model_id === "string"
+          ? payload.knowledge_vision_model_id
+          : visionSelection;
+      setVisionSavedId(savedVisionId);
+      setVisionSelection(savedVisionId);
+      setEmbeddingDraft(normalizeKnowledgeEmbedding(payload.knowledge_embedding ?? embeddingDraft));
+      applyPayload(payload);
+      setStatus("知识库设置已保存");
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error));
+    }
+  }
+
   async function changeTheme(next: ThemePref) {
     try {
       await onThemeChange(next);
@@ -507,6 +692,14 @@ export default function Settings({
       setStatus(error instanceof Error ? error.message : String(error));
     }
   }
+
+  const visionModels = models.filter((entry) => entry.supports_vision === true);
+  const visionDisplay = resolveVisionDisplay(models, activeId, visionSavedId);
+  const embeddingStatus = embeddingStatusText(embeddingDraft);
+  const showLanWarning =
+    !workAllowNetwork &&
+    embeddingDraft.base_url.trim() !== "" &&
+    !looksLikeLanUrl(embeddingDraft.base_url);
 
   return (
     <div className="settings-overlay" role="dialog" aria-label="设置">
@@ -546,7 +739,12 @@ export default function Settings({
                             {entry.base_url ? ` · ${entry.base_url}` : ""}
                           </div>
                         </div>
-                        {entry.id === activeId ? <span className="model-badge">当前</span> : null}
+                        <div className="model-card-badges">
+                          {entry.supports_vision === true ? (
+                            <span className="model-badge vision">视觉</span>
+                          ) : null}
+                          {entry.id === activeId ? <span className="model-badge">当前</span> : null}
+                        </div>
                       </div>
                       <div className="row">
                         {entry.id === activeId ? null : (
@@ -615,6 +813,14 @@ export default function Settings({
                         onChange={(event) => setDraft({ ...draft, api_key: event.target.value })}
                       />
                     </label>
+                    <label className="model-vision-field">
+                      <input
+                        type="checkbox"
+                        checked={draft.supports_vision === true}
+                        onChange={(event) => setDraft({ ...draft, supports_vision: event.target.checked })}
+                      />
+                      支持视觉转写（supports_vision）
+                    </label>
                     <div className="row">
                       <button type="submit">保存</button>
                       <button type="button" onClick={() => setDraft(null)}>
@@ -643,6 +849,139 @@ export default function Settings({
                   />
                 </label>
                 <p className="hint">同一时间可以执行的项目任务数；超出范围按 1 或 8 生效。</p>
+                <div className="kb-settings" role="group" aria-label="知识库增强">
+                  <h3>知识库增强</h3>
+                  <div className="kb-settings-block">
+                    <h4>视觉转写</h4>
+                    <label>
+                      视觉模型
+                      <select
+                        className="kb-vision-select"
+                        value={visionSelection}
+                        onChange={(event) => setVisionSelection(event.target.value)}
+                      >
+                        <option value="">自动（跟随当前激活模型）</option>
+                        {visionModels.map((entry) => (
+                          <option key={entry.id} value={entry.id}>
+                            {modelDisplayName(entry)}
+                          </option>
+                        ))}
+                        {visionSelection !== "" &&
+                        !visionModels.some((entry) => entry.id === visionSelection) ? (
+                          <option value={visionSelection}>（已失效）{visionSelection}</option>
+                        ) : null}
+                      </select>
+                    </label>
+                    <p
+                      className={
+                        visionDisplay.enabled
+                          ? "kb-settings-state on"
+                          : visionDisplay.invalid
+                            ? "kb-settings-state error"
+                            : "kb-settings-state"
+                      }
+                    >
+                      {visionStatusText(visionDisplay, models)}
+                    </p>
+                    <p className="hint">
+                      下拉选择在点击「保存知识库设置」后生效；扫描 PDF / 图片最多转写前 50 页（固定上限，不提供页数设置）
+                    </p>
+                  </div>
+                  <div className="kb-settings-block">
+                    <h4>语义向量检索</h4>
+                    <label className="perm-row kb-embedding-switch">
+                      <input
+                        type="checkbox"
+                        checked={embeddingDraft.enabled}
+                        onChange={(event) =>
+                          setEmbeddingDraft({ ...embeddingDraft, enabled: event.target.checked })
+                        }
+                      />
+                      <span className="perm-check" aria-hidden="true" />
+                      <span className="perm-text">
+                        <span className="perm-title">启用语义向量检索（enabled）</span>
+                        <span className="perm-desc">
+                          停用时保留下方配置且不发送任何查询或回填请求；开关与配置在点击「保存知识库设置」后生效。
+                        </span>
+                      </span>
+                    </label>
+                    <p className={`kb-settings-state ${embeddingStatus.tone}`}>{embeddingStatus.text}</p>
+                    <label>
+                      接口地址（base_url）
+                      <input
+                        value={embeddingDraft.base_url}
+                        placeholder="http://127.0.0.1:11434/v1"
+                        onChange={(event) =>
+                          setEmbeddingDraft({ ...embeddingDraft, base_url: event.target.value })
+                        }
+                      />
+                    </label>
+                    <label>
+                      模型名称（model）
+                      <input
+                        value={embeddingDraft.model}
+                        placeholder="bge-m3"
+                        onChange={(event) =>
+                          setEmbeddingDraft({ ...embeddingDraft, model: event.target.value })
+                        }
+                      />
+                    </label>
+                    <label>
+                      接口密钥（api_key，可空）
+                      <input
+                        type="password"
+                        autoComplete="off"
+                        value={embeddingDraft.api_key}
+                        onChange={(event) =>
+                          setEmbeddingDraft({ ...embeddingDraft, api_key: event.target.value })
+                        }
+                      />
+                    </label>
+                    {showLanWarning ? (
+                      <div className="kb-lan-warning" role="alert">
+                        <p>
+                          当前未允许接入公网：仅环回地址（localhost / 127.0.0.1 / ::1）、私有网段（10/8、
+                          172.16/12、192.168/16、IPv6 ULA / link-local）与 *.local
+                          主机名可免联网访问；公网与普通内网主机名（如 *.internal，本机不做 DNS
+                          解析）会被拦截。
+                        </p>
+                        <button type="button" onClick={() => onSectionChange("permissions")}>
+                          前往「权限」开启联网
+                        </button>
+                      </div>
+                    ) : null}
+                    <div className="kb-settings-actions">
+                      <button type="button" onClick={() => void testEmbeddingConnection()}>
+                        测试连接
+                      </button>
+                      <button
+                        type="button"
+                        className="primary"
+                        onClick={() => void saveKnowledgeSettings()}
+                      >
+                        保存知识库设置
+                      </button>
+                    </div>
+                    {embeddingTest.status === "pending" ? (
+                      <p className="kb-test-result">正在测试连接…</p>
+                    ) : null}
+                    {embeddingTest.status === "ok" ? (
+                      <p className="kb-test-result ok">
+                        连接成功：维度 {embeddingTest.dims} · 延迟 {embeddingTest.latencyMs} ms
+                      </p>
+                    ) : null}
+                    {embeddingTest.status === "error" ? (
+                      <div className="kb-test-result error" role="alert">
+                        <p>{embeddingTest.text}</p>
+                        {embeddingTest.jump ? (
+                          <button type="button" onClick={() => onSectionChange("permissions")}>
+                            前往「权限」开启联网
+                          </button>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
                 <h3>插件</h3>
                 <p className="hint">
                   插件的安装与卸载已移至「插件市场」页的「本地安装」页签（仅本地目录或 .tgz；内网市场宕机时仍可用）。
