@@ -11,8 +11,11 @@
 
 import { Worker } from 'node:worker_threads'
 
-import type { SingleKbCandidate } from './ranker.ts'
+import type { SingleKbCandidate, VectorKbCandidate } from './ranker.ts'
 import type {
+  EmbeddingCoverageState,
+  EmbeddingWriteItem,
+  MissingEmbeddingChunk,
   StorageGetChunkResult,
   StorageResultMap,
   StorageWorkerRequest,
@@ -29,6 +32,10 @@ import type {
   UpsertDocumentInput,
 } from './types.ts'
 import { resolveKnowledgeWorkerUrl } from './worker-paths.ts'
+
+// M2-3：Embedding 存储契约类型与 `storage-db.ts` 同源（都定义在 Worker 协议模块），
+// Host 模块从本客户端类型面上消费，绝不从持有 `node:sqlite` 的 db 模块导入。
+export type { EmbeddingCoverageState, EmbeddingWriteItem, MissingEmbeddingChunk }
 
 /** 优雅退场预算：到期直接 `terminate()`（控制器裁决 M-18）。 */
 export const STORAGE_CLIENT_DISPOSE_BUDGET_MS = 900
@@ -79,6 +86,10 @@ export interface KnowledgeStorageClient {
   checkpoint(kbId: string): Promise<void>
   putEmbedding(kbId: string, chunkId: string, modelKey: string, dims: number, vector: Uint8Array): Promise<void>
   countEmbeddings(kbId: string, docId: string): Promise<number>
+  resolveEmbeddingModelState(kbId: string, baseUrl: string, model: string, dims?: number): Promise<EmbeddingCoverageState>
+  putEmbeddingsBatch(kbId: string, items: readonly EmbeddingWriteItem[], updatedAt?: number): Promise<void>
+  listChunksMissingEmbedding(kbId: string, modelKey: string | null, limit: number): Promise<readonly MissingEmbeddingChunk[]>
+  searchVectorTopK(kbId: string, kbName: string, modelKey: string, queryUnitBytes: Uint8Array, dims: number, limit: number): Promise<readonly VectorKbCandidate[]>
   isRunning(): boolean
   dispose(budgetMs?: number): Promise<void>
 }
@@ -372,6 +383,38 @@ export function createKnowledgeStorageClient(opts?: { workerUrl?: URL }): Knowle
       vector,
     })),
     countEmbeddings: (kbId, docId) => request(id => ({ id, op: 'countEmbeddings', kbId, docId })),
+    resolveEmbeddingModelState: (kbId, baseUrl, model, dims) => request(id => ({
+      id,
+      op: 'resolveEmbeddingModelState',
+      kbId,
+      baseUrl,
+      model,
+      ...(dims === undefined ? {} : { dims }),
+    })),
+    putEmbeddingsBatch: (kbId, items, updatedAt) => request(id => ({
+      id,
+      op: 'putEmbeddingsBatch',
+      kbId,
+      items,
+      ...(updatedAt === undefined ? {} : { updatedAt }),
+    })),
+    listChunksMissingEmbedding: (kbId, modelKey, limit) => request(id => ({
+      id,
+      op: 'listChunksMissingEmbedding',
+      kbId,
+      modelKey,
+      limit,
+    })),
+    searchVectorTopK: (kbId, kbName, modelKey, queryUnitBytes, dims, limit) => request(id => ({
+      id,
+      op: 'searchVectorTopK',
+      kbId,
+      kbName,
+      modelKey,
+      queryUnitBytes,
+      dims,
+      limit,
+    })),
     isRunning: () => worker !== undefined,
     dispose(budgetMs: number = STORAGE_CLIENT_DISPOSE_BUDGET_MS): Promise<void> {
       if (disposePromise !== undefined) return disposePromise
