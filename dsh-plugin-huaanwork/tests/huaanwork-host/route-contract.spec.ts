@@ -138,6 +138,7 @@ export const CLIENT_REQUIRED_KEYS: Record<string, string[]> = {
     'api_key',
     'active_model_id',
     'knowledge_vision_model_id',
+    'knowledge_embedding',
   ],
   'settings.set': [
     'theme',
@@ -155,6 +156,7 @@ export const CLIENT_REQUIRED_KEYS: Record<string, string[]> = {
     'api_key',
     'active_model_id',
     'knowledge_vision_model_id',
+    'knowledge_embedding',
   ],
 
   // auth
@@ -319,6 +321,7 @@ export const SERVER_EXPECTED_KEYS: Record<string, string[]> = {
     'api_key',
     'active_model_id',
     'knowledge_vision_model_id',
+    'knowledge_embedding',
   ],
   'settings.set': [
     'theme',
@@ -336,6 +339,7 @@ export const SERVER_EXPECTED_KEYS: Record<string, string[]> = {
     'api_key',
     'active_model_id',
     'knowledge_vision_model_id',
+    'knowledge_embedding',
   ],
 
   // auth

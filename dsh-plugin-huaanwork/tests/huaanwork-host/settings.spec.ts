@@ -218,6 +218,91 @@ describe('settings logic ported from sidecar', () => {
     expect(mergeSettings(picked, { knowledge_vision_model_id: 7 }).knowledge_vision_model_id).toBe('v1')
   })
 
+  test('parseSettings and emptySettings expose a nested knowledge_embedding default', () => {
+    const defaults = { enabled: false, base_url: '', model: '', api_key: '' }
+    expect(emptySettings().knowledge_embedding).toEqual(defaults)
+    expect(parseSettings({}).knowledge_embedding).toEqual(defaults)
+    // 既有字段全部保留：空对象解析应与 emptySettings() 完全相等（含新嵌套字段）。
+    expect(parseSettings({})).toEqual(emptySettings())
+  })
+
+  test('emptySettings clones the nested knowledge_embedding object on every call', () => {
+    const first = emptySettings()
+    first.knowledge_embedding.enabled = true
+    first.knowledge_embedding.base_url = 'http://127.0.0.1:11434/v1'
+    first.knowledge_embedding.model = 'mutated'
+    first.knowledge_embedding.api_key = 'leaked'
+    expect(emptySettings().knowledge_embedding).toEqual({ enabled: false, base_url: '', model: '', api_key: '' })
+    expect(defaultSettings.knowledge_embedding).toEqual({ enabled: false, base_url: '', model: '', api_key: '' })
+  })
+
+  test('parseSettings backfills and validates a legacy settings file without knowledge_embedding', () => {
+    const defaults = { enabled: false, base_url: '', model: '', api_key: '' }
+    expect(parseSettings({ model: 'qwen' }).knowledge_embedding).toEqual(defaults)
+    // 非对象整体回落默认，不让畸形数据进入运行时。
+    expect(parseSettings({ knowledge_embedding: 'bad' }).knowledge_embedding).toEqual(defaults)
+    expect(parseSettings({ knowledge_embedding: [] }).knowledge_embedding).toEqual(defaults)
+    const parsed = parseSettings({
+      knowledge_embedding: {
+        enabled: true,
+        base_url: '  http://127.0.0.1:11434/v1  ',
+        model: '  bge-m3  ',
+        api_key: 'secret',
+      },
+    })
+    expect(parsed.knowledge_embedding).toEqual({
+      enabled: true,
+      base_url: 'http://127.0.0.1:11434/v1',
+      model: 'bge-m3',
+      api_key: 'secret',
+    })
+    // enabled 仅接受 boolean（其余一律关闭）；非字符串字段安全回落空串。
+    expect(parseSettings({ knowledge_embedding: { enabled: 'true' } }).knowledge_embedding.enabled).toBe(false)
+    expect(parseSettings({ knowledge_embedding: { enabled: 1 } }).knowledge_embedding.enabled).toBe(false)
+    expect(
+      parseSettings({ knowledge_embedding: { base_url: 42, model: null, api_key: {} } }).knowledge_embedding,
+    ).toEqual(defaults)
+  })
+
+  test('mergeSettings keeps, replaces, and clears knowledge_embedding without losing sibling settings', () => {
+    const configured = {
+      enabled: true,
+      base_url: 'http://127.0.0.1:11434/v1',
+      model: 'bge-m3',
+      api_key: 'secret',
+    }
+    const current = parseSettings({ model: 'qwen', knowledge_embedding: configured })
+    // 字段省略：整对象保留，且不与 current 共享嵌套引用。
+    const kept = mergeSettings(current, { theme: 'dark' })
+    expect(kept.theme).toBe('dark')
+    expect(kept.model).toBe('qwen')
+    expect(kept.knowledge_embedding).toEqual(configured)
+    current.knowledge_embedding.model = 'mutated-after-merge'
+    expect(kept.knowledge_embedding.model).toBe('bge-m3')
+    // 字段出现：整对象替换，不做原地逐字段合并；缺省子字段回落默认。
+    const replaced = mergeSettings(kept, {
+      knowledge_embedding: { enabled: false, base_url: '  http://h/v1  ', model: ' m ', api_key: '' },
+    })
+    expect(replaced.knowledge_embedding).toEqual({
+      enabled: false,
+      base_url: 'http://h/v1',
+      model: 'm',
+      api_key: '',
+    })
+    expect(replaced.model).toBe('qwen')
+    expect(mergeSettings(kept, { knowledge_embedding: { enabled: false } }).knowledge_embedding).toEqual({
+      enabled: false,
+      base_url: '',
+      model: '',
+      api_key: '',
+    })
+    // 显式空 api_key 是合法清空；非对象输入保留原配置。
+    expect(
+      mergeSettings(kept, { knowledge_embedding: { ...configured, api_key: '' } }).knowledge_embedding.api_key,
+    ).toBe('')
+    expect(mergeSettings(kept, { knowledge_embedding: 7 }).knowledge_embedding).toEqual(configured)
+  })
+
   test('parseSettings omits supports_vision unless an entry explicitly enables it', () => {
     const base = { id: 'a', name: 'A', base_url: 'http://127.0.0.1:11434/v1', model: 'qwen', api_key: '' }
     const plain = parseSettings({ models: [base] })
@@ -444,6 +529,31 @@ describe('settings disk storage in profileDir', () => {
       const readBack = await readHuaanworkSettings(dir)
       expect(readBack.models[0]!.supports_vision).toBe(true)
       expect(readBack.knowledge_vision_model_id).toBe('v1')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('knowledge_embedding survives a write/read cycle and the file stays mode 0o600', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hw-settings-test-'))
+    try {
+      const written = await writeHuaanworkSettings(dir, {
+        knowledge_embedding: {
+          enabled: true,
+          base_url: '  http://127.0.0.1:11434/v1  ',
+          model: '  bge-m3  ',
+          api_key: 'secret',
+        },
+      })
+      const expected = { enabled: true, base_url: 'http://127.0.0.1:11434/v1', model: 'bge-m3', api_key: 'secret' }
+      expect(written.knowledge_embedding).toEqual(expected)
+
+      const settingsPath = join(dir, 'huaanwork-settings.json')
+      const raw = JSON.parse(readFileSync(settingsPath, 'utf8')) as { knowledge_embedding?: unknown }
+      expect(raw.knowledge_embedding).toEqual(expected)
+      if (process.platform !== 'win32') expect(statSync(settingsPath).mode & 0o777).toBe(0o600)
+
+      expect((await readHuaanworkSettings(dir)).knowledge_embedding).toEqual(expected)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

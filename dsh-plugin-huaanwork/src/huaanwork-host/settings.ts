@@ -20,6 +20,14 @@ export type ModelEntry = {
   supports_vision?: boolean
 }
 
+/** 知识库 Embedding 配置（M2-3）：enabled 缺省 false，停用保留配置且零请求。 */
+export type KnowledgeEmbeddingSettings = {
+  enabled: boolean
+  base_url: string
+  model: string
+  api_key: string
+}
+
 export type AppSettings = {
   base_url: string
   model: string
@@ -49,11 +57,19 @@ export type AppSettings = {
   max_concurrent_turns: number
   /** 知识库视觉转写选用的模型条目 id：缺省 ""（自动跟随当前激活模型）；失效 id 关闭视觉转写。 */
   knowledge_vision_model_id: string
+  /** 知识库 Embedding 配置：缺省 enabled=false、地址/模型/密钥为空（零请求）。 */
+  knowledge_embedding: KnowledgeEmbeddingSettings
 }
 
 export const DEFAULT_BASE_URL = 'http://127.0.0.1:11434/v1'
 export const DEFAULT_AUTOMATION_TIMEOUT_MS = 10 * 60_000
 export const DEFAULT_MAX_CONCURRENT_TURNS = 3
+export const DEFAULT_KNOWLEDGE_EMBEDDING: KnowledgeEmbeddingSettings = {
+  enabled: false,
+  base_url: '',
+  model: '',
+  api_key: '',
+}
 
 const DEFAULT_ENTRY: ModelEntry = {
   id: 'default',
@@ -81,12 +97,14 @@ export const defaultSettings: AppSettings = {
   agents_skill_upload_token: '',
   max_concurrent_turns: DEFAULT_MAX_CONCURRENT_TURNS,
   knowledge_vision_model_id: '',
+  knowledge_embedding: { ...DEFAULT_KNOWLEDGE_EMBEDDING },
 }
 
 export function emptySettings(): AppSettings {
   return {
     ...defaultSettings,
     models: defaultSettings.models.map((entry) => ({ ...entry })),
+    knowledge_embedding: { ...defaultSettings.knowledge_embedding },
   }
 }
 
@@ -154,6 +172,34 @@ function parseEntry(raw: unknown, fallback: { base_url: string }): ModelEntry | 
   return entry
 }
 
+/**
+ * 解析知识库 Embedding 配置：非对象整体回落默认；`enabled` 仅接受 boolean，
+ * `base_url`/`model` 去首尾空白，其它非字符串安全回落空串。始终返回新对象。
+ */
+function parseKnowledgeEmbedding(value: unknown): KnowledgeEmbeddingSettings {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return { ...DEFAULT_KNOWLEDGE_EMBEDDING }
+  }
+  const rec = value as Record<string, unknown>
+  return {
+    enabled: rec.enabled === true,
+    base_url: typeof rec.base_url === 'string' ? rec.base_url.trim() : '',
+    model: typeof rec.model === 'string' ? rec.model.trim() : '',
+    api_key: typeof rec.api_key === 'string' ? rec.api_key : '',
+  }
+}
+
+/**
+ * 合并知识库 Embedding 配置：字段省略或输入非对象时保留当前值（返回新对象，
+ * 不与 current 共享引用）；字段出现且为对象时整对象替换，不做原地逐字段合并。
+ */
+function mergeKnowledgeEmbedding(current: KnowledgeEmbeddingSettings, value: unknown): KnowledgeEmbeddingSettings {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return { ...current }
+  }
+  return parseKnowledgeEmbedding(value)
+}
+
 function synthesizeFromFlat(
   flat: { base_url: string; model: string; api_key: string },
   preferredId?: string,
@@ -217,6 +263,7 @@ export function parseSettings(raw: unknown): AppSettings {
     max_concurrent_turns: parseConcurrentTurns(rec.max_concurrent_turns),
     knowledge_vision_model_id:
       typeof rec.knowledge_vision_model_id === 'string' ? rec.knowledge_vision_model_id.trim() : '',
+    knowledge_embedding: parseKnowledgeEmbedding(rec.knowledge_embedding),
     ...mirrorActive(models, asString(rec.active_model_id)),
   }
 }
@@ -260,6 +307,7 @@ export function mergeSettings(current: AppSettings, params: unknown): AppSetting
     typeof rec.knowledge_vision_model_id === 'string'
       ? rec.knowledge_vision_model_id.trim()
       : current.knowledge_vision_model_id
+  const knowledgeEmbedding = mergeKnowledgeEmbedding(current.knowledge_embedding, rec.knowledge_embedding)
 
   if (Array.isArray(rec.models)) {
     models = []
@@ -315,6 +363,7 @@ export function mergeSettings(current: AppSettings, params: unknown): AppSetting
     agents_skill_upload_token: agentsSkillUploadToken,
     max_concurrent_turns: maxConcurrentTurns,
     knowledge_vision_model_id: knowledgeVisionModelId,
+    knowledge_embedding: knowledgeEmbedding,
     ...mirrorActive(models, activeId),
   }
 }
