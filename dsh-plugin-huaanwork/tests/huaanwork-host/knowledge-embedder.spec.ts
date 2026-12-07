@@ -1181,6 +1181,61 @@ describe('createEmbeddingBackfillController failures and backoff', () => {
     release?.(jsonResponse({ data: [{ embedding: [1, 0] }] }))
     await waitFor(() => controller.getStatus('kb-1') === undefined, 'idle status')
   })
+
+  it('keeps backoff intact when scheduleKb requeues a KB whose in-flight batch fails, without leaving an orphaned timer', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const store = createFakeStore({ 'kb-1': [chunk('c1')] })
+    let resolveFirstFetch: ((response: Response) => void) | undefined
+    const harness = createBackfillHarness({
+      listMissing: store.listMissing,
+      putBatch: store.putBatch,
+      fetch: () => {
+        if (harness.fetchCalls.length === 1) {
+          return new Promise<Response>((resolve) => {
+            resolveFirstFetch = resolve
+          })
+        }
+        return jsonResponse({ data: [{ embedding: [1, 0] }] })
+      },
+    })
+    const controller = harness.createController()
+    controller.scheduleKb('kb-1')
+    await waitFor(
+      () => harness.fetchCalls.length === 1 && controller.getStatus('kb-1')?.state === 'running',
+      'in-flight first batch',
+    )
+
+    // 在途失败批次尚未返回时收到同库 scheduleKb，必须只记为 requeued，
+    // 绝不能在随后转入 backoff 时立即重排绕过退避并遗留孤立计时器。
+    controller.scheduleKb('kb-1')
+    resolveFirstFetch!(new Response('boom', { status: 500 }))
+
+    await waitFor(() => controller.getStatus('kb-1')?.state === 'backoff', 'backoff after failed requeued batch')
+    await flushMacrotasks()
+    expect(controller.getStatus('kb-1')).toMatchObject({
+      state: 'backoff',
+      lastErrorCode: 'http-error',
+      retryAfterMs: 5_000,
+    })
+    expect(harness.fetchCalls).toHaveLength(1)
+    expect(vi.getTimerCount()).toBe(1)
+
+    await vi.advanceTimersByTimeAsync(4_999)
+    await flushMacrotasks(2)
+    expect(harness.fetchCalls).toHaveLength(1)
+
+    await vi.advanceTimersByTimeAsync(1)
+    await waitFor(() => controller.getStatus('kb-1') === undefined, 'idle after backoff retry')
+    expect(store.putBatchCalls).toHaveLength(1)
+    expect(harness.fetchCalls).toHaveLength(2)
+    expect(vi.getTimerCount()).toBe(0)
+
+    const listCallsAfterRecovery = store.listMissingCalls.length
+    await vi.advanceTimersByTimeAsync(60_000)
+    await flushMacrotasks(2)
+    expect(store.listMissingCalls).toHaveLength(listCallsAfterRecovery)
+    expect(harness.fetchCalls).toHaveLength(2)
+  })
 })
 
 describe('createEmbeddingBackfillController mismatch bound', () => {

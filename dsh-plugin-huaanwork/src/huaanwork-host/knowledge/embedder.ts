@@ -425,8 +425,15 @@ export function createEmbeddingBackfillController(
     return entry
   }
 
+  function clearBackoffTimer(entry: BackfillEntry): void {
+    if (entry.backoffTimer === null) return
+    clearTimeout(entry.backoffTimer)
+    entry.backoffTimer = null
+  }
+
   function enqueue(entry: BackfillEntry): void {
     if (disposed || entry.queued || entry.state === 'running') return
+    clearBackoffTimer(entry)
     entry.queued = true
     entry.state = 'queued'
     entry.retryAfterMs = undefined
@@ -461,6 +468,7 @@ export function createEmbeddingBackfillController(
         entry.requeued = false
         if (
           requeued &&
+          entry.state !== 'backoff' &&
           !disposed &&
           entries.get(entry.kbId) === entry &&
           currentConfig() !== null
@@ -477,6 +485,7 @@ export function createEmbeddingBackfillController(
   }
 
   function clearFailure(entry: BackfillEntry): void {
+    clearBackoffTimer(entry)
     entry.consecutiveErrors = 0
     entry.failureSignature = null
     entry.lastErrorCode = null

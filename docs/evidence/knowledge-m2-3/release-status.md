@@ -1,6 +1,6 @@
 # Knowledge Base M2-3 — Release Gate and Package Evidence
 
-- Date: 2026-12-06
+- Date: 2026-12-07
 - Branch: `feat/knowledge-base-m2-3-embedding-hybrid-search`
 - Code HEAD (headless gate): `c0a513a16b` (`fix(knowledge): close Gemini 4 re-review findings for M2-3 hybrid search`; full root gate exit `0` on this committed HEAD, Desktop 5,796 passed / 15 skipped (5,811); supersedes the `9c7348f6f3` anchor)
 - Packaged evidence SHA: `c0a513a16b` — refreshed by the Gemini 4 calibration wave (`## 2`, `## 3` rebuilt/re-run on this HEAD); the prior `cb721410f9` package delta and smoke are superseded
@@ -29,7 +29,7 @@ Closes `G4-I1`–`G4-I3` and `G4-M1`–`G4-M5` from the independent Gemini 4 re-
 | `env -u ELECTRON_RUN_AS_NODE corepack yarn check` (full root gate) | `YARN_CHECK_EXIT=0` | Desktop 363/367 files passed (4 skipped), 5,796 passed / 15 skipped (5,811), 0 failed (+6 tests vs `9c7348f6f3`: hybrid restore/continuation 2, redirect-blocked 1, create compensation 1, embedder trim 1, settings LAN gate 1); `dsh-community-market` 13/303; `market-server` 14/244; `update-server` 5/88; `agent-catalog-server` 7/112; `verify:closure` 316 nodes, `verify:bundled` 156 files / 10 bundled, `verify:licenses` 705 packages / 10 bundled, `verify:operations` 7/18, `check:whitespace`, `check:layout` all pass |
 | `git diff --check` | `DIFF_CHECK_EXIT=0` | 0 whitespace/conflict errors |
 
-Honesty note: one intermediate 27-suite run showed a single uncaptured timing failure (output tail only); two subsequent full runs and isolated reruns were clean, and the full root gate passed on the same tree. Packaged evidence (`## 2`, `## 3`) remains anchored on `cb721410f9` and now also predates this wave — rebuild/re-smoke before release is mandatory.
+Honesty note: one intermediate 27-suite run showed a single uncaptured timing failure (output tail only); two subsequent full runs and isolated reruns were clean, and the full root gate passed on the same tree. macOS packaged evidence (`## 2`, `## 3`) was refreshed on `c0a513a16b` below.
 
 ## 2. Package size delta — macOS arm64 (refreshed on `c0a513a16b`, Gemini 4 calibration wave)
 
@@ -139,7 +139,7 @@ Native directory picker (M1-3 unverified observation): **PASS** in packaged laun
 
 ## 8. Status statement
 
-- Merging with `PENDING` items or `cb721410f9`-anchored packaged evidence requires explicit Owner confirmation (following M2-2 precedent) and is not a release `PASS`. This document records the evaluated evidence only; pre-release re-packaging and re-verification on the final commit remain mandatory.
+- Merging with remaining `PENDING`/`BLOCKED` items (Windows x64, real Office VM `E2E-REAL`, physical-LAN real embedding) requires explicit Owner confirmation (following M2-2 precedent) and is not a release `PASS`. This document records the evaluated evidence only; macOS packaged evidence (`## 2`–`## 4`) is anchored on `c0a513a16b` (predating only the post-review `embedder.ts` `requeued`-vs-`backoff` guard fix), and pre-release re-packaging and re-verification on the final commit remain mandatory.
 - `Waived` was not granted; no Owner ruling was made in this task, so no waiver is claimed.
 - The baseline worktree `.sdd/knowledge-m2-3-baseline` (at `e1daae8403`) is a local temporary artifact, ignored via
   `.git/info/exclude` on this machine, and was removed after the inventories were captured. Cross-machine reruns must ignore

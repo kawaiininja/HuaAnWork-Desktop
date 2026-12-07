@@ -571,11 +571,11 @@ describe('knowledge embedding storage (M2-3 Task 2)', () => {
       await vi.waitFor(async () => {
         const state = await client.resolveEmbeddingModelState('kb-stale', BASE_URL, MODEL)
         expect(state.coverage).toBe(1)
+        expect(controller.getStatus('kb-stale')).toBeUndefined()
       })
       // 陈旧批次被静默跳过：没有失败事件，也没有把队列卡进退避（新切片已补齐）。
       expect(regenerated).toBe(true)
       expect(failures).toEqual([])
-      expect(controller.getStatus('kb-stale')).toBeUndefined()
     } finally {
       await controller.dispose()
       await client.dispose(900)
