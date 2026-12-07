@@ -1,0 +1,90 @@
+{
+  "sha": "c0a513a16b",
+  "platform": "macOS arm64 (os 27.0.0)",
+  "app": "dsh-plugin-huaanwork/dist/mac-arm64/HuaAnWork.app (package:dir, asar:false)",
+  "isolation": "temp DSH_HOME + --user-data-dir + CDP 9333 + HUAANWORK_ACCEPTANCE_HOOKS=1; production profile copied for login/model config; sessions/automations/knowledge cleared; embedding reset then reconfigured via UI",
+  "fakeEndpoint": "http://127.0.0.1:57744/v1 (LAN, switchable dims/mode/autoSwitch; single-chunk batches send string input per OpenAI spec and are counted as queries by the fake server)",
+  "model": "deepseek-flash @ https://api.deepseek.com (real public endpoint, allow_network=true)",
+  "items": {
+    "A_start_stop_gate": {
+      "status": "PASS",
+      "facts": {
+        "A1_disabled_default": "switch unchecked, status 已停用，配置已保留; server queries=0 batches=0",
+        "A2_enabled_incomplete": "enabled + empty fields saved -> 配置未完整; server queries=0 batches=0",
+        "A3_lan_test": "base_url=http://127.0.0.1:57744/v1 model=bge-m3 -> 测试连接 连接成功：维度 1024 · 延迟 6 ms; server queries=1; no LAN warning for loopback",
+        "A4_public_blocked": "allow_network=false + https://api.embedding.example.com/v1 -> 网络被拦截：当前未允许接入公网，仅本机与局域网端点可用; LAN warning rendered with 前往「权限」开启联网 button; click navigates to 权限 section"
+      },
+      "screenshots": [
+        "A1-disabled-default.png",
+        "A2-enabled-incomplete.png",
+        "A3-lan-test-ok.png",
+        "A4-public-blocked.png"
+      ]
+    },
+    "B_four_state_search": {
+      "status": "PASS",
+      "facts": {
+        "hybrid": "2 search-only turns (季度合规 + non-literal 旅行报销指引) -> log searchMode=hybrid x4; preview badge 混合检索; non-literal recall: assets.md (固定资产编号与折旧台账) recalled for 旅行报销指引 with zero FTS overlap",
+        "fts_backfilling": "server dims=1536 + batchMode=http-500 -> log searchMode=fts-backfilling; badge 全文检索 · 向量回填中",
+        "fts_fallback": "server queryMode=http-500 (probe fails), 1024 coverage 100% -> log searchMode=fts-fallback; badge 全文检索 · 向量不可用",
+        "fts": "embedding disabled -> log searchMode=fts; badge 全文检索; server query counter unchanged (zero requests)",
+        "citation_note": "citation bar aggregates by (kbName,relPath) keeping latest record; kb_read_chunk citations show 切片直读, search-only turns show the search mode badge"
+      },
+      "screenshots": [
+        "B-hybrid-badge.png",
+        "B-backfilling-badge.png",
+        "B-fallback-badge.png",
+        "B-fts-badge.png"
+      ]
+    },
+    "C_dims_drift_switchback": {
+      "status": "PASS",
+      "facts": {
+        "setup": "20 chunks fully covered at 1024 (older updated_at); server dims=1536 with autoSwitchAfter=1 autoSwitchDims=1024",
+        "partial_write": "search -> fts-backfilling + targeted 1536 backfill writes 16/20 (80%, newer updated_at); autoSwitch fires; batch2 returns 1024 -> mismatch discard -> target 1024 -> listMissing empty -> idle, zero writes",
+        "db_state": "1536 n=16 latest=1796609833975; 1024 n=20 latest=1796609816115 (G4-I1 masking state reproduced in packaged app)",
+        "G4I1_recovery": "next search (endpoint back at 1024) -> immediate hybrid (badge 混合检索, 8 chips); server batches stayed 2 (zero re-backfill writes); pre-fix this state permanently locks fts-backfilling",
+        "retention": "both dims rows retained after switch-back (1024 n=20 + 1536 n=16)"
+      },
+      "screenshots": [
+        "C-g4i1-recovery-hybrid.png"
+      ]
+    },
+    "D_maintenance_drain": {
+      "status": "PASS (rebuild + remove GUI-verified; rebind/retrySkipped covered by headless specs)",
+      "facts": {
+        "rebuild": "multi-chunk hang batch in flight (batchMode=queryMode=hang, batches=2 from backoff retry); knowledge.rebuild accepted -> phase watching + embedding rows 37->0 within 1s (old chunks cascade-deleted, hang batch aborted+drained; a 30s timeout wait would not complete in 1s)",
+        "remove": "隔离库 single-chunk backfill in flight (hang) -> 确认删除 -> registry entry removed + workspace-knowledge directory gone within 3s",
+        "windows_file_lock": "BLOCKED (no Windows host)"
+      },
+      "screenshots": [
+        "D-rebuild-drained.png"
+      ]
+    },
+    "E_exit_budget": {
+      "status": "PASS",
+      "facts": {
+        "run1": "Cmd+Q with 100k vectors: EXIT_MS=691 (<1000ms budget)",
+        "run2": "relaunch with same data, Cmd+Q: EXIT_MS=487 (<1000ms budget)"
+      }
+    },
+    "F_capacity_performance": {
+      "status": "PASS",
+      "facts": {
+        "corpus": "2000 markdown files ~17.5k chars each -> exactly 50000 chunks (chunker 500-800 chars)",
+        "backfill": "50000/50000 embeddings at 1024 in ~105s (extraction + 3125 batches)",
+        "disk": "index.sqlite 959750144 B; -wal 6044072 B; -shm 32768 B",
+        "scan": "kb_search tool/call->tool/result = 592 ms (embedQuery probe + 50k vector Top-K + FTS + RRF); searchMode=hybrid",
+        "rss": "Host (node.mojom utility) 472.4 MB; main 219 MB",
+        "model_switch": "bge-m3 -> bge-m3-v2: second 50k backfill ~135s; 2 keys x 50000 = 100000 rows; index.sqlite 959750144 -> 1200918528 B (+241168384 B, old rows retained); WAL 6044072 B; Host RSS 445.1 MB post-backfill"
+      }
+    },
+    "native_picker": {
+      "status": "PASS (closes M1-3 unverified observation)",
+      "facts": "macOS picker is an osascript -l JavaScript JXA NSOpenPanel owned by the osascript process (Accessory policy), NOT the app or the openAndSavePanelService; drive by setting process \"osascript\" frontmost then Cmd+Shift+G / paste / Return / Return; verified create flow in packaged launch",
+      "screenshots": [
+        "KB-created.png"
+      ]
+    }
+  }
+}

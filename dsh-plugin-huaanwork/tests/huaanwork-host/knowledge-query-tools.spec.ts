@@ -326,6 +326,44 @@ it('kb_search only searches the frozen set, appends chunk citations to the root 
   expect(new Set((onlyA.results as Array<{ kbId: string }>).map(hit => hit.kbId))).toEqual(new Set([fixture.kbA.id]))
 })
 
+it('passes each hit searchMode through the kb_search JSON and the persisted chunk citation (M2-3)', async () => {
+  const fixture = await createFixture()
+  const session = 'session-root-search-mode'
+  freeze(fixture, session, [fixture.kbA])
+  setAnchor(fixture, session, 'cm-search-mode')
+  attach(fixture, session)
+  // 状态机的模式判定由 host.search 负责；本用例只钉住 query-tools 的透传：
+  // 命中里的 searchMode 必须原样进入工具 JSON 与落盘引用（含 hybrid）。
+  const modes = ['hybrid', 'fts-backfilling', 'fts-fallback'] as const
+  const hits = modes.map((searchMode, index) => ({
+    kbId: fixture.kbA.id,
+    kbName: fixture.kbA.name,
+    docId: `doc-mode-${String(index)}`,
+    relPath: `a-mode-${String(index)}.md`,
+    sha256: `sha-mode-${String(index)}`,
+    extractConfigHash: `cfg-mode-${String(index)}`,
+    chunkId: `chunk-mode-${String(index)}`,
+    ordinal: 0,
+    headingPath: '第一章',
+    locator: { kind: 'line' as const, startLine: 1, endLine: 2 },
+    excerpt: `混合检索命中 ${String(index)}`,
+    score: 0.5,
+    stale: false,
+    sourceUnavailable: false,
+    searchMode,
+  }))
+  const searchSpy = vi.spyOn(fixture.host, 'search').mockResolvedValue(hits)
+  try {
+    const result = await runTool(fixture, 'kb_search', { query: '共同关键词' }, session)
+    expect((result.results as Array<{ searchMode: string }>).map(hit => hit.searchMode)).toEqual([...modes])
+    const citations = await readSessionCitations(fixture.profileDir, session)
+    expect(citations).toHaveLength(modes.length)
+    expect(citations.map(citation => (citation as { searchMode?: string }).searchMode)).toEqual([...modes])
+  } finally {
+    searchSpy.mockRestore()
+  }
+})
+
 it('logs citation append failures without failing the search turn', async () => {
   const fixture = await createFixture()
   const session = 'invalid/session'

@@ -2345,6 +2345,152 @@ button {
   color: var(--accent);
 }
 
+.model-card-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.model-badge.vision {
+  color: var(--success);
+}
+
+/* 模型表单的视觉能力勾选框：横向排列（.settings-panel label 默认纵向）。 */
+.settings-panel label.model-vision-field {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+}
+
+.model-vision-field input[type="checkbox"] {
+  accent-color: var(--accent);
+}
+
+/* ---- 设置「知识库增强」（M2-3：视觉转写 + 语义向量检索） ---- */
+
+.kb-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.kb-settings-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  padding: 10px 12px;
+}
+
+.kb-settings-block h4 {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.kb-settings select {
+  appearance: none;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  padding: 9px 12px;
+  font-size: 14px;
+  font-weight: 400;
+  outline: none;
+}
+
+.kb-settings select:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.kb-settings-state {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.kb-settings-state.on {
+  color: var(--success);
+}
+
+.kb-settings-state.warn {
+  color: var(--approval);
+}
+
+.kb-settings-state.error {
+  color: var(--error);
+}
+
+.kb-lan-warning {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--approval-border);
+  border-radius: var(--radius-md);
+  background: var(--approval-bg);
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text);
+}
+
+.kb-lan-warning p {
+  margin: 0;
+}
+
+.kb-settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.kb-settings-actions button,
+.kb-lan-warning button,
+.kb-test-result button {
+  appearance: none;
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--text);
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.kb-settings-actions button.primary {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+  color: var(--accent);
+}
+
+.kb-test-result {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.kb-test-result p {
+  margin: 0;
+}
+
+.kb-test-result.ok {
+  color: var(--success);
+}
+
+.kb-test-result.error {
+  color: var(--error);
+}
+
 .plugin-list {
   list-style: none;
   margin: 0;

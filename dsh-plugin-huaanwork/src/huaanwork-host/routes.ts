@@ -747,11 +747,13 @@ export const ROUTE_TABLE: readonly RouteTableEntry[] = [
       const written = await writeHuaanworkSettings(ctx.profileDir, req.body)
       // M2-2 Task 6：视觉模型 / 激活模型 / 公网开关变化会改变提取指纹或转写可用性，
       // 由 Host 统一重算统计（含 retryableSkippedDocs）并推 knowledge/changed；
+      // M2-3 Task 4：`knowledge_embedding` 变化由同一入口换代补跑配置并重排补跑。
       // 路由不在这里重算 hash，Host 缺席（测试桩/装配早期）时静默跳过。
       if (
         Object.prototype.hasOwnProperty.call(paramObj, 'models')
         || Object.prototype.hasOwnProperty.call(paramObj, 'active_model_id')
         || Object.prototype.hasOwnProperty.call(paramObj, 'knowledge_vision_model_id')
+        || Object.prototype.hasOwnProperty.call(paramObj, 'knowledge_embedding')
         || Object.prototype.hasOwnProperty.call(paramObj, 'allow_network')
       ) {
         getKnowledgeHost()?.notifySettingsChanged()
@@ -1834,8 +1836,8 @@ export const ROUTE_TABLE: readonly RouteTableEntry[] = [
   // 专家团(设计 §14):定义 CRUD/可用性与当前 Host generation 的运行投影。
   ...expertTeamRoutes,
 
-  // 知识库(规格 §9.3):17 条表内路由。经 getKnowledgeHost()/organizer 门面取实例,
-  // 不捕获 knowledge effect 局部变量。
+  // 知识库(规格 §9.3):18 条表内路由（M2-3 Task 4 增补 testEmbedding）。经
+  // getKnowledgeHost()/organizer 门面取实例,不捕获 knowledge effect 局部变量。
   ...knowledgeRoutes,
 ]
 

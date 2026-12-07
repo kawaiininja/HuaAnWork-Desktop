@@ -87,6 +87,7 @@ export const ROUTES: Record<string, RouteDef> = {
   'expertTeam.cancel': post('/huaanwork/expert-team/cancel'),
 
   // 知识库(规格 §9.3):GET 标识走 query,POST 标识/参数走 body。
+  // M2-3 Task 4 第 110 条:testEmbedding 只读当前设置做端点连通性测试，不写设置。
   'knowledge.list': get('/huaanwork/knowledge/list'),
   'knowledge.create': post('/huaanwork/knowledge/create'),
   'knowledge.update': post('/huaanwork/knowledge/update'),
@@ -94,6 +95,7 @@ export const ROUTES: Record<string, RouteDef> = {
   'knowledge.sync': post('/huaanwork/knowledge/sync'),
   'knowledge.rebuild': post('/huaanwork/knowledge/rebuild'),
   'knowledge.retrySkipped': post('/huaanwork/knowledge/retrySkipped'),
+  'knowledge.testEmbedding': post('/huaanwork/knowledge/testEmbedding'),
   'knowledge.organize': post('/huaanwork/knowledge/organize'),
   'knowledge.organizeCancel': post('/huaanwork/knowledge/organizeCancel'),
   'knowledge.docs': get('/huaanwork/knowledge/docs', objectQuery),

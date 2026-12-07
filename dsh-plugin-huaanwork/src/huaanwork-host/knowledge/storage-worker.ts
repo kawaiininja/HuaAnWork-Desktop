@@ -32,17 +32,21 @@ import {
   getDocChunks,
   getPendingOrganizeBatch,
   getStats,
+  listChunksMissingEmbedding,
   listDocs,
   listRetryableSkippedDocs,
   markOrganizedAtomic,
   openCommittedKnowledgeDb,
   openKnowledgeDb,
   putEmbedding,
+  putEmbeddingsBatch,
   recordOrganizeFailure,
   renameDocument,
   resetOrganizeFailures,
+  resolveEmbeddingModelState,
   retryPendingWikiReset,
   searchFts,
+  searchVectorTopK,
   updateDocumentMetadata,
   upsertDocumentWithChunks,
 } from './storage-db.ts'
@@ -327,6 +331,28 @@ async function dispatch(message: StorageWorkerRequest): Promise<StorageResultMap
       return undefined
     case 'countEmbeddings':
       return countEmbeddings(requireEntry(message.kbId).db, message.docId)
+    case 'resolveEmbeddingModelState':
+      return resolveEmbeddingModelState(
+        requireEntry(message.kbId).db,
+        message.baseUrl,
+        message.model,
+        message.dims,
+      )
+    case 'putEmbeddingsBatch':
+      putEmbeddingsBatch(requireEntry(message.kbId).db, message.items, message.updatedAt)
+      return undefined
+    case 'listChunksMissingEmbedding':
+      return listChunksMissingEmbedding(requireEntry(message.kbId).db, message.modelKey, message.limit)
+    case 'searchVectorTopK':
+      return searchVectorTopK(
+        requireEntry(message.kbId).db,
+        message.kbId,
+        message.kbName,
+        message.modelKey,
+        message.queryUnitBytes,
+        message.dims,
+        message.limit,
+      )
     case 'shutdown': {
       // I-4 修复：停机前必须先放弃并关闭所有在途重建暂存库，避免泄漏 SQLite 文件句柄。
       for (const kbId of [...rebuilds.keys()]) abortActiveRebuild(kbId)

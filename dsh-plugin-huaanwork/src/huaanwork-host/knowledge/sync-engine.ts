@@ -152,6 +152,12 @@ export interface KnowledgeSyncEngineOptions {
   readonly detectCloudPlaceholder?: (filePath: string) => 'local' | 'dehydrated' | 'probe-unavailable'
   readonly cancelOrganizerForKb?: (kbId: string) => Promise<void>
   /**
+   * 维护/重建/补跑共享停机序列的向量排空钩子（M2-3 Task 4）：在切片/FTS/向量
+   * 任何替换发生之前 await（宿主注入 `backfiller.cancelAndDrainKb`）。缺省 no-op；
+   * 排空失败只告警，绝不阻断停机序列。
+   */
+  readonly quiesceEmbeddingForKb?: (kbId: string) => Promise<void>
+  /**
    * 阶段 1 对账真正提交后的统一回调（M1-2 Task 6）。
    *
    * `startup` / `debounce` / `periodic` / `manual` / `resume` / `rebind` 六种 trigger
@@ -423,6 +429,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
     ?? ((sourceDir: string) => watch(sourceDir, { recursive: true }))
   const probeCloud = opts.detectCloudPlaceholder ?? ((filePath: string) => detectCloudPlaceholder(filePath))
   const cancelOrganizerForKb = opts.cancelOrganizerForKb
+  const quiesceEmbeddingForKb = opts.quiesceEmbeddingForKb
   const onIndexCommitted = opts.onIndexCommitted
   const onStateChanged = opts.onStateChanged
   const onEventCommitted = opts.onEventCommitted
@@ -1692,7 +1699,7 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
     }
   }
 
-  /** 维护/重建共用的停机序列：取消错峰与写稳 → 停 Watcher → 清防抖与 dirty → 取消整理 → 排空提取。 */
+  /** 维护/重建/补跑共用的停机序列：取消错峰与写稳 → 停 Watcher → 清防抖与 dirty → 取消整理 → 排空提取 → 排空向量。 */
   async function stopSequence(runtime: Runtime): Promise<void> {
     runtime.epoch += 1
     rotateRuntimeVision(runtime)
@@ -1710,6 +1717,15 @@ export function createKnowledgeSyncEngine(opts: KnowledgeSyncEngineOptions): Kno
     }
     await pool.abortAndDrainKb(runtime.record.id)
     await runtime.chain.catch(() => undefined)
+    // M2-3 Task 4：旧链停稳后再排空该库的向量补跑（含在途写库）；只有此后才允许
+    // 调用方替换切片/FTS/向量。排空失败不阻断维护，由检索侧按覆盖率保守回退。
+    if (quiesceEmbeddingForKb !== undefined) {
+      try {
+        await quiesceEmbeddingForKb(runtime.record.id)
+      } catch {
+        // 向量排空失败不阻断停机序列。
+      }
+    }
   }
 
   async function rebindSourceDir(

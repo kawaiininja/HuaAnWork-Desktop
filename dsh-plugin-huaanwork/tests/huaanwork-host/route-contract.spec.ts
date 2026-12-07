@@ -5,7 +5,7 @@ import { ROUTE_TABLE, type RouteTableEntry } from '../../src/huaanwork-host/rout
 /**
  * 路由契约跨端交叉测试 (M3 评审 D6):
  * 验证客户端 ROUTES (src/client-huaanwork/api.ts) 与
- * 宿主侧 ROUTE_TABLE (src/huaanwork-host/routes.ts) 之间的 109 个方法在
+ * 宿主侧 ROUTE_TABLE (src/huaanwork-host/routes.ts) 之间的 110 个方法在
  * HTTP Method、Path 与返回载荷键集上的严格双向一致性。
  */
 
@@ -45,6 +45,8 @@ export const OPTIONAL_KEYS_WHITELIST: Record<string, string[]> = {
   'expertTeam.update': ['team', 'fieldErrors'],
   // 只成功分支带正文/标题;哈希不符 200 只带 versionMismatch;sourceUnavailable 恒回传。
   'knowledge.wikiFile': ['body', 'title', 'sourceUnavailable', 'versionMismatch'],
+  // 测试连接：成功/失败互斥分支，返回的线缆键并集（内部 modelKey/message 不落线缆）。
+  'knowledge.testEmbedding': ['dims', 'latencyMs', 'error', 'errorCode'],
   // 四分支结构化 status:只有 ok 分支带切片与版本指纹字段。
   'knowledge.chunk': [
     'kbName',
@@ -95,10 +97,10 @@ export const TARGET_BUSINESS_REQUIRED_KEYS: Record<string, string[]> = {
   'automation.pruneSessions': ['removed', 'tasksRemoved', 'failed'],
 }
 
-/** 109 个方法中仍处于 501 notImplemented 的方法。Task 6 之后为零。 */
+/** 110 个方法中仍处于 501 notImplemented 的方法。Task 6 之后为零。 */
 export const METHODS_501 = new Set<string>([])
 
-/** 客户端 109 个方法调用期望的真实必选字段集合 (包含 16 个 501 路由的真实业务期望键)。 */
+/** 客户端 110 个方法调用期望的真实必选字段集合 (包含 16 个 501 路由的真实业务期望键)。 */
 export const CLIENT_REQUIRED_KEYS: Record<string, string[]> = {
   // workspace
   'workspace.open': ['workspaceRoot'],
@@ -138,6 +140,7 @@ export const CLIENT_REQUIRED_KEYS: Record<string, string[]> = {
     'api_key',
     'active_model_id',
     'knowledge_vision_model_id',
+    'knowledge_embedding',
   ],
   'settings.set': [
     'theme',
@@ -155,6 +158,7 @@ export const CLIENT_REQUIRED_KEYS: Record<string, string[]> = {
     'api_key',
     'active_model_id',
     'knowledge_vision_model_id',
+    'knowledge_embedding',
   ],
 
   // auth
@@ -270,6 +274,7 @@ export const CLIENT_REQUIRED_KEYS: Record<string, string[]> = {
   'knowledge.events': ['events'],
   'knowledge.chunk': ['status', 'kbId', 'docId'],
   'knowledge.reveal': ['ok'],
+  'knowledge.testEmbedding': ['ok'],
   'session.knowledge.get': ['kbIds', 'citations', 'version'],
   'session.knowledge.set': ['kbIds', 'version'],
 }
@@ -319,6 +324,7 @@ export const SERVER_EXPECTED_KEYS: Record<string, string[]> = {
     'api_key',
     'active_model_id',
     'knowledge_vision_model_id',
+    'knowledge_embedding',
   ],
   'settings.set': [
     'theme',
@@ -336,6 +342,7 @@ export const SERVER_EXPECTED_KEYS: Record<string, string[]> = {
     'api_key',
     'active_model_id',
     'knowledge_vision_model_id',
+    'knowledge_embedding',
   ],
 
   // auth
@@ -472,6 +479,7 @@ export const SERVER_EXPECTED_KEYS: Record<string, string[]> = {
     'currentExtractConfigHash',
   ],
   'knowledge.reveal': ['ok'],
+  'knowledge.testEmbedding': ['ok', 'dims', 'latencyMs', 'error', 'errorCode'],
   'session.knowledge.get': ['kbIds', 'citations', 'version'],
   'session.knowledge.set': ['kbIds', 'version'],
 }
@@ -515,16 +523,16 @@ export function verifyMethodContract(
 }
 
 describe('Route Contract Cross-Test (D6)', () => {
-  test('双端方法总数恰好 109 且集合完全一致', () => {
+  test('双端方法总数恰好 110 且集合完全一致', () => {
     const clientMethods = Object.keys(ROUTES).sort()
     const serverMethods = ROUTE_TABLE.map((r) => r.method).sort()
 
-    expect(clientMethods.length).toBe(109)
-    expect(serverMethods.length).toBe(109)
+    expect(clientMethods.length).toBe(110)
+    expect(serverMethods.length).toBe(110)
     expect(clientMethods).toEqual(serverMethods)
   })
 
-  test('109 条已实现路由逐方法比对: HTTP 动词、Path 与必含键集合严格双向相等 (Set 严格相等 + 可选键白名单)', () => {
+  test('110 条已实现路由逐方法比对: HTTP 动词、Path 与必含键集合严格双向相等 (Set 严格相等 + 可选键白名单)', () => {
     const serverRouteMap = new Map(ROUTE_TABLE.map((r) => [r.method, r]))
 
     for (const [method, clientRoute] of Object.entries(ROUTES)) {
@@ -610,6 +618,31 @@ describe('Route Contract Cross-Test (D6)', () => {
         OPTIONAL_KEYS_WHITELIST[method] ?? [],
       )
     }
+  })
+
+  test('knowledge.testEmbedding 第 110 条:三张契约表都含条目且键集合非空洞', () => {
+    // 防 `?? []` 空洞：必须真实存在于三张表，且必含/可选键与 Interfaces 一致。
+    expect(CLIENT_REQUIRED_KEYS['knowledge.testEmbedding']).toEqual(['ok'])
+    expect(SERVER_EXPECTED_KEYS['knowledge.testEmbedding']).toEqual(['ok', 'dims', 'latencyMs', 'error', 'errorCode'])
+    expect(OPTIONAL_KEYS_WHITELIST['knowledge.testEmbedding']).toEqual(['dims', 'latencyMs', 'error', 'errorCode'])
+
+    const clientRoute = ROUTES['knowledge.testEmbedding']
+    const serverRoute = ROUTE_TABLE.find((route) => route.method === 'knowledge.testEmbedding')
+    expect(clientRoute).toMatchObject({ http: 'POST', path: '/huaanwork/knowledge/testEmbedding' })
+    expect(serverRoute).toMatchObject({ http: 'POST', path: '/huaanwork/knowledge/testEmbedding' })
+    if (!clientRoute || !serverRoute) return
+    verifyMethodContract(
+      'knowledge.testEmbedding',
+      clientRoute,
+      serverRoute,
+      CLIENT_REQUIRED_KEYS['knowledge.testEmbedding']!,
+      SERVER_EXPECTED_KEYS['knowledge.testEmbedding']!,
+      OPTIONAL_KEYS_WHITELIST['knowledge.testEmbedding']!,
+    )
+    // 脱白名单后的服务端必含键只剩 {ok}：与客户端严格双向相等。
+    const serverRequired = SERVER_EXPECTED_KEYS['knowledge.testEmbedding']!
+      .filter((key) => !OPTIONAL_KEYS_WHITELIST['knowledge.testEmbedding']!.includes(key))
+    expect(serverRequired).toEqual(['ok'])
   })
 
   test('零 501: plugin.add/remove 必含键为 bundles, restarting 不在必含集合', () => {

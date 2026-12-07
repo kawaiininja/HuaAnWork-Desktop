@@ -20,10 +20,19 @@ import { access, mkdir, readdir, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { maskSecrets } from '../../mask-secrets.ts'
+import type { TestEmbeddingResult } from '../../client-huaanwork/rpc-types.ts'
 import type { KnowledgeNativeCapability } from '../../runtime.ts'
 import { emptySettings } from '../settings.ts'
 import type { AppSettings } from '../settings.ts'
-import { readKnowledgeEvents } from './events.ts'
+import { createEmbeddingBackfillController, embedQuery, testEmbeddingEndpoint } from './embedder.ts'
+import type {
+  EmbeddingBackfillController,
+  EmbeddingBackfillTarget,
+  ResolvedEmbeddingConfig,
+  TestEmbeddingOutcome,
+} from './embedder.ts'
+import { normalizeEmbeddingBaseUrl } from './embedding-math.ts'
+import { appendKnowledgeEvent, readKnowledgeEvents } from './events.ts'
 import type { KnowledgeEventFilter } from './events.ts'
 import {
   createExtractionPool,
@@ -31,11 +40,12 @@ import {
 } from './extraction-pool.ts'
 import type { ExtractionPool } from './extraction-pool.ts'
 import { validateSourceDir } from './paths.ts'
-import { mergeMultiKbResults, rerankSingleKbCandidates } from './ranker.ts'
-import type { SingleKbCandidate } from './ranker.ts'
+import { fuseSingleKbRrf, mergeMultiKbResults, rerankSingleKbCandidates } from './ranker.ts'
+import type { RankedKbCandidate, SingleKbCandidate } from './ranker.ts'
 import { readKnowledgeBases, writeKnowledgeBases } from './registry.ts'
 import { createKnowledgeStorageClient } from './storage-client.ts'
 import type { KnowledgeStorageClient } from './storage-client.ts'
+import type { EmbeddingCoverageState } from './storage-protocol.ts'
 import { createKnowledgeSyncEngine, KnowledgeSyncError } from './sync-engine.ts'
 import type { KnowledgeExtractContext, KnowledgeSyncEngine, SyncWatchFactory } from './sync-engine.ts'
 import { createKnowledgeVisionTranscriber } from './vision.ts'
@@ -70,6 +80,12 @@ const STORAGE_DISPOSE_BUDGET_MS = 800
 const DEFAULT_GET_CHUNK_WINDOW = 1
 /** 单库检索召回上限（服务端重排前，规格 §7.2 Top-60）。 */
 const SEARCH_FTS_LIMIT = 60
+/** 单库重排/融合的 Top-30（规格 §7.2）。 */
+const SEARCH_RERANK_LIMIT = 30
+/** 单库向量扫描 Top-30（与 FTS Top-30 做 RRF 融合）。 */
+const SEARCH_VECTOR_LIMIT = 30
+/** 混合检索启用阈值（M2-3 规格 §7.2）：有效切片覆盖率 ≥ 95% 才做向量臂。 */
+const EMBEDDING_COVERAGE_THRESHOLD = 0.95
 /** 搜索建议摘录长度（字符）。 */
 const SEARCH_EXCERPT_MAX_CHARS = 200
 /** `knowledge/changed` 的按库合并窗口：窗口内多次提交只发一帧最新摘要。 */
@@ -91,6 +107,9 @@ const ZERO_STATS: KnowledgeBaseStats = {
   retryableSkippedDocs: 0,
 }
 
+/** 检索模式（四态混合检索 + `chunk`；M2-3 Task 4）。 */
+export type KnowledgeSearchMode = 'fts' | 'fts-backfilling' | 'fts-fallback' | 'hybrid'
+
 /** 检索结果（锁定 M1-3 引用面消费契约）。 */
 export interface KnowledgeSearchHit {
   readonly kbId: string
@@ -107,7 +126,7 @@ export interface KnowledgeSearchHit {
   readonly score: number
   readonly stale: boolean
   readonly sourceUnavailable: boolean
-  readonly searchMode: 'fts' | 'fts-backfilling' | 'fts-fallback' | 'hybrid'
+  readonly searchMode: KnowledgeSearchMode
 }
 
 /** `kb_read_wiki` / `knowledge.wikiFile` 共用的宿主级 Wiki 文件读取结果（规格 §9.2 / §9.3）。 */
@@ -163,8 +182,11 @@ export interface CreateKnowledgeHostOptions {
   /**
    * 实时设置读取（M2-2 Task 6）：提取指纹、视觉模型、`allow_network` 与页数上限
    * 全部按调用时的设置推导，绝不缓存。缺省回落 `emptySettings()`（视觉关闭）。
+   * M2-3：Embedding 配置（`knowledge_embedding`）同样经本读取缝实时派生。
    */
   readonly readSettings?: () => AppSettings
+  /** Embedding HTTP 测试缝（M2-3）：缺省使用全局 `fetch`；生产不注入。 */
+  readonly embeddingFetch?: typeof fetch
 }
 
 /** M1-2 注入的整理钩子（本任务只负责在维护/删库/退场时回调）。 */
@@ -203,8 +225,14 @@ export interface KnowledgeHost {
   /**
    * `settings.set` 变更视觉相关字段后的统一重算入口（M2-2 Task 6）：用当前设置
    * 重算统计（含 `retryableSkippedDocs`）并推力 `knowledge/changed`。
+   * M2-3：同时刷新 backfiller 的配置代际并按新配置重排补跑；绝不抛错。
    */
   notifySettingsChanged(): void
+  /**
+   * 设置页「测试连接」（M2-3 Task 4）：只读当前 `allow_network` 走同一局域网门禁，
+   * 绝不写设置；线缆隐藏内部 `modelKey`（R-2）。
+   */
+  testEmbedding(input: { baseUrl: string; model: string; apiKey: string }): Promise<TestEmbeddingResult>
   listDocs(kbId: string, filter?: ListDocsFilter): Promise<ListDocsResult>
   /** 按 `(kbId, docId)` 读取单条文档记录（`knowledge.reveal` 用）；不存在为 `null`。 */
   getDoc(kbId: string, docId: string): Promise<DocumentRecordSummary | null>
@@ -365,6 +393,108 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
     }
   }
 
+  /**
+   * 按当前设置派生 Embedding 端点配置（M2-3）：沿用既有 `readSettings` 读取缝，
+   * 不新增平行 `getEmbeddingConfig`。测试桩可能省略 `knowledge_embedding`，
+   * 这里按字段安全回落（缺省 = 停用）。
+   */
+  function currentEmbeddingContext(): ResolvedEmbeddingConfig {
+    const settings = readSettings()
+    const embedding: Partial<AppSettings['knowledge_embedding']> | undefined = settings.knowledge_embedding
+    return {
+      enabled: embedding?.enabled === true,
+      baseUrl: typeof embedding?.base_url === 'string' ? embedding.base_url : '',
+      model: typeof embedding?.model === 'string' ? embedding.model : '',
+      apiKey: typeof embedding?.api_key === 'string' ? embedding.api_key : '',
+      allowNetwork: settings.allow_network === true,
+    }
+  }
+
+  /**
+   * 可用 Embedding 配置（控制器裁决：畸形 base URL = 配置不完整）：
+   * 停用、空地址/模型或无法归一的 URL 一律返回 `null`，让检索/排期/回填全体
+   * 走「配置未完整」分支（零请求）。本函数绝不抛错。
+   */
+  function completeEmbeddingContext(): ResolvedEmbeddingConfig | null {
+    let config: ResolvedEmbeddingConfig
+    try {
+      config = currentEmbeddingContext()
+    } catch {
+      return null
+    }
+    if (!config.enabled) return null
+    if (config.baseUrl.trim() === '' || config.model.trim() === '') return null
+    try {
+      normalizeEmbeddingBaseUrl(config.baseUrl)
+    } catch {
+      return null
+    }
+    return config
+  }
+
+  /** 已知补跑错误码的短中文原因（绝不让原始上游文本直出摘要，R-2/去重口径）。 */
+  const EMBED_FAILURE_REASONS: Readonly<Record<string, string>> = {
+    'network-blocked': '网络受限',
+    'invalid-response': '响应无效',
+    'http-error': 'HTTP 错误',
+    'storage-error': '存储错误',
+    // G4-M3：与 Settings.tsx TEST_EMBEDDING_ERROR_TEXT 同口径补齐全部已知码。
+    timeout: '连接超时',
+    'network-error': '网络请求失败',
+    'redirect-blocked': '重定向被拦截',
+    'invalid-url': '接口地址无效',
+  }
+
+  /**
+   * 补跑失败的可见落点（M2-3）：`file_error` 无 `relPath`、摘要
+   * `向量回填失败：<脱敏原因>`；同一失败签名去重由控制器负责。
+   * 落盘后与 organizer/sync-engine 同口径实时推送（G4-I2）；已退场不再外推。
+   */
+  async function appendEmbeddingFailure(
+    kbId: string,
+    failure: { readonly modelKey: string | null; readonly errorCode: string; readonly message: string },
+  ): Promise<void> {
+    const reason = EMBED_FAILURE_REASONS[failure.errorCode] ?? maskSecrets(failure.message)
+    const record = await appendKnowledgeEvent(neutralKnowledgeRootPath(profileDir, kbId), {
+      kind: 'file_error',
+      level: 'error',
+      summary: `向量回填失败：${maskSecrets(reason)}`,
+      detail: `${failure.errorCode}: ${maskSecrets(failure.message)}`,
+    })
+    if (!disposed) notifyEvent(kbId, record)
+  }
+
+  /** 唯一后台向量补跑控制器（全局并发 1；配置实时读取，端点身份变化即换代）。 */
+  const backfiller: EmbeddingBackfillController = createEmbeddingBackfillController({
+    getConfig: currentEmbeddingContext,
+    resolveState: (kbId, baseUrl, model, dims) => storage.resolveEmbeddingModelState(kbId, baseUrl, model, dims),
+    listMissing: (kbId, modelKey, limit) => storage.listChunksMissingEmbedding(kbId, modelKey, limit),
+    putBatch: (kbId, items) => storage.putEmbeddingsBatch(kbId, items),
+    appendFailure: appendEmbeddingFailure,
+    ...(opts.embeddingFetch === undefined ? {} : { fetchImpl: opts.embeddingFetch }),
+  })
+
+  /**
+   * 唯一 Embedding 补跑排期入口（`onIndexCommitted` / `notifySettingsChanged` /
+   * 检索 / 维护补偿共用）。门闩在调用时实时求值：已打开、非 deleting/maintaining、
+   * 非 `wiki-reset-pending`/`index-error`、`enabled=true` 且配置完整。绝不抛错
+   * （排期异常不得穿出搜索或设置写入）。
+   */
+  function scheduleEmbedding(kbId: string, target?: EmbeddingBackfillTarget): void {
+    try {
+      if (disposed) return
+      if (records.get(kbId) === undefined || deletingIds.has(kbId) || maintainingIds.has(kbId)) return
+      const state = engine.getState(kbId)
+      if (state === undefined) return
+      if (state.phase === 'wiki-reset-pending' || state.phase === 'index-error') return
+      if (completeEmbeddingContext() === null) return
+      if (target === undefined) backfiller.scheduleKb(kbId)
+      else backfiller.scheduleKb(kbId, target)
+    } catch (error) {
+      console.warn(`[knowledge] embedding schedule failed for ${kbId}: ${maskSecrets(String(error))}`)
+    }
+  }
+
   const engine: KnowledgeSyncEngine = createKnowledgeSyncEngine({
     profileDir,
     storage,
@@ -375,11 +505,15 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
     cancelOrganizerForKb: async (kbId: string) => {
       await organizerHooks?.cancelForKb(kbId)
     },
+    // M2-3：维护/重建/补跑的共享停机序列在替换切片前先排空向量补跑。
+    quiesceEmbeddingForKb: (kbId: string) => backfiller.cancelAndDrainKb(kbId),
     // 阶段 1 提交后统一通知整理排期；钩子未注入时保持无副作用（Host 可独立使用）。
     onIndexCommitted: (kbId: string) => {
       notifyOrganizerPending(kbId)
       // 对账提交点是对外推送的唯一时机：批次内多次文件写入合并成一帧。
       notifyChanged(kbId)
+      // M2-3：对账提交产生的新切片按覆盖率排期补跑（门闩见 scheduleEmbedding）。
+      scheduleEmbedding(kbId)
     },
     onStateChanged: (kbId: string) => {
       notifyChanged(kbId)
@@ -564,13 +698,22 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
   }
 
   /**
-   * `settings.set` 变更视觉相关字段后的统一入口：按当前设置重算每库统计并推
-   * `knowledge/changed`（路由不得自行重算）。异常只告警，绝不影响设置写入结果。
+   * `settings.set` 变更视觉/Embedding 相关字段后的统一入口：按当前设置重算每库
+   * 统计并推 `knowledge/changed`，同时换代 backfiller 配置并按新配置重排补跑。
+   * 异常只告警，绝不影响设置写入结果，也绝不让畸形 URL 的 throw 逃逸。
    */
   function notifySettingsChanged(): void {
     if (disposed) return
+    try {
+      // M2-3：先用最新设置重算端点身份（epoch+清目标），再逐库排期；
+      // 配置不完整时 scheduleEmbedding 自身零请求、零副作用。
+      backfiller.updateConfig()
+    } catch (error) {
+      console.warn(`[knowledge] embedding config refresh failed: ${maskSecrets(String(error))}`)
+    }
     for (const kbId of [...records.keys()]) {
       if (deletingIds.has(kbId)) continue
+      scheduleEmbedding(kbId)
       void refreshStats(kbId).then(
         () => {
           if (!disposed) notifyChanged(kbId)
@@ -737,6 +880,9 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
     // 这里补一次全局排期，保证 create 成功后必然评估阶段 2（R2-4）。
     notifyOrganizerPending(id)
     notifyChanged(id)
+    // G4-I3：同口径补偿向量补跑——对账提交早于注册表 commit 时，
+    // onIndexCommitted 内的 scheduleEmbedding 会因 records 未登记而早退。
+    scheduleEmbedding(id)
     return record
   }
 
@@ -894,6 +1040,8 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
       // `false→true` 成功提交同样补偿一次，包括无重绑与暂停监听的库。
       if (updateSucceeded && (rebindSucceeded || autoOrganizeEnabled)) notifyOrganizerPending(kbId)
       if (updateSucceeded) notifyChanged(kbId)
+      // M2-3：重绑对账产生的新切片在维护门闩内无法排期补跑；仅成功重绑后补偿一次。
+      if (updateSucceeded && rebindSucceeded) scheduleEmbedding(kbId)
     }
   }
 
@@ -908,6 +1056,8 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
     try {
       // 单库互斥：并发的 sync/rebuild/update(sourceDir) 立即得到 knowledge-base-busy。
       release = await engine.acquireLifecycleLock(kbId, 'delete')
+      // M2-3：删库前先排空该库的向量补跑（含在途写库）；此后才允许停机/关库/删目录。
+      await backfiller.cancelAndDrainKb(kbId).catch(() => undefined)
       // 停机序列（关 Watcher、清防抖/dirty、中止并等待 Extraction Worker 释放
       // FileHandle、取消整理、关 SQLite）全部委托引擎。
       await engine.shutdownKbForDelete(kbId)
@@ -983,6 +1133,8 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
       const phase = engine.getState(kbId)?.phase
       if (phase !== 'wiki-reset-pending' && phase !== 'index-error') {
         notifyOrganizerPending(kbId)
+        // M2-3：重建把切片整体换新（新 chunkId），旧向量随之级联删除；成功即重排补跑。
+        scheduleEmbedding(kbId)
       }
     }
     if (!disposed) notifyChanged(kbId)
@@ -1032,6 +1184,9 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
         if (queuedCount > 0 && phase !== 'wiki-reset-pending' && phase !== 'index-error') {
           notifyOrganizerPending(kbId)
         }
+        // M2-3：补跑重写了切片（新 chunkId），解锁后必须补偿排期；零候选中途返回，
+        // 绝不取消既有回填（不调用 cancelAndDrain）。
+        if (queuedCount > 0) scheduleEmbedding(kbId)
         if (!disposed) notifyChanged(kbId)
       })
     return { accepted: true, queuedCount }
@@ -1293,6 +1448,105 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
     notifyChanged(kbId)
   }
 
+  /** 单库检索条目：FTS Top-30 与（融合后的）候选，供多库归并复用。 */
+  interface SearchKbEntry {
+    readonly kbId: string
+    readonly record: KnowledgeBaseRecord
+    readonly ftsTop: readonly SingleKbCandidate[]
+    candidates: readonly RankedKbCandidate[]
+  }
+
+  /**
+   * 向量臂状态机（M2-3 规格 §7.2 / 控制器裁决 R-3）：
+   * 1. 逐库预选 `resolveEmbeddingModelState`（无 dims）：任一候选 dims 覆盖
+   *    ≥ 0.95（`maxCoverage`）即纳入探测——部分写入的新 dims 不得掩盖已全量
+   *    覆盖的历史 dims（G4-I1）；全体候选均 `< 0.95` 的库标 `fts-backfilling`
+   *    并排期；空库保持 `fts`；
+   * 2. 至少一库预选达标才发起一次 5 秒 `embedQuery`；失败时所有参与库回退纯 FTS
+   *    并标 `fts-fallback`（稳定、不重试、不抛错）；
+   * 3. 成功后按活体 `dims` 重解析，要求 `modelKey` 与查询向量一致且覆盖 ≥ 0.95 才扫描；
+   *    活体 key 失配/覆盖不足时标 `fts-backfilling` 并按活体 key 定向排期——绝不
+   *    查询旧 key，历史 dims 已有覆盖则直接复用；
+   * 4. 达标库 `searchVectorTopK(...30)` 与 FTS Top-30 做单库 RRF，该库命中标 `hybrid`。
+   */
+  async function augmentWithVectorArm(
+    config: ResolvedEmbeddingConfig,
+    query: string,
+    entries: readonly SearchKbEntry[],
+    modeByKb: Map<string, KnowledgeSearchMode>,
+  ): Promise<void> {
+    const qualified = new Set<string>()
+    for (const entry of entries) {
+      try {
+        const state = await storage.resolveEmbeddingModelState(entry.kbId, config.baseUrl, config.model)
+        // 空库不需要向量臂：保持 fts，也不发起任何请求。
+        if (state.eligibleChunks === 0) continue
+        // 预选看全部候选 dims 的最大覆盖：历史 dims 已全量覆盖时，即使更新的
+        // 漂移 dims 只写了部分行，也必须发起活体探测后按精确 key 复用（G4-I1）。
+        if ((state.maxCoverage ?? state.coverage) >= EMBEDDING_COVERAGE_THRESHOLD) {
+          qualified.add(entry.kbId)
+        } else {
+          modeByKb.set(entry.kbId, 'fts-backfilling')
+          scheduleEmbedding(entry.kbId)
+        }
+      } catch {
+        // 存储/在途配置异常：该库保持纯 FTS；畸形 URL 已由 completeEmbeddingContext 拦截。
+        continue
+      }
+    }
+    if (qualified.size === 0) return
+
+    let embedded: Awaited<ReturnType<typeof embedQuery>>
+    try {
+      embedded = await embedQuery(
+        { baseUrl: config.baseUrl, model: config.model, apiKey: config.apiKey },
+        query,
+        {
+          allowNetwork: config.allowNetwork,
+          ...(opts.embeddingFetch === undefined ? {} : { fetchImpl: opts.embeddingFetch }),
+        },
+      )
+    } catch {
+      // 查询 Embedding 失败（超时 / HTTP 错误 / 公网门禁 / 网络错误）：稳定回退纯 FTS。
+      for (const kbId of qualified) modeByKb.set(kbId, 'fts-fallback')
+      return
+    }
+
+    for (const entry of entries) {
+      if (!qualified.has(entry.kbId)) continue
+      try {
+        const state: EmbeddingCoverageState = await storage.resolveEmbeddingModelState(
+          entry.kbId,
+          config.baseUrl,
+          config.model,
+          embedded.dims,
+        )
+        if (
+          state.modelKey !== embedded.modelKey
+          || state.coverage < EMBEDDING_COVERAGE_THRESHOLD
+        ) {
+          // 同名模型 dims 漂移 / 覆盖不足：绝不扫描旧 key，按活体 key 定向补跑。
+          modeByKb.set(entry.kbId, 'fts-backfilling')
+          scheduleEmbedding(entry.kbId, { modelKey: embedded.modelKey, dims: embedded.dims })
+          continue
+        }
+        const vectors = await storage.searchVectorTopK(
+          entry.kbId,
+          entry.record.name,
+          embedded.modelKey,
+          embedded.unitVectorBytes,
+          embedded.dims,
+          SEARCH_VECTOR_LIMIT,
+        )
+        entry.candidates = fuseSingleKbRrf(entry.ftsTop, vectors, SEARCH_RERANK_LIMIT)
+        modeByKb.set(entry.kbId, 'hybrid')
+      } catch {
+        // 向量扫描失败：该库回退纯 FTS（已取得的 FTS 候选不动）。
+        modeByKb.set(entry.kbId, 'fts-fallback')
+      }
+    }
+  }
+
   async function search(input: {
     kbIds: readonly string[]
     query: string
@@ -1301,7 +1555,9 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
     await waitRegistryLoaded()
     const query = input.query.trim()
     if (query === '') return []
-    const perKb: Array<SingleKbCandidate[]> = []
+    const entries: SearchKbEntry[] = []
+    /** 每库自己的检索模式：多库归并后仍按 kbId 取回，绝不串库。 */
+    const modeByKb = new Map<string, KnowledgeSearchMode>()
     let firstError: unknown
     let attempted = 0
     let succeeded = 0
@@ -1310,19 +1566,25 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
       const record = records.get(kbId)
       if (record === undefined || deletingIds.has(kbId)) continue
       attempted += 1
+      modeByKb.set(kbId, 'fts')
       try {
         const raw = await storage.searchFts(kbId, record.name, query, SEARCH_FTS_LIMIT)
         succeeded += 1
-        perKb.push(rerankSingleKbCandidates(raw, query))
+        const ftsTop = rerankSingleKbCandidates(raw, query, SEARCH_RERANK_LIMIT)
+        entries.push({ kbId, record, ftsTop, candidates: ftsTop })
       } catch (error) {
         firstError = firstError ?? error
-        perKb.push([])
+        entries.push({ kbId, record, ftsTop: [], candidates: [] })
       }
     }
     if (attempted === 0) return []
     if (succeeded === 0 && firstError !== undefined) throw firstError
 
-    const merged = mergeMultiKbResults(perKb, query, input.topK)
+    // M2-3：停用/配置不完整（含畸形 base URL）直接返回纯 fts，零请求零排期。
+    const config = completeEmbeddingContext()
+    if (config !== null) await augmentWithVectorArm(config, query, entries, modeByKb)
+
+    const merged = mergeMultiKbResults(entries.map((entry) => entry.candidates), query, input.topK)
     if (merged.length === 0) return []
 
     const sourceStatus = new Map<string, boolean>()
@@ -1368,11 +1630,33 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
         score: candidate.score,
         stale,
         sourceUnavailable: unavailable,
-        // M1-1 只有 FTS5 一路召回；向量回填/混合模式由 M1-2 之后启用。
-        searchMode: 'fts',
+        // 每条命中携带其所属库自己的模式（hybrid / fts-backfilling / fts-fallback / fts）。
+        searchMode: modeByKb.get(candidate.kbId) ?? 'fts',
       })
     }
     return hits
+  }
+
+  /**
+   * 设置页「测试连接」（M2-3 Task 4）：`{model,input:'ping'}` 走与后台同一
+   * `/v1/embeddings` 客户端、局域网门禁与脱敏路径。成功映射 `{ok,dims,latencyMs}`、
+   * 失败映射 `{ok,errorCode,error}`；内部 `modelKey`/`message` 绝不跨线缆。
+   * 本入口绝不读写设置。
+   */
+  async function testEmbedding(input: {
+    baseUrl: string
+    model: string
+    apiKey: string
+  }): Promise<TestEmbeddingResult> {
+    const allowNetwork = readSettings().allow_network === true
+    const outcome: TestEmbeddingOutcome = await testEmbeddingEndpoint(
+      { baseUrl: input.baseUrl, model: input.model, apiKey: input.apiKey },
+      allowNetwork,
+      opts.embeddingFetch,
+    )
+    return outcome.ok
+      ? { ok: true, dims: outcome.dims, latencyMs: outcome.latencyMs }
+      : { ok: false, errorCode: outcome.errorCode, error: outcome.message }
   }
 
   async function getChunk(input: {
@@ -1554,6 +1838,8 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
     tasks.push(storage.dispose(STORAGE_DISPOSE_BUDGET_MS))
     // 视觉转写器退场（只发 abort，立即返回）与引擎并行，纳入 1 秒预算。
     tasks.push(visionTranscriber.dispose().catch(() => undefined))
+    // M2-3：向量补跑控制器退场（abort 在途请求并等待写库收敛）与视觉清理并行。
+    tasks.push(backfiller.dispose().catch(() => undefined))
     // I-1 修复：等待正在进行的原子注册表写入落盘，避免退场中途中断。
     tasks.push(registryChain.catch(() => undefined))
     const hooks = organizerHooks
@@ -1587,6 +1873,7 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
     retrySkipped,
     cancelRetrySkipped,
     notifySettingsChanged,
+    testEmbedding,
     listDocs,
     getDoc,
     wikiTree,

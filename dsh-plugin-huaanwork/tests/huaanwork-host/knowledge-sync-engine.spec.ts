@@ -1658,6 +1658,7 @@ function createVisionHarness(prefix: string, opts: {
   readonly transcriber?: VisionTranscriber
   readonly detectCloudPlaceholder?: (filePath: string) => CloudPlaceholderState
   readonly cancelOrganizerForKb?: (kbId: string) => Promise<void>
+  readonly quiesceEmbeddingForKb?: (kbId: string) => Promise<void>
   readonly watchPaused?: boolean
   readonly walkSourceDirectoryForTest?: typeof walkSourceDirectory
 } = {}): VisionHarness {
@@ -1693,6 +1694,7 @@ function createVisionHarness(prefix: string, opts: {
     watchFactory: () => createFakeWatcher(),
     detectCloudPlaceholder: opts.detectCloudPlaceholder ?? (() => 'local'),
     ...(opts.cancelOrganizerForKb === undefined ? {} : { cancelOrganizerForKb: opts.cancelOrganizerForKb }),
+    ...(opts.quiesceEmbeddingForKb === undefined ? {} : { quiesceEmbeddingForKb: opts.quiesceEmbeddingForKb }),
     ...(opts.walkSourceDirectoryForTest === undefined ? {} : { walkSourceDirectoryForTest: opts.walkSourceDirectoryForTest }),
     getExtractContext: () => context,
     visionTranscriber: transcriber,
@@ -3158,6 +3160,72 @@ describe('knowledge vision lifecycle cancellation and retry maintenance ownershi
       expect(events.some(event => event.kind === 'source_unavailable')).toBe(false)
     } finally {
       if (existsSync(lockedSub)) chmodSync(lockedSub, 0o700)
+      await harness.dispose()
+    }
+  }, 30_000)
+})
+
+describe('knowledge embedding quiesce hook (M2-3 Task 4)', () => {
+  it('awaits quiesceEmbeddingForKb inside the shared stop sequence before rebuild, retrySkipped and rebind replace slices', async () => {
+    const calls: string[] = []
+    let release: (() => void) | undefined
+    let gate = Promise.resolve()
+    const hold = (): void => {
+      gate = new Promise<void>((resolve) => { release = resolve })
+    }
+    const harness = createVisionHarness('kb-quiesce-', {
+      quiesceEmbeddingForKb: async (kbId) => {
+        calls.push(kbId)
+        await gate
+      },
+    })
+    try {
+      writeFileSync(join(harness.sourceDir, 'doc.txt'), 'quiesce 钩子内容')
+      await harness.start()
+      await harness.engine.syncNow(harness.kbId)
+      expect(calls).toEqual([])
+
+      // 1. rebuildIndex：共享停机序列 await 钩子；释放前重建不得完成。
+      hold()
+      let rebuilt = false
+      const rebuilding = harness.engine.rebuildIndex(harness.kbId)
+      rebuilding.then(() => { rebuilt = true }, () => { rebuilt = true })
+      await vi.waitFor(() => { expect(calls).toHaveLength(1) })
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      expect(rebuilt).toBe(false)
+      release?.()
+      await rebuilding
+      expect(calls).toHaveLength(1)
+
+      // 2. retrySkipped：done 的停机序列同样先 await 钩子。
+      await seedRetryableDoc(harness, 'doc.txt', 'needs-vision')
+      hold()
+      const outcome = await harness.engine.retrySkipped(harness.kbId)
+      expect(outcome.queuedCount).toBe(1)
+      let doneSettled = false
+      outcome.done.then(() => { doneSettled = true }, () => { doneSettled = true })
+      await vi.waitFor(() => { expect(calls).toHaveLength(2) })
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      expect(doneSettled).toBe(false)
+      release?.()
+      await outcome.done
+      expect(calls).toHaveLength(2)
+
+      // 3. rebindSourceDir：重绑停机同样先 await 钩子。
+      const moved = `${harness.sourceDir}-moved`
+      renameSync(harness.sourceDir, moved)
+      hold()
+      let rebound = false
+      const rebinding = harness.engine.rebindSourceDir(harness.kbId, moved, moved, async () => undefined)
+      rebinding.then(() => { rebound = true }, () => { rebound = true })
+      await vi.waitFor(() => { expect(calls).toHaveLength(3) })
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      expect(rebound).toBe(false)
+      release?.()
+      await rebinding
+      expect(calls).toEqual([harness.kbId, harness.kbId, harness.kbId])
+    } finally {
+      release?.()
       await harness.dispose()
     }
   }, 30_000)

@@ -1,10 +1,10 @@
 /**
- * 知识库表内路由（规格 §9.3；M1-3 Task 5）。
+ * 知识库表内路由（规格 §9.3；M1-3 Task 5；M2-3 Task 4 增补 testEmbedding）。
  *
- * 17 条路由展开进 `ROUTE_TABLE`：库 CRUD、同步/重建/视觉补跑、非阻塞整理与取消、
- * 文档清单、Wiki 树/正文、事件、切片窗口、原生定位，以及会话挂载读写。全部经
- * `getKnowledgeHost()` / `getKnowledgeOrganizer()` 取当前 effect 实例，绝不捕获
- * effect 局部变量；缺失即 `503 knowledge-unavailable`。
+ * 18 条路由展开进 `ROUTE_TABLE`：库 CRUD、同步/重建/视觉补跑、非阻塞整理与取消、
+ * 文档清单、Wiki 树/正文、事件、切片窗口、原生定位、Embedding 测试连接，以及
+ * 会话挂载读写。全部经 `getKnowledgeHost()` / `getKnowledgeOrganizer()` 取当前
+ * effect 实例，绝不捕获 effect 局部变量；缺失即 `503 knowledge-unavailable`。
  *
  * 错误口径：库已删、文件不存在、越界与参数非法走 `RouteError`（稳定 code），
  * 不把 `error` 塞进成功返回值。唯一例外是 `knowledge.chunk`：按规格 §9.3 返回
@@ -209,7 +209,7 @@ async function resolveRevealTarget(
 }
 
 /**
- * 17 条知识库路由（方法、HTTP、路径与顶层响应键见规格 §9.3 与任务契约表）。
+ * 18 条知识库路由（方法、HTTP、路径与顶层响应键见规格 §9.3 与任务契约表）。
  */
 export const knowledgeRoutes: readonly RouteTableEntry[] = [
   {
@@ -330,6 +330,32 @@ export const knowledgeRoutes: readonly RouteTableEntry[] = [
       } catch (error) {
         mapKnowledgeError(error)
       }
+    }),
+  },
+  {
+    // M2-3 Task 4 第 110 条：设置页「测试连接」。只读当前 allow_network 走同一
+    // 局域网门禁与脱敏路径；成功/失败按 R-2 映射为公开线缆（内部 modelKey 不落线缆），
+    // 且绝不写设置。空字符串密钥合法（本地 Ollama/vLLM）。
+    method: 'knowledge.testEmbedding',
+    http: 'POST',
+    path: '/huaanwork/knowledge/testEmbedding',
+    handler: knowledgeRoute(async (req) => {
+      const body = bodyRecord(req, 'knowledge.testEmbedding')
+      const baseUrl = bodyString(body, 'base_url', 'knowledge.testEmbedding')
+      const model = bodyString(body, 'model', 'knowledge.testEmbedding')
+      // G4-M2：纯空白模型名与空串同口径拒绝，绝不把空白模型名发给上游。
+      if (model.trim() === '') {
+        throw new RouteError(400, 'bad-request', 'knowledge.testEmbedding requires params.model to be non-blank')
+      }
+      const apiKeyRaw = body['api_key']
+      if (apiKeyRaw !== undefined && typeof apiKeyRaw !== 'string') {
+        throw new RouteError(400, 'bad-request', 'knowledge.testEmbedding requires params.api_key to be a string')
+      }
+      return await requireHost().testEmbedding({
+        baseUrl,
+        model,
+        apiKey: apiKeyRaw ?? '',
+      })
     }),
   },
   {

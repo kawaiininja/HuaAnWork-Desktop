@@ -35,8 +35,19 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { SQLInputValue, SQLOutputValue } from 'node:sqlite'
 
-import type { SingleKbCandidate } from './ranker.ts'
-import type { StorageGetChunkResult } from './storage-protocol.ts'
+import type { SingleKbCandidate, VectorKbCandidate } from './ranker.ts'
+import {
+  computeEmbeddingModelKey,
+  dotProductBlob,
+  FixedMinHeap,
+  MAX_EMBEDDING_DIMS,
+} from './embedding-math.ts'
+import type {
+  EmbeddingCoverageState,
+  EmbeddingWriteItem,
+  MissingEmbeddingChunk,
+  StorageGetChunkResult,
+} from './storage-protocol.ts'
 import { buildRelaxedFtsQuery, buildSafeFtsQuery, tokenizeForFts } from './tokenizer.ts'
 import { MAX_CHUNKS_PER_DOC, MAX_CHUNKS_PER_KB, MAX_WIKI_FILE_BYTES } from './types.ts'
 import type {
@@ -52,6 +63,11 @@ import type {
   PendingOrganizeSignatureItem,
   UpsertDocumentInput,
 } from './types.ts'
+
+// M2-3：Embedding 覆盖率 / 批量写入 / 缺失切片的契约类型统一由 Worker 协议模块
+// 定义（Host 侧 `storage-client.ts` 同样只做 type 再导出），避免 Host 模块
+// 从持有 `node:sqlite` 的本文件导入类型。
+export type { EmbeddingCoverageState, EmbeddingWriteItem, MissingEmbeddingChunk }
 
 const DB_FILENAME = 'index.sqlite'
 const REBUILD_SUFFIX = '.rebuild'
@@ -74,6 +90,12 @@ export const LIST_DOCS_MAX_LIMIT = 200
 /** 单库检索候选池大小与硬上限：单库内先取 Top-60，再交 Host 侧重排（规格 §7.2）。 */
 export const SEARCH_FTS_DEFAULT_LIMIT = 60
 export const SEARCH_FTS_MAX_LIMIT = 60
+/**
+ * 向量臂候选池：FTS 与向量进入单库 RRF 前各取 Top-30（规格 §7.2 / Owner 裁定 R-3）。
+ * 硬上限同时兜住 Top-K 堆容量与水合查询的绑定参数个数。
+ */
+export const SEARCH_VECTOR_DEFAULT_LIMIT = 30
+export const SEARCH_VECTOR_MAX_LIMIT = 60
 /**
  * 切片窗口读取默认与硬上限（规格 §9.2：`window` 是半径，默认前后各 1、最多 5）。
  * 返回 `ordinal ∈ [max(0, target - radius), target + radius]`，因此最多 `2 * 5 + 1 = 11` 片。
@@ -1351,7 +1373,7 @@ export function getPendingOrganizeBatch(db: DatabaseSync, query: PendingOrganize
 }
 
 // ---------------------------------------------------------------------------
-// 向量（M2 写入路径，M1-1 先把表与读写打通）
+// 向量（M2 写入路径 + M2-3 覆盖解析、批量写入与游标 Top-K 扫描）
 // ---------------------------------------------------------------------------
 
 export function putEmbedding(
@@ -1374,6 +1396,269 @@ export function countEmbeddings(db: DatabaseSync, docId: string): number {
     `SELECT COUNT(*) AS total FROM chunk_embeddings e
        JOIN chunks c ON c.chunk_id = e.chunk_id WHERE c.doc_id = ?`,
   ).get(docId)?.['total'])
+}
+
+// ---------------------------------------------------------------------------
+// 向量覆盖、批量写入与游标 Top-K 扫描（M2-3 Task 2）
+// ---------------------------------------------------------------------------
+
+/** 可参与向量覆盖统计与检索的文档状态（与 `ORGANIZE_ELIGIBLE_SQL` 的状态集合一致）。 */
+const EMBEDDING_ELIGIBLE_SQL = `d.status IN ('indexed', 'partial')`
+
+function emptyCoverageState(eligibleChunks: number): EmbeddingCoverageState {
+  return {
+    modelKey: null,
+    dims: null,
+    eligibleChunks,
+    embeddedChunks: 0,
+    // 空库没有需要补齐的切片：覆盖率为 1，Host 侧才不会对空库发起网络请求。
+    coverage: eligibleChunks === 0 ? 1 : 0,
+  }
+}
+
+function countEligibleEmbeddingChunks(db: DatabaseSync): number {
+  return integer(db.prepare(
+    `SELECT COUNT(*) AS total FROM chunks c JOIN documents d ON d.doc_id = c.doc_id
+      WHERE ${EMBEDDING_ELIGIBLE_SQL}`,
+  ).get()?.['total'])
+}
+
+/**
+ * 解析单个 `model_key` 在有效切片上的覆盖：`MAX(updated_at)` 供「省略 dims 时
+ * 选最新活体 key」比较；`dims` 与 `model_key` 同时匹配，确保覆盖率与
+ * `searchVectorTopK` 的扫描口径一致。
+ */
+function embeddingKeyStats(
+  db: DatabaseSync,
+  modelKey: string,
+  dims: number,
+): { readonly embeddedChunks: number; readonly latestUpdatedAt: number } {
+  const row = db.prepare(
+    `SELECT COUNT(*) AS total, MAX(ce.updated_at) AS latest
+       FROM chunk_embeddings ce
+       JOIN chunks c ON c.chunk_id = ce.chunk_id
+       JOIN documents d ON d.doc_id = c.doc_id
+      WHERE ce.model_key = ? AND ce.dims = ? AND ${EMBEDDING_ELIGIBLE_SQL}`,
+  ).get(modelKey, dims)
+  return { embeddedChunks: integer(row?.['total']), latestUpdatedAt: integer(row?.['latest']) }
+}
+
+function resolveEmbeddingKeyState(
+  db: DatabaseSync,
+  baseUrl: string,
+  model: string,
+  dims: number,
+  eligibleChunks: number,
+): { readonly state: EmbeddingCoverageState; readonly latestUpdatedAt: number } {
+  const modelKey = computeEmbeddingModelKey(baseUrl, model, dims)
+  const stats = embeddingKeyStats(db, modelKey, dims)
+  if (stats.embeddedChunks === 0) {
+    return { state: emptyCoverageState(eligibleChunks), latestUpdatedAt: -1 }
+  }
+  return {
+    state: {
+      modelKey,
+      dims,
+      eligibleChunks,
+      embeddedChunks: stats.embeddedChunks,
+      coverage: eligibleChunks === 0 ? 1 : stats.embeddedChunks / eligibleChunks,
+    },
+    latestUpdatedAt: stats.latestUpdatedAt,
+  }
+}
+
+/** 「最新活体 key」比较：updated_at 降序，同刻优先覆盖更多，再按 dims 升序固定次序。 */
+function isNewerLiveKey(
+  candidate: { readonly state: EmbeddingCoverageState; readonly latestUpdatedAt: number },
+  current: { readonly state: EmbeddingCoverageState; readonly latestUpdatedAt: number },
+): boolean {
+  if (candidate.latestUpdatedAt !== current.latestUpdatedAt) {
+    return candidate.latestUpdatedAt > current.latestUpdatedAt
+  }
+  if (candidate.state.embeddedChunks !== current.state.embeddedChunks) {
+    return candidate.state.embeddedChunks > current.state.embeddedChunks
+  }
+  return (candidate.state.dims ?? 0) < (current.state.dims ?? 0)
+}
+
+/**
+ * 解析当前设置 `(baseUrl, model[, dims])` 在库内的活体向量状态（规格 §7.2）：
+ * - `dims` 省略：对 `SELECT DISTINCT dims` 的每个候选计算 canonical key，选
+ *   `MAX(updated_at)` 最新的有效匹配，并附 `maxCoverage`（全部候选的最大
+ *   覆盖率）——部分写入的新 dims 不得掩盖已全量覆盖的历史 dims（G4-I1）；
+ * - `dims` 提供：只解析该 key，历史 dims 切回可复用既有覆盖，不被误报为零；
+ * - 无匹配返回 `modelKey:null` 形状（`coverage` 空库为 1，否则为 0）。
+ */
+export function resolveEmbeddingModelState(
+  db: DatabaseSync,
+  baseUrl: string,
+  model: string,
+  dims?: number,
+): EmbeddingCoverageState {
+  const eligibleChunks = countEligibleEmbeddingChunks(db)
+  if (dims !== undefined) {
+    return resolveEmbeddingKeyState(db, baseUrl, model, dims, eligibleChunks).state
+  }
+  let best: { state: EmbeddingCoverageState; latestUpdatedAt: number } | null = null
+  let maxCoverage = 0
+  for (const row of db.prepare('SELECT DISTINCT dims FROM chunk_embeddings').all()) {
+    const candidateDims = integer(row['dims'])
+    // 损坏/越界 dims 行无法算出合法 key，绝不参与候选（也不让 compute 抛错打断解析）。
+    if (!Number.isInteger(candidateDims) || candidateDims < 1 || candidateDims > MAX_EMBEDDING_DIMS) continue
+    const resolved = resolveEmbeddingKeyState(db, baseUrl, model, candidateDims, eligibleChunks)
+    if (resolved.state.modelKey === null) continue
+    maxCoverage = Math.max(maxCoverage, resolved.state.coverage)
+    if (best === null || isNewerLiveKey(resolved, best)) best = resolved
+  }
+  return best === null ? emptyCoverageState(eligibleChunks) : { ...best.state, maxCoverage }
+}
+
+/**
+ * 批量写入向量（`BEGIN IMMEDIATE` 单事务）：写锁在手时先逐条剔除已消失的
+ * `chunk_id`（普通同步重提取会重写该文档的随机切片 id），只写幸存条目——
+ * 写锁让「检查存在 → 插入」之间不可能插入删除，外键竞态被事务关闭而非收窄；
+ * 被跳过的切片静默丢弃、不产生任何事件，会在下次 `listMissing` 补跑时按
+ * 新 id 重新列出。真正的绑定/约束错误仍整批 `ROLLBACK`，绝不留下半批数据；
+ * 同一 `(chunk_id, model_key)` 是替换而非新增。
+ */
+export function putEmbeddingsBatch(
+  db: DatabaseSync,
+  items: readonly EmbeddingWriteItem[],
+  updatedAt: number = Date.now(),
+): void {
+  inImmediateTransaction(db, () => {
+    const chunkExists = db.prepare('SELECT 1 AS present FROM chunks WHERE chunk_id = ?')
+    const statement = db.prepare(
+      `INSERT OR REPLACE INTO chunk_embeddings (chunk_id, model_key, dims, vector_blob, updated_at)
+       VALUES (?, ?, ?, ?, ?)`,
+    )
+    for (const item of items) {
+      if (chunkExists.get(item.chunkId) === undefined) continue
+      statement.run(item.chunkId, item.modelKey, item.dims, item.vector, updatedAt)
+    }
+  })
+}
+
+/**
+ * 待补齐向量的切片（规格 §7.2）：
+ * - `modelKey === null`（首探发现 dims）：按 `doc_id, ordinal` 取首批有效切片；
+ * - 否则只返回尚无该 key 向量的有效切片。
+ * `skipped` / `error` 文档的切片永不进入补跑集。
+ */
+export function listChunksMissingEmbedding(
+  db: DatabaseSync,
+  modelKey: string | null,
+  limit: number,
+): readonly MissingEmbeddingChunk[] {
+  const take = clampInteger(limit, 1, 1, MAX_CHUNKS_PER_KB)
+  const baseSql = `SELECT c.chunk_id AS chunk_id, c.doc_id AS doc_id, c.content AS content
+       FROM chunks c JOIN documents d ON d.doc_id = c.doc_id
+      WHERE ${EMBEDDING_ELIGIBLE_SQL}`
+  const rows = modelKey === null
+    ? db.prepare(`${baseSql} ORDER BY c.doc_id ASC, c.ordinal ASC LIMIT ?`).all(take)
+    : db.prepare(
+      `${baseSql} AND NOT EXISTS (
+         SELECT 1 FROM chunk_embeddings ce WHERE ce.chunk_id = c.chunk_id AND ce.model_key = ?
+       ) ORDER BY c.doc_id ASC, c.ordinal ASC LIMIT ?`,
+    ).all(modelKey, take)
+  return rows.map(row => ({
+    chunkId: text(row['chunk_id']),
+    docId: text(row['doc_id']),
+    content: text(row['content']),
+  }))
+}
+
+/** 把查询单位向量字节显式按小端序解码为对齐的 `Float32Array`（与 BLOB 编码口径一致）。 */
+function decodeQueryUnitBytes(queryUnitBytes: Uint8Array, dims: number): Float32Array {
+  const view = new DataView(queryUnitBytes.buffer, queryUnitBytes.byteOffset, queryUnitBytes.byteLength)
+  const queryUnit = new Float32Array(dims)
+  for (let index = 0; index < dims; index += 1) {
+    queryUnit[index] = view.getFloat32(index * 4, true)
+  }
+  return queryUnit
+}
+
+/**
+ * 向量 Top-K 检索（规格 §7.2 / M2-3 Task 2）：
+ * 1. 校验查询字节与 `dims` 一致后以小端 `DataView` 解码；
+ * 2. `StatementSync.iterate()` 逐行流式扫描（只投影 `chunk_id` / `vector_blob`，
+ *    禁止 `.all()` 一次物化全部 BLOB），非有限点积/损坏截断行直接跳过；
+ * 3. 堆项只保留 `{score, item: chunkId}`，容量为调用方 `limit`；
+ * 4. 出堆后按 `chunkId` 二次查询水合完整正文与溯源字段，此时才解析 locator，
+ *    并按堆顺序返回 `VectorKbCandidate[]`（短语加分与 excerpt 依赖 `content`）。
+ */
+export function searchVectorTopK(
+  db: DatabaseSync,
+  kbId: string,
+  kbName: string,
+  modelKey: string,
+  queryUnitBytes: Uint8Array,
+  dims: number,
+  limit: number,
+): readonly VectorKbCandidate[] {
+  if (!Number.isInteger(dims) || dims < 1 || dims > MAX_EMBEDDING_DIMS) {
+    throw new Error(`vector search dims must be an integer between 1 and ${String(MAX_EMBEDDING_DIMS)}`)
+  }
+  if (queryUnitBytes.byteLength !== dims * 4) {
+    throw new Error(
+      `vector search query bytes must be ${String(dims * 4)} bytes, got ${String(queryUnitBytes.byteLength)}`,
+    )
+  }
+  const take = clampInteger(limit, SEARCH_VECTOR_DEFAULT_LIMIT, 1, SEARCH_VECTOR_MAX_LIMIT)
+  const queryUnit = decodeQueryUnitBytes(queryUnitBytes, dims)
+  // 同分时按 chunkId 字典序固定存活者，保证扫描结果跨平台确定可复现。
+  const heap = new FixedMinHeap<string>(take, (left, right) => (left < right ? -1 : left > right ? 1 : 0))
+  for (const row of db.prepare(
+    `SELECT ce.chunk_id AS chunk_id, ce.vector_blob AS vector_blob
+       FROM chunk_embeddings ce
+       JOIN chunks c ON c.chunk_id = ce.chunk_id
+       JOIN documents d ON d.doc_id = c.doc_id
+      WHERE ce.model_key = ? AND ce.dims = ? AND ${EMBEDDING_ELIGIBLE_SQL}`,
+  ).iterate(modelKey, dims)) {
+    const chunkId = text(row['chunk_id'])
+    const blob = row['vector_blob']
+    if (chunkId === '' || !(blob instanceof Uint8Array)) continue
+    const score = dotProductBlob(queryUnit, blob, dims)
+    if (!Number.isFinite(score)) continue
+    heap.push(score, chunkId)
+  }
+  const ranked = heap.toSortedDesc()
+  if (ranked.length === 0) return []
+
+  const hydrated = new Map<string, Omit<VectorKbCandidate, 'cosine'>>()
+  const placeholders = ranked.map(() => '?').join(', ')
+  for (const row of db.prepare(
+    `SELECT c.chunk_id AS chunk_id, c.doc_id AS doc_id, c.ordinal AS ordinal,
+            c.heading_path AS heading_path, c.locator_json AS locator_json, c.content AS content,
+            d.rel_path AS rel_path, d.sha256 AS sha256, d.extract_config_hash AS extract_config_hash,
+            d.size AS doc_size, d.mtime_ms AS doc_mtime_ms
+       FROM chunks c JOIN documents d ON d.doc_id = c.doc_id
+      WHERE c.chunk_id IN (${placeholders})`,
+  ).all(...ranked.map(entry => entry.item))) {
+    hydrated.set(text(row['chunk_id']), {
+      kbId,
+      kbName,
+      docId: text(row['doc_id']),
+      relPath: text(row['rel_path']),
+      sha256: text(row['sha256']),
+      extractConfigHash: text(row['extract_config_hash']),
+      chunkId: text(row['chunk_id']),
+      ordinal: integer(row['ordinal']),
+      headingPath: text(row['heading_path']),
+      // locator 只在 Top-K 水合阶段解析：扫描循环里不承担 JSON 解析成本。
+      locator: parseLocator(row['locator_json']),
+      content: text(row['content']),
+      docSize: integer(row['doc_size']),
+      docMtimeMs: integer(row['doc_mtime_ms']),
+    })
+  }
+  const candidates: VectorKbCandidate[] = []
+  for (const entry of ranked) {
+    const base = hydrated.get(entry.item)
+    if (base === undefined) continue
+    candidates.push({ ...base, cosine: entry.score })
+  }
+  return candidates
 }
 
 /** `wal_checkpoint(TRUNCATE)`：重建切换与停机前把 WAL 收进主库。 */

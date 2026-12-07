@@ -14,7 +14,7 @@
  * `import type`。
  */
 
-import type { SingleKbCandidate } from './ranker.ts'
+import type { SingleKbCandidate, VectorKbCandidate } from './ranker.ts'
 import type {
   ChunkWindowItem,
   DocumentRecordSummary,
@@ -71,6 +71,40 @@ export interface StorageWorkerTestHooks {
   readonly failBeforeCommitPoint?: boolean
 }
 
+/**
+ * Embedding 覆盖率状态（M2-3 Task 2；规格 §7.2）：`modelKey` 为 `null` 表示
+ * 该 `(baseUrl, model[, dims])` 在库内没有活体向量行。`coverage` 的分母是
+ * `indexed` / `partial` 文档的切片数；空库定义为 1（无需补齐）。
+ */
+export interface EmbeddingCoverageState {
+  readonly modelKey: string | null
+  readonly dims: number | null
+  readonly eligibleChunks: number
+  readonly embeddedChunks: number
+  readonly coverage: number
+  /**
+   * 省略 dims 解析时：同 `(baseUrl, model)` 全部候选 dims 的最大覆盖率。
+   * 部分写入的新 dims 不得在预选阶段掩盖已全量覆盖的历史 dims（G4-I1）；
+   * 活体身份仍由查询探测后按 dims 精确解析。指定 dims 时省略。
+   */
+  readonly maxCoverage?: number
+}
+
+/** 批量写入的单条向量（`vector` 必须是 `dims * 4` 字节的小端单位向量 BLOB）。 */
+export interface EmbeddingWriteItem {
+  readonly chunkId: string
+  readonly modelKey: string
+  readonly dims: number
+  readonly vector: Uint8Array
+}
+
+/** 待补齐向量的切片（`listChunksMissingEmbedding` 的返回行）。 */
+export interface MissingEmbeddingChunk {
+  readonly chunkId: string
+  readonly docId: string
+  readonly content: string
+}
+
 export type StorageWorkerRequest =
   | { readonly id: number; readonly op: 'openKb'; readonly kbId: string; readonly kbDir: string }
   | { readonly id: number; readonly op: 'closeKb'; readonly kbId: string }
@@ -98,6 +132,10 @@ export type StorageWorkerRequest =
   | { readonly id: number; readonly op: 'checkpoint'; readonly kbId: string }
   | { readonly id: number; readonly op: 'putEmbedding'; readonly kbId: string; readonly chunkId: string; readonly modelKey: string; readonly dims: number; readonly vector: Uint8Array }
   | { readonly id: number; readonly op: 'countEmbeddings'; readonly kbId: string; readonly docId: string }
+  | { readonly id: number; readonly op: 'resolveEmbeddingModelState'; readonly kbId: string; readonly baseUrl: string; readonly model: string; readonly dims?: number }
+  | { readonly id: number; readonly op: 'putEmbeddingsBatch'; readonly kbId: string; readonly items: readonly EmbeddingWriteItem[]; readonly updatedAt?: number }
+  | { readonly id: number; readonly op: 'listChunksMissingEmbedding'; readonly kbId: string; readonly modelKey: string | null; readonly limit: number }
+  | { readonly id: number; readonly op: 'searchVectorTopK'; readonly kbId: string; readonly kbName: string; readonly modelKey: string; readonly queryUnitBytes: Uint8Array; readonly dims: number; readonly limit: number }
   | { readonly id: number; readonly op: 'shutdown' }
 
 export interface StorageResultMap {
@@ -129,6 +167,10 @@ export interface StorageResultMap {
   readonly checkpoint: void
   readonly putEmbedding: void
   readonly countEmbeddings: number
+  readonly resolveEmbeddingModelState: EmbeddingCoverageState
+  readonly putEmbeddingsBatch: void
+  readonly listChunksMissingEmbedding: readonly MissingEmbeddingChunk[]
+  readonly searchVectorTopK: readonly VectorKbCandidate[]
   readonly shutdown: void
 }
 
