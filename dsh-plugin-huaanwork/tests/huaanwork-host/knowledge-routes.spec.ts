@@ -1924,6 +1924,11 @@ describe('knowledge.testEmbedding route contract and wire mapping (M2-3 Task 4)'
         { params: {}, body: { base_url: 'http://127.0.0.1:9/v1', model: 'embed-model', api_key: 42 }, query: new URLSearchParams() } as never,
         harness.routeCtx,
       ), 400, 'bad-request')
+      // G4-M2：纯空白 model 与空串同口径拒绝，不得把空白模型名发给上游。
+      await expectRouteError(route!.handler(
+        { params: {}, body: { base_url: 'http://127.0.0.1:9/v1', model: '   ' }, query: new URLSearchParams() } as never,
+        harness.routeCtx,
+      ), 400, 'bad-request')
       await expectRouteError(route!.handler(
         { params: {}, body: ['not-an-object'], query: new URLSearchParams() } as never,
         harness.routeCtx,

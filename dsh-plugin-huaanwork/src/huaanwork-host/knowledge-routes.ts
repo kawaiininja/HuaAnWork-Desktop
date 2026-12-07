@@ -343,6 +343,10 @@ export const knowledgeRoutes: readonly RouteTableEntry[] = [
       const body = bodyRecord(req, 'knowledge.testEmbedding')
       const baseUrl = bodyString(body, 'base_url', 'knowledge.testEmbedding')
       const model = bodyString(body, 'model', 'knowledge.testEmbedding')
+      // G4-M2：纯空白模型名与空串同口径拒绝，绝不把空白模型名发给上游。
+      if (model.trim() === '') {
+        throw new RouteError(400, 'bad-request', 'knowledge.testEmbedding requires params.model to be non-blank')
+      }
       const apiKeyRaw = body['api_key']
       if (apiKeyRaw !== undefined && typeof apiKeyRaw !== 'string') {
         throw new RouteError(400, 'bad-request', 'knowledge.testEmbedding requires params.api_key to be a string')

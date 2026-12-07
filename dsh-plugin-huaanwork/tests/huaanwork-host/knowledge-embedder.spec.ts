@@ -276,6 +276,25 @@ describe('embedQuery', () => {
     expect(decodeBlob(result.unitVectorBytes)[1]).toBeCloseTo(0.8, 6)
   })
 
+  it('trims the model in the request body to match the canonical model key', async () => {
+    const calls: FetchCall[] = []
+    const result = await embedQuery(
+      enabledConfig({ model: `  ${MODEL}  ` }),
+      '查询文本',
+      {
+        allowNetwork: false,
+        fetchImpl: async (input, init) => {
+          calls.push(recordCall(input, init))
+          return jsonResponse({ data: [{ embedding: [3, 4] }] })
+        },
+      },
+    )
+    // G4-M2：请求体与 computeEmbeddingModelKey 同口径 trim，端点收到的模型名
+    // 必须与派生 key 的模型名一致，不得把首尾空白发给上游。
+    expect(calls[0]!.body).toEqual({ model: MODEL, input: '查询文本' })
+    expect(result.modelKey).toBe(computeEmbeddingModelKey(BASE_URL, MODEL, 2))
+  })
+
   it('never sends an Authorization header for an empty api key (Ollama/vLLM local)', async () => {
     let seenHeaders: Record<string, string> | undefined
     await embedQuery(enabledConfig({ apiKey: '' }), 'ping', {
@@ -1001,7 +1020,9 @@ describe('createEmbeddingBackfillController config epochs', () => {
 describe('createEmbeddingBackfillController failures and backoff', () => {
   it('backs off 5s -> 15s -> 60s, dedupes by signature, and clears it on success', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    const store = createFakeStore({ 'kb-1': [chunk('c1')] })
+    const chunksByKb: Record<string, readonly MissingEmbeddingChunk[]> = { 'kb-1': [chunk('c1')] }
+    const store = createFakeStore(chunksByKb)
+    const targetKey = computeEmbeddingModelKey(BASE_URL, MODEL, 2)
     let failing = true
     const harness = createBackfillHarness({
       listMissing: store.listMissing,
@@ -1012,7 +1033,9 @@ describe('createEmbeddingBackfillController failures and backoff', () => {
           : jsonResponse({ data: [{ embedding: [1, 0] }] }),
     })
     const controller = harness.createController()
-    controller.scheduleKb('kb-1')
+    // 显式目标 key：恢复前后的失败签名 (kbId, modelKey, errorCode) 完全一致，
+    // 才能真正证伪 clearFailure 漏清 failureSignature（G4-M1）。
+    controller.scheduleKb('kb-1', { modelKey: targetKey, dims: 2 })
     await waitFor(() => controller.getStatus('kb-1')?.state === 'backoff', 'first backoff')
     expect(harness.appendFailureCalls).toHaveLength(1)
     expect(harness.appendFailureCalls[0]!.failure.message).not.toContain('internal stack trace')
@@ -1046,20 +1069,15 @@ describe('createEmbeddingBackfillController failures and backoff', () => {
     expect(store.putBatchCalls).toHaveLength(1)
     expect(controller.getStatus('kb-1')).toBeUndefined()
 
-    // 成功之后同样的失败会重新追加（签名已清除）。
-    const moreChunks = createFakeStore({ 'kb-1': [chunk('c2')] })
-    const harness2 = createBackfillHarness({
-      listMissing: moreChunks.listMissing,
-      putBatch: moreChunks.putBatch,
-      fetch: async () => new Response('boom', { status: 500 }),
-    })
-    const controller2 = harness2.createController()
-    controller2.scheduleKb('kb-1', { modelKey: computeEmbeddingModelKey(BASE_URL, MODEL, 2), dims: 2 })
-    await waitFor(() => harness2.appendFailureCalls.length === 1, 'post-recovery failure')
-    expect(harness2.appendFailureCalls[0]!.failure.errorCode).toBe('http-error')
-    expect(harness2.appendFailureCalls[0]!.failure.modelKey).toBe(
-      computeEmbeddingModelKey(BASE_URL, MODEL, 2),
-    )
+    // 成功之后同样的失败会重新追加（签名已清除）。复用同一 controller 与 store：
+    // 新控制器天生无签名，无法证伪漏清；这里若 clearFailure 漏清 failureSignature，
+    // 同签名去重会吞掉本次追加，长度停在 1。
+    chunksByKb['kb-1'] = [chunk('c1'), chunk('c2')]
+    failing = true
+    controller.scheduleKb('kb-1')
+    await waitFor(() => harness.appendFailureCalls.length === 2, 'post-recovery failure re-appended')
+    expect(harness.appendFailureCalls[1]!.failure.errorCode).toBe('http-error')
+    expect(harness.appendFailureCalls[1]!.failure.modelKey).toBe(targetKey)
   })
 
   it('dedupes the same signature but appends a new event for a different errorCode', async () => {

@@ -240,7 +240,7 @@ describe('knowledge embedding storage (M2-3 Task 2)', () => {
         embeddedChunks: 2,
         coverage: 2 / 3,
       }
-      expect(resolveEmbeddingModelState(db, BASE_URL, MODEL)).toEqual(covered)
+      expect(resolveEmbeddingModelState(db, BASE_URL, MODEL)).toEqual({ ...covered, maxCoverage: 2 / 3 })
       expect(resolveEmbeddingModelState(db, BASE_URL, MODEL, 4)).toEqual(covered)
       // 同一端点的裸地址 / `/v1` 写法共用同一个 canonical key。
       expect(resolveEmbeddingModelState(db, `${BASE_URL}/v1`, MODEL).modelKey).toBe(key)
@@ -281,13 +281,15 @@ describe('knowledge embedding storage (M2-3 Task 2)', () => {
         { chunkId: doc.chunkIds[2]!, modelKey: key1536, dims: 1536, vector: vector(1536, 20) },
       ], 2_000)
 
-      // 省略 dims：按 MAX(updated_at) 选最新的活体 key（1536）。
+      // 省略 dims：按 MAX(updated_at) 选最新的活体 key（1536）；
+      // maxCoverage 暴露历史 1024 key 的更高覆盖（G4-I1 预选依据）。
       expect(resolveEmbeddingModelState(db, BASE_URL, MODEL)).toEqual({
         modelKey: key1536,
         dims: 1536,
         eligibleChunks: 3,
         embeddedChunks: 1,
         coverage: 1 / 3,
+        maxCoverage: 2 / 3,
       })
       // 显式传旧 dims：只解析该活体 key，拿到原有覆盖而不是被误报为零。
       expect(resolveEmbeddingModelState(db, BASE_URL, MODEL, 1024)).toEqual({
@@ -308,6 +310,7 @@ describe('knowledge embedding storage (M2-3 Task 2)', () => {
         eligibleChunks: 3,
         embeddedChunks: 2,
         coverage: 2 / 3,
+        maxCoverage: 2 / 3,
       })
 
       // 活体行被删除后不再被选为候选，回落到仍存在的 1536 行。
@@ -318,6 +321,7 @@ describe('knowledge embedding storage (M2-3 Task 2)', () => {
         eligibleChunks: 3,
         embeddedChunks: 1,
         coverage: 1 / 3,
+        maxCoverage: 1 / 3,
       })
     } finally {
       db.close()

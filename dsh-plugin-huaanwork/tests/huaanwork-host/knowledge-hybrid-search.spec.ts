@@ -725,6 +725,67 @@ describe('knowledge hybrid search: same-model dims drift', () => {
       await fixture.close()
     }
   })
+
+  /**
+   * G4-I1 复现夹具：历史 dims 全量覆盖（早时间戳）+ 漂移 dims 部分写入
+   * 16/20 = 80%（晚时间戳）。`MAX(updated_at)` 主返回会选中部分覆盖的漂移 key。
+   */
+  async function seedPartialDrift(fixture: HybridFixture): Promise<string> {
+    const kbId = await firstKbId(fixture)
+    const seed = (dims: number, count: number, updatedAt: number): Promise<void> =>
+      fixture.storage.putEmbeddingsBatch(kbId, fixture.chunkIds.slice(0, count).map((chunkId) => ({
+        chunkId,
+        modelKey: computeEmbeddingModelKey(fixture.server.baseUrl, MODEL, dims),
+        dims,
+        vector: encodeUnitVectorBlob(fixedUnitVector(dims)),
+      })), updatedAt)
+    await seed(DIMS, fixture.chunkIds.length, 1_000)
+    await seed(16, 16, 2_000)
+    return kbId
+  }
+
+  it('reuses fully-covered historical dims after a partial newer-dims write, immediately hybrid even across restart', async () => {
+    const fixture = await createHybridFixture({ chunkCount: 20 })
+    try {
+      const kbId = await seedPartialDrift(fixture)
+      // 端点已切回历史 dims；批次一律 500：恢复绝不依赖任何重补写库。
+      fixture.server.setBatchMode('http-500')
+      // 主返回仍按最新 updated_at 选漂移 key（80%），历史 dims 覆盖完好。
+      expect((await coverageOf(fixture)).dims).toBe(16)
+      expect((await coverageOf(fixture, { dims: DIMS })).coverage).toBe(1)
+
+      const hits = await fixture.host.search({ kbIds: [kbId], query: '季度合规' })
+      expect(hits.length).toBeGreaterThan(0)
+      expect(hits.every((hit) => hit.searchMode === 'hybrid')).toBe(true)
+
+      // 重启 Host 后同样立即复用历史覆盖，不得永久锁死 fts-backfilling。
+      await fixture.disposeHostAndReopen()
+      const after = await fixture.host.search({ kbIds: [kbId], query: '季度合规' })
+      expect(after.length).toBeGreaterThan(0)
+      expect(after.every((hit) => hit.searchMode === 'hybrid')).toBe(true)
+    } finally {
+      await fixture.close()
+    }
+  })
+
+  it('completes the partial newer-dims coverage by targeted backfill when the endpoint stays on the drifted dims', async () => {
+    const fixture = await createHybridFixture({ chunkCount: 20 })
+    try {
+      const kbId = await seedPartialDrift(fixture)
+      fixture.server.setDims(16)
+      const drifted = await fixture.host.search({ kbIds: [kbId], query: '季度合规' })
+      expect(drifted.length).toBeGreaterThan(0)
+      expect(drifted.every((hit) => hit.searchMode === 'fts-backfilling')).toBe(true)
+      // 活体仍在漂移 dims：定向续补剩余 4 片至 100%，随后检索升级 hybrid。
+      await vi.waitFor(async () => {
+        expect((await coverageOf(fixture, { dims: 16 })).coverage).toBe(1)
+      }, { timeout: 10_000 })
+      const restored = await fixture.host.search({ kbIds: [kbId], query: '季度合规' })
+      expect(restored.every((hit) => hit.searchMode === 'hybrid')).toBe(true)
+    } finally {
+      await fixture.close()
+    }
+  })
 })
 
 // ---------------------------------------------------------------------------
@@ -938,6 +999,46 @@ describe('knowledge hybrid search: maintenance drain and compensation', () => {
       await server.close()
     }
   }, 60_000)
+
+  it('auto-backfills a newly created KB to full coverage without any search, manual sync or settings change', async () => {
+    const root = makeRoot('kb-create-backfill-')
+    const profileDir = join(root, 'profile')
+    const sourceDir = join(root, 'source')
+    mkdirSync(profileDir, { recursive: true })
+    mkdirSync(sourceDir, { recursive: true })
+    writeFileSync(join(sourceDir, 'policy.md'), '# 制度\n\n季度合规 资产盘点记录\n')
+    const server = await startFakeEmbeddingServer()
+    const settings = structuredClone({
+      ...defaultSettings,
+      knowledge_embedding: { enabled: true, base_url: server.baseUrl, model: MODEL, api_key: '' },
+    }) as AppSettings
+    const rawStorage = createKnowledgeStorageClient()
+    const host = createKnowledgeHost({
+      profileDir,
+      storageOverrideForTest: rawStorage,
+      readSettings: () => settings,
+      debounceMs: 60_000,
+      writeStableMs: 0,
+      reconcileIntervalMs: 600_000,
+      watchFactory: (() => createFakeWatcher()) as SyncWatchFactory,
+    })
+    await host.start()
+    try {
+      // 首个库 stagger === 0：startKb 立即异步对账，可能早于注册表 commit 提交。
+      // 零 search / sync / notifySettingsChanged：create 提交后的补偿排期必须
+      // 独立保证新库切片被自动补跑到 100%（G4-I3，与 organizer R2-4 同口径）。
+      const kb = await host.create({ name: '新建自动回填库', sourceDir, autoOrganize: false })
+      await vi.waitFor(async () => {
+        const state = await rawStorage.resolveEmbeddingModelState(kb.id, server.baseUrl, MODEL)
+        expect(state.eligibleChunks).toBeGreaterThan(0)
+        expect(state.coverage).toBe(1)
+      }, { timeout: 15_000 })
+    } finally {
+      await host.dispose()
+      await rawStorage.dispose(900)
+      await server.close()
+    }
+  }, 30_000)
 })
 
 // ---------------------------------------------------------------------------
@@ -949,6 +1050,11 @@ describe('knowledge hybrid search: failure visibility and dispose budget', () =>
     const fixture = await createHybridFixture({ chunkCount: 4 })
     try {
       const kbId = await firstKbId(fixture)
+      // G4-I2：落盘的补跑失败必须同时经 onEvent 实时推送，而非仅靠轮询重读。
+      const pushed: Array<{ kbId: string; summary: string }> = []
+      fixture.host.onEvent((eventKbId, event) => {
+        pushed.push({ kbId: eventKbId, summary: event.summary })
+      })
       fixture.server.setBatchMode('invalid-json')
       const first = await fixture.host.search({ kbIds: [kbId], query: '季度合规' })
       expect(first.every((hit) => hit.searchMode === 'fts-backfilling')).toBe(true)
@@ -963,6 +1069,7 @@ describe('knowledge hybrid search: failure visibility and dispose budget', () =>
       expect(failure).toMatchObject({ kind: 'file_error', level: 'error', summary: '向量回填失败：响应无效' })
       expect(failure?.relPath).toBeUndefined()
       expect(JSON.stringify(failure)).not.toContain('sk-live-abcdefghijklmnop')
+      expect(pushed.filter((entry) => entry.kbId === kbId && entry.summary === '向量回填失败：响应无效')).toHaveLength(1)
 
       // 第二次搜索仍在退避窗口内：同一失败签名不得重复落盘。
       const second = await fixture.host.search({ kbIds: [kbId], query: '季度合规' })
@@ -970,6 +1077,29 @@ describe('knowledge hybrid search: failure visibility and dispose budget', () =>
       await new Promise((resolve) => setTimeout(resolve, 150))
       const after = await fixture.host.getEvents(kbId, { filter: 'alerts' })
       expect(after.filter((event) => event.kind === 'file_error' && event.summary.startsWith('向量回填失败：'))).toHaveLength(1)
+      expect(pushed.filter((entry) => entry.kbId === kbId && entry.summary === '向量回填失败：响应无效')).toHaveLength(1)
+    } finally {
+      await fixture.close()
+    }
+  })
+
+  it('maps redirect-blocked backfill failures to the short Chinese reason', async () => {
+    const embeddingFetch: typeof fetch = async () =>
+      new Response(null, { status: 302, headers: { location: 'http://127.0.0.1:1/other' } })
+    const fixture = await createHybridFixture({ chunkCount: 2, embeddingFetch })
+    try {
+      const kbId = await firstKbId(fixture)
+      const first = await fixture.host.search({ kbIds: [kbId], query: '季度合规' })
+      expect(first.every((hit) => hit.searchMode === 'fts-backfilling')).toBe(true)
+      const failure = await vi.waitFor(async () => {
+        const events = await fixture.host.getEvents(kbId, { filter: 'alerts' })
+        const found = events.find((event) => event.kind === 'file_error' && event.summary.startsWith('向量回填失败：'))
+        expect(found).toBeDefined()
+        return found!
+      }, { timeout: 10_000 })
+      // G4-M3：已知错误码必须映射短中文原因，而非回落脱敏整句。
+      expect(failure.summary).toBe('向量回填失败：重定向被拦截')
+      expect(failure.detail).toContain('redirect-blocked')
     } finally {
       await fixture.close()
     }

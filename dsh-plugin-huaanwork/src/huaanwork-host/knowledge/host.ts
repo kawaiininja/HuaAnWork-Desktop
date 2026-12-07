@@ -438,23 +438,30 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
     'invalid-response': '响应无效',
     'http-error': 'HTTP 错误',
     'storage-error': '存储错误',
+    // G4-M3：与 Settings.tsx TEST_EMBEDDING_ERROR_TEXT 同口径补齐全部已知码。
+    timeout: '连接超时',
+    'network-error': '网络请求失败',
+    'redirect-blocked': '重定向被拦截',
+    'invalid-url': '接口地址无效',
   }
 
   /**
    * 补跑失败的可见落点（M2-3）：`file_error` 无 `relPath`、摘要
    * `向量回填失败：<脱敏原因>`；同一失败签名去重由控制器负责。
+   * 落盘后与 organizer/sync-engine 同口径实时推送（G4-I2）；已退场不再外推。
    */
   async function appendEmbeddingFailure(
     kbId: string,
     failure: { readonly modelKey: string | null; readonly errorCode: string; readonly message: string },
   ): Promise<void> {
     const reason = EMBED_FAILURE_REASONS[failure.errorCode] ?? maskSecrets(failure.message)
-    await appendKnowledgeEvent(neutralKnowledgeRootPath(profileDir, kbId), {
+    const record = await appendKnowledgeEvent(neutralKnowledgeRootPath(profileDir, kbId), {
       kind: 'file_error',
       level: 'error',
       summary: `向量回填失败：${maskSecrets(reason)}`,
       detail: `${failure.errorCode}: ${maskSecrets(failure.message)}`,
     })
+    if (!disposed) notifyEvent(kbId, record)
   }
 
   /** 唯一后台向量补跑控制器（全局并发 1；配置实时读取，端点身份变化即换代）。 */
@@ -873,6 +880,9 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
     // 这里补一次全局排期，保证 create 成功后必然评估阶段 2（R2-4）。
     notifyOrganizerPending(id)
     notifyChanged(id)
+    // G4-I3：同口径补偿向量补跑——对账提交早于注册表 commit 时，
+    // onIndexCommitted 内的 scheduleEmbedding 会因 records 未登记而早退。
+    scheduleEmbedding(id)
     return record
   }
 
@@ -1448,8 +1458,10 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
 
   /**
    * 向量臂状态机（M2-3 规格 §7.2 / 控制器裁决 R-3）：
-   * 1. 逐库预选 `resolveEmbeddingModelState`（无 dims）：有效切片且 `< 0.95` 的库标
-   *    `fts-backfilling` 并排期；空库保持 `fts`；
+   * 1. 逐库预选 `resolveEmbeddingModelState`（无 dims）：任一候选 dims 覆盖
+   *    ≥ 0.95（`maxCoverage`）即纳入探测——部分写入的新 dims 不得掩盖已全量
+   *    覆盖的历史 dims（G4-I1）；全体候选均 `< 0.95` 的库标 `fts-backfilling`
+   *    并排期；空库保持 `fts`；
    * 2. 至少一库预选达标才发起一次 5 秒 `embedQuery`；失败时所有参与库回退纯 FTS
    *    并标 `fts-fallback`（稳定、不重试、不抛错）；
    * 3. 成功后按活体 `dims` 重解析，要求 `modelKey` 与查询向量一致且覆盖 ≥ 0.95 才扫描；
@@ -1469,7 +1481,9 @@ export function createKnowledgeHost(opts: CreateKnowledgeHostOptions): Knowledge
         const state = await storage.resolveEmbeddingModelState(entry.kbId, config.baseUrl, config.model)
         // 空库不需要向量臂：保持 fts，也不发起任何请求。
         if (state.eligibleChunks === 0) continue
-        if (state.coverage >= EMBEDDING_COVERAGE_THRESHOLD) {
+        // 预选看全部候选 dims 的最大覆盖：历史 dims 已全量覆盖时，即使更新的
+        // 漂移 dims 只写了部分行，也必须发起活体探测后按精确 key 复用（G4-I1）。
+        if ((state.maxCoverage ?? state.coverage) >= EMBEDDING_COVERAGE_THRESHOLD) {
           qualified.add(entry.kbId)
         } else {
           modeByKb.set(entry.kbId, 'fts-backfilling')

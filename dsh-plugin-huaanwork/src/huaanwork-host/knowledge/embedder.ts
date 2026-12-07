@@ -264,7 +264,8 @@ async function requestEmbeddingVectors(
     url,
     method: 'POST',
     headers,
-    body: JSON.stringify({ model: config.model, input: inputs.length === 1 ? inputs[0] : inputs }),
+    // G4-M2：与 computeEmbeddingModelKey 同口径 trim，请求体与派生 key 的模型名一致。
+    body: JSON.stringify({ model: config.model.trim(), input: inputs.length === 1 ? inputs[0] : inputs }),
     allowNetwork,
     timeoutMs,
     maxResponseBytes: EMBEDDING_RESPONSE_MAX_BYTES,

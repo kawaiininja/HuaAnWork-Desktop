@@ -177,6 +177,16 @@ function isCompleteEmbeddingEndpoint(draft: KnowledgeEmbeddingPayload): boolean 
   }
 }
 
+/** G4-M4：仅可解析的 http(s) 地址才参与联网告警判定；无效地址的问题是「配置未完整」。 */
+function isParseableHttpUrl(value: string): boolean {
+  try {
+    const url = new URL(value.trim());
+    return url.protocol === "http:" || url.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 /** Embedding 开关三项状态：停用保留配置 / 启用但配置不完整或地址无效 / 已启用。 */
 function embeddingStatusText(draft: KnowledgeEmbeddingPayload): { readonly text: string; readonly tone: string } {
   if (!draft.enabled) return { text: "已停用，配置已保留", tone: "off" };
@@ -717,7 +727,7 @@ export default function Settings({
   const embeddingStatus = embeddingStatusText(embeddingDraft);
   const showLanWarning =
     !workAllowNetwork &&
-    embeddingDraft.base_url.trim() !== "" &&
+    isParseableHttpUrl(embeddingDraft.base_url) &&
     !looksLikeLanUrl(embeddingDraft.base_url);
 
   return (

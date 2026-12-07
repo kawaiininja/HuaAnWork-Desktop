@@ -2,8 +2,8 @@
 
 - Date: 2026-12-06
 - Branch: `feat/knowledge-base-m2-3-embedding-hybrid-search`
-- Code HEAD (headless gate): `9c7348f6f3` (`fix(knowledge): reset embedding mismatch discard cap across backoff retries`; the subsequent docs commit adds only review/status docs and is re-verified by `corepack yarn check`)
-- Packaged evidence SHA: `cb721410f9` (`feat(client): add knowledge enhancement settings UI for vision and embedding`) — commits `0b05de8d8c` and `9c7348f6f3` subsequently modified `Settings.tsx`, `embedder.ts`, and `storage-db.ts`, so the macOS package-size delta (`## 2`) and `packaged-smoke.log` (`## 3`) predate those fixes and must be rebuilt/re-run before release
+- Code HEAD (headless gate): `9c7348f6f3` (`fix(knowledge): reset embedding mismatch discard cap across backoff retries`; the subsequent docs commit adds only review/status docs and is re-verified by `corepack yarn check`) — superseded for the headless gate by the Gemini 4 calibration wave (`## 1.1`; commit SHA pending backfill)
+- Packaged evidence SHA: `cb721410f9` (`feat(client): add knowledge enhancement settings UI for vision and embedding`) — commits `0b05de8d8c` and `9c7348f6f3` subsequently modified `Settings.tsx`, `embedder.ts`, and `storage-db.ts`, and the Gemini 4 calibration wave further modified `host.ts`, `storage-db.ts`, `storage-protocol.ts`, `embedder.ts`, `knowledge-routes.ts`, and `Settings.tsx`, so the macOS package-size delta (`## 2`) and `packaged-smoke.log` (`## 3`) predate those fixes and must be rebuilt/re-run before release
 - Package baseline: `e1daae8403` (merge-base of `master` and HEAD; the docs commit is not on `master`)
 - Host: macOS arm64 (os 27.0.0), Node `v22.23.2` (`node -v` on the shell PATH this run used), Yarn `4.18.0` via Corepack
 - Status vocabulary: `PASS` / `PARTIAL` / `PENDING` / `BLOCKED` only. No item was fabricated or upgraded.
@@ -17,6 +17,19 @@
 | `git diff --check` | `DIFF_CHECK_EXIT=0` | PASS (`git status --short` clean) |
 
 Note: An earlier headless run on `cb721410f9` (347/347 targeted; 5,786/5,801 Desktop) was superseded by the `9c7348f6f3` rerun above after final-review fixes (`0b05de8d8c` +3 tests, `9c7348f6f3` +1 test). No unverified local-only log files are referenced.
+
+## 1.1 Gemini 4 calibration wave gates (2026-12-06, pre-commit fix tree; commit SHA pending backfill)
+
+Closes `G4-I1`–`G4-I3` and `G4-M1`–`G4-M5` from the independent Gemini 4 re-review (code review `## 四`, calibration `## 五`). Executed sequentially on the fix tree (code + tests + docs, uncommitted); the committed HEAD must be re-verified before merge.
+
+| Command | Exit | Result |
+| --- | --- | --- |
+| 27 knowledge/settings spec files (`vitest run tests/huaanwork-host/knowledge-*.spec.ts tests/client-huaanwork/settings.spec.ts`; superset of the 13 targeted and Gemini's 16 suites) | `0` | 27/27 files, 740/740 tests passed, 0 failed, 0 skipped; two consecutive clean runs |
+| `corepack yarn workspace dsh-plugin-huaanwork typecheck` (6 tsc projects) | `0` | all green |
+| `env -u ELECTRON_RUN_AS_NODE corepack yarn check` (full root gate) | `YARN_CHECK_EXIT=0` | Desktop 363/367 files passed (4 skipped), 5,796 passed / 15 skipped (5,811), 0 failed (+6 tests vs `9c7348f6f3`: hybrid restore/continuation 2, redirect-blocked 1, create compensation 1, embedder trim 1, settings LAN gate 1); `dsh-community-market` 13/303; `market-server` 14/244; `update-server` 5/88; `agent-catalog-server` 7/112; `verify:closure` 316 nodes, `verify:bundled` 156 files / 10 bundled, `verify:licenses` 705 packages / 10 bundled, `verify:operations` 7/18, `check:whitespace`, `check:layout` all pass |
+| `git diff --check` | `DIFF_CHECK_EXIT=0` | 0 whitespace/conflict errors |
+
+Honesty note: one intermediate 27-suite run showed a single uncaptured timing failure (output tail only); two subsequent full runs and isolated reruns were clean, and the full root gate passed on the same tree. Packaged evidence (`## 2`, `## 3`) remains anchored on `cb721410f9` and now also predates this wave — rebuild/re-smoke before release is mandatory.
 
 ## 2. Package size delta — macOS arm64
 
@@ -105,7 +118,7 @@ unrun; nothing is claimed as PASS.
 ## 7. Known platform-conditional skips
 
 - Step 1 targeted M2-3 suites: 0 skipped — every new M2-3 test ran.
-- Step 2 full gate: 4 skipped files / 15 skipped tests out of 367 files / 5,801 tests (`windows-console-host.spec.ts` 2,
+- Step 2 full gate (`## 1.1`, Gemini 4 calibration wave): 4 skipped files / 15 skipped tests out of 367 files / 5,811 tests (`windows-console-host.spec.ts` 2,
   `host-liveness-win.spec.ts` 1, `huaanwork-migration-smoke.spec.ts` 1, `market-smoke-live.spec.ts` 2 — Windows-only suites
   and opt-in live smokes; plus in-file platform-conditional skips in `shell-environment` 1, `desktop-runtime-environment` 4,
   `package` 1, `safe-mode` 1, `typo-check-pwsh-extract` 1, `windows-volume-diagnostics` 1 — Windows/root semantics on macOS).

@@ -556,6 +556,22 @@ it("warns about non-LAN endpoints without network access and jumps to permission
   expect(view.querySelector(".kb-lan-warning")).toBeNull();
 });
 
+it("does not render the LAN permission warning for malformed or non-http(s) base URLs", async () => {
+  rpc.mockImplementation(async (method) =>
+    method === "settings.get" ? { ...VISION_SETTINGS, allow_network: false } : {},
+  );
+  const view = await mountSettings();
+  const baseUrl = inputByLabel(view, "接口地址（base_url）");
+  // G4-M4：地址本身无效时问题是「配置未完整」，不是「未允许联网」，不得误导跳转权限。
+  await changeText(baseUrl, "not-a-url");
+  expect(view.querySelector(".kb-lan-warning")).toBeNull();
+  await changeText(baseUrl, "ftp://127.0.0.1/v1");
+  expect(view.querySelector(".kb-lan-warning")).toBeNull();
+  // 可解析的公网 http(s) 地址仍必须告警。
+  await changeText(baseUrl, "https://api.openai.com/v1");
+  expect(view.querySelector(".kb-lan-warning")).not.toBeNull();
+});
+
 it("re-reads allow_network when returning to the model section", async () => {
   let allowNetwork = false;
   rpc.mockImplementation(async (method) =>

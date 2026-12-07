@@ -82,6 +82,12 @@ export interface EmbeddingCoverageState {
   readonly eligibleChunks: number
   readonly embeddedChunks: number
   readonly coverage: number
+  /**
+   * 省略 dims 解析时：同 `(baseUrl, model)` 全部候选 dims 的最大覆盖率。
+   * 部分写入的新 dims 不得在预选阶段掩盖已全量覆盖的历史 dims（G4-I1）；
+   * 活体身份仍由查询探测后按 dims 精确解析。指定 dims 时省略。
+   */
+  readonly maxCoverage?: number
 }
 
 /** 批量写入的单条向量（`vector` 必须是 `dims * 4` 字节的小端单位向量 BLOB）。 */

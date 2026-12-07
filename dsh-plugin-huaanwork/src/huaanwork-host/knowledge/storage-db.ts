@@ -1484,7 +1484,8 @@ function isNewerLiveKey(
 /**
  * 解析当前设置 `(baseUrl, model[, dims])` 在库内的活体向量状态（规格 §7.2）：
  * - `dims` 省略：对 `SELECT DISTINCT dims` 的每个候选计算 canonical key，选
- *   `MAX(updated_at)` 最新的有效匹配；
+ *   `MAX(updated_at)` 最新的有效匹配，并附 `maxCoverage`（全部候选的最大
+ *   覆盖率）——部分写入的新 dims 不得掩盖已全量覆盖的历史 dims（G4-I1）；
  * - `dims` 提供：只解析该 key，历史 dims 切回可复用既有覆盖，不被误报为零；
  * - 无匹配返回 `modelKey:null` 形状（`coverage` 空库为 1，否则为 0）。
  */
@@ -1499,15 +1500,17 @@ export function resolveEmbeddingModelState(
     return resolveEmbeddingKeyState(db, baseUrl, model, dims, eligibleChunks).state
   }
   let best: { state: EmbeddingCoverageState; latestUpdatedAt: number } | null = null
+  let maxCoverage = 0
   for (const row of db.prepare('SELECT DISTINCT dims FROM chunk_embeddings').all()) {
     const candidateDims = integer(row['dims'])
     // 损坏/越界 dims 行无法算出合法 key，绝不参与候选（也不让 compute 抛错打断解析）。
     if (!Number.isInteger(candidateDims) || candidateDims < 1 || candidateDims > MAX_EMBEDDING_DIMS) continue
     const resolved = resolveEmbeddingKeyState(db, baseUrl, model, candidateDims, eligibleChunks)
     if (resolved.state.modelKey === null) continue
+    maxCoverage = Math.max(maxCoverage, resolved.state.coverage)
     if (best === null || isNewerLiveKey(resolved, best)) best = resolved
   }
-  return best?.state ?? emptyCoverageState(eligibleChunks)
+  return best === null ? emptyCoverageState(eligibleChunks) : { ...best.state, maxCoverage }
 }
 
 /**
