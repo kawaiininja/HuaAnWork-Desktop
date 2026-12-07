@@ -504,7 +504,7 @@ describe('testEmbeddingEndpoint', () => {
   it('sends a Bearer header for a non-empty api key', async () => {
     let seenAuthorization: string | undefined
     const outcome = await testEmbeddingEndpoint(
-      { baseUrl: BASE_URL, model: MODEL, apiKey: 'sk-test-abcdef123456' },
+      { baseUrl: BASE_URL, model: MODEL, apiKey: 'sk-test-key' },
       false,
       async (_input, init) => {
         seenAuthorization = (init?.headers as Record<string, string> | undefined)?.Authorization
@@ -512,7 +512,7 @@ describe('testEmbeddingEndpoint', () => {
       },
     )
     expect(outcome.ok).toBe(true)
-    expect(seenAuthorization).toBe('Bearer sk-test-abcdef123456')
+    expect(seenAuthorization).toBe('Bearer sk-test-key')
   })
 
   it('never echoes upstream error bodies or keys for 401/500', async () => {
@@ -1377,7 +1377,7 @@ describe('createEmbeddingBackfillController mismatch bound', () => {
 
     // 新配置 epoch：失败签名、连续错误退避档位与旧 target 清零，退避计时器撤销。
     phase = 1
-    harness.setConfig(enabledConfig({ apiKey: 'rotated-key-123456' }))
+    harness.setConfig(enabledConfig({ apiKey: 'rotated-key' }))
     controller.updateConfig()
     expect(controller.getStatus('kb-1')).toBeUndefined()
     expect(vi.getTimerCount()).toBe(0)
