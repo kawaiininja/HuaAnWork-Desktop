@@ -260,3 +260,10 @@
 - **修复（触发源，不放宽规则）**：改低熵虚构值 `sk-test-key` / `rotated-key`，Bearer 断言同步；轮换语义不变（初始 key 为空串）。未动 `.gitleaks.toml`。
 - **本地收据**：CI 同版 `gitleaks 8.30.1`（darwin-arm64 官方 release 二进制，置于 /tmp 未做系统安装）对跟踪文件导出树（不含 `deepseek-harness` 子模块，与 CI checkout 范围一致）扫描：修复前精确复现 2 条 CI 命中，修复后 `no leaks found` 退出 `0`。embedder 套件 44/44。
 - **重门禁**：测试文件变更使 docs-only 豁免失效，全仓 `corepack yarn check` 在 `3a5bb25d56` 重跑退出 `0`（Desktop `5,797/5,812`，与 `ed742d23bc` 计数一致，逐腿审计）。新 docs-only 谓词自 `3a5bb25d56` 起算；`release-status.md` §1.3 登记本轮收据。
+
+### 7.5 PR #42 第二轮 CI Linux 竞态失败闭环（`323cc0d44d`）
+
+- **失败面**：第二轮 run `47794872504`（head `ec67b19a1a`）gitleaks 已绿，仅 Linux `check` job 红：`knowledge-hybrid-search.spec.ts` 的「allow_network=false 公网零请求」用例 `requestCount()===0` 实测 `1`；其余 product job 全绿。
+- **根因（测试夹具竞态，产品行为正确）**：夹具默认 `enabled=true` 指向本地假服务，`host.create` 的 G4-I3 补偿 `scheduleEmbedding` 排期的 backfill 泵，其异步 `listMissing` Worker 往返可能在夹具直写 `upsertDocument`（4 个未埋切片）之后才返回；Linux CI 时序下泵据此合法拉取本地假服务，「零请求」断言把该补跑批次误计为查询泄漏。macOS 时序下泵在 create/sync 的 await 内看到 0 切片（修复前本地压测 20/20 通过）。
+- **修复（结构性消除竞态，非调时序）**：该用例改 `enabled:false` 启动（同文件停用配置用例的既有模式），`completeEmbeddingContext` 返回 null ⇒ create 不排期本地泵；用例仍为搜索本身启用公网配置。产品代码零改动。
+- **验证**：全套 21/21、定向压测 10/10；全仓 `corepack yarn check` 在 `323cc0d44d` 重跑退出 `0`（`5,797/5,812` 计数不变，逐腿审计）。Linux 专属时序无法在 macOS 复现，修复靠「停用启动⇒无本地泵」结构性成立，PR CI 在最终 SHA 重跑 Linux `check` 覆盖。`release-status.md` §1.4 登记收据。

@@ -2,7 +2,7 @@
 
 - Date: 2026-12-07
 - Branch: `feat/knowledge-base-m2-3-embedding-hybrid-search`
-- Code HEAD (headless gate): `3a5bb25d56` (`test(knowledge): lower fixture key entropy to clear gitleaks scan`; full root gate exit `0` on this committed HEAD, Desktop 5,797 passed / 15 skipped (5,812); supersedes the `ed742d23bc` anchor, identical counts)
+- Code HEAD (headless gate): `323cc0d44d` (`test(knowledge): boot public-endpoint fallback fixture disabled`; full root gate exit `0` on this committed HEAD, Desktop 5,797 passed / 15 skipped (5,812); supersedes the `3a5bb25d56` anchor, identical counts)
 - Packaged evidence SHA: `c0a513a16b` — refreshed by the Gemini 4 calibration wave (`## 2`, `## 3` rebuilt/re-run on this HEAD); the prior `cb721410f9` package delta and smoke are superseded
 - Package baseline: `e1daae8403` (merge-base of `master` and HEAD; the docs commit is not on `master`)
 - Host: macOS arm64 (os 27.0.0), Node `v22.23.2` (`node -v` on the shell PATH this run used), Yarn `4.18.0` via Corepack
@@ -60,6 +60,29 @@ config key is empty).
 | `vitest run tests/huaanwork-host/knowledge-embedder.spec.ts` | `0` | 44/44 passed |
 | `env -u ELECTRON_RUN_AS_NODE corepack yarn check` (full root gate) | `GATE_EXIT=0` | Desktop 363/367 files, 5,797 passed / 15 skipped (5,812) — identical to `ed742d23bc`; all other workspace/verify legs unchanged and passing |
 | `git diff --check` | `DIFF_CHECK_EXIT=0` | 0 errors; working tree clean after the gate |
+
+## 1.4 Linux CI backfill-race fix gate (2026-12-07, committed HEAD `323cc0d44d`)
+
+PR #42's second CI run (gitleaks now green) failed only the Linux `check` job: one test,
+`knowledge-hybrid-search.spec.ts > marks fts-fallback when allow_network=false blocks a public endpoint without
+sending a request`, asserted `requestCount()===0` but saw `1`. Root cause (test fixture race, product correct):
+the fixture boots `enabled=true` against the local fake server, so `host.create`'s G4-I3 compensation
+`scheduleEmbedding` queues a backfill pump whose async `listMissing` Worker round-trip can resolve after the
+fixture's direct `upsertDocument` adds the 4 un-embedded chunks; on Linux CI timing the pump then legitimately
+fetches the local server, and the zero-request assertion miscounts that backfill batch as a query leak. macOS
+timing consistently lets the pump see 0 chunks during the create/sync awaits (20/20 local stress passes pre-fix).
+Fix: boot the fixture `enabled=false` (the sibling disabled-config test's pattern) so `completeEmbeddingContext`
+returns null and no local pump is scheduled; the test still enables the public config for the search itself.
+
+| Command | Exit | Result |
+| --- | --- | --- |
+| `vitest run tests/huaanwork-host/knowledge-hybrid-search.spec.ts` (full file) | `0` | 21/21 passed |
+| same test `-t` filter ×10 local stress | `0` | 10/10 passed |
+| `env -u ELECTRON_RUN_AS_NODE corepack yarn check` (full root gate) | `GATE_EXIT=0` | Desktop 363/367 files, 5,797 passed / 15 skipped (5,812) — identical to `3a5bb25d56`; all other legs unchanged and passing |
+| `git diff --check` | `DIFF_CHECK_EXIT=0` | 0 errors; working tree clean after the gate |
+
+Linux-specific timing was not reproducible on macOS; the fix removes the race structurally (disabled boot ⇒ no
+create-scheduled local pump) rather than relying on timing. PR CI re-runs the Linux `check` job on the final SHA.
 
 ## 2. Package size delta — macOS arm64 (refreshed on `c0a513a16b`, Gemini 4 calibration wave)
 
