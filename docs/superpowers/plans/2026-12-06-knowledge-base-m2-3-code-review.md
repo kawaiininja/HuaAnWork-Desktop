@@ -233,3 +233,23 @@
 - **打包证据**：`package:dir` 退出 `0`；体积增量 `addedFiles` 12 / `addedBytes` 3,614,665 PASS，`removedFiles` 10 为 tsdown hash 重命名（PARTIAL 口径不变），`nativeViolations=[]`（fs-ext 同尺寸重建允许）；包内冒烟退出 `0`（`disposeMs=1.3`、`canvasBytes=0`）；包内 embedding 探针 10/10。
 - **最终文档提交**：验收证据（`acceptance/` 截图 + facts.json）与本节回写为 docs-only 提交；按 landing 技能 docs-only 谓词，最终树跑 `check:whitespace` + `check:layout`，全仓产品门禁由 PR CI 覆盖（产品字节已在 `c0a513a16b` 本地全量门禁覆盖）。
 - **仍待 Owner / 后续**：Windows 真机与打包门禁（下一台 Windows 主机）；真实 Office VM `E2E-REAL`；物理 LAN 真实 Embedding 端点（若需语义质量验收另立任务）；带上述 `PENDING/BLOCKED` 合入 master 须 Owner 另行明示（M2-2 R-7 先例）。
+
+## 七、收尾修复：requeue-vs-backoff 竞态关闭与推送（2026-12-07，控制器执行，非 Owner 裁定）
+
+### 7.1 修复内容（`ed742d23bc`）
+
+- **关闭已登记 deferred minor「requeue-vs-backoff」**：在途批次尚未返回时收到同库 `scheduleKb`，原实现只记 `requeued` 并在批次失败转入 `backoff` 后立即重排，绕过退避并遗留孤立计时器。修复：`enqueue`/`clearFailure` 统一走 `clearBackoffTimer`；`requeued` 快速路径在 `entry.state === 'backoff'` 时跳过，退避计时器成为唯一重排来源。
+- **测试**：`knowledge-embedder.spec.ts` 新增 fake-timer 规格（在途失败 + requeued → backoff 保持、`retryAfterMs=5000`、计时器数恒 1、退避到点单次重试后归零、60 s 无额外扫描）；`knowledge-embedding-storage.spec.ts` 陈旧批次用例的空闲断言移入 `vi.waitFor`（消除时序竞态）。
+- **范围**：仅 `embedder.ts` +9 行与两个测试文件；无设置/路由/存储协议变化。
+
+### 7.2 门禁回执（锚定 `ed742d23bc`）
+
+- 定向 2 套件 `vitest run` 退出 `0`：52/52（embedder 44、storage 8）。
+- 全仓 `env -u ELECTRON_RUN_AS_NODE corepack yarn check` 退出 `0`：Desktop `363/367` 文件、`5,797 passed / 15 skipped (5,812)`（较 `c0a513a16b` +1 即新规格）；market 13/303、market-server 14/244、update-server 5/88、agent-catalog-server 7/112；`verify:host` 62/62、catalog-signing 13、agent-package-format 35、skill-format 50、agent-catalog-admin 15；closure 316 节点、bundled 156 文件/10 包、licenses 705 包、operations 7/18、whitespace/layout 全过（逐腿审计，非仅退出码）。
+- `git diff --check` 退出 `0`，门禁后工作树干净。
+- **docs-only 谓词**：`ed742d23bc..HEAD` 仅含 `release-status.md` §1.2 锚定提交（`dc0b4a0c10`）与本节/债务表回写；最终树 `check:whitespace` + `check:layout` 退出 `0`，全仓产品门禁由 PR CI 覆盖。
+
+### 7.3 边界（不变）
+
+- 打包证据（`release-status.md` §§2–4）仍锚 `c0a513a16b`，早于本修复；发布前必须在最终提交重打包/重冒烟/重验收。
+- Windows 全部打包/UI/文件锁项、真实 Office VM `E2E-REAL`、物理 LAN 真实 Embedding 端点仍 `BLOCKED/PENDING`；带其合入 master 须 Owner 另行明示（M2-2 R-7 先例），本节不构成任何 `Waived` 豁免或合并授权。
