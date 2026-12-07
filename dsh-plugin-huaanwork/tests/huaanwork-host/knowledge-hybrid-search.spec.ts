@@ -604,7 +604,10 @@ describe('knowledge hybrid search: query embedding failures fall back to fts-fal
   })
 
   it('marks fts-fallback when allow_network=false blocks a public endpoint without sending a request', async () => {
-    const fixture = await createHybridFixture({ chunkCount: 4 })
+    // 停用启动：否则 create 的 G4-I3 补偿排期会让 backfill 泵在直写切片后
+    // 命中本地假服务（Linux CI 时序下 listMissing 晚于 upsertDocument），
+    // 使「零请求」断言把合法本地补跑流量误计为查询泄漏。
+    const fixture = await createHybridFixture({ enabled: false, chunkCount: 4 })
     try {
       const kbId = await firstKbId(fixture)
       const publicBaseUrl = 'https://api.embedding.example.com/v1'
