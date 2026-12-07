@@ -2,7 +2,7 @@
 
 - Date: 2026-12-07
 - Branch: `feat/knowledge-base-m2-3-embedding-hybrid-search`
-- Code HEAD (headless gate): `ed742d23bc` (`fix(knowledge): close requeue-vs-backoff race in embedding backfill`; full root gate exit `0` on this committed HEAD, Desktop 5,797 passed / 15 skipped (5,812); supersedes the `c0a513a16b` anchor)
+- Code HEAD (headless gate): `3a5bb25d56` (`test(knowledge): lower fixture key entropy to clear gitleaks scan`; full root gate exit `0` on this committed HEAD, Desktop 5,797 passed / 15 skipped (5,812); supersedes the `ed742d23bc` anchor, identical counts)
 - Packaged evidence SHA: `c0a513a16b` — refreshed by the Gemini 4 calibration wave (`## 2`, `## 3` rebuilt/re-run on this HEAD); the prior `cb721410f9` package delta and smoke are superseded
 - Package baseline: `e1daae8403` (merge-base of `master` and HEAD; the docs commit is not on `master`)
 - Host: macOS arm64 (os 27.0.0), Node `v22.23.2` (`node -v` on the shell PATH this run used), Yarn `4.18.0` via Corepack
@@ -45,6 +45,21 @@ longer bypasses backoff after that batch fails, and no orphaned retry timer surv
 
 Packaged evidence (`## 2`–`## 4`) was not rebuilt on this HEAD; it remains anchored on `c0a513a16b` and predates this
 product fix (see `## 8`).
+
+## 1.3 CI gitleaks fixture-entropy fix gate (2026-12-07, committed HEAD `3a5bb25d56`)
+
+PR #42's first CI run failed only the `gitleaks` job (all product jobs passed): `generic-api-key` flagged the
+high-entropy fictional fixture keys `sk-test-abcdef123456` (line 507) and `rotated-key-123456` (line 1380) in
+`knowledge-embedder.spec.ts`. Fixed at the trigger source per repo convention (no rule/allowlist relaxation):
+`sk-test-key` / `rotated-key` (Bearer assertion updated in lockstep; rotation semantics unchanged — the initial
+config key is empty).
+
+| Command | Exit | Result |
+| --- | --- | --- |
+| `gitleaks detect --no-git --redact --config .gitleaks.toml --verbose` (CI-pinned `8.30.1` darwin-arm64 binary, tracked working tree exported without the `deepseek-harness` submodule, matching the CI checkout scope) | `GITLEAKS_EXIT=0` | `no leaks found` (124.05 MB scanned); the pre-fix tree reproduced exactly the 2 CI findings |
+| `vitest run tests/huaanwork-host/knowledge-embedder.spec.ts` | `0` | 44/44 passed |
+| `env -u ELECTRON_RUN_AS_NODE corepack yarn check` (full root gate) | `GATE_EXIT=0` | Desktop 363/367 files, 5,797 passed / 15 skipped (5,812) — identical to `ed742d23bc`; all other workspace/verify legs unchanged and passing |
+| `git diff --check` | `DIFF_CHECK_EXIT=0` | 0 errors; working tree clean after the gate |
 
 ## 2. Package size delta — macOS arm64 (refreshed on `c0a513a16b`, Gemini 4 calibration wave)
 

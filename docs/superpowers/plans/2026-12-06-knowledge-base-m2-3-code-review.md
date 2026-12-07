@@ -253,3 +253,10 @@
 
 - 打包证据（`release-status.md` §§2–4）仍锚 `c0a513a16b`，早于本修复；发布前必须在最终提交重打包/重冒烟/重验收。
 - Windows 全部打包/UI/文件锁项、真实 Office VM `E2E-REAL`、物理 LAN 真实 Embedding 端点仍 `BLOCKED/PENDING`；带其合入 master 须 Owner 另行明示（M2-2 R-7 先例），本节不构成任何 `Waived` 豁免或合并授权。
+
+### 7.4 PR #42 CI gitleaks 失败闭环（`3a5bb25d56`）
+
+- **失败面**：PR #42 首轮 CI（run `47791384367`，head `fc3a21cadb`）仅 `gitleaks` job 失败；`changes`/`check`/`desktop-macos`/`desktop-windows`/`upstream-command-windows` 全 success。`generic-api-key` 命中 `knowledge-embedder.spec.ts` 两个高熵虚构 fixture（`sk-test-abcdef123456` 行 507、`rotated-key-123456` 行 1380），均为本分支引入。
+- **修复（触发源，不放宽规则）**：改低熵虚构值 `sk-test-key` / `rotated-key`，Bearer 断言同步；轮换语义不变（初始 key 为空串）。未动 `.gitleaks.toml`。
+- **本地收据**：CI 同版 `gitleaks 8.30.1`（darwin-arm64 官方 release 二进制，置于 /tmp 未做系统安装）对跟踪文件导出树（不含 `deepseek-harness` 子模块，与 CI checkout 范围一致）扫描：修复前精确复现 2 条 CI 命中，修复后 `no leaks found` 退出 `0`。embedder 套件 44/44。
+- **重门禁**：测试文件变更使 docs-only 豁免失效，全仓 `corepack yarn check` 在 `3a5bb25d56` 重跑退出 `0`（Desktop `5,797/5,812`，与 `ed742d23bc` 计数一致，逐腿审计）。新 docs-only 谓词自 `3a5bb25d56` 起算；`release-status.md` §1.3 登记本轮收据。
