@@ -2,7 +2,7 @@
   "schema": "legacy-office-package-inventory-v1",
   "appRoot": "/Users/amonmiao/Downloads/cursor/智能办公平台/HuaAnWork-Desktop/dsh-plugin-huaanwork/dist/mac-arm64/HuaAnWork.app/Contents/Resources/app",
   "fileCount": 30563,
-  "totalBytes": 915736061,
+  "totalBytes": 915742177,
   "files": [
     {
       "path": "build/app-icon-mac.png",
@@ -211,8 +211,8 @@
     {
       "path": "lib/client.js",
       "kind": "file",
-      "bytes": 2274680,
-      "sha256": "17813c9d3e85b79d3ba26c100d30ceb92873589acc736172696841d13fceb960"
+      "bytes": 2275815,
+      "sha256": "2e3ba062d4926743ce4a3134773343a6432555c8d0f613f6b145dff49f1e3980"
     },
     {
       "path": "lib/compatibility-preload.cjs",
@@ -649,14 +649,14 @@
     {
       "path": "lib/huaanwork-host/index.js",
       "kind": "file",
-      "bytes": 246222,
-      "sha256": "f49af3572ed2930f01e0138e0600400e5d87d372154200bb8880de348eba214a"
+      "bytes": 246960,
+      "sha256": "0f575ded488d42b296c9a79b4a3c1cfc8464d4400ca6656201136f12ef42a3fb"
     },
     {
       "path": "lib/huaanwork-host/index.js.map",
       "kind": "file",
-      "bytes": 507126,
-      "sha256": "a2df3d186ff887863546e266062781ebc52127be59b83aad73490be0c8048bab"
+      "bytes": 508794,
+      "sha256": "922e306739501df82ff4faa6923efeca0ba8fd283ccb392e5c82f18dbe57af0b"
     },
     {
       "path": "lib/huaanwork-host/knowledge/extraction-worker.js",
@@ -673,20 +673,20 @@
     {
       "path": "lib/huaanwork-host/knowledge/storage-worker.js",
       "kind": "file",
-      "bytes": 76425,
-      "sha256": "755a42d23ce3d17a1751135adc4de0ef807cce8d0b5e87b9410e151ddd952176"
+      "bytes": 77224,
+      "sha256": "29b6980a4892024d8e5810768aa9a163fa94a168802f799ea1a177d6cab6e40a"
     },
     {
       "path": "lib/huaanwork-host/knowledge/storage-worker.js.map",
       "kind": "file",
-      "bytes": 150294,
-      "sha256": "5b900831c75bdf38a5411c9ea63bc592edd600312680fe807098aada43558ec4"
+      "bytes": 151610,
+      "sha256": "87530138ac6966a2f2b7188cf0d9d68cea13c1ea7f7d04077825d6ac2ae785ed"
     },
     {
       "path": "lib/huaanwork-host/market/index.js",
       "kind": "file",
       "bytes": 13966,
-      "sha256": "2ea77f6f2fafd16695a69f4149a853469b57a3770bf30e89715d00477b229e22"
+      "sha256": "d18b7543743d178e15637b72173e07a0d6f6d40fc700d253e95809626364075e"
     },
     {
       "path": "lib/huaanwork-host/market/index.js.map",
@@ -1583,16 +1583,16 @@
       "sha256": "e1bb433b243cd4b4de4567c1619518580a22e081517d4cc377e83b7280fc4cd7"
     },
     {
-      "path": "lib/routes-BbJPbQRK.js",
+      "path": "lib/routes-DQdQ-SRa.js",
       "kind": "file",
-      "bytes": 372443,
-      "sha256": "09c5ca4f25e16415dc1a1c47da9381ffad24e0c6a3fa427f0843f45312046c55"
+      "bytes": 372578,
+      "sha256": "f41efd7871f788bc7314cfcd7f135880847c580ef19a1fafbe3c3f1ec394d1d6"
     },
     {
-      "path": "lib/routes-BbJPbQRK.js.map",
+      "path": "lib/routes-DQdQ-SRa.js.map",
       "kind": "file",
-      "bytes": 735849,
-      "sha256": "5378d9538056e403215fab7e0f4cb1a8cbee60bad8f41fedd19099c61295fec2"
+      "bytes": 736174,
+      "sha256": "23e8c9afbd618f7078d1ff026bca1f9220baaffcea1c34bcbf96c292f20865d2"
     },
     {
       "path": "lib/runs-CxqiSWsA.js",
@@ -100070,7 +100070,7 @@
       "path": "node_modules/fs-ext/prebuilds/darwin-arm64/electron.abi149.node",
       "kind": "file",
       "bytes": 62312,
-      "sha256": "08eb7978b7c5af35b731647cd9ebd41255b74183a918dc36d6903b7c59c20024"
+      "sha256": "9f08c39f7f1c639fa3b88943dc2e255cc4e45bd71c173d468ee207a310d76411"
     },
     {
       "path": "node_modules/fs-ext/run_tests.js",

@@ -202,6 +202,34 @@
 
 ### 5.4 合并与发布口径（本轮更新）
 
-- **无头合并门禁**：**PASS**（G4 校准修复树全仓 `corepack yarn check` 退出 `0`、`git diff --check` 退出 `0`；提交后须在最终 `HEAD` 复跑确认并回填 SHA，沿用 §3.1 注记口径）。
-- **`G4-I4` 维持**：macOS 打包 delta 与 `packaged-smoke.log` 仍锚定 `cb721410f9`，本轮 `G4-I1`–`G4-M4` 源码修复进一步扩大 SHA 偏移；发布前必须在最新提交重新打包、重跑冒烟与跨平台真机验收。带 `PENDING` 合入须 Owner 明确确认（M2-2 R-7 先例），控制器未代裁、未作任何 `Waived` 豁免。
+- **无头合并门禁**：**PASS**（修复以 `c0a513a16b` 提交；全仓 `corepack yarn check` 在该committed HEAD 复跑退出 `0`，Desktop `5,796 passed / 15 skipped (5,811)`，`git diff --check` 退出 `0`，提交时工作树干净）。
+- **`G4-I4` 打包偏移已消除（macOS）**：Owner 裁定先提交再刷新打包证据；macOS arm64 `package:dir`、体积增量与 `packaged-smoke.log` 已在 `c0a513a16b` 重建/重跑（`release-status.md` §§2–3），包内 embedding 探针 10/10 通过。macOS 交互式真机验收见 §六。Windows 打包/真机与真实 Office VM `E2E-REAL` 仍 `BLOCKED/PENDING`；带其余 `PENDING` 合入须 Owner 明确确认（M2-2 R-7 先例），控制器未代裁、未作任何 `Waived` 豁免。
 - **延后项不变**：§1.2 七项非阻断 Minor 与 `AGENTS.md` 既有债务维持延后。
+
+---
+
+## 六、Owner 裁定与 macOS 真机验收（2026-12-07）
+
+### 6.1 Owner 裁定 R-6（提交后刷新打包证据并执行 macOS 真机验收）
+
+- **裁定**：Owner 明示「先提交改动，然后做重新打包/冒烟/真机验收」。据此 G4 校准修复以 `c0a513a16b` 提交（代码 + 测试 + 文档同批），随后在 macOS arm64 重建 `package:dir`、重跑体积增量与包内冒烟，并执行交互式打包应用验收。**G4-I4 的 macOS 打包 SHA 偏移由此消除**；不采用带旧 SHA 打包证据合入的路径。
+- **代价与边界**：macOS 交互式验收使用真实公网 `deepseek-flash` 聊天端点 + 本地可控假 Embedding 端点（`127.0.0.1` 环回），**非物理 LAN Ollama/vLLM、非真实 Embedding 模型**——四态/漂移/排空/容量机制在真实打包应用内验证，语义召回质量不在本轮宣称范围（与 M2-2 §11.2 第 2 项物理 LAN 边界同口径）。Windows 全部打包/UI/文件锁项与真实 Office VM `E2E-REAL` 仍 `BLOCKED/PENDING`，未作任何 `Waived` 豁免。
+
+### 6.2 验收执行摘要（详见 `release-status.md` §4 与 `acceptance/facts.json`）
+
+| 项 | macOS arm64 | 关键证据 |
+| - | --- | --- |
+| 启停与门禁 | **PASS** | 停用/不完整零请求；环回测试 1024 维 6 ms；公网拦截 + 权限跳转 |
+| 四态检索与引用芯片/预览 | **PASS** | 日志 `searchMode` hybrid×4 / fts-backfilling / fts-fallback / fts；预览徽章四态中文；停用零请求 |
+| dims 漂移与历史切回（含 G4-I1） | **PASS** | 真机复现部分写入掩蔽态（1536 16/20 新 + 1024 20/20 旧）→ 切回立即 hybrid、零重补写库；双 dims 行保留 |
+| 维护排空 | **PASS（rebuild + remove）** | 挂起批次在途时 rebuild <1 s 完成（旧向量级联清）、remove <3 s（目录清）；rebind/retrySkipped 由无头规格覆盖 |
+| 退场 1 秒预算 | **PASS** | 100k 向量下 `Cmd+Q` 691 ms / 487 ms（两轮） |
+| 容量与性能 | **PASS** | 50,000 切片×1024 回填 ~105 s；sqlite 959,750,144 B；扫描 592 ms；Host RSS 472→445 MB；切模型后 100k 行 sqlite 1,200,918,528 B（+241,168,384 B 旧行保留） |
+| 原生目录选择器（M1-3 未验证项） | **PASS** | 打包启动下 osascript JXA 面板驱动成功，建库流程验证 |
+
+### 6.3 门禁回执与收尾
+
+- **committed HEAD 门禁**：`c0a513a16b` 全仓 `env -u ELECTRON_RUN_AS_NODE corepack yarn check` 退出 `0`（Desktop `5,796 passed / 15 skipped (5,811)`），`git diff --check` 退出 `0`。
+- **打包证据**：`package:dir` 退出 `0`；体积增量 `addedFiles` 12 / `addedBytes` 3,614,665 PASS，`removedFiles` 10 为 tsdown hash 重命名（PARTIAL 口径不变），`nativeViolations=[]`（fs-ext 同尺寸重建允许）；包内冒烟退出 `0`（`disposeMs=1.3`、`canvasBytes=0`）；包内 embedding 探针 10/10。
+- **最终文档提交**：验收证据（`acceptance/` 截图 + facts.json）与本节回写为 docs-only 提交；按 landing 技能 docs-only 谓词，最终树跑 `check:whitespace` + `check:layout`，全仓产品门禁由 PR CI 覆盖（产品字节已在 `c0a513a16b` 本地全量门禁覆盖）。
+- **仍待 Owner / 后续**：Windows 真机与打包门禁（下一台 Windows 主机）；真实 Office VM `E2E-REAL`；物理 LAN 真实 Embedding 端点（若需语义质量验收另立任务）；带上述 `PENDING/BLOCKED` 合入 master 须 Owner 另行明示（M2-2 R-7 先例）。
