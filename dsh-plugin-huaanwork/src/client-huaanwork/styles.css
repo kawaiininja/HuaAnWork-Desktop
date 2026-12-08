@@ -1625,7 +1625,7 @@ button {
   margin: 0;
 }
 
-.page-head .hint-text {
+.hint-text {
   font-size: 13px;
   color: var(--text-muted);
 }
@@ -5038,38 +5038,26 @@ button {
   font-size: 20px;
 }
 
-.kb-layout {
-  display: grid;
-  grid-template-columns: 260px minmax(0, 1fr);
-  gap: 16px;
-  align-items: start;
-  margin-top: 16px;
-}
-
-.kb-sidebar {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-}
-
-.kb-sidebar-tools {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.kb-sidebar-tools .search-input {
-  width: 100%;
-}
-
 .kb-list {
   list-style: none;
-  margin: 0;
+  margin: 16px 0 0;
   padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  align-items: stretch;
+  align-content: start;
+}
+
+.kb-list > li {
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+}
+
+.kb-list .kb-card {
+  flex: 1 1 auto;
+  height: 100%;
 }
 
 .kb-card {
@@ -5092,11 +5080,6 @@ button {
   border-color: var(--border-strong);
 }
 
-.kb-card.on {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-soft);
-}
-
 .kb-card-name {
   font-weight: 700;
   font-size: 13.5px;
@@ -5117,41 +5100,12 @@ button {
   color: var(--error);
 }
 
-.kb-detail {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-  min-width: 0;
+.kb-detail-page {
+  padding-bottom: 32px;
 }
 
-.kb-detail-head {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.kb-detail-head h2 {
-  margin: 0;
-  font-size: 19px;
-  font-family: var(--font-display);
-}
-
-.kb-detail-path {
-  font-size: 11.5px;
-  color: var(--text-faint);
+.kb-detail-page .page-head .hint-text {
   word-break: break-all;
-}
-
-.kb-rename {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  flex-wrap: wrap;
 }
 
 .kb-banner {
@@ -5449,7 +5403,14 @@ button {
 }
 
 @media (max-width: 900px) {
-  .kb-layout,
+  .kb-list {
+    gap: 8px;
+  }
+
+  .kb-card {
+    padding: 10px;
+  }
+
   .kb-wiki {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -5459,6 +5420,16 @@ button {
     border-bottom: 1px solid var(--border);
     padding-right: 0;
     padding-bottom: 0.75rem;
+  }
+}
+
+@media (max-width: 640px) {
+  .kb-list {
+    gap: 6px;
+  }
+
+  .kb-card {
+    padding: 8px 10px;
   }
 }
 

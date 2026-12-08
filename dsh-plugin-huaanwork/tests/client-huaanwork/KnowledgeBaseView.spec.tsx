@@ -137,6 +137,14 @@ async function mount(props: Partial<KnowledgeBaseViewProps> = {}): Promise<HTMLD
   return container;
 }
 
+/** 列表页是落点：维护页断言先显式打开第一张卡片。 */
+async function mountDetail(props: Partial<KnowledgeBaseViewProps> = {}): Promise<HTMLDivElement> {
+  const view = await mount(props);
+  const first = view.querySelector<HTMLButtonElement>("button.kb-card");
+  if (first !== null) await click(first);
+  return view;
+}
+
 async function unmountView(): Promise<void> {
   if (root !== undefined) {
     const target = root;
@@ -205,14 +213,16 @@ describe("KnowledgeBaseView 三标签与占位退场", () => {
       "knowledge.wikiTree": () => ({ nodes: [] }),
     });
     const view = await mount();
+    expect(view.textContent).toContain("前往对话勾选提问");
+    await click(cardByName(view, "产品知识库"));
     const text = view.textContent ?? "";
     expect(buttonByText(view, "知识视图")).not.toBeNull();
     expect(buttonByText(view, "文档与索引")).not.toBeNull();
     expect(buttonByText(view, "整理事件")).not.toBeNull();
-    // 旧占位页的文案与输入框不再出现。
+    // 旧占位页的文案与输入框不再出现；列表页入口也不在维护页上。
     expect(text).not.toContain("功能开发中");
     expect(text).not.toContain("搜索知识条目");
-    expect(text).toContain("前往对话勾选提问");
+    expect(text).not.toContain("前往对话勾选提问");
     expect(callsOf("knowledge.list")).toHaveLength(1);
 
     // props 契约：platform 由调用方传入，不从 status.get 读取。
@@ -371,7 +381,7 @@ describe("KnowledgeBaseView 卡片状态行与异常", () => {
       "knowledge.wikiTree": () => ({ nodes: [] }),
       "knowledge.organize": () => ({ accepted: true, id: "kb-1" }),
     });
-    const view = await mount();
+    const view = await mountDetail();
     expect(view.textContent).toContain("有 3 份文档整理失败");
     await click(buttonByText(view, "重试失败文档"));
     expect(callsOf("knowledge.organize")).toEqual([[{ id: "kb-1", retryFailed: true }]]);
@@ -383,7 +393,7 @@ describe("KnowledgeBaseView 卡片状态行与异常", () => {
       "knowledge.wikiTree": () => ({ nodes: [] }),
       "knowledge.sync": () => ({ accepted: true }),
     });
-    const view = await mount();
+    const view = await mountDetail();
     expect(view.textContent).toContain("知识视图待重置");
     await click(buttonByText(view, "重试"));
     expect(callsOf("knowledge.sync")).toEqual([[{ id: "kb-1" }]]);
@@ -400,15 +410,15 @@ describe("KnowledgeBaseView 卡片状态行与异常", () => {
       }),
       "knowledge.wikiTree": () => ({ nodes: [] }),
     });
-    const view = await mount();
+    const view = await mountDetail();
     expect(view.textContent).toContain("当前状态：监听中");
     expect(view.textContent).not.toContain("监听中 · 监听中");
 
-    await click(Array.from(view.querySelectorAll("button")).find((b) => (b.textContent ?? "").includes("监听失败库")) ?? null);
+    await switchBase(view, "监听失败库");
     expect(view.textContent).toContain("当前状态：监听异常（已降级为定时同步）");
     expect(view.textContent).not.toContain("已降级为定时同步） · 监听中");
 
-    await click(Array.from(view.querySelectorAll("button")).find((b) => (b.textContent ?? "").includes("整理暂停库")) ?? null);
+    await switchBase(view, "整理暂停库");
     expect(view.textContent).toContain("当前状态：整理中 · 监听已暂停");
   });
 });
@@ -437,7 +447,7 @@ describe("KnowledgeBaseView 文档与索引", () => {
         total: 4,
       }),
     });
-    const view = await mount();
+    const view = await mountDetail();
     await click(buttonByText(view, "文档与索引"));
     const text = view.textContent ?? "";
     expect(text).toContain("共 4 份");
@@ -470,7 +480,7 @@ describe("KnowledgeBaseView 文档与索引", () => {
         return { docs: rows.slice(offset, offset + capped), total };
       },
     });
-    const view = await mount();
+    const view = await mountDetail();
     await click(buttonByText(view, "文档与索引"));
     expect(view.querySelectorAll(".kb-doc")).toHaveLength(200);
     expect(view.textContent).toContain("共 450 份");
@@ -504,7 +514,7 @@ describe("KnowledgeBaseView 文档与索引", () => {
         return { docs: source.slice(offset, offset + Math.min(limit, 200)), total: source.length };
       },
     });
-    const view = await mount();
+    const view = await mountDetail();
     await click(buttonByText(view, "文档与索引"));
     await click(buttonByText(view, "加载更多"));
     expect(view.querySelectorAll(".kb-doc")).toHaveLength(400);
@@ -540,7 +550,7 @@ describe("KnowledgeBaseView 文档与索引", () => {
         });
       },
     });
-    const view = await mount();
+    const view = await mountDetail();
     await click(buttonByText(view, "文档与索引"));
     await click(buttonByText(view, "加载更多"));
     expect(callsOf("knowledge.docs")[1]).toEqual([{ id: "kb-1", limit: 200, offset: 200 }]);
@@ -588,7 +598,7 @@ describe("KnowledgeBaseView 文档与索引", () => {
       "knowledge.wikiTree": () => ({ nodes: [] }),
       "knowledge.reveal": () => ({ ok: true }),
     });
-    const view = await mount();
+    const view = await mountDetail();
     const actions = view.querySelector(".kb-actions");
     await click(buttonByText(actions!, "在访达中显示"));
     expect(callsOf("knowledge.reveal")).toEqual([[{ kbId: "kb-1" }]]);
@@ -602,7 +612,7 @@ describe("KnowledgeBaseView 文档与索引", () => {
       "knowledge.reveal": () => ({ ok: true }),
       "knowledge.organize": () => ({ accepted: true, id: "kb-1" }),
     });
-    const view = await mount();
+    const view = await mountDetail();
     await click(buttonByText(view, "文档与索引"));
     const docActions = view.querySelector(".kb-doc-actions");
     await click(buttonByText(docActions!, "在访达中显示"));
@@ -618,7 +628,7 @@ describe("KnowledgeBaseView 整理事件", () => {
       "knowledge.list": () => ({ knowledgeBases: [summary()] }),
       "knowledge.events": () => ({ events: [] }),
     });
-    const view = await mount();
+    const view = await mountDetail();
     await click(buttonByText(view, "整理事件"));
     expect(callsOf("knowledge.events").at(-1)).toEqual([{ id: "kb-1", filter: "all" }]);
 
@@ -643,7 +653,7 @@ describe("KnowledgeBaseView 整理事件", () => {
         ],
       }),
     });
-    const view = await mount();
+    const view = await mountDetail();
     await click(buttonByText(view, "整理事件"));
     const text = view.textContent ?? "";
     expect(text).toContain("本批新增或更新 3 个文件");
@@ -655,7 +665,7 @@ describe("KnowledgeBaseView 整理事件", () => {
       "knowledge.list": () => ({ knowledgeBases: [summary()] }),
       "knowledge.events": () => ({ events: [] }),
     });
-    const view = await mount({
+    const view = await mountDetail({
       latestKnowledgeEvent: {
         kbId: "kb-1",
         record: event({ id: "ev-live", kind: "organize_completed", summary: "已整理 3 份文档" }),
@@ -677,7 +687,7 @@ describe("KnowledgeBaseView 右栏操作", () => {
       "knowledge.wikiTree": () => ({ nodes: [] }),
       "knowledge.update": () => pending,
     });
-    const view = await mount();
+    const view = await mountDetail();
     await click(buttonByText(view, "暂停监听"));
     expect(buttonByText(view, "释放占用中…")?.disabled).toBe(true);
     expect(callsOf("knowledge.update")).toEqual([[{ id: "kb-1", watchPaused: true }]]);
@@ -709,7 +719,7 @@ describe("KnowledgeBaseView 右栏操作", () => {
       "knowledge.wikiTree": () => ({ nodes: [] }),
       "knowledge.rebuild": () => pending,
     });
-    const view = await mount();
+    const view = await mountDetail();
     await click(buttonByText(view, "重建索引"));
     const modal = view.querySelector(".confirm-modal");
     const copy = modal?.textContent ?? "";
@@ -734,7 +744,7 @@ describe("KnowledgeBaseView 右栏操作", () => {
       "knowledge.wikiTree": () => ({ nodes: [] }),
     });
     vi.mocked(pickDirectoryDetailed).mockResolvedValue({ available: true, path: null });
-    const view = await mount({ platform: "win32" });
+    const view = await mountDetail({ platform: "win32" });
     expect(view.textContent).toContain("先暂停监听");
     await click(buttonByText(view, "重新选择文件夹"));
     expect(view.textContent).toContain("已取消选择文件夹");
@@ -762,7 +772,7 @@ describe("KnowledgeBaseView 右栏操作", () => {
       }),
     });
     vi.mocked(pickDirectoryDetailed).mockResolvedValue({ available: true, path: "/Users/test/moved" });
-    const view = await mount();
+    const view = await mountDetail();
     await click(buttonByText(view, "重新选择文件夹"));
     expect(callsOf("knowledge.update")).toEqual([[{ id: "kb-1", sourceDir: "/Users/test/moved" }]]);
     expect(view.textContent).toContain("/Users/test/moved");
@@ -782,7 +792,7 @@ describe("KnowledgeBaseView 右栏操作", () => {
       "knowledge.wikiTree": () => ({ nodes: [] }),
       "knowledge.remove": () => pending,
     });
-    const view = await mount();
+    const view = await mountDetail();
     await click(buttonByText(view, "删除知识库"));
     const modal = view.querySelector(".confirm-modal");
     const copy = modal?.textContent ?? "";
@@ -832,7 +842,7 @@ describe("KnowledgeBaseView 知识视图与请求序号", () => {
       }),
       "knowledge.wikiFile": () => ({ wikiSha256: "sha-1", body: "# 季度总结\n\n正文内容。", title: "季度总结" }),
     });
-    const view = await mount();
+    const view = await mountDetail();
     const text = view.textContent ?? "";
     expect(text).toContain("q4.md");
     expect(text).toContain("reports/q4.md");
@@ -883,7 +893,7 @@ describe("KnowledgeBaseView 知识视图与请求序号", () => {
       "knowledge.rebuild": () => ({ accepted: true }),
     });
 
-    const view = await mount({ knowledgeChangeSignal: 0 });
+    const view = await mountDetail({ knowledgeChangeSignal: 0 });
     expect(view.textContent).toContain("还没有生成知识视图");
     await rerenderView({ knowledgeChangeSignal: 1 });
     expect(view.textContent).toContain("INDEX.md");
@@ -913,13 +923,11 @@ describe("KnowledgeBaseView 知识视图与请求序号", () => {
       }),
       "knowledge.wikiTree": () => ({ nodes: [] }),
     });
-    const view = await mount();
+    const view = await mountDetail();
     expect(buttonByText(view, "重命名")?.disabled).toBe(false);
     expect(buttonByText(view, "同步文件")?.disabled).toBe(false);
 
-    await click(
-      Array.from(view.querySelectorAll("button")).find((b) => (b.textContent ?? "").includes("重建中库")) ?? null,
-    );
+    await switchBase(view, "重建中库");
     expect(buttonByText(view, "重命名")?.disabled).toBe(true);
     expect(buttonByText(view, "同步文件")?.disabled).toBe(true);
     expect(buttonByText(view, "重建索引")?.disabled).toBe(true);
@@ -948,13 +956,9 @@ describe("KnowledgeBaseView 知识视图与请求序号", () => {
         return { docs: [doc({ docId: "doc-b", relPath: "docs/second.md" })], total: 1 };
       },
     });
-    const view = await mount();
+    const view = await mountDetail();
     await click(buttonByText(view, "文档与索引"));
-    await click(
-      Array.from(view.querySelectorAll("button")).find(
-        (button) => (button.textContent ?? "").includes("第二知识库"),
-      ) ?? null,
-    );
+    await switchBase(view, "第二知识库");
     await flush();
     expect(view.textContent).toContain("docs/second.md");
 
@@ -999,7 +1003,7 @@ describe("KnowledgeBaseView 视觉补跑与原因文案", () => {
         return { accepted: true, queuedCount: 3 };
       },
     });
-    const view = await mount();
+    const view = await mountDetail();
     const retryButton = buttonByText(view, "补全此前跳过或截断的扫描件（3 份）");
     expect(retryButton).not.toBeNull();
     expect(view.textContent).toContain(RETRY_HINT);
@@ -1038,7 +1042,7 @@ describe("KnowledgeBaseView 视觉补跑与原因文案", () => {
         return { accepted: true, queuedCount: 0 };
       },
     });
-    const view = await mount();
+    const view = await mountDetail();
     expect(buttonByText(view, "取消补跑")).not.toBeNull();
     expect(buttonByText(view, "同步文件")?.disabled).toBe(true);
     const listCallsBefore = callsOf("knowledge.list").length;
@@ -1060,7 +1064,7 @@ describe("KnowledgeBaseView 视觉补跑与原因文案", () => {
         throw Object.assign(new Error("knowledge-vision-disabled"), { code: "knowledge-vision-disabled" });
       },
     });
-    const view = await mount();
+    const view = await mountDetail();
     await click(buttonByText(view, "补全此前跳过或截断的扫描件（2 份）"));
     expect(view.textContent).toContain("未开启视觉转写，请先在设置中启用视觉模型");
     expect(view.textContent).not.toContain("knowledge-vision-disabled");
@@ -1102,7 +1106,7 @@ describe("KnowledgeBaseView 视觉补跑与原因文案", () => {
         total: reasons.length,
       }),
     });
-    const view = await mount();
+    const view = await mountDetail();
     await click(buttonByText(view, "文档与索引"));
     const text = view.textContent ?? "";
     for (const [reason, , label] of reasons) {
@@ -1124,6 +1128,12 @@ function cardByName(scope: ParentNode, name: string): HTMLButtonElement | null {
   return (match as HTMLButtonElement | undefined) ?? null;
 }
 
+/** 维护页之间切换：先返回列表，再打开另一张卡片。 */
+async function switchBase(view: HTMLDivElement, name: string): Promise<void> {
+  await click(buttonByText(view, "返回列表"));
+  await click(cardByName(view, name));
+}
+
 describe("KnowledgeBaseView 权威补跑状态机 (D-I2)", () => {
   it("restores cancel from retryingSkipped on remount and A→B→A even with zero candidates", async () => {
     const kbA = summary({ id: "kb-1", name: "库A", retryingSkipped: true, stats: statsWith(0) });
@@ -1132,19 +1142,19 @@ describe("KnowledgeBaseView 权威补跑状态机 (D-I2)", () => {
       "knowledge.list": () => ({ knowledgeBases: [kbA, kbB] }),
       "knowledge.wikiTree": () => ({ nodes: [] }),
     });
-    const view = await mount();
+    const view = await mountDetail();
     // 计数为 0 但权威在途：取消入口仍显示，且无重复提交按钮。
     expect(view.textContent).toContain("正在补全扫描件…");
     expect(buttonByText(view, "取消补跑")).not.toBeNull();
     expect(buttonByText(view, "补全此前跳过或截断的扫描件（0 份）")).toBeNull();
     // 切到 B 再回 A：取消入口恢复。
-    await click(cardByName(view, "库B"));
+    await switchBase(view, "库B");
     expect(buttonByText(view, "取消补跑")).toBeNull();
-    await click(cardByName(view, "库A"));
+    await switchBase(view, "库A");
     expect(buttonByText(view, "取消补跑")).not.toBeNull();
     // 真正卸载并重新挂载：从权威线缆恢复。
     await unmountView();
-    const remounted = await mount();
+    const remounted = await mountDetail();
     expect(remounted.textContent).toContain("正在补全扫描件…");
     expect(buttonByText(remounted, "取消补跑")).not.toBeNull();
   });
@@ -1161,12 +1171,12 @@ describe("KnowledgeBaseView 权威补跑状态机 (D-I2)", () => {
         return { accepted: true, queuedCount: 2 };
       },
     });
-    const view = await mount();
+    const view = await mountDetail();
     await click(buttonByText(view, "补全此前跳过或截断的扫描件（2 份）"));
     expect(buttonByText(view, "取消补跑")).not.toBeNull();
 
     await unmountView();
-    const remounted = await mount();
+    const remounted = await mountDetail();
     expect(buttonByText(remounted, "取消补跑")).not.toBeNull();
   });
 
@@ -1178,7 +1188,7 @@ describe("KnowledgeBaseView 权威补跑状态机 (D-I2)", () => {
       }),
       "knowledge.wikiTree": () => ({ nodes: [] }),
     });
-    const view = await mount();
+    const view = await mountDetail();
     expect(buttonByText(view, "取消补跑")).not.toBeNull();
     const submit = buttonByText(view, "补全此前跳过或截断的扫描件（2 份）");
     expect(submit?.disabled).toBe(true);
@@ -1195,7 +1205,7 @@ describe("KnowledgeBaseView 权威补跑状态机 (D-I2)", () => {
       "knowledge.list": () => ({ knowledgeBases: [summary({ retryingSkipped: true, stats: statsWith(count) })] }),
       "knowledge.wikiTree": () => ({ nodes: [] }),
     });
-    const view = await mount();
+    const view = await mountDetail();
     expect(buttonByText(view, "取消补跑")).not.toBeNull();
     count = 0;
     await rerenderView({ knowledgeChangeSignal: 1 });
@@ -1208,7 +1218,7 @@ describe("KnowledgeBaseView 权威补跑状态机 (D-I2)", () => {
       "knowledge.wikiTree": () => ({ nodes: [] }),
       "knowledge.retrySkipped": () => ({ accepted: true, queuedCount: 0 }),
     });
-    const view = await mount();
+    const view = await mountDetail();
     await click(buttonByText(view, "补全此前跳过或截断的扫描件（2 份）"));
     expect(callsOf("knowledge.retrySkipped")).toEqual([[{ id: "kb-1" }]]);
     expect(view.textContent).toContain("没有需要补全的扫描件");
@@ -1223,7 +1233,7 @@ describe("KnowledgeBaseView 权威补跑状态机 (D-I2)", () => {
         throw Object.assign(new Error("knowledge-base-busy"), { code: "knowledge-base-busy" });
       },
     });
-    const view = await mount();
+    const view = await mountDetail();
     await click(buttonByText(view, "取消补跑"));
     // 取消失败：权威在途不变，取消入口仍在，错误可读。
     expect(buttonByText(view, "取消补跑")).not.toBeNull();
@@ -1235,7 +1245,7 @@ describe("KnowledgeBaseView 权威补跑状态机 (D-I2)", () => {
       "knowledge.list": () => ({ knowledgeBases: [summary({ retryingSkipped: true, stats: statsWith(3) })] }),
       "knowledge.wikiTree": () => ({ nodes: [] }),
     });
-    const view = await mount();
+    const view = await mountDetail();
     const submit = buttonByText(view, "补全此前跳过或截断的扫描件（3 份）");
     expect(submit?.disabled).toBe(true);
     expect(buttonByText(view, "重命名")?.disabled).toBe(true);
@@ -1261,12 +1271,12 @@ describe("KnowledgeBaseView 权威补跑状态机 (D-I2)", () => {
         else settleSecond = { resolve, reject };
       }),
     });
-    const view = await mount();
+    const view = await mountDetail();
     await act(async () => {
       buttonByText(view, "补全此前跳过或截断的扫描件（2 份）")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
     // 切到 库B：在 库A 晚到成功前/后均不污染 库B 的按钮或提示。
-    await click(cardByName(view, "库B"));
+    await switchBase(view, "库B");
     await act(async () => {
       settleFirst.resolve({ accepted: true, queuedCount: 2 });
     });
@@ -1279,8 +1289,8 @@ describe("KnowledgeBaseView 权威补跑状态机 (D-I2)", () => {
     await act(async () => {
       buttonByText(view, "补全此前跳过或截断的扫描件（1 份）")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
-    await click(cardByName(view, "库A"));
-    await click(cardByName(view, "库B"));
+    await switchBase(view, "库A");
+    await switchBase(view, "库B");
     await act(async () => {
       settleSecond.reject(Object.assign(new Error("knowledge-vision-disabled"), { code: "knowledge-vision-disabled" }));
     });
@@ -1299,11 +1309,11 @@ describe("KnowledgeBaseView 权威补跑状态机 (D-I2)", () => {
       "knowledge.wikiTree": () => ({ nodes: [] }),
       "knowledge.retrySkipped": () => new Promise((resolve) => { resolveCancel = resolve; }),
     });
-    const view = await mount();
+    const view = await mountDetail();
     await act(async () => {
       buttonByText(view, "取消补跑")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
-    await click(cardByName(view, "库B"));
+    await switchBase(view, "库B");
     await act(async () => {
       resolveCancel({ accepted: true, queuedCount: 0 });
     });
@@ -1320,12 +1330,186 @@ describe("KnowledgeBaseView 权威补跑状态机 (D-I2)", () => {
       }),
       "knowledge.wikiTree": () => ({ nodes: [] }),
     });
-    const view = await mount();
+    const view = await mountDetail();
     expect(buttonByText(view, "补全此前跳过或截断的扫描件（2 份）")?.disabled).toBe(true);
     expect(buttonByText(view, "重新选择文件夹")?.disabled).toBe(false);
 
     retryingSkipped = true;
     await rerenderView({ knowledgeChangeSignal: 1 });
     expect(buttonByText(view, "取消补跑")?.disabled).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 列表页 ⇄ 整页维护页（对齐专家团导航模型）
+// ---------------------------------------------------------------------------
+
+describe("KnowledgeBaseView 列表页与整页维护页", () => {
+  const twoBases = {
+    "knowledge.list": () => ({
+      knowledgeBases: [summary(), summary({ id: "kb-2", name: "第二个库", sourceDir: "/Users/test/second" })],
+    }),
+    "knowledge.wikiTree": () => ({ nodes: [] }),
+  };
+
+  it("lands on the card list without opening any knowledge base", async () => {
+    stubRpc(twoBases);
+    const view = await mount();
+
+    expect(view.querySelectorAll(".kb-card")).toHaveLength(2);
+    expect(buttonByText(view, "新建知识库")).not.toBeNull();
+    expect(buttonByText(view, "重命名")).toBeNull();
+    expect(buttonByText(view, "知识视图")).toBeNull();
+    expect(view.textContent).not.toContain("选择左侧知识库查看维护状态。");
+  });
+
+  it("opens a full-page maintenance view and hides the card list", async () => {
+    stubRpc(twoBases);
+    const view = await mount();
+
+    await click(cardByName(view, "第二个库"));
+
+    expect(buttonByText(view, "重命名")).not.toBeNull();
+    expect(buttonByText(view, "知识视图")).not.toBeNull();
+    expect(view.textContent).toContain("第二个库");
+    expect(view.querySelectorAll(".kb-card")).toHaveLength(0);
+    expect(buttonByText(view, "新建知识库")).toBeNull();
+  });
+
+  it("returns to the card list from the bottom action bar", async () => {
+    stubRpc(twoBases);
+    const view = await mount();
+    await click(cardByName(view, "产品知识库"));
+
+    await click(buttonByText(view, "返回列表"));
+
+    expect(view.querySelectorAll(".kb-card")).toHaveLength(2);
+    expect(buttonByText(view, "重命名")).toBeNull();
+    expect(buttonByText(view, "返回列表")).toBeNull();
+  });
+
+  it("keeps the list landing when a knowledge change signal refreshes the list", async () => {
+    stubRpc(twoBases);
+    const view = await mount();
+
+    await rerenderView({ knowledgeChangeSignal: 1 });
+
+    expect(view.querySelectorAll(".kb-card")).toHaveLength(2);
+    expect(buttonByText(view, "重命名")).toBeNull();
+  });
+
+  it("returns to the list after creating a knowledge base", async () => {
+    const created = summary({ id: "kb-new", name: "新建的库", sourceDir: "/Users/test/new" });
+    let exists = false;
+    stubRpc({
+      "knowledge.list": () => ({ knowledgeBases: exists ? [created] : [] }),
+      "knowledge.create": () => {
+        exists = true;
+        return { knowledgeBase: { ...created } };
+      },
+      "knowledge.wikiTree": () => ({ nodes: [] }),
+    });
+    const view = await mount();
+    await click(buttonByText(view, "新建知识库"));
+    const modal = view.querySelector(".confirm-modal") as ParentNode;
+    const name = modal.querySelector<HTMLInputElement>('input[aria-label="知识库名称"]');
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+      setter?.call(name, "新建的库");
+      name?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    vi.mocked(pickDirectoryDetailed).mockResolvedValue({ available: true, path: "/Users/test/new" });
+    await click(buttonByText(modal, "选择文件夹"));
+    await click(buttonByText(modal, "创建"));
+
+    expect(view.querySelectorAll(".kb-card")).toHaveLength(1);
+    expect(cardByName(view, "新建的库")).not.toBeNull();
+    expect(buttonByText(view, "重命名")).toBeNull();
+    expect(view.textContent).toContain("知识库已创建，前往对话勾选后即可提问");
+  });
+
+  it("returns to the list after removing the opened knowledge base", async () => {
+    let removed = false;
+    stubRpc({
+      "knowledge.list": () => ({
+        knowledgeBases: removed
+          ? [summary({ id: "kb-2", name: "第二个库" })]
+          : [summary(), summary({ id: "kb-2", name: "第二个库" })],
+      }),
+      "knowledge.remove": () => {
+        removed = true;
+        return { removed: true };
+      },
+      "knowledge.wikiTree": () => ({ nodes: [] }),
+    });
+    const view = await mount();
+    await click(cardByName(view, "产品知识库"));
+
+    await click(buttonByText(view, "删除知识库"));
+    await click(buttonByText(view.querySelector(".confirm-modal") as ParentNode, "确认删除"));
+
+    expect(view.querySelectorAll(".kb-card")).toHaveLength(1);
+    expect(cardByName(view, "第二个库")).not.toBeNull();
+    expect(buttonByText(view, "重命名")).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 详情页骨架对齐专家团编辑器：page-head + 分组 section + 同一套按钮与说明文字
+// ---------------------------------------------------------------------------
+
+describe("KnowledgeBaseView 详情页骨架（对齐专家团）", () => {
+  async function openBase(): Promise<HTMLDivElement> {
+    stubRpc({
+      "knowledge.list": () => ({ knowledgeBases: [summary()] }),
+      "knowledge.wikiTree": () => ({ nodes: [] }),
+    });
+    const view = await mount();
+    await click(cardByName(view, "产品知识库"));
+    return view;
+  }
+
+  it("renders a page head with the base name, source path and a small rename button", async () => {
+    const view = await openBase();
+    const head = view.querySelector(".page-head");
+    expect(head).not.toBeNull();
+    expect(head?.querySelector("h1")?.textContent).toBe("产品知识库");
+    expect(head?.querySelector(".hint-text")?.textContent).toBe("/Users/test/knowledge");
+
+    const rename = buttonByText(view, "重命名");
+    expect(rename).not.toBeNull();
+    expect(rename?.className).toContain("btn");
+    expect(rename?.className).not.toContain("filter-tab");
+    expect(head?.contains(rename as Node)).toBe(true);
+  });
+
+  it("groups status and library content into labelled sections", async () => {
+    const view = await openBase();
+    const sections = Array.from(view.querySelectorAll(".team-editor-section"));
+    expect(sections).toHaveLength(2);
+
+    for (const section of sections) {
+      const labelId = section.getAttribute("aria-labelledby");
+      expect(labelId).not.toBeNull();
+      expect(section.querySelector("h2")?.id).toBe(labelId);
+    }
+    expect(sections[0]?.querySelector("h2")?.textContent).toBe("状态与维护");
+    expect(sections[1]?.querySelector("h2")?.textContent).toBe("库内容");
+
+    const status = Array.from(sections[0]?.querySelectorAll("p") ?? []).find((p) =>
+      (p.textContent ?? "").startsWith("当前状态："),
+    );
+    expect(status?.className).toContain("hint-text");
+  });
+
+  it("keeps the three tabs inside the content section", async () => {
+    const view = await openBase();
+    const sections = view.querySelectorAll(".team-editor-section");
+    const content = sections[1];
+    expect(content).not.toBeUndefined();
+    for (const label of ["知识视图", "文档与索引", "整理事件"]) {
+      expect(content?.querySelector(`button.filter-tab`) !== null).toBe(true);
+      expect(Array.from(content?.querySelectorAll("button") ?? []).some((b) => b.textContent === label)).toBe(true);
+    }
   });
 });
