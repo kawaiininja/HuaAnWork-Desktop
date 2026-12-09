@@ -491,8 +491,8 @@ export default function KnowledgeBaseView({
         setRetryPending(false);
       }
       const current = activeIdRef.current;
-      const next =
-        current !== null && list.some((kb) => kb.id === current) ? current : list.length > 0 ? list[0].id : null;
+      // 列表页是落点：刷新只保留仍然存在的已打开库，不再自动打开第一项。
+      const next = current !== null && list.some((kb) => kb.id === current) ? current : null;
       if (next !== current) {
         activeIdRef.current = next;
         setActiveId(next);
@@ -518,6 +518,14 @@ export default function KnowledgeBaseView({
     if (id === activeIdRef.current) return;
     activeIdRef.current = id;
     setActiveId(id);
+    resetDetail();
+  };
+
+  /** 返回卡片列表：与专家团编辑器「返回列表」同口径，清掉派生状态与在途请求。 */
+  const closeDetail = (): void => {
+    if (activeIdRef.current === null) return;
+    activeIdRef.current = null;
+    setActiveId(null);
     resetDetail();
   };
 
@@ -940,17 +948,12 @@ export default function KnowledgeBaseView({
     setCreateBusy(true);
     setCreateError("");
     try {
-      const result = await rpcCall<{ knowledgeBase: KnowledgeBaseRecordWire }>("knowledge.create", {
+      await rpcCall<{ knowledgeBase: KnowledgeBaseRecordWire }>("knowledge.create", {
         name: createName.trim(),
         sourceDir: createDir,
         autoOrganize: createAuto,
       });
       setCreateOpen(false);
-      if (result.knowledgeBase !== undefined) {
-        activeIdRef.current = result.knowledgeBase.id;
-        setActiveId(result.knowledgeBase.id);
-        resetDetail();
-      }
       await loadBases();
       setActionNotice("知识库已创建，前往对话勾选后即可提问");
     } catch (error) {
@@ -985,487 +988,501 @@ export default function KnowledgeBaseView({
   const retryActive = retryRunning || retryPending;
   const maintenanceLocked = busy !== null || active?.phase === "rebuilding" || retryActive;
 
-  return (
-    <div className="page-view kb-page">
-      <div className="page-head">
-        <h1>知识库</h1>
-        <span className="hint-text">沉淀项目资料，对话与智能体只读检索并标注来源</span>
-        <span className="composer-spacer" />
-        {bases.length > 0 ? (
-          <button type="button" className="filter-tab" onClick={onGoToChat}>
-            前往对话勾选提问
-          </button>
-        ) : null}
-      </div>
-
-      {listError !== "" ? (
+  const actionBanners = (
+    <>
+      {actionError !== "" ? (
         <p className="banner error" role="alert">
-          {listError}
+          {actionError}
         </p>
       ) : null}
+      {actionNotice !== "" ? (
+        <p className="hint-text" role="status">
+          {actionNotice}
+        </p>
+      ) : null}
+    </>
+  );
 
-      {!loadingBases && bases.length === 0 ? (
-        <div className="kb-empty">
-          <h2>还没有知识库</h2>
-          <p className="hint">
-            把常用资料文件夹加入知识库：文件会先被索引，随后可在对话与智能体中只读检索。
-          </p>
-          <button type="button" className="btn-dark" onClick={openCreate}>
-            新建知识库
-          </button>
-        </div>
-      ) : (
-        <div className="kb-layout">
-          <aside className="kb-sidebar">
-            <div className="kb-sidebar-tools">
-              <input
-                className="search-input"
-                value={search}
-                placeholder="🔍 搜索知识库"
-                aria-label="搜索知识库"
-                onChange={(event) => setSearch(event.target.value)}
-              />
+  return (
+    <div className={active === null ? "page-view kb-page" : "page-view kb-page kb-detail-page"}>
+      {active === null ? (
+        <>
+          <div className="page-head">
+            <h1>知识库</h1>
+            <span className="hint-text">沉淀项目资料，对话与智能体只读检索并标注来源</span>
+            <span className="composer-spacer" />
+            {bases.length > 0 ? (
+              <button type="button" className="filter-tab" onClick={onGoToChat}>
+                前往对话勾选提问
+              </button>
+            ) : null}
+          </div>
+
+          {listError !== "" ? (
+            <p className="banner error" role="alert">
+              {listError}
+            </p>
+          ) : null}
+          {actionBanners}
+
+          {!loadingBases && bases.length === 0 ? (
+            <div className="kb-empty">
+              <h2>还没有知识库</h2>
+              <p className="hint">
+                把常用资料文件夹加入知识库：文件会先被索引，随后可在对话与智能体中只读检索。
+              </p>
               <button type="button" className="btn-dark" onClick={openCreate}>
                 新建知识库
               </button>
             </div>
-            <ul className="kb-list">
-              {visibleBases.map((kb) => {
-                const warn = INDEX_WARN_PHASES.has(kb.phase);
-                return (
-                  <li key={kb.id}>
+          ) : (
+            <>
+              <div className="page-tools">
+                <input
+                  className="search-input"
+                  value={search}
+                  placeholder="🔍 搜索知识库"
+                  aria-label="搜索知识库"
+                  onChange={(event) => setSearch(event.target.value)}
+                />
+                <span className="composer-spacer" />
+                <button type="button" className="btn-dark" onClick={openCreate}>
+                  新建知识库
+                </button>
+              </div>
+              {loadingBases && bases.length === 0 ? <p className="panel-empty">加载中…</p> : null}
+              {!loadingBases && bases.length > 0 && visibleBases.length === 0 ? (
+                <p className="panel-empty">没有匹配的知识库。</p>
+              ) : null}
+              <ul className="kb-list">
+                {visibleBases.map((kb) => {
+                  const warn = INDEX_WARN_PHASES.has(kb.phase);
+                  return (
+                    <li key={kb.id}>
+                      <button type="button" className="kb-card" onClick={() => selectBase(kb.id)}>
+                        <span className="kb-card-name">{kb.name}</span>
+                        <span className="kb-card-path">{kb.sourceDir}</span>
+                        <span className={warn ? "kb-card-line warn" : "kb-card-line"}>{indexLine(kb)}</span>
+                        <span className="kb-card-line">{organizePhaseLabel(kb)}</span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
+          )}
+        </>
+      ) : (
+        <>
+          <div className="page-head">
+            <h1>{active.name}</h1>
+            <span className="hint-text">{active.sourceDir}</span>
+            <span className="composer-spacer" />
+            {renameOpen ? (
+              <>
+                <input
+                  className="search-input"
+                  aria-label="知识库名称"
+                  value={renameValue}
+                  onChange={(event) => setRenameValue(event.target.value)}
+                />
+                <button type="button" className="btn small" disabled={maintenanceLocked} onClick={() => void saveRename()}>
+                  保存
+                </button>
+                <button type="button" className="btn small" onClick={() => setRenameOpen(false)}>
+                  取消
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="btn small"
+                disabled={maintenanceLocked}
+                onClick={() => {
+                  setRenameValue(active.name);
+                  setRenameOpen(true);
+                }}
+              >
+                重命名
+              </button>
+            )}
+          </div>
+
+          <div className="team-editor">
+            <section className="team-editor-section" aria-labelledby="kb-section-status">
+              <h2 id="kb-section-status">状态与维护</h2>
+              <p className="hint-text">当前状态：{detailStatusLine(active)}</p>
+
+              {activePhase === "source-unavailable" ? (
+                <div className="banner warn kb-banner" role="status">
+                  <span>源文件夹不可用。重新选择会保留未变更文档的索引与知识视图，消失的文档将自动清理。</span>
+                  {platform === "win32" ? (
+                    <span className="hint-text">Windows 上请先暂停监听并等待「释放占用中…」完成后再移动文件夹。</span>
+                  ) : null}
+                  <button type="button" className="btn" disabled={maintenanceLocked} onClick={() => void reselectSource()}>
+                    {busy === "reselect" ? "选择中…" : "重新选择文件夹"}
+                  </button>
+                </div>
+              ) : null}
+
+              {activePhase === "wiki-reset-pending" || activePhase === "index-error" ? (
+                <div className="banner warn kb-banner" role="status">
+                  <span>{humanizeKnowledgeError(activePhase)}</span>
+                  <span className="hint-text">
+                    {activePhase === "wiki-reset-pending"
+                      ? "重试会继续完成知识视图重置并重新同步。"
+                      : "重试会重新打开索引并继续同步。"}
+                  </span>
+                  <button type="button" className="btn" disabled={maintenanceLocked} onClick={() => void runSync()}>
+                    {busy === "sync" ? "重试中…" : "重试"}
+                  </button>
+                </div>
+              ) : null}
+
+              {activePhase === "quarantined-errors" ? (
+                <div className="banner error kb-banner" role="status">
+                  <span>有 {active.stats.failedOrganizeDocs} 份文档整理失败，已停止自动重试。</span>
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={maintenanceLocked}
+                    onClick={() => void runOrganize({ retryFailed: true })}
+                  >
+                    重试失败文档
+                  </button>
+                </div>
+              ) : null}
+
+              {retryableSkippedCount > 0 || retryActive ? (
+                <div className="banner warn kb-banner" role="status">
+                  {retryableSkippedCount > 0 ? (
+                    <>
+                      <span>有 {retryableSkippedCount} 份扫描件因未开启视觉、视觉失败或超过页数上限被跳过/截断。</span>
+                      <span className="hint-text">{RETRY_SKIPPED_HINT}</span>
+                    </>
+                  ) : (
+                    <span>正在补全扫描件…</span>
+                  )}
+                  {retryableSkippedCount > 0 ? (
                     <button
                       type="button"
-                      className={kb.id === activeId ? "kb-card on" : "kb-card"}
-                      onClick={() => selectBase(kb.id)}
+                      className="btn"
+                      disabled={maintenanceLocked || activePhase === "source-unavailable"}
+                      onClick={() => void runRetrySkipped()}
                     >
-                      <span className="kb-card-name">{kb.name}</span>
-                      <span className="kb-card-path">{kb.sourceDir}</span>
-                      <span className={warn ? "kb-card-line warn" : "kb-card-line"}>{indexLine(kb)}</span>
-                      <span className="kb-card-line">{organizePhaseLabel(kb)}</span>
+                      {busy === "retry" && !retryActive
+                        ? "提交中…"
+                        : `补全此前跳过或截断的扫描件（${retryableSkippedCount} 份）`}
                     </button>
-                  </li>
-                );
-              })}
-            </ul>
-          </aside>
-
-          <section className="kb-detail">
-            {active === null ? (
-              <p className="panel-empty">选择左侧知识库查看维护状态。</p>
-            ) : (
-              <>
-                <div className="kb-detail-head">
-                  {renameOpen ? (
-                    <div className="kb-rename">
-                      <input
-                        className="search-input"
-                        aria-label="知识库名称"
-                        value={renameValue}
-                        onChange={(event) => setRenameValue(event.target.value)}
-                      />
-                      <button type="button" className="btn" disabled={maintenanceLocked} onClick={() => void saveRename()}>
-                        保存
-                      </button>
-                      <button type="button" className="btn" onClick={() => setRenameOpen(false)}>
-                        取消
-                      </button>
-                    </div>
-                  ) : (
-                    <>
-                      <h2>{active.name}</h2>
-                      <span className="kb-detail-path">{active.sourceDir}</span>
-                      <button
-                        type="button"
-                        className="filter-tab"
-                        disabled={maintenanceLocked}
-                        onClick={() => {
-                          setRenameValue(active.name);
-                          setRenameOpen(true);
-                        }}
-                      >
-                        重命名
-                      </button>
-                    </>
-                  )}
+                  ) : null}
+                  {retryActive ? (
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={busy === "retry"}
+                      onClick={() => void runRetrySkippedCancel()}
+                    >
+                      取消补跑
+                    </button>
+                  ) : null}
                 </div>
+              ) : null}
 
-                <p className="hint">
-                  当前状态：{detailStatusLine(active)}
-                </p>
-
-                {activePhase === "source-unavailable" ? (
-                  <div className="banner warn kb-banner" role="status">
-                    <span>源文件夹不可用。重新选择会保留未变更文档的索引与知识视图，消失的文档将自动清理。</span>
-                    {platform === "win32" ? (
-                      <span className="hint">Windows 上请先暂停监听并等待「释放占用中…」完成后再移动文件夹。</span>
-                    ) : null}
-                    <button type="button" className="btn" disabled={maintenanceLocked} onClick={() => void reselectSource()}>
-                      {busy === "reselect" ? "选择中…" : "重新选择文件夹"}
-                    </button>
-                  </div>
-                ) : null}
-
-                {activePhase === "wiki-reset-pending" || activePhase === "index-error" ? (
-                  <div className="banner warn kb-banner" role="status">
-                    <span>{humanizeKnowledgeError(activePhase)}</span>
-                    <span className="hint">
-                      {activePhase === "wiki-reset-pending"
-                        ? "重试会继续完成知识视图重置并重新同步。"
-                        : "重试会重新打开索引并继续同步。"}
-                    </span>
-                    <button type="button" className="btn" disabled={maintenanceLocked} onClick={() => void runSync()}>
-                      {busy === "sync" ? "重试中…" : "重试"}
-                    </button>
-                  </div>
-                ) : null}
-
-                {activePhase === "quarantined-errors" ? (
-                  <div className="banner error kb-banner" role="status">
-                    <span>有 {active.stats.failedOrganizeDocs} 份文档整理失败，已停止自动重试。</span>
+              <div className="kb-actions">
+                <label className="kb-toggle">
+                  <input
+                    type="checkbox"
+                    checked={active.autoOrganize}
+                    disabled={maintenanceLocked}
+                    onChange={(event) => void runUpdate({ autoOrganize: event.target.checked }, "auto")}
+                  />
+                  自动整理
+                </label>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={maintenanceLocked}
+                  onClick={() => void toggleWatch()}
+                >
+                  {busy === "pause" ? "释放占用中…" : active.watchPaused ? "恢复监听" : "暂停监听"}
+                </button>
+                <button type="button" className="btn" disabled={maintenanceLocked} onClick={() => void runSync()}>
+                  {busy === "sync" ? "同步中…" : "同步文件"}
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={maintenanceLocked}
+                  onClick={() => void runOrganize()}
+                >
+                  整理待处理 ({active.stats.pendingOrganizeDocs})
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={maintenanceLocked || active.phase !== "organizing"}
+                  onClick={() => void runOrganizeCancel()}
+                >
+                  {busy === "cancel" ? "停止中…" : "停止整理"}
+                </button>
+                <details className="kb-submenu">
+                  <summary>维护</summary>
+                  <div className="kb-submenu-body">
                     <button
                       type="button"
                       className="btn"
                       disabled={maintenanceLocked}
-                      onClick={() => void runOrganize({ retryFailed: true })}
+                      onClick={() => setRebuildConfirm(true)}
                     >
-                      重试失败文档
+                      重建索引
                     </button>
                   </div>
-                ) : null}
+                </details>
+                <button type="button" className="btn" disabled={maintenanceLocked} onClick={() => void revealSourceFolder()}>
+                  {revealFolderButtonLabel(platform)}
+                </button>
+                <button type="button" className="btn danger" disabled={maintenanceLocked} onClick={() => setDeleteConfirm(true)}>
+                  删除知识库
+                </button>
+              </div>
 
-                {retryableSkippedCount > 0 || retryActive ? (
-                  <div className="banner warn kb-banner" role="status">
-                    {retryableSkippedCount > 0 ? (
-                      <>
-                        <span>有 {retryableSkippedCount} 份扫描件因未开启视觉、视觉失败或超过页数上限被跳过/截断。</span>
-                        <span className="hint">{RETRY_SKIPPED_HINT}</span>
-                      </>
-                    ) : (
-                      <span>正在补全扫描件…</span>
-                    )}
-                    {retryableSkippedCount > 0 ? (
-                      <button
-                        type="button"
-                        className="btn"
-                        disabled={maintenanceLocked || activePhase === "source-unavailable"}
-                        onClick={() => void runRetrySkipped()}
-                      >
-                        {busy === "retry" && !retryActive
-                          ? "提交中…"
-                          : `补全此前跳过或截断的扫描件（${retryableSkippedCount} 份）`}
-                      </button>
-                    ) : null}
-                    {retryActive ? (
-                      <button
-                        type="button"
-                        className="btn"
-                        disabled={busy === "retry"}
-                        onClick={() => void runRetrySkippedCancel()}
-                      >
-                        取消补跑
-                      </button>
-                    ) : null}
-                  </div>
-                ) : null}
+              {active.watchPaused ? <p className="hint-text">监听已暂停，可安全移动文件夹</p> : null}
+              {actionBanners}
+            </section>
 
-                <div className="kb-actions">
-                  <label className="kb-toggle">
-                    <input
-                      type="checkbox"
-                      checked={active.autoOrganize}
-                      disabled={maintenanceLocked}
-                      onChange={(event) => void runUpdate({ autoOrganize: event.target.checked }, "auto")}
-                    />
-                    自动整理
-                  </label>
+            <section className="team-editor-section" aria-labelledby="kb-section-content">
+              <h2 id="kb-section-content">库内容</h2>
+              <div className="kb-tabs">
+                {TABS.map((item) => (
                   <button
+                    key={item.id}
                     type="button"
-                    className="btn"
-                    disabled={maintenanceLocked}
-                    onClick={() => void toggleWatch()}
+                    className={tab === item.id ? "filter-tab on" : "filter-tab"}
+                    onClick={() => setTab(item.id)}
                   >
-                    {busy === "pause" ? "释放占用中…" : active.watchPaused ? "恢复监听" : "暂停监听"}
+                    {item.label}
                   </button>
-                  <button type="button" className="btn" disabled={maintenanceLocked} onClick={() => void runSync()}>
-                    {busy === "sync" ? "同步中…" : "同步文件"}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={maintenanceLocked}
-                    onClick={() => void runOrganize()}
-                  >
-                    整理待处理 ({active.stats.pendingOrganizeDocs})
-                  </button>
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={maintenanceLocked || active.phase !== "organizing"}
-                    onClick={() => void runOrganizeCancel()}
-                  >
-                    {busy === "cancel" ? "停止中…" : "停止整理"}
-                  </button>
-                  <details className="kb-submenu">
-                    <summary>维护</summary>
-                    <div className="kb-submenu-body">
-                      <button
-                        type="button"
-                        className="btn"
-                        disabled={maintenanceLocked}
-                        onClick={() => setRebuildConfirm(true)}
-                      >
-                        重建索引
-                      </button>
-                    </div>
-                  </details>
-                  <button type="button" className="btn" disabled={maintenanceLocked} onClick={() => void revealSourceFolder()}>
-                    {revealFolderButtonLabel(platform)}
-                  </button>
-                  <button type="button" className="btn danger" disabled={maintenanceLocked} onClick={() => setDeleteConfirm(true)}>
-                    删除知识库
-                  </button>
-                </div>
+                ))}
+              </div>
 
-                {active.watchPaused ? <p className="hint">监听已暂停，可安全移动文件夹</p> : null}
-                {actionError !== "" ? (
-                  <p className="banner error" role="alert">
-                    {actionError}
-                  </p>
-                ) : null}
-                {actionNotice !== "" ? (
-                  <p className="hint" role="status">
-                    {actionNotice}
-                  </p>
-                ) : null}
-
-                <div className="kb-tabs">
-                  {TABS.map((item) => (
+              {tab === "wiki" ? (
+                <div className="kb-wiki-pane">
+                  <div className="kb-wiki-bar">
                     <button
-                      key={item.id}
                       type="button"
-                      className={tab === item.id ? "filter-tab on" : "filter-tab"}
-                      onClick={() => setTab(item.id)}
+                      className="filter-tab"
+                      aria-expanded={!wikiTreeCollapsed}
+                      aria-controls="kb-wiki-tree"
+                      onClick={() => setWikiTreeCollapsed((prev) => !prev)}
                     >
-                      {item.label}
+                      {wikiTreeCollapsed ? "展开目录" : "收起目录"}
                     </button>
-                  ))}
-                </div>
-
-                {tab === "wiki" ? (
-                  <div className="kb-wiki-pane">
-                    <div className="kb-wiki-bar">
-                      <button
-                        type="button"
-                        className="filter-tab"
-                        aria-expanded={!wikiTreeCollapsed}
-                        aria-controls="kb-wiki-tree"
-                        onClick={() => setWikiTreeCollapsed((prev) => !prev)}
-                      >
-                        {wikiTreeCollapsed ? "展开目录" : "收起目录"}
-                      </button>
-                    </div>
-                    <div className={wikiTreeCollapsed ? "kb-wiki tree-collapsed" : "kb-wiki"}>
-                      {!wikiTreeCollapsed ? (
-                        <div className="kb-wiki-tree" id="kb-wiki-tree">
-                          {wikiLoading ? <p className="panel-empty">加载中…</p> : null}
-                          {wikiError !== "" ? (
-                            <p className="banner error" role="alert">
-                              {wikiError}
-                            </p>
-                          ) : null}
-                          {!wikiLoading && wikiError === "" && wikiNodes.length === 0 ? (
-                            <div className="kb-wiki-empty">
-                              <p className="panel-empty">
-                                文件已经可以被对话检索，还没有生成知识视图。点击「整理待处理」让整理 Agent 生成。
-                              </p>
-                              <button type="button" className="btn" disabled={maintenanceLocked} onClick={() => void runOrganize()}>
-                                整理待处理
-                              </button>
-                            </div>
-                          ) : (
-                            <WikiTreeNodes
-                              nodes={wikiNodes}
-                              selectedPath={selectedWikiPath}
-                              onOpen={(path) => {
-                                if (activeId !== null) void openWikiFile(activeId, path);
-                              }}
-                            />
-                          )}
-                        </div>
-                      ) : null}
-                      <div className="kb-wiki-body">
-                        {wikiFileError !== "" ? (
+                  </div>
+                  <div className={wikiTreeCollapsed ? "kb-wiki tree-collapsed" : "kb-wiki"}>
+                    {!wikiTreeCollapsed ? (
+                      <div className="kb-wiki-tree" id="kb-wiki-tree">
+                        {wikiLoading ? <p className="panel-empty">加载中…</p> : null}
+                        {wikiError !== "" ? (
                           <p className="banner error" role="alert">
-                            {wikiFileError}
+                            {wikiError}
                           </p>
                         ) : null}
-                        {wikiFileNotice !== "" ? <p className="hint">{wikiFileNotice}</p> : null}
-                        {wikiFileBusy && wikiBody === null ? <p className="panel-empty">加载中…</p> : null}
-                        {selectedWikiPath !== null && wikiBody !== null ? (
-                          <WikiMarkdownView
-                            content={wikiBody}
-                            wikiPath={selectedWikiPath}
-                            onOpenWikiFile={(path) => {
+                        {!wikiLoading && wikiError === "" && wikiNodes.length === 0 ? (
+                          <div className="kb-wiki-empty">
+                            <p className="panel-empty">
+                              文件已经可以被对话检索，还没有生成知识视图。点击「整理待处理」让整理 Agent 生成。
+                            </p>
+                            <button type="button" className="btn" disabled={maintenanceLocked} onClick={() => void runOrganize()}>
+                              整理待处理
+                            </button>
+                          </div>
+                        ) : (
+                          <WikiTreeNodes
+                            nodes={wikiNodes}
+                            selectedPath={selectedWikiPath}
+                            onOpen={(path) => {
                               if (activeId !== null) void openWikiFile(activeId, path);
                             }}
                           />
-                        ) : null}
-                        {selectedWikiPath === null && !wikiFileBusy ? (
-                          <p className="panel-empty">从左侧选择一篇知识视图查看正文。</p>
-                        ) : null}
+                        )}
                       </div>
+                    ) : null}
+                    <div className="kb-wiki-body">
+                      {wikiFileError !== "" ? (
+                        <p className="banner error" role="alert">
+                          {wikiFileError}
+                        </p>
+                      ) : null}
+                      {wikiFileNotice !== "" ? <p className="hint-text">{wikiFileNotice}</p> : null}
+                      {wikiFileBusy && wikiBody === null ? <p className="panel-empty">加载中…</p> : null}
+                      {selectedWikiPath !== null && wikiBody !== null ? (
+                        <WikiMarkdownView
+                          content={wikiBody}
+                          wikiPath={selectedWikiPath}
+                          onOpenWikiFile={(path) => {
+                            if (activeId !== null) void openWikiFile(activeId, path);
+                          }}
+                        />
+                      ) : null}
+                      {selectedWikiPath === null && !wikiFileBusy ? (
+                        <p className="panel-empty">从左侧选择一篇知识视图查看正文。</p>
+                      ) : null}
                     </div>
                   </div>
-                ) : null}
+                </div>
+              ) : null}
 
-                {tab === "docs" ? (
-                  <div className="kb-docs">
-                    <form
-                      className="kb-docs-tools"
-                      onSubmit={(event) => {
-                        event.preventDefault();
-                        setDocQueryApplied(docQueryDraft.trim());
+              {tab === "docs" ? (
+                <div className="kb-docs">
+                  <form
+                    className="kb-docs-tools"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      setDocQueryApplied(docQueryDraft.trim());
+                    }}
+                  >
+                    <input
+                      className="search-input"
+                      aria-label="搜索文档"
+                      placeholder="🔍 按文件名或路径搜索"
+                      value={docQueryDraft}
+                      onChange={(event) => setDocQueryDraft(event.target.value)}
+                    />
+                    <select
+                      className="kb-select"
+                      aria-label="按状态筛选"
+                      value={docStatus}
+                      onChange={(event) => {
+                        setDocStatus(event.target.value as "" | DocStatus);
                       }}
                     >
-                      <input
-                        className="search-input"
-                        aria-label="搜索文档"
-                        placeholder="🔍 按文件名或路径搜索"
-                        value={docQueryDraft}
-                        onChange={(event) => setDocQueryDraft(event.target.value)}
-                      />
-                      <select
-                        className="kb-select"
-                        aria-label="按状态筛选"
-                        value={docStatus}
-                        onChange={(event) => {
-                          setDocStatus(event.target.value as "" | DocStatus);
-                        }}
-                      >
-                        {DOC_STATUS_OPTIONS.map((option) => (
-                          <option key={option.label} value={option.value}>
-                            {option.label}
-                          </option>
-                        ))}
-                      </select>
-                      <button type="submit" className="btn" disabled={docsBusy}>
-                        {docsBusy ? "查询中…" : "搜索"}
-                      </button>
-                    </form>
-
-                    <p className="hint">
-                      共 {docsTotal} 份 · 已索引 {active.stats.indexedDocs} · 截断 {active.stats.partialDocs} · 跳过{" "}
-                      {active.stats.skippedDocs} · 错误 {active.stats.errorDocs}
-                    </p>
-                    {docsError !== "" ? (
-                      <p className="banner error" role="alert">
-                        {docsError}
-                      </p>
-                    ) : null}
-                    {docs.length === 0 && !docsBusy ? <p className="panel-empty">没有匹配的文档。</p> : null}
-                    <ul className="kb-doc-list">
-                      {docs.map((item) => {
-                        const organizeState = organizeStateOf(item);
-                        const reason = docReasonLabel(item);
-                        const pages = pageCopyOf(item);
-                        return (
-                          <li className="kb-doc" key={item.docId}>
-                            <div className="kb-doc-main">
-                              <span className="kb-doc-path" title={item.relPath}>
-                                {item.relPath}
-                              </span>
-                              <span className="agent-card-badges">
-                                <span className="badge">{item.format}</span>
-                                <span className="badge">提取：{EXTRACT_MODE_LABELS[item.extractMode]}</span>
-                                <span className="badge">整理：{ORGANIZE_STATE_LABELS[organizeState]}</span>
-                                {pages !== undefined ? <span className="badge">{pages}</span> : null}
-                              </span>
-                              {reason !== undefined ? <span className="kb-doc-reason">{reason}</span> : null}
-                              {item.lastOrganizeError !== null ? (
-                                <span className="kb-doc-reason">整理失败：{item.lastOrganizeError}</span>
-                              ) : null}
-                            </div>
-                            <div className="kb-doc-actions">
-                              <button type="button" className="btn" disabled={maintenanceLocked} onClick={() => void revealDoc(item.docId)}>
-                                {revealFolderButtonLabel(platform)}
-                              </button>
-                              <button
-                                type="button"
-                                className="btn"
-                                disabled={maintenanceLocked || organizeState === "na"}
-                                onClick={() => void runOrganize({ docId: item.docId })}
-                              >
-                                重试整理
-                              </button>
-                            </div>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                    {docs.length < docsTotal ? (
-                      <button
-                        type="button"
-                        className="btn"
-                        disabled={docsBusy}
-                        onClick={() => {
-                          if (activeId === null) return;
-                          void loadDocs(activeId, docQueryApplied, docStatus, docs.length, true);
-                        }}
-                      >
-                        加载更多
-                      </button>
-                    ) : null}
-                  </div>
-                ) : null}
-
-                {tab === "events" ? (
-                  <div className="kb-events">
-                    <div className="kb-capsules">
-                      {EVENT_CAPSULES.map((capsule) => (
-                        <button
-                          key={capsule.filter}
-                          type="button"
-                          className={eventFilter === capsule.filter ? "filter-tab on" : "filter-tab"}
-                          onClick={() => setEventFilter(capsule.filter)}
-                        >
-                          {capsule.label}
-                        </button>
+                      {DOC_STATUS_OPTIONS.map((option) => (
+                        <option key={option.label} value={option.value}>
+                          {option.label}
+                        </option>
                       ))}
-                    </div>
-                    {eventsError !== "" ? (
-                      <p className="banner error" role="alert">
-                        {eventsError}
-                      </p>
-                    ) : null}
-                    {eventsBusy && events.length === 0 ? <p className="panel-empty">加载中…</p> : null}
-                    {!eventsBusy && events.length === 0 ? <p className="panel-empty">没有命中该筛选的事件。</p> : null}
-                    <ul className="kb-event-list">
-                      {eventRows.map((row) =>
-                        "batch" in row ? (
-                          <li className="kb-event" key={row.key}>
-                            <span className="kb-event-time">{eventTime(row.batch.at)}</span>
-                            <span className="badge">{row.batch.label}</span>
-                            <span className="kb-event-count">{row.batch.count}</span>
-                          </li>
-                        ) : (
-                          <li className={`kb-event level-${row.record.level}`} key={row.key}>
-                            <span className="kb-event-time">{eventTime(row.record.at)}</span>
-                            <span className="badge">{EVENT_LEVEL_LABELS[row.record.level]}</span>
-                            <span className="kb-event-summary">{row.record.summary}</span>
-                            {row.record.relPath !== undefined ? (
-                              <span className="kb-event-path">{row.record.relPath}</span>
+                    </select>
+                    <button type="submit" className="btn" disabled={docsBusy}>
+                      {docsBusy ? "查询中…" : "搜索"}
+                    </button>
+                  </form>
+
+                  <p className="hint-text">
+                    共 {docsTotal} 份 · 已索引 {active.stats.indexedDocs} · 截断 {active.stats.partialDocs} · 跳过{" "}
+                    {active.stats.skippedDocs} · 错误 {active.stats.errorDocs}
+                  </p>
+                  {docsError !== "" ? (
+                    <p className="banner error" role="alert">
+                      {docsError}
+                    </p>
+                  ) : null}
+                  {docs.length === 0 && !docsBusy ? <p className="panel-empty">没有匹配的文档。</p> : null}
+                  <ul className="kb-doc-list">
+                    {docs.map((item) => {
+                      const organizeState = organizeStateOf(item);
+                      const reason = docReasonLabel(item);
+                      const pages = pageCopyOf(item);
+                      return (
+                        <li className="kb-doc" key={item.docId}>
+                          <div className="kb-doc-main">
+                            <span className="kb-doc-path" title={item.relPath}>
+                              {item.relPath}
+                            </span>
+                            <span className="agent-card-badges">
+                              <span className="badge">{item.format}</span>
+                              <span className="badge">提取：{EXTRACT_MODE_LABELS[item.extractMode]}</span>
+                              <span className="badge">整理：{ORGANIZE_STATE_LABELS[organizeState]}</span>
+                              {pages !== undefined ? <span className="badge">{pages}</span> : null}
+                            </span>
+                            {reason !== undefined ? <span className="kb-doc-reason">{reason}</span> : null}
+                            {item.lastOrganizeError !== null ? (
+                              <span className="kb-doc-reason">整理失败：{item.lastOrganizeError}</span>
                             ) : null}
-                          </li>
-                        ),
-                      )}
-                    </ul>
+                          </div>
+                          <div className="kb-doc-actions">
+                            <button type="button" className="btn" disabled={maintenanceLocked} onClick={() => void revealDoc(item.docId)}>
+                              {revealFolderButtonLabel(platform)}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn"
+                              disabled={maintenanceLocked || organizeState === "na"}
+                              onClick={() => void runOrganize({ docId: item.docId })}
+                            >
+                              重试整理
+                            </button>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  {docs.length < docsTotal ? (
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={docsBusy}
+                      onClick={() => {
+                        if (activeId === null) return;
+                        void loadDocs(activeId, docQueryApplied, docStatus, docs.length, true);
+                      }}
+                    >
+                      加载更多
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {tab === "events" ? (
+                <div className="kb-events">
+                  <div className="kb-capsules">
+                    {EVENT_CAPSULES.map((capsule) => (
+                      <button
+                        key={capsule.filter}
+                        type="button"
+                        className={eventFilter === capsule.filter ? "filter-tab on" : "filter-tab"}
+                        onClick={() => setEventFilter(capsule.filter)}
+                      >
+                        {capsule.label}
+                      </button>
+                    ))}
                   </div>
-                ) : null}
-              </>
-            )}
-          </section>
-        </div>
+                  {eventsError !== "" ? (
+                    <p className="banner error" role="alert">
+                      {eventsError}
+                    </p>
+                  ) : null}
+                  {eventsBusy && events.length === 0 ? <p className="panel-empty">加载中…</p> : null}
+                  {!eventsBusy && events.length === 0 ? <p className="panel-empty">没有命中该筛选的事件。</p> : null}
+                  <ul className="kb-event-list">
+                    {eventRows.map((row) =>
+                      "batch" in row ? (
+                        <li className="kb-event" key={row.key}>
+                          <span className="kb-event-time">{eventTime(row.batch.at)}</span>
+                          <span className="badge">{row.batch.label}</span>
+                          <span className="kb-event-count">{row.batch.count}</span>
+                        </li>
+                      ) : (
+                        <li className={`kb-event level-${row.record.level}`} key={row.key}>
+                          <span className="kb-event-time">{eventTime(row.record.at)}</span>
+                          <span className="badge">{EVENT_LEVEL_LABELS[row.record.level]}</span>
+                          <span className="kb-event-summary">{row.record.summary}</span>
+                          {row.record.relPath !== undefined ? (
+                            <span className="kb-event-path">{row.record.relPath}</span>
+                          ) : null}
+                        </li>
+                      ),
+                    )}
+                  </ul>
+                </div>
+              ) : null}
+            </section>
+          </div>
+          <div className="team-editor-actions">
+            <button type="button" className="btn" onClick={closeDetail}>
+              返回列表
+            </button>
+          </div>
+        </>
       )}
 
       {rebuildConfirm && active !== null ? (
