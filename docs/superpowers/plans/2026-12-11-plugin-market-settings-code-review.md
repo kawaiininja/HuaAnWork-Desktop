@@ -154,3 +154,92 @@
 - **PM-M2**：`acceptance.md` §0 的 HEAD、提交链与未提交差异说明改为 `a05a7accaf` 的实际状态，并注明 PM-I1 / PM-I2 修复晚于实测、未被其门禁覆盖；历史命令、PID、时间窗未改动。
 - 验证：定向 5 个测试文件 242 项通过（含新增）；`corepack yarn check` 与真机验收未重跑。
 - 未做：`PM-E1`（A02 过程句）、计划 §3.4 `connectionLost()` 激活门控的收窄偏差（`isActive()` 仍只看可见标志）。
+
+---
+
+## 八、二轮独立评审（Gemini 4 审核，HEAD 08a2013803）
+
+- **审核方**：Gemini 4
+- **日期**：2026-12-11
+- **评审范围**：`92233fb9c9..08a2013803`（`feat/plugin-market-settings`，共 6 个提交、72 个文件变更）
+- **对照基准**：
+  - 需求规格：[2026-12-09-plugin-market-settings-design.md](../specs/2026-12-09-plugin-market-settings-design.md)
+  - 实施计划：[2026-12-09-plugin-market-settings.md](./2026-12-09-plugin-market-settings.md)
+- **方法**：只读对照上述文档与 `08a2013803` 全量变更源码、核心测试、`vendor/` 内打包的 `useModalLayer` 实现、5 张实机验收截图（`01`/`03`/`08`/`09`/`10`），并复核 `git diff --check`（零问题）、`styles.generated.ts` 与 `styles.css` 字节一致、`test-port-mapping.ts` 50/50 行号有效、`deepseek-harness/` 与 `package.json` / `yarn.lock` 零变更。本工作区无 `node_modules`，未在本轮重跑 Vitest 或 `corepack yarn check`。
+- **结论**：**No — With fixes**（尚未达到合并质量基准；`Critical 0 / Important 4 / Minor 5`）
+
+### 1. 已成立的主干
+
+- **信息架构与导航分流**：市场收敛为「全部 / 可安装 / 已安装」，工具栏并列「从本地安装」「管理插件」（`MarketView.tsx:663-692`），工具栏「管理插件」与目录卡片「管理」严格分流（`App.tsx:4826-4838`）；「设置 → 插件」位于「模型」之后、「质检」之前，无重复已安装清单或本地安装控件（`Settings.tsx:443-449,1043-1063`）。
+- **独立本地清单与单次验签目录**：`readPluginInventory` 独立于市场 provider，单次读取 `package.json` 做严格结构校验并脱敏 fs 错误，不外泄依赖路径（`plugins-host.ts:83-137`），`route-contract.spec.ts` 与 `routes.spec.ts` 已补齐 `plugin.list` 真实契约；`/catalog` 来自单次 `fetchVerifiedManifest`，`assertManifestFilesShape` 仍在 `saveMaxRevision` 之前（守住 P19 反重放不变量，`catalog-client.ts:318-427`），客户端按 `(packageName, latestVersion)` 精确匹配制品，严守 `bundles` / `dependencyNames` / `immutable` 语义分离（`market.ts:86-123`）。
+- **安全边界与文案卫生**：市场安装风险提示逐字保留，校验/SHA/预检失败无旁路，旧文案与设置页自指循环已清理（`marketErrors.ts:44-112`）。
+- **样式与平台边界诚实**：`.market-grid` 视口断点（`>900` / `641–900` / `≤640`）置于专家团窄屏规则之后，不影响 `.kb-list` / `.expert-team-list`（`styles.css:5551-5650`）；实机截图浅/深主题无溢出；[acceptance.md](../../evidence/plugin-market-settings/acceptance.md#L147-L154) 对 Windows、`PINS_AT_RELEASE` 在线正装标 `BLOCKED`，对 macOS `NSOpenPanel` 点选标 `PARTIAL`，未用单测冒充真机通过。
+
+### 2. 严重度
+
+| 级别 | 数量 | 编号 |
+| --- | --- | --- |
+| Critical | 0 | — |
+| Important | 4 | `G4-I1`、`G4-I2`、`G4-I3`、`G4-I4` |
+| Minor | 5 | `G4-M1`、`G4-M2`、`G4-M3`、`G4-M4`、`G4-M5` |
+
+#### Critical（Must Fix）
+
+无。未发现数据丢失、签名/信任根旁路、`bundles ∪ dependencies` 混同或将取消重启当回滚的阻断缺陷。
+
+#### Important（合并前必须修复）
+
+##### G4-I1：`installMarket` 新增 30 秒客户端硬超时，会主动掐断下载或原生重启确认弹窗中的正常远程安装
+
+- **位置**：
+  - `dsh-plugin-huaanwork/src/client-huaanwork/logic/marketApi.ts:60,158-163,247-253`（对比 `:282-283` `ROUTE_REQUEST_RESTART` 传 `timeoutMs = false`）
+  - `dsh-plugin-huaanwork/src/huaanwork-host/market/routes.ts:262-277` → `market/install.ts:541-550` → `plugins-host.ts:264-265`
+  - `dsh-plugin-huaanwork/src/client-huaanwork/api.ts:6`（本地 `plugin.add` 超时为 180 秒）
+  - `dsh-plugin-huaanwork/tests/client-huaanwork/plugin-market-controller.spec.ts:1557-1593`
+- **问题**：相比基线 `92233fb9c9` 无超时的 `marketFetch`，`installMarket` 调用 `marketFetch(ROUTE_EXECUTE, postJson({ name, version }), true)` 时未传第 4 参数 `timeoutMs`，落入默认 `MARKET_HTTP_TIMEOUT_MS = 30_000`。但宿主 `POST /api/huaanwork-market/operations/execute` 同步顺序执行：拉清单/签名（各 15s）→ 最大 2 GiB 制品流式下载与预检 → `pnpm add` → **阻塞等待 `requestConfirmedRestart()` 原生重启确认弹窗用户点击**。`:282-283` 已注记原生重启确认不能套用普通 HTTP deadline，但 `installMarket` 遗漏该约束。
+- **影响（规格 §6.1 #4–#5、§6.4、A09、A13）**：真实安装耗时或用户阅读弹窗超过 30 秒时，客户端会 `abort()` 并报 `unknown`（「请求结果无法确认，变更可能已经保存…」），同时宿主仍停留在弹窗且 `executing === true`。用户随后点「取消重启」的正常 200 应答被丢弃，`pending.saved` / `pending.added` 与待重启横幅丢失。因 Task 6 在线安装 `BLOCKED`，该回归未被真机暴露，反而被单测 `:1557-1593` 固化为 30 秒中止行为。
+- **修复**：取消 `installMarket` 请求阶段的 30 秒硬超时（对齐 `ROUTE_REQUEST_RESTART` 传 `timeoutMs = false`，或仅对收到响应头后的响应体解析保留时限），并更新 `plugin-market-controller.spec.ts:1557-1593` 对应断言。
+
+##### G4-I2：`MarketSourcePanel` 在弹出确认框同次提交中禁用触发控件，真实浏览器下破坏 `useModalLayer` 焦点捕获与恢复
+
+- **位置**：
+  - `dsh-plugin-huaanwork/src/client-huaanwork/MarketSourcePanel.tsx:88,220,246`（`disabled={anyBusy || confirming !== null}`）
+  - `dsh-plugin-huaanwork/src/client-huaanwork/PluginConfirmDialog.tsx:36,61-74`
+- **问题**：用户点击或键盘操作开关 /「停用当前来源」触发 `setConfirming(target)` 时，React 在同一次 commit 中将当前聚焦控件置为 `disabled = true`。在真实 Chromium/Electron 中，禁用当前聚焦控件会立即 blur 并使 `document.activeElement` 退回 `document.body`；随后执行的 `useModalLayer` `useLayoutEffect` 捕获到的 `previous` 是 `document.body` 而非原触发控件。取消或按 `Escape` 关闭子确认框时，`useModalLayer` 将焦点退回 `document.body`（落出父层 Settings），而 `PluginConfirmDialog.tsx:67` 因父层 Settings 仍存在 `[role="dialog"][aria-modal="true"]` 会跳过 `fallbackFocusRef` 兜底。
+- **影响（规格 §10、A25；计划 Task 4 Step 12 `line 1207`）**：违反「关闭后回到可用的触发入口」与模态焦点不丢失要求；计划原文写的正是 `disabled={busy}`。现有测试未断言取消确认框后 `document.activeElement === switchInput`。
+- **修复**：`MarketSourcePanel.tsx:220,246` 改为 `disabled={anyBusy}`，并在 `openConfirm`（`:88`）保持 `if (anyBusy || confirming !== null) return` 防重入守卫；在 `market-source-panel.spec.ts` / `plugin-market-flow.spec.tsx` 补取消/Escape 后焦点回到原触发器的断言。
+
+##### G4-I3：连接生命周期门控收窄为 `isActive()`，切离市场后宿主重启再进「设置 → 插件」会残留旧代待重启横幅
+
+- **位置**：
+  - `dsh-plugin-huaanwork/src/client-huaanwork/logic/pluginMarketController.ts:237-239,977-998`
+  - `dsh-plugin-huaanwork/src/client-huaanwork/MarketSourcePanel.tsx:284-299`
+- **问题**：`connectionLost()` 与 `connectionReady()` 使用 `isActive()`（仅检查 `marketVisible || settingsVisible`），而非计划 §3.4 / C18 / Task 3 Step 5 规定的领域激活谓词（`scope !== null || marketVisible || settingsVisible || operation !== null || pending.saved || remoteExecuting`）。当用户在市场装/卸并取消重启（`scope = "scope-a"`、`pending.saved = true`）→ 切回聊天页（`setVisible(false, false)`）→ 宿主发生重启/handover（`onSidecarExit` → `sidecar/status ready`，新宿主 `scope = "scope-b"`）→ 因 `!isActive()`，重连不拉 `inventory` 核对 `scope` → 用户打开「设置 → 插件」（`setVisible(false, true)`）时，`openSettingsRefresh()` 只拉 `settings` / `marketState` 不读 `inventory`，`MarketSourcePanel` 继续展示旧宿主的「已取消重启：插件已写入清单…」与「立即重启」横幅。
+- **影响（规格 §6.4、§9.2 #6、A27；计划 C18）**：跨宿主重启换代后残留上一代待重启状态。上轮评审仅将其记为未做的口径偏差，未收口该实际故障链。
+- **修复**：拆分 `isVisible()`（`marketVisible || settingsVisible`，控制轮询与可见页远端刷新）和 `isDomainActivated()`（`snapshot.scope !== null || marketVisible || settingsVisible || snapshot.operation !== null || snapshot.pending.saved || snapshot.remoteExecuting`），供 `connectionLost()` / `connectionReady()` 使用：未激活会话仍发 0 请求；已激活但不可见会话重连时先 `fetchInventoryInternal(generation)` 核对 `scope`（换代则 `adoptInventory` 清空旧 `pending` / `operation` / `remoteExecuting` 且不发远端请求）。补控制器回归测试。
+
+##### G4-I4：`08a2013803` 修改生产代码后未重跑完整无头门禁 `corepack yarn check`，且 PM-I1 写前拒绝仍有遗漏路径
+
+- **位置**：
+  - 门禁锚点：`docs/evidence/plugin-market-settings/acceptance.md:8-10`、`docs/superpowers/plans/2026-12-11-plugin-market-settings-code-review.md:155`
+  - 写前拒绝漏点：
+    - `dsh-plugin-huaanwork/src/huaanwork-host/plugins-host.ts:528-533`（`readManifest`）与 `:382-387`（`localArchiveIdentity`）
+    - `dsh-plugin-huaanwork/src/client-huaanwork/logic/marketApi.ts:62-79`（`DEFINITE_PRE_WRITE_MUTATION_CODES`）与 `dsh-plugin-huaanwork/src/client-huaanwork/logic/marketErrors.ts:133-138`（对应 `market/install.ts:264,269,502`）
+- **问题**：
+  1. **门禁未锚定最新代码 `HEAD`**：`08a2013803` 修改了 `plugins-host.ts` 与 `pluginMarketController.ts`，但仅跑 5 个定向文件，未重跑 `corepack yarn check`（含 `build`、`typecheck`、全量单测、`verify:*`）与 `MARKET_SMOKE_LIVE=1`，不符合计划 Task 6 Step 7 与仓库合并前门禁基线。
+  2. **写前拒绝漏点（规格 A11）**：本地目录源 `package.json` 为非法 JSON、不可读或非纯对象（如 `null` / `[]`）时，`readManifest` 抛原始 `SyntaxError` / `ErrnoException` / `TypeError`；`.tgz` 内 `package.json` 为 JSON `null` 时，`localArchiveIdentity` 解构抛 `TypeError`，均落入 400 `plugin-error` → 客户端判成 `unknown` 并禁用确认提交；此外，远程安装写前预检拒绝码 `invalid-package-identity`（`market/install.ts:264,269,502`）未列入 `DEFINITE_PRE_WRITE_MUTATION_CODES`（也未在 `marketErrors.ts` 归类 `install-gate`），会被误判为 `unknown`。
+- **修复**：在 `readManifest` 捕获读取/解析异常并校验纯对象、在 `localArchiveIdentity` 校验纯对象，统一走 `preWriteRejection`；将 `invalid-package-identity` 加入 `DEFINITE_PRE_WRITE_MUTATION_CODES` 与 `classifyMarketError` 的 `install-gate`；全部修复落地后，在最终代码 `HEAD` 上重跑完整 `env -u ELECTRON_RUN_AS_NODE corepack yarn check`、16 套件定向回归与 `MARKET_SMOKE_LIVE=1`，并将新 `HEAD` 与实测收据回填至 `acceptance.md` 与规格 §12.2。
+
+#### Minor（Nice to Have）
+
+1. **`G4-M1` — 普通 `.banner` 缺少 flex 间距，且取消重启后与待重启横幅同屏重复文案**：`styles.css:763-767` 的 `.banner` 非 flex 容器，导致 `MarketView.tsx:705-712` 与 `MarketSourcePanel.tsx:171-181` 中文案 `<span>` 与「关闭提示」按钮 0px 紧贴；且本地装/卸取消重启后，`snapshot.notice` 与 `snapshot.pending`（`MarketView.tsx:748-764`）连续呈现两行完全相同文案（实机截图 `03` / `10` 可见）。
+2. **`G4-M2` — 市场预览确认框未传入 `confirmDisabled`**：`MarketView.tsx:770-782` 打开预览弹窗期间若 `inventory` 变为 `error` 或出现外部并发写，点击「安装」会因 `beginOperation` 返回 `null` 而静默无响应；可补 `confirmDisabled={inventoryReady === null || (writeLocked && snapshot.operation?.kind !== "market-install")}`。
+3. **`G4-M3` — 本地目录源 `pnpm pack` 失败仍按 `plugin-error` 报「可能已保存」**：`plugins-host.ts:410-431` `packLocalDirectory` 在私有临时目录执行，尚未触及 profile `package.json`，若 `prepack`/打包失败却抛 `500 plugin-error`，客户端会进入 `unknown`。后续可为写前 `pack` 失败分配独立错误码并入白名单（不影响写后 `runDesktopPlugin` 的 `plugin-error`）。
+4. **`G4-M4` — 文档与证据细节同步（含上轮遗留 `PM-E1`）**：`acceptance.md:117` A02 过程句仍写「`REAL (macOS)` 两入口实际导航」（当时市场禁用/不可达，卡片「管理」由 `plugin-market-flow.spec.tsx` 验证）；规格 §12.2（`2026-12-09-plugin-market-settings-design.md:410-413`）仍称「未提交闭环补丁」；本评审文档上轮章节号从「五」跳至「七」（`:131-149`）。
+5. **`G4-M5` — `remoteExecuting` 观察期间未联动禁用市场页「立即重启」与设置来源开关**：`MarketView.tsx:755` 与 `MarketSourcePanel.tsx:52` 仅检查 `snapshot.operation`，未检查 `snapshot.remoteExecuting`；后台市场 `pnpm add` 进行中仍可点「立即重启」（虽有原生确认兜底）。
+
+### 3. 合并准入路径
+
+1. 先修闭 `G4-I1`–`G4-I4` 及其对应回归单测（顺手收口 `G4-M1` / `G4-M4`）。
+2. 在最终代码 `HEAD` 上无 GUI 重跑完整 `corepack yarn check`、16 套件定向回归与 `MARKET_SMOKE_LIVE=1`，回填 [acceptance.md](../../evidence/plugin-market-settings/acceptance.md) 与规格 §12.2 收据。
+3. 门禁锚定后，再由负责人按计划 §5 显式裁定或补验剩余非代码缺陷的平台阻塞项：Windows 桌面全链路（`BLOCKED`）、生产 `PINS_AT_RELEASE` 部署签名内网市场在线正装（`BLOCKED`）、macOS `NSOpenPanel` 面板内点选回填自动化（`PARTIAL`）。
