@@ -363,6 +363,8 @@ describe('plugin add/remove', () => {
       'http://example.com/demo.tgz',
     ]) {
       await expect(addPlugin(ctx, source)).rejects.toThrow(`remote plugin sources are not allowed: ${source}`)
+      // PM-I1: 写前拒绝必须是确定失败码,客户端才不会按「可能已保存」处理
+      await expect(addPlugin(ctx, source)).rejects.toMatchObject({ status: 400, code: 'bad-request' })
     }
     expect(ctx.desktopPnpm.runPlugin).not.toHaveBeenCalled()
     expect(ctx.requestRestart).not.toHaveBeenCalled()
@@ -762,6 +764,7 @@ describe('plugin add/remove', () => {
     ]) {
       expect(IMMUTABLE_BUNDLES.has(name)).toBe(true)
       await expect(removePlugin(ctx, name)).rejects.toThrow(`cannot remove protected package ${name}`)
+      await expect(removePlugin(ctx, name)).rejects.toMatchObject({ status: 400, code: 'bad-request' })
     }
     expect(ctx.desktopPnpm.runPlugin).not.toHaveBeenCalled()
     expect(ctx.requestRestart).not.toHaveBeenCalled()

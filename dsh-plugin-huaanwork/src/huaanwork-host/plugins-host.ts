@@ -196,7 +196,9 @@ export type PluginMutationResult = { bundles: string[]; restarting?: true; messa
 
 /**
  * 带 HTTP 状态的插件命令失败(单并发 409、执行器缺席 503)。
- * 其余校验失败抛普通 Error,由 pluginRoute 映成 400 plugin-error。
+ * 其余校验失败抛普通 Error,由 pluginRoute 映成 400 plugin-error(写后失败语义:客户端按
+ * 「结果不明」处理)。**确定发生在 profile 写入之前**的拒绝必须经 preWriteRejection 抛出
+ * 400 bad-request,客户端才能判为确定失败并就地重试(spec A11)。
  */
 export class PluginCommandError extends Error {
   readonly status: number
@@ -248,7 +250,7 @@ export async function addPlugin(
   source: string,
   opts?: AddPluginOptions,
 ): Promise<PluginMutationResult> {
-  if (!source) throw new Error('plugin.add requires source')
+  if (!source) throw preWriteRejection('plugin.add requires source')
   assertNotRemote(source)
   const resolved = resolve(source)
   // 本地源先落 `.market-artifacts/`(裁定 R-2):安装的是**制品路径**而非源路径,
@@ -370,7 +372,7 @@ async function readLocalTarballManifest(
   } catch (error) {
     if (error instanceof MarketInstallGateError) {
       logger(`plugin add: local source is not a usable .tgz archive: ${error.message}`)
-      throw new Error(`plugin source is not a usable .tgz package archive (${error.code})`)
+      throw preWriteRejection(`plugin source is not a usable .tgz package archive (${error.code})`)
     }
     throw error
   }
@@ -379,8 +381,8 @@ async function readLocalTarballManifest(
 /** `.tgz` 源的自述身份(name/version 必须是字符串;合法性另由 assertStorableIdentity 判)。 */
 function localArchiveIdentity(manifest: Record<string, unknown>): { name: string; version: string } {
   const { name, version } = manifest
-  if (typeof name !== 'string' || !name) throw new Error('plugin package.json is missing name')
-  if (typeof version !== 'string' || !version) throw new Error('plugin package.json is missing version')
+  if (typeof name !== 'string' || !name) throw preWriteRejection('plugin package.json is missing name')
+  if (typeof version !== 'string' || !version) throw preWriteRejection('plugin package.json is missing version')
   return { name, version }
 }
 
@@ -392,7 +394,7 @@ function readLocalSourceBytes(source: string): Buffer {
     const errno = typeof (error as { code?: unknown } | null)?.code === 'string'
       ? (error as { code: string }).code
       : 'unknown'
-    throw new Error(`plugin source could not be read (${errno}): ${source}`)
+    throw preWriteRejection(`plugin source could not be read (${errno}): ${source}`)
   }
 }
 
@@ -438,10 +440,10 @@ const UNSAFE_ARTIFACT_NAME = /[\u0000-\u001f\u007f]/u
  */
 function assertStorableIdentity(name: string, version: string): void {
   if (UNSAFE_ARTIFACT_NAME.test(name)) {
-    throw new Error(`plugin name ${JSON.stringify(name)} cannot be staged as a plugin artifact; names must not contain control characters`)
+    throw preWriteRejection(`plugin name ${JSON.stringify(name)} cannot be staged as a plugin artifact; names must not contain control characters`)
   }
   if (!isMarketArtifactVersion(version)) {
-    throw new Error(
+    throw preWriteRejection(
       `plugin version ${JSON.stringify(version)} cannot be staged as a plugin artifact; ` +
       'versions must be 1-3 dot-separated numeric segments with an optional -/+ suffix (e.g. "1.0", "1.0.0", "1.0.0-beta.1")',
     )
@@ -453,9 +455,9 @@ function assertStorableIdentity(name: string, version: string): void {
  * M5(N1 GC):pnpm remove 成功后清理 `.market-artifacts/` 里该包的制品
  * (其 `file:` 引用已被移除;best-effort,绝不阻断卸载)。 */
 export async function removePlugin(routeCtx: PluginMutationContext, name: string): Promise<PluginMutationResult> {
-  if (!name) throw new Error('plugin.remove requires name')
+  if (!name) throw preWriteRejection('plugin.remove requires name')
   if (IMMUTABLE_BUNDLES.has(name)) {
-    throw new Error(`cannot remove protected package ${name}`)
+    throw preWriteRejection(`cannot remove protected package ${name}`)
   }
   const before = listPlugins(routeCtx.profileDir).bundles
   await runDesktopPlugin(routeCtx, ['remove', name])
@@ -486,7 +488,7 @@ export async function removePlugin(routeCtx: PluginMutationContext, name: string
 
 function assertNotRemote(source: string): void {
   if (remoteSource.test(source)) {
-    throw new Error(`remote plugin sources are not allowed: ${source}`)
+    throw preWriteRejection(`remote plugin sources are not allowed: ${source}`)
   }
 }
 
@@ -499,6 +501,11 @@ function isTarballFile(source: string): boolean {
   }
 }
 
+/** profile 写入之前的确定拒绝:400 `bad-request`(客户端白名单内的确定失败)。 */
+function preWriteRejection(message: string): PluginCommandError {
+  return new PluginCommandError(400, 'bad-request', message)
+}
+
 /**
  * 本地目录源的身份与声明校验(M4 语义:name 必填、`dsh.bundle` 必声明);
  * Task 6.2 起 version 也必填——制品名是 `<name>-<version>-<sha256前12>.tgz`,
@@ -507,20 +514,20 @@ function isTarballFile(source: string): boolean {
 function validatedDirectoryPackage(source: string): { name: string; version: string } {
   const manifest = readManifest(join(source, 'package.json'))
   if (typeof manifest.name !== 'string' || !manifest.name) {
-    throw new Error('plugin package.json is missing name')
+    throw preWriteRejection('plugin package.json is missing name')
   }
   if (manifest.dsh?.bundle == null) {
-    throw new Error('package must declare dsh.bundle')
+    throw preWriteRejection('package must declare dsh.bundle')
   }
   if (typeof manifest.version !== 'string' || !manifest.version) {
-    throw new Error('plugin package.json is missing version')
+    throw preWriteRejection('plugin package.json is missing version')
   }
   return { name: manifest.name, version: manifest.version }
 }
 
 function readManifest(path: string): { name?: string; version?: string; dsh?: { bundle?: unknown } } {
   if (!existsSync(path)) {
-    throw new Error(`plugin source is not a local package: ${path}`)
+    throw preWriteRejection(`plugin source is not a local package: ${path}`)
   }
   return JSON.parse(readFileSync(path, 'utf8')) as { name?: string; version?: string; dsh?: { bundle?: unknown } }
 }

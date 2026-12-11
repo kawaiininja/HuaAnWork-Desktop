@@ -5,9 +5,9 @@
 | 字段 | 实测值 |
 | --- | --- |
 | 分支与仓库状态 | `feat/plugin-market-settings`（基线 `92233fb9c954689fb5cb46a3ca6583a4e25eada9`） |
-| 已提交 `HEAD` | `556e11e4c03e9dba61020ca1e7ba1234056b994b` (`test(market): cover navigation and async management flows`) |
-| 实施提交链 | `087247f4cb`（规格/评审/计划）→ `2cc85691d6`（Tasks 1–3）→ `0d7e885635`（Task 4）→ `556e11e4c0`（Task 5） |
-| 门禁与真机代码差异指纹 | 未提交代码差异仅限 [`test-port-mapping.ts`](../../../dsh-plugin-huaanwork/tests/huaanwork-host/test-port-mapping.ts) 29 处行号重指（39 行替换，`git diff \| shasum -a 256` = `087899dc72e18b4be39e33be4ff528a71a67bda79d07945530023755748ddf33`）；`dsh-plugin-huaanwork/src/` 较 `556e11e4c0` 零改动；Task 6 收尾文档与截图暂未提交，待授权。 |
+| 已提交 `HEAD` | `a05a7accaf1d21707cb0016f94fb85eadd39ef8b` (`docs(market): record redesign verification and remaining platform gates`)；本表下方的门禁与真机实测均在 `556e11e4c0` 源码上取得（见下一行） |
+| 实施提交链 | `087247f4cb`（规格/评审/计划）→ `2cc85691d6`（Tasks 1–3）→ `0d7e885635`（Task 4）→ `556e11e4c0`（Task 5）→ `a05a7accaf`（Task 6 证据） |
+| 门禁与真机代码差异指纹 | 实测当时的未提交代码差异仅限 [`test-port-mapping.ts`](../../../dsh-plugin-huaanwork/tests/huaanwork-host/test-port-mapping.ts) 29 处行号重指（39 行替换，`git diff \| shasum -a 256` = `087899dc72e18b4be39e33be4ff528a71a67bda79d07945530023755748ddf33`），该重指与 Task 6 文档、截图均已包含在 `a05a7accaf` 中；`dsh-plugin-huaanwork/src/` 在实测时较 `556e11e4c0` 零改动。此后评审 PM-I1 / PM-I2 的修复是 `a05a7accaf` 之后的新改动，尚未被本报告的门禁与真机实测覆盖。 |
 | 宿主机环境 | `macOS (darwin/arm64)`、Node `v22.23.2`、Root Yarn `4.18.0`（Corepack）、Electron `44.0.0` |
 | 构建产物时间戳 | `dsh-plugin-huaanwork/lib/main.js` (`2026-12-11T05:49:03.340Z`, `270,799 B`)；`dsh-plugin-huaanwork/lib/client.js` (`2026-12-11T05:49:04.130Z`, `2,332,553 B`)；`fs-ext 2.1.1` Electron ABI 149 (`darwin-arm64`) 已就绪 |
 | 隔离路径（`realpath`） | `/private/tmp/huaanwork-plugin-market-ui.XmvcU3`（验收结束后已完整清理；`DSH_HOME` 与 `--user-data-dir` 均位于其下） |

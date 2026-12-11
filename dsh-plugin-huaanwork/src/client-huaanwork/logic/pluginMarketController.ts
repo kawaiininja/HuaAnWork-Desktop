@@ -812,6 +812,9 @@ export function createPluginMarketController(api: PluginMarketApi): PluginMarket
     marketVisible = market
     settingsVisible = pluginSettings
     if (!isActive()) stopRemotePolling()
+    // PM-I2: 切离时预算已清零而 remoteExecuting 仍为真;返回后即使 state() 读取失败
+    // 也要恢复同一套轮询预算,耗尽后由 giveUpRemoteObservation 解除锁定。
+    else if (snapshot.remoteExecuting) startRemotePolling()
     if (marketOpened) void refreshInternal(false)
     else if (settingsOpened) void openSettingsRefresh()
   }
@@ -855,7 +858,7 @@ export function createPluginMarketController(api: PluginMarketApi): PluginMarket
       }
       patch({
         preview: {
-          displayName: target.item.displayName ?? target.packageName,
+          displayName: target.item.displayName?.trim() || target.packageName,
           detail,
         },
         previewLoading: false,

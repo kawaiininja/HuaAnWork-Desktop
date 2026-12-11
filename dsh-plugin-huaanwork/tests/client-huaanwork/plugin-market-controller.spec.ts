@@ -1396,6 +1396,45 @@ describe("real PluginMarketApi transport", () => {
 })
 
 describe("C21 real transport reconciliation", () => {
+  test("PM-I1 pre-write bad-request from the real plugin.add body is a definite failure and keeps retry open", async () => {
+    const calls: string[] = []
+    const harness = realHarness(async (input) => {
+      const path = String(input)
+      calls.push(path)
+      if (path === "/huaanwork/plugin/list") return jsonResponse(200, inventory("scope-a", ["base"]))
+      if (path === "/api/desktop/settings") return jsonResponse(200, settings("disabled"))
+      if (path === "/huaanwork/plugin/add") {
+        return jsonResponse(400, { error: { code: "bad-request", message: "remote plugin sources are not allowed: https://github.com/x/y" } })
+      }
+      throw new Error(`unexpected path ${path}`)
+    })
+    await activate(harness)
+
+    const result = await harness.controller.installLocal("https://github.com/x/y")
+
+    expect(result.outcome).toBe("failed")
+    expect(harness.snapshot().operationError).toMatchObject({ kind: "local-install", outcome: "failed" })
+    expect(harness.snapshot().operationError?.message ?? "").not.toContain("变更可能已经保存")
+  })
+
+  test("PM-I1 pre-write bad-request from the real plugin.remove body is a definite failure", async () => {
+    const harness = realHarness(async (input) => {
+      const path = String(input)
+      if (path === "/huaanwork/plugin/list") return jsonResponse(200, inventory("scope-a", ["base", "demo"]))
+      if (path === "/api/desktop/settings") return jsonResponse(200, settings("disabled"))
+      if (path === "/huaanwork/plugin/remove") {
+        return jsonResponse(400, { error: { code: "bad-request", message: "cannot remove protected package base" } })
+      }
+      throw new Error(`unexpected path ${path}`)
+    })
+    await activate(harness)
+
+    const result = await harness.controller.remove("base")
+
+    expect(result.outcome).toBe("failed")
+    expect(harness.snapshot().operationError).toMatchObject({ kind: "remove", outcome: "failed" })
+  })
+
   test("C21a plugin-error after local add is unknown and rereads exactly once", async () => {
     const calls: Array<{ path: string; method?: string }> = []
     let bundles = ["base"]
@@ -1801,6 +1840,32 @@ describe("quality review transport deadlines and controller races", () => {
     expect(harness.snapshot().preview).toBeNull()
     expect(harness.snapshot().previewLoading).toBe(false)
     expect(harness.snapshot().previewError).not.toBeNull()
+  })
+
+  test("PM-M1 preview title falls back to the package name for a whitespace-only displayName", async () => {
+    const harness = makeHarness({ settings: vi.fn(async () => settings("disabled")) })
+    await activate(harness)
+    const target = card()
+    target.item.displayName = "   "
+
+    await harness.controller.requestPreview(target)
+
+    expect(harness.snapshot().preview?.displayName).toBe(target.packageName)
+  })
+
+  test("PM-I2 leaving and returning while remote install is observed keeps the poll budget when state reads keep failing", async () => {
+    vi.useFakeTimers()
+    const harness = makeHarness({ state: vi.fn(async () => state(true)) })
+    await activate(harness)
+    expect(harness.snapshot().remoteExecuting).toBe(true)
+
+    harness.controller.setVisible(false, false)
+    harness.api.state.mockRejectedValue(new Error("market unreachable"))
+    harness.controller.setVisible(true, false)
+    await vi.advanceTimersByTimeAsync(10_000)
+
+    expect(harness.snapshot().remoteExecuting).toBe(false)
+    expect(harness.snapshot().notice?.text).toBe("无法确认远端市场安装状态，已解除界面锁定；请刷新状态确认。")
   })
 
   test("M-2 a valid manual state success resets consecutive failures but not the total budget", async () => {
