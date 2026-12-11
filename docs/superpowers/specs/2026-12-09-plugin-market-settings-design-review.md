@@ -144,3 +144,22 @@
 | 2 | 裁定宿主是否暴露本代启动 `bundles` 快照（作为逐卡「待重启」与跨重挂载横幅事实源），规定移除取消重启后的卡片形态与本地安装/移除重拉权威清单规则 | `C-2`、`I-5` | §5.4、§6.2–§6.4、§9.2 #5、A13–A14 |
 | 3 | 统一目录与可安装态的单次清单数据源、明确同包多版本关联键与 `bundles ∪ dependencies` 一致性口径，并隔离本地 `package.json` 损坏对目录可读性的破坏 | `C-3`、`I-2` | §5.2、§8、§9.2 #3–#4、A03–A04、A17 |
 | 4 | 补清 Settings 与子确认框的 Escape/遮罩分层、单弹窗「本地安装」回填与失败留窗、新增「移除确认」要素，以及全量过时文案替换清单 | `I-3`、`I-4`、`I-6`、`M-1`–`M-3` | §5.1、§5.3、§6.1–§6.3、§8、§9.2 #6、§10、A23–A24、A27 |
+
+---
+
+## 6. 实施后处置追踪（2026-12-11）
+
+本节按最终代码与[验收证据报告](../../evidence/plugin-market-settings/acceptance.md)追加回填处置状态；第 1–5 节首轮评审历史原文保持不变。
+
+| 原编号 | 最终落实提交与源码位置 | 验证方式与状态 |
+| --- | --- | --- |
+| C-1 | `0d7e885635` / `556e11e4c0`：[`MarketSourcePanel.tsx`](../../../dsh-plugin-huaanwork/src/client-huaanwork/MarketSourcePanel.tsx)、[`Settings.tsx`](../../../dsh-plugin-huaanwork/src/client-huaanwork/Settings.tsx)、[`pluginMarketController.ts`](../../../dsh-plugin-huaanwork/src/client-huaanwork/logic/pluginMarketController.ts) | 单测（`market-source-panel.spec.ts`）+ `REAL (macOS)` 验证 switch/折叠详情/双态提示与 legacy 显式转换 |
+| C-2 | `2cc85691d6` / `0d7e885635`：[`plugins-host.ts`](../../../dsh-plugin-huaanwork/src/huaanwork-host/plugins-host.ts)（只读 inventory + `scope`）、`pluginMarketController.ts`（App 级单飞与 pending 状态）、[`MarketView.tsx`](../../../dsh-plugin-huaanwork/src/client-huaanwork/MarketView.tsx) | `plugins-host.spec.ts` + `plugin-market-controller.spec.ts` + `REAL (macOS)` 取消重启跨页保留与多轮 `PID` 真重启 |
+| C-3 | `2cc85691d6`：[`catalog-client.ts`](../../../dsh-plugin-huaanwork/src/huaanwork-host/market/catalog-client.ts) + [`market/routes.ts`](../../../dsh-plugin-huaanwork/src/huaanwork-host/market/routes.ts)（单次目录响应附 `revision` / `artifacts`）、[`market.ts`](../../../dsh-plugin-huaanwork/src/client-huaanwork/logic/market.ts) | `market-routes.spec.ts` + `market.spec.ts` + `REAL-SERVICE` 离线签名；`PINS_AT_RELEASE` 在线正装在真实 Electron 因环境/私钥 `BLOCKED` |
+| I-1 | `2cc85691d6` / `0d7e885635`：`shouldProbeMarketRemote` 门控 + `MarketSourcePanel.tsx`（区分 `disabled` 中性与 `effective=huaanwork-market` 故障） | `plugin-market-controller.spec.ts` + `REAL (macOS)` 禁用→开启待重启→开启不可达完整三态切换 |
+| I-2 | `2cc85691d6`：保持 110 / 7 路由面扩展载荷；修正 [`route-contract.spec.ts`](../../../dsh-plugin-huaanwork/tests/huaanwork-host/route-contract.spec.ts) `plugin.list` 契约键并补 `routes.spec.ts` 真响应断言 | 完整 `corepack yarn check`（`CHECK_EXIT=0`） |
+| I-3 | `2cc85691d6`：[`holders.ts`](../../../dsh-plugin-huaanwork/src/huaanwork-host/holders.ts) 每代装配独立 `pluginInventoryScope` + `pluginMarketController.ts` 序号/epoch/disposed 守卫 | 控制器竞态单测与变异校准 + `REAL (macOS)` 换代重启 |
+| I-4 | `0d7e885635`：[`PluginConfirmDialog.tsx`](../../../dsh-plugin-huaanwork/src/client-huaanwork/PluginConfirmDialog.tsx) + `Settings.tsx` 统一接入 `@deepseek-ai/dsh-client-ui-primitives` 的 `useModalLayer`，移除旧 `window` Escape；单弹窗回填留窗与移除确认落实 | `plugin-confirm-dialog.spec.tsx` + `MOCK-UI` + `REAL (macOS)` 嵌套 `Escape`/遮罩忽略/焦点安全 |
+| I-5 | `2cc85691d6` / `0d7e885635`：`requestPreview` 预览单飞、切离失效、install/remove/source 共用单飞锁与安装退场表现 | 控制器与组合单测；远端缓慢操作切页仅 `UNIT-ONLY`（真实服务/桌面远端受环境与耗时约束） |
+| I-6 | `0d7e885635`：[`marketErrors.ts`](../../../dsh-plugin-huaanwork/src/client-huaanwork/logic/marketErrors.ts) 双 surface（`'market'`/`'settings'`）及清理 `PLUGIN_APPLY_FAIL`/`PLUGIN_CONFIRM`/旧提示 | `marketErrors.spec.ts` + `REAL (macOS)` 无自指或误导文案 |
+| M-1–M-3 | `2cc85691d6` / `0d7e885635` / `556e11e4c0`：卡片正文取 `summary`、视口 `@media` 三/二/一列局部选择器、四态计数与三类空态文案 | `MOCK-UI`（1280/1000/901/900/641/640/520 实测）+ `settings.spec.ts` / `market-view.spec.ts` |

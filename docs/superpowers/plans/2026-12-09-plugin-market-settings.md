@@ -330,7 +330,7 @@ export function createPluginMarketController(api: PluginMarketApi): PluginMarket
 
 **Interfaces:** 消费现有 `IMMUTABLE_BUNDLES`、`fallbackProfileBundles`；产出 §3.1 的 `PluginInventoryView`、`readPluginInventory(profileDir: string, scope: string): PluginInventoryView`、必需的 `RouteContext.pluginInventoryScope: string`。
 
-- [ ] **Step 1: 完成 §1.1 初始化并运行已有定向基线。**
+- [x] **Step 1: 完成 §1.1 初始化并运行已有定向基线。**
 
 ```sh
 env -u ELECTRON_RUN_AS_NODE corepack yarn workspace dsh-plugin-huaanwork test tests/huaanwork-host/plugins-host.spec.ts tests/huaanwork-host/routes.spec.ts tests/huaanwork-host/route-contract.spec.ts
@@ -338,7 +338,7 @@ env -u ELECTRON_RUN_AS_NODE corepack yarn workspace dsh-plugin-huaanwork test te
 
 记录命令、HEAD、时间与退出码，不能引用规格中的历史 62 项当本次执行结果。
 
-- [ ] **Step 2: 在 plugins-host.spec.ts 写真实 plugin.list handler 红测。** 复用文件内 `makeHome/writeProfile/makeCtx/completedHandle` 与已导入的 `ROUTE_TABLE`、`IMMUTABLE_BUNDLES`；不跨文件导入私有 helper。
+- [x] **Step 2: 在 plugins-host.spec.ts 写真实 plugin.list handler 红测。** 复用文件内 `makeHome/writeProfile/makeCtx/completedHandle` 与已导入的 `ROUTE_TABLE`、`IMMUTABLE_BUNDLES`；不跨文件导入私有 helper。
 
 ```ts
 test('plugin.list reads local inventory without a market provider', async () => {
@@ -369,13 +369,13 @@ test('plugin.list reads local inventory without a market provider', async () => 
 
 再以表驱动覆盖：空 bundles、缺 manifest 的 template 基础包（`basis: 'template'`, `dependencyNames: []`）、畸形 JSON、根为 `null`/数组、非纯对象 `dsh`/`dsh.profile`/`dependencies`、非数组 `bundles`、含非字符串或空白字符串（`""`、`"   "`）元素的 `bundles`、不可读文件（并断言错误消息不含 `home` 绝对路径）、仅 bundles／仅 dependencies、immutable 大于实际清单。不可读文件在 root／Windows 环境用明确的 read seam 负例或标出权限测试限制，不伪造真实权限 PASS。
 
-- [ ] **Step 3: 单独运行新增用例，确认因响应缺字段／去重要求而失败。**
+- [x] **Step 3: 单独运行新增用例，确认因响应缺字段／去重要求而失败。**
 
 ```sh
 env -u ELECTRON_RUN_AS_NODE corepack yarn workspace dsh-plugin-huaanwork test tests/huaanwork-host/plugins-host.spec.ts -t 'plugin.list reads local inventory'
 ```
 
-- [ ] **Step 4: 实现单次 manifest 读取的 inventory 投影，保持写函数不动。**
+- [x] **Step 4: 实现单次 manifest 读取的 inventory 投影，保持写函数不动。**
 
 核心响应构造如下；manifest 解析、结构类型校验（使用 `isPlainObject` 校验根对象及可选 `dsh`/`dsh.profile`/`dependencies`，拒绝 `null`/数组/非字符串或 `item.trim().length === 0` 空白 `bundles` 元素）和 `ENOENT` 分支置于同一读函数，不先后读取两遍文件拼出不一致快照：
 
@@ -401,7 +401,7 @@ return {
 
 `listPlugins` 仍服务装卸前快照及既有 installations 路由；不是把扩展读接口的所有字段散入 mutation 响应。对 `readFileSync` 抛出的非 `ENOENT` 文件系统错误（如 `EACCES`/`EISDIR`），在 `readPluginInventory` 内显式捕获并脱敏重抛为只含 `errno` 的错误（例如 ``new Error(`plugin manifest could not be read (${errno})`)``，对齐 `plugins-host.ts:326–335`），防止 `storeRoute`（`routes.ts:860` / `route-errors.ts:34`）把含 `profileDir` 绝对路径的原始 `ErrnoException.message` 透传到 HTTP 400 响应。只读字段错误沿用 storeRoute 的错误响应，不回 HTTP 200 空数组。
 
-- [ ] **Step 5: 装配 scope 并更新调用。**
+- [x] **Step 5: 装配 scope 并更新调用。**
 
 ```ts
 // holders.ts 返回 RouteContext 的对象中；randomUUID 从 node:crypto 导入。
@@ -416,7 +416,7 @@ handler: storeRoute(async (_req, ctx) =>
 
 为真正构造 RouteContext 的测试工厂补 `pluginInventoryScope: 'fixture-scope'`。增加同一装配多次 list scope 稳定、两次 holders 装配 scope 不同的断言；不要用目录名充当 generation。
 
-- [ ] **Step 6: 修正契约登记并增加非空转对照。** 两表 `plugin.list` 的必含键设为 `['scope', 'basis', 'bundles', 'immutable', 'dependencyNames']`；真实 HTTP 测试 `routes.spec.ts:1770–1774` 原 `expect(await listed.json()).toEqual({ bundles: ... })` 的精确断言更新为完整读响应（`{ scope, basis: 'template', bundles, immutable, dependencyNames }`）。新增 handler 测试必须对实际结果 keys 断言，不能只核对两个手填数组。
+- [x] **Step 6: 修正契约登记并增加非空转对照。** 两表 `plugin.list` 的必含键设为 `['scope', 'basis', 'bundles', 'immutable', 'dependencyNames']`；真实 HTTP 测试 `routes.spec.ts:1770–1774` 原 `expect(await listed.json()).toEqual({ bundles: ... })` 的精确断言更新为完整读响应（`{ scope, basis: 'template', bundles, immutable, dependencyNames }`）。新增 handler 测试必须对实际结果 keys 断言，不能只核对两个手填数组。
 
 ```ts
 expect(Object.keys(result).sort()).toEqual(
@@ -426,7 +426,7 @@ expect(Object.keys(result).sort()).toEqual(
 
 在隔离树临时把 handler 回退到旧 `listPlugins`，只跑新增测试应转红；恢复本任务实现后转绿，保存 RED／GREEN receipt。
 
-- [ ] **Step 7: 运行本任务回归和 typecheck。**
+- [x] **Step 7: 运行本任务回归和 typecheck。**
 
 ```sh
 env -u ELECTRON_RUN_AS_NODE corepack yarn workspace dsh-plugin-huaanwork test tests/huaanwork-host/plugins-host.spec.ts tests/huaanwork-host/routes.spec.ts tests/huaanwork-host/route-contract.spec.ts
@@ -435,7 +435,7 @@ env -u ELECTRON_RUN_AS_NODE corepack yarn workspace dsh-plugin-huaanwork typeche
 
 保留原取消重启旧 bundles、保护包直接移除拒绝、真实本地制品化测试，不修改它们来假装写契约已更新。
 
-- [ ] **Step 8: 任务审查并记录提交点。** 建议提交主题 `feat(market): decouple local plugin inventory from provider`；只有 owner 已明确授权任务提交时才精确暂存本任务文件并创建新提交，否则记录文件集合和验证结果后继续，不自行提交。
+- [x] **Step 8: 任务审查并记录提交点。** 建议提交主题 `feat(market): decouple local plugin inventory from provider`；只有 owner 已明确授权任务提交时才精确暂存本任务文件并创建新提交，否则记录文件集合和验证结果后继续，不自行提交。
 
 ## Task 2: 同份验签目录与准确的卡片投影
 
@@ -443,7 +443,7 @@ env -u ELECTRON_RUN_AS_NODE corepack yarn workspace dsh-plugin-huaanwork typeche
 
 **Interfaces:** 消费 Task 1 的 PluginInventoryView；产出 §3.2 类型、projectMarketCards/filterMarketCards/filterInstalledBundles。`assertManifestFilesShape` 强化 `files` 条目结构与 `(name, version)` 唯一性守卫（保持在 `saveMaxRevision` 之前）；`normalizeProviderPageToSnapshot` 保持现有签名；新增纯投影 `projectCatalogArtifacts(files: readonly MarketManifestFile[]): MarketArtifactSummary[]` 用于 wrapper 响应。
 
-- [ ] **Step 1: 在 market-routes.spec.ts 添加单次清单与本地损坏隔离红测。** 复用该文件 `tempProfile/fakeCtx/callRoute/getRequest/manifestFor/activate/depsFor` 和导入的真实测试 server；所有 server 登记到现有 servers 清理数组。
+- [x] **Step 1: 在 market-routes.spec.ts 添加单次清单与本地损坏隔离红测。** 复用该文件 `tempProfile/fakeCtx/callRoute/getRequest/manifestFor/activate/depsFor` 和导入的真实测试 server；所有 server 登记到现有 servers 清理数组。
 
 ```ts
 test('catalog keeps a verified artifact snapshot when local manifest is corrupt', async () => {
@@ -481,7 +481,7 @@ test('catalog keeps a verified artifact snapshot when local manifest is corrupt'
 
 补两项测试：① 验签后切换 server 活跃 revision 的夹具：同次请求的 items/artifacts 必须仍来自同一个 fetched 对象，下一次 GET 才读取新清单（断言实际字段关联，不仅断言“请求次数=1”）；② **P19 反重放不变量回归**（与 `parseCatalogProviderPage` 目录 schema 用例分立，因为 `catalog-client.ts:399-406` 的 `assertManifestFilesShape` → `saveMaxRevision` 早于 `market/routes.ts:183` 的 `parseCatalogProviderPage` 执行）：构造 `catalog` 合法但 revision 推进且 `files` 含无效字段（空 `name`/`version`、非 64 位 hex `sha256`、负值或非安全整数 `size`）或重复 `(name, version)` 的已签清单，断言 `/catalog`、`/operations/preview`、`/operations/execute` 均返回 502 `market-manifest-files`，且 `revisionStore.loadMaxRevision(server.origin)` **不推进**（保持原值）；再独立保留既有非法 `catalog` provider-page（`parseCatalogProviderPage`）回归用例。保留既有跨源 `tarballPath` 测试继续走 `resolveSameOriginUrl` 报 `market-artifact-origin`。
 
-- [ ] **Step 2: 添加同包多版本、无制品和差异集合纯函数红测。** 在 market.spec.ts 定义以下新用例数据，不导入其他 spec：
+- [x] **Step 2: 添加同包多版本、无制品和差异集合纯函数红测。** 在 market.spec.ts 定义以下新用例数据，不导入其他 spec：
 
 ```ts
 const inventory: PluginInventoryView = {
@@ -526,7 +526,7 @@ test('catalog item identity, version matching and local membership remain distin
 
 额外表驱动：package.name 与展示 name 不同、缺 latestVersion、类别／长描述／缺展示名、同包各版本已安装后均不 available、搜索仅作用于当前视图。
 
-- [ ] **Step 3: 跑红测。**
+- [x] **Step 3: 跑红测。**
 
 ```sh
 env -u ELECTRON_RUN_AS_NODE corepack yarn workspace dsh-plugin-huaanwork test tests/huaanwork-host/market-routes.spec.ts tests/client-huaanwork/market.spec.ts
@@ -534,7 +534,7 @@ env -u ELECTRON_RUN_AS_NODE corepack yarn workspace dsh-plugin-huaanwork test te
 
 确认失败来自新响应／投影尚不存在，不把缺 lib/contracts 等初始化问题当作 RED。
 
-- [ ] **Step 4: 强化 `assertManifestFilesShape` 并扩展 `catalog` 响应，零次读取本地 profile。**
+- [x] **Step 4: 强化 `assertManifestFilesShape` 并扩展 `catalog` 响应，零次读取本地 profile。**
 
 ```ts
 // catalog-client.ts 的 assertManifestFilesShape（位于 saveMaxRevision 之前，守住 P19）：
@@ -560,7 +560,7 @@ finishJson(res, 200, {
 
 `projectCatalogArtifacts` 对已通过 `assertManifestFilesShape` 守卫的 `files` 做纯投影（只返回 `name`/`version`/小写 `sha256`/`size`），tarball URL 仍在 preview 中按既有同源规则产生。把结构与唯一性校验放在 `catalog-client.ts` 的 `saveMaxRevision` 之前，确保 `/catalog`、`/preview`、`/execute` 同口径且绝不让畸形清单污染持久化防重放 `maxRevision`。SHA 比对与零依赖预检仍在 `execute` 再次执行，展示摘要不代表安装校验已经完成。
 
-- [ ] **Step 5: 实现纯投影与独立的 MarketBrowseTab 类型，暂不移除旧页面使用的 MarketTab／MARKET_TABS。**
+- [x] **Step 5: 实现纯投影与独立的 MarketBrowseTab 类型，暂不移除旧页面使用的 MarketTab／MARKET_TABS。**
 
 ```ts
 const packageName = item.package?.name ?? item.name;
@@ -577,7 +577,7 @@ return { item, packageName, artifact, state };
 
 用明确的 tuple 比较或嵌套 Map，不用可碰撞字符串分隔符。`filterMarketCards(cards, query)` 使用去除首尾空白后的大小写不敏感子串匹配，覆盖 `item.displayName`、`packageName`、`item.name`、`item.summary` 与已取得的 `item.description`（`description` 仅参与搜索匹配，不全文铺开在卡片正文）。新控制器使用 MarketBrowseTab，旧 MarketView 的 MarketTab／MARKET_TABS 暂不动，使本任务独立编译；Task 4 同批替换旧页面后删除旧类型和常量，不发布 discover 别名。目录线协议的 id/name 收紧后，旧的 `catalogItemLabel`／`filterCatalogItems` 是展示格式化函数，其入参改为 `Partial<MarketCatalogItem>`／对应只读数组以保留缺字段格式化测试；新 projectMarketCards 的输入仍是完整已校验目录。MarketCatalogView 的构造夹具补 revision/artifacts，不以可选字段掩盖新读协议。market.spec.ts 的新增代码同时导入 expect、PluginInventoryView、MarketCatalogView 及三个新纯函数。
 
-- [ ] **Step 6: 跑定向绿测、安全回归与 typecheck。**
+- [x] **Step 6: 跑定向绿测、安全回归与 typecheck。**
 
 ```sh
 env -u ELECTRON_RUN_AS_NODE corepack yarn workspace dsh-plugin-huaanwork test tests/huaanwork-host/market-routes.spec.ts tests/huaanwork-host/market-install.spec.ts tests/client-huaanwork/market.spec.ts
@@ -586,7 +586,7 @@ env -u ELECTRON_RUN_AS_NODE corepack yarn workspace dsh-plugin-huaanwork typeche
 
 同源、防重放、SHA、预检、409、offline flags 测试不得减少；不修改 market-server 或上游契约以迁就 UI。
 
-- [ ] **Step 7: 审查并记录提交点。** 建议主题 `feat(market): derive catalog actions from one verified snapshot`；按 §1.1 提交授权边界执行。
+- [x] **Step 7: 审查并记录提交点。** 建议主题 `feat(market): derive catalog actions from one verified snapshot`；按 §1.1 提交授权边界执行。
 
 ## Task 3: App 生命周期的操作与资源控制器
 
@@ -594,7 +594,7 @@ env -u ELECTRON_RUN_AS_NODE corepack yarn workspace dsh-plugin-huaanwork typeche
 
 **Interfaces:** 消费 Task 1–2 响应及既有 DesktopSettingsApi；产出 §3.3–§3.4 全部方法，Task 4 的 A／B 两部分不另起业务状态副本。
 
-- [ ] **Step 1: 创建严格有类型的 fake API 和 deferred 工装。**
+- [x] **Step 1: 创建严格有类型的 fake API 和 deferred 工装。**
 
 ```ts
 function deferred<T>() {
@@ -622,7 +622,7 @@ function fakeApi(initial: PluginInventoryView): PluginMarketApi {
 
 每个测试创建新 controller，afterEach 调 dispose、恢复假时钟；不得复用模块级业务状态。
 
-- [ ] **Step 2: 写跨卸载与旧快照红测。**
+- [x] **Step 2: 写跨卸载与旧快照红测。**
 
 ```ts
 test('local install survives view exit and refreshes instead of trusting old bundles', async () => {
@@ -654,7 +654,7 @@ test('local install survives view exit and refreshes instead of trusting old bun
 
 必须另测“写成功、inventory reject”：`outcome` 仍是 `'saved'`，`pending.saved` 为 `true`，`pending.hasInstall` 为 `true`，`pending.uncertain` 为 `true`，`inventory.phase` 为 `'error'`，不能设置安装失败或虚构 demo 卡片。
 
-- [ ] **Step 3: 写乱序与同 scope 重连红测。**
+- [x] **Step 3: 写乱序与同 scope 重连红测。**
 
 ```ts
 test('an older inventory response cannot overwrite a newer one', async () => {
@@ -712,13 +712,13 @@ test('an older inventory response cannot overwrite a newer one', async () => {
 | C21b 本地移除 | 初始 bundles 为 `['base','demo']`；`runPlugin(['remove','demo'])` 桩先写成 `['base']` 并返回 `completedHandle()`，`requestRestart` reject；真实 `plugin.remove` 错误面为 HTTP 400 `plugin-error`，且盘上仍为 `['base']`。 | 对账后 bundles 为 `['base']`；`kind === 'remove'`、`target === 'demo'`，不出现普通移除失败，不重新开放盲目移除确认。 |
 | C21c 市场 execute | 复用真实签名制品与 `registerMarketRoutes`；`runPlugin` 桩先写入 `@huaanwork/sample` 后成功，`desktopRuntime.requestConfirmedRestart` reject；真实 execute 错误面为 HTTP 500 `internal`，盘上保留该包且 `executing` 最终复位。 | 对账后 bundles 含 `@huaanwork/sample`；`kind === 'market-install'`，execute 恰好一次，不把 `internal` 归类普通失败；仅在 `marketVisible` 时另发一次只读 state 探测。 |
 
-- [ ] **Step 4: 跑红测。**
+- [x] **Step 4: 跑红测。**
 
 ```sh
 env -u ELECTRON_RUN_AS_NODE corepack yarn workspace dsh-plugin-huaanwork test tests/client-huaanwork/plugin-market-controller.spec.ts tests/huaanwork-host/plugins-host.spec.ts tests/huaanwork-host/routes.spec.ts tests/huaanwork-host/market-routes.spec.ts
 ```
 
-- [ ] **Step 5: 实现 transport 与资源读取。** 从 `MarketView` 原 `marketFetch` 搬出原语义并按 §3.3 在 `marketApi.ts` 与 `api.ts:244–259` 落实 `uncertainOutcome` 标记（不把 Settings 导入进 transport）。读取四种资源分别 catch，禁止 `Promise.all` 一个失败把另三项全改为 error。`catalog` 与 `marketState` 的错误直接写入各自 `Resource<..., MarketErrorPresentation>`，互不覆盖：`catalog` 使用 `presentMarketError(error, 'market')`，`marketState` 使用 `presentMarketError(error, 'settings')`。
+- [x] **Step 5: 实现 transport 与资源读取。** 从 `MarketView` 原 `marketFetch` 搬出原语义并按 §3.3 在 `marketApi.ts` 与 `api.ts:244–259` 落实 `uncertainOutcome` 标记（不把 Settings 导入进 transport）。读取四种资源分别 catch，禁止 `Promise.all` 一个失败把另三项全改为 error。`catalog` 与 `marketState` 的错误直接写入各自 `Resource<..., MarketErrorPresentation>`，互不覆盖：`catalog` 使用 `presentMarketError(error, 'market')`，`marketState` 使用 `presentMarketError(error, 'settings')`。
 
 **无损重验证不变量（保留已有 `ready` 数据，防止重入／重验证闪白，`C1`）：**
 - `fetchInventoryInternal`、`refreshSettingsInternal`、`refreshCatalog` 与 `refreshMarketState` **仅当目标资源当前处于 `'idle'` 或 `'error'`** 时，才将其置为 `{ phase: 'loading', value: null, error: null }`；
@@ -783,7 +783,7 @@ function fetchInventoryInternal(): Promise<InventoryFetchOutcome> {
 - `connectionLost()`：若插件领域未激活（`scope === null && !marketVisible && !settingsVisible && operation === null && !pending.saved && !remoteExecuting`）则 no-op；否则置 `observingConnection = true` 并暂缓 `remoteExecuting` 轮询定时器（不清除 `scope`/`inventory`/`pending`/`operation`/`notice`）；
 - `connectionReady()`：同步清 `observingConnection = false`；若领域未激活则立即返回且发 **0 次 API 请求**；若已激活，捕获 `connEpoch = operationEpoch` 并**先** `await fetchInventoryInternal()` 核对 `scope`——若 `disposed` 或发生换代（`operationEpoch !== connEpoch`，此时 `adoptInventory` 已接管串行 `refreshSettingsInternal` + 远端刷新）则直接返回不重复发包；若同 scope（或 `inventory` 读失败且 `operationEpoch === connEpoch`），保留全部 `pending`，若 `remoteExecuting` 仍为 `true` 则恢复轮询，并按当前可见性触发 `marketVisible ? void refresh() : settingsVisible ? void openSettingsRefresh() : undefined`（先落定 `settings` 再有条件刷远端）。
 
-- [ ] **Step 6: 实现单飞、预览生命周期、写后对账与 D5 自愈。** 同步设好 `operation` 后才 await，所有写共用该字段（同一时刻最多一条在飞写操作）；开始任意新写操作（`confirmMarket`/`installLocal`/`remove`/`selectMarket`/`restart`）时同步清空 `operationError = null`、`previewError = null` 与 `notice = null`；每条写路径的 `finally` 均必须校验 `!disposed && operationEpoch === capturedEpoch && snapshot.operation?.id === capturedOpId` 后才清 `operation = null`，防止旧写晚归误解锁新 scope 的写锁。
+- [x] **Step 6: 实现单飞、预览生命周期、写后对账与 D5 自愈。** 同步设好 `operation` 后才 await，所有写共用该字段（同一时刻最多一条在飞写操作）；开始任意新写操作（`confirmMarket`/`installLocal`/`remove`/`selectMarket`/`restart`）时同步清空 `operationError = null`、`previewError = null` 与 `notice = null`；每条写路径的 `finally` 均必须校验 `!disposed && operationEpoch === capturedEpoch && snapshot.operation?.id === capturedOpId` 后才清 `operation = null`，防止旧写晚归误解锁新 scope 的写锁。
 
 `preview` 另有单飞和取消 token，不把只读预览当安装已开始：`requestPreview(card)` 若在 `disposed || snapshot.operation !== null || snapshot.remoteExecuting` 时立即早退，正常触发时先同步清空 `previewError = null` 并递增取消 token；`closePreview()`、新预览目标、市场不可见与 scope 换代共用同一个 `invalidatePreview()`：递增取消 token 并清空 `preview`/`previewLoading`/`previewError`，任何旧回调都不得重建预览；`clearPreviewError()` 置 `previewError = null`，`clearNotice()` 置 `notice = null`。`requestPreview(card)` 成功且取消 token 有效时写入 `preview: { displayName: card.item.displayName?.trim() || card.packageName, detail }`；失败写入 `previewError`。`confirmMarket()` 执行期间保持 `snapshot.preview` 打开以在弹窗内渲染 `busy={true}`（禁止 Escape/关闭）；`saved`/`restarting` 后关闭 `preview`，`failed`/`unknown` 后关闭 `preview` 并将结构化错误写入 `operationError`（切离后返回仍可见且无绕过入口）。
 
@@ -837,7 +837,7 @@ return { outcome: 'saved' };
 
 remote executing 的预算沿用 2 秒／3 次失败／10 分钟（`observingConnection` 为真时暂缓发包，不耗尽失败计数）；预算耗尽终止观察时写入 `snapshot.notice = { text: '无法确认远端市场安装状态，已解除界面锁定；请刷新状态确认。', error: true }` 并刷新清单，不生成伪造的安装成功通知。已知本地写仍在飞时，远程观察预算耗尽不清本地 operation。`setTab(next)` 若 `next !== snapshot.tab` 则先调 `invalidatePreview()` 再切标签（保留 `search`）；`showInstalled()` 同调 `invalidatePreview()` 后切到 `installed` 并清空 `search`，避免在飞预览在切换到「已安装」后才弹确认框（`I3`）。
 
-- [ ] **Step 7: 实现 App hook 生命周期。**
+- [x] **Step 7: 实现 App hook 生命周期。**
 
 ```ts
 const [controller] = useState(() => createPluginMarketController(createPluginMarketApi()));
@@ -863,14 +863,14 @@ useEffect(() => {
 
 为 `<StrictMode>` mount→effect replay→真实操作→unmount 增加 hook 测试；真实卸载后一个 microtask 内 timer/listener 全释放，旧 Promise 结算不得再通知。对连接订阅的 cleanup 使用上述立即解绑规则，不能把所有资源都留到写 Promise 结束。
 
-- [ ] **Step 8: 跑绿测并做三项变异校准。** 临时去掉“请求序号检查”和“保存后重读”各一次，并把白名单外的 `plugin-error`／`internal` 非 2xx 重新判为 `failed` 一次；对应用例必须变红（最后一项由 C21a–c 捕获），再恢复。
+- [x] **Step 8: 跑绿测并做三项变异校准。** 临时去掉“请求序号检查”和“保存后重读”各一次，并把白名单外的 `plugin-error`／`internal` 非 2xx 重新判为 `failed` 一次；对应用例必须变红（最后一项由 C21a–c 捕获），再恢复。
 
 ```sh
 env -u ELECTRON_RUN_AS_NODE corepack yarn workspace dsh-plugin-huaanwork test tests/client-huaanwork/plugin-market-controller.spec.ts tests/client-huaanwork/market.spec.ts tests/huaanwork-host/plugins-host.spec.ts tests/huaanwork-host/routes.spec.ts tests/huaanwork-host/market-routes.spec.ts
 env -u ELECTRON_RUN_AS_NODE corepack yarn workspace dsh-plugin-huaanwork typecheck
 ```
 
-- [ ] **Step 9: 审查并记录提交点。** 建议主题 `feat(market): retain plugin operations across page remounts`；未获提交授权只记录。
+- [x] **Step 9: 审查并记录提交点。** 建议主题 `feat(market): retain plugin operations across page remounts`；未获提交授权只记录。
 
 ## Task 4: 市场、插件设置与 App 入口的一体迁移
 
@@ -882,7 +882,7 @@ env -u ELECTRON_RUN_AS_NODE corepack yarn workspace dsh-plugin-huaanwork typeche
 
 **Interfaces:** `MarketView` 改为必需 props `{ snapshot: PluginMarketSnapshot; controller: PluginMarketController; onOpenPluginSettings: () => void }`。`PluginConfirmDialog` 服务四个确认流（市场安装预览、本地安装、移除确认、市场来源切换确认），props 为 `{ title: string; confirmLabel: string; busy: boolean; confirmDisabled?: boolean; onClose: () => void; onConfirm: () => void; children: ReactNode; fallbackFocusRef?: RefObject<HTMLElement | null> }`，取消文字固定为「取消」，只用于本产品中文确认流。
 
-- [ ] **Step 1: 迁移测试 mount 工装，先写布局／独立本地红测。** `mountMarket` 改接收 controller 和导航 spy，传真实 snapshot；测试 harness 用 useSyncExternalStore 订阅同一 controller。保留原 createRoot／act／cleanup，不用整份静态 DOM 伪装状态更新。本步起同步把 `market-view.spec.ts` 中全部依赖旧五标签／旧路由结构的测试分段迁齐：① `:127–146,276–288,353–366,440–452,483–495,1168–1180` 目录夹具补必需 `revision`/`artifacts` 并撤掉已退役的 `ROUTES.installable`/`ROUTES.installations`；② `:215–257`（`D13`）、`:458–506`（`P27`）、`:711–838`（`P24` `[role="tablist"]`/`[role="tab"]`/`aria-selected` → filter button `aria-pressed`、`D11`、`[role="dialog"][aria-label=...]` → `[role="dialog"][aria-labelledby]`）、`:888–899,1023–1130,1263–1329,1426–1449,1520–1617,1736`（helpers、`D5`、`C1` Escape、`openTab`、`.market-item`/`.recent-title`、`P3-1`、工具栏「从本地安装」与二次确认 `plugin.remove`）；③ `:509–677`（`D10`/`M6` 来源页签 `optionButton` 测试）与 `:1618–1684`（`P3-2` `.banner` 圆角 `var(--radius-md)`）迁往 `market-source-panel.spec.ts`（在 Part B Step 10 同步落绿，`:679–684` `P23` `--error-border` 保留于 `market-view.spec.ts`）；④ 同步迁移 `market.spec.ts:18–19,91–99,156–177` 至 `MarketBrowseTab` 与 §5.3 新空态/读失败口径。
+- [x] **Step 1: 迁移测试 mount 工装，先写布局／独立本地红测。** `mountMarket` 改接收 controller 和导航 spy，传真实 snapshot；测试 harness 用 useSyncExternalStore 订阅同一 controller。保留原 createRoot／act／cleanup，不用整份静态 DOM 伪装状态更新。本步起同步把 `market-view.spec.ts` 中全部依赖旧五标签／旧路由结构的测试分段迁齐：① `:127–146,276–288,353–366,440–452,483–495,1168–1180` 目录夹具补必需 `revision`/`artifacts` 并撤掉已退役的 `ROUTES.installable`/`ROUTES.installations`；② `:215–257`（`D13`）、`:458–506`（`P27`）、`:711–838`（`P24` `[role="tablist"]`/`[role="tab"]`/`aria-selected` → filter button `aria-pressed`、`D11`、`[role="dialog"][aria-label=...]` → `[role="dialog"][aria-labelledby]`）、`:888–899,1023–1130,1263–1329,1426–1449,1520–1617,1736`（helpers、`D5`、`C1` Escape、`openTab`、`.market-item`/`.recent-title`、`P3-1`、工具栏「从本地安装」与二次确认 `plugin.remove`）；③ `:509–677`（`D10`/`M6` 来源页签 `optionButton` 测试）与 `:1618–1684`（`P3-2` `.banner` 圆角 `var(--radius-md)`）迁往 `market-source-panel.spec.ts`（在 Part B Step 10 同步落绿，`:679–684` `P23` `--error-border` 保留于 `market-view.spec.ts`）；④ 同步迁移 `market.spec.ts:18–19,91–99,156–177` 至 `MarketBrowseTab` 与 §5.3 新空态/读失败口径。
 
 ```tsx
 function MarketHarness({ controller, onOpenPluginSettings }: {
@@ -909,7 +909,7 @@ expect(view.querySelector('button button')).toBeNull();
 
 分别覆盖远程 disabled、502、signature 拒绝；都不能替换整页或清空本地清单。为 available 卡片增加「可安装版本」与 `formatMarketSize(artifact.size)` 文本断言；无精确制品时不得显示可安装版本或大小，installed 卡片不得用目录 `latestVersion` 冒充本地已安装版本。
 
-- [ ] **Step 2: 写真实 modal layer 行为测试。** 导入依赖的真实 useModalLayer，不 mock 成空函数；先在测试中挂父设置样式 dialog，再由点击挂子 PluginConfirmDialog，避免同时挂载父子的人造顺序。
+- [x] **Step 2: 写真实 modal layer 行为测试。** 导入依赖的真实 useModalLayer，不 mock 成空函数；先在测试中挂父设置样式 dialog，再由点击挂子 PluginConfirmDialog，避免同时挂载父子的人造顺序。
 
 ```ts
 await act(async () => { childOpenButton.click(); });
@@ -925,7 +925,7 @@ expect(closeParent).not.toHaveBeenCalled();
 
 在 `plugin-confirm-dialog.spec.tsx` 用市场安装预览的真实 children 夹具增加内容断言：目标 displayName／包名、版本、`formatMarketSize(size)`、sha256、「安装后重启生效」，以及原句「签名用于验证来源与完整性；插件代码仍以当前用户权限运行，请仅安装你信任的插件。」。逐项读取渲染后的 `dialog.textContent`，不得只检查 fixture 或全局常量。
 
-- [ ] **Step 3: 写本地／移除完整交互红测。** 原受控输入测试继续使用 HTMLInputElement 原型 value setter＋input 事件。
+- [x] **Step 3: 写本地／移除完整交互红测。** 原受控输入测试继续使用 HTMLInputElement 原型 value setter＋input 事件。
 
 ```ts
 const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
@@ -938,13 +938,13 @@ await act(async () => {
 
 测试清单：本地安装复用 `PluginConfirmDialog`，断言弹窗内包含 §6.2 风险说明（不经过市场签名与制品完整性校验链、插件以当前本机用户权限运行、模型工具护栏不等于插件代码沙箱，且不含 `sidecar`）；写入 `busy` 时路径输入框禁用且「浏览目录…」`disabled={busy}`（目录选择 `picking` 期间「浏览目录…」保持 `aria-disabled="true"` 可聚焦，取消／失败不丢焦点到 `document.body`）；浏览只回填且不调用 installLocal、reject/取消保持原输入、弹窗关闭后迟到的选择器回调被忽略；不可用提示手输；`inventory` 损坏或加载中时弹窗内显示原因与重试（`A17`）；空白／`inventoryNotReady`／`opUnknown`／`remoteExecuting`／在飞操作期间禁用确认且输入框按 `Enter` 同等受阻；URL/GitHub 不进入成功态且宿主拒绝仍测；安装失败留窗保留路径（修改输入只清除 `failed` 错条，而 `unknown` 保持禁用重发直到点「刷新本地清单核对」结算或取消）；成功旧 bundles 不被渲染为最新清单；移除先确认（含真实包名与「移除后重启不再加载」）、取消零调用且清除 `'remove'` 错条、失败留卡片、成功（含末项移出网格变成真空态 `A04`/`A12`）后焦点稳定回到外层常驻容器 `listRegionRef`；`P2-3` `removeInFlight` 同 tick 双击守卫迁至确认框「移除」按钮双连点（`:1523–1577`）；`unknown` 状态卡片显示「安装状态未知」并提供「重试读取本地状态」按钮。
 
-- [ ] **Step 4: 跑 Task 4 红测。**
+- [x] **Step 4: 跑 Task 4 红测。**
 
 ```sh
 env -u ELECTRON_RUN_AS_NODE corepack yarn workspace dsh-plugin-huaanwork test tests/client-huaanwork/market-view.spec.ts tests/client-huaanwork/plugin-confirm-dialog.spec.tsx
 ```
 
-- [ ] **Step 5: 实现确认框并移除 `MarketView.tsx` 旧 `window` Escape 逻辑。** 删除 `MarketView.tsx:315–337` 两处旧 `window` Escape 监听（`Settings.tsx` 本身没有 `window` Escape 监听；`MarketSourcePanel.tsx:139–149,293–298` 在 Step 12 统一移除）。
+- [x] **Step 5: 实现确认框并移除 `MarketView.tsx` 旧 `window` Escape 逻辑。** 删除 `MarketView.tsx:315–337` 两处旧 `window` Escape 监听（`Settings.tsx` 本身没有 `window` Escape 监听；`MarketSourcePanel.tsx:139–149,293–298` 在 Step 12 统一移除）。
 
 ```tsx
 const dialogRef = useRef<HTMLDivElement>(null);
@@ -971,7 +971,7 @@ return <div className="settings-overlay">
 2. 弹框内 `busy` 与目录选择 `picking` 往返期（`I3`/`I4`）：因为 `busy={true}` 会同时禁用「取消」与主确认按钮并把活跃按钮焦点丢给 `document.body`，在 `PluginConfirmDialog` 增加追踪 `[busy]` 变化的 `useEffect`（用 `wasBusyRef` 记录前态）：当 `busy` 由 `false -> true` 且 `!dialogRef.current?.contains(document.activeElement)` 时将焦点移至 `dialogRef.current`；当 `busy` 由 `true -> false`（写操作失败／`unknown` 留在窗内）且 `!dialogRef.current?.contains(document.activeElement) || document.activeElement === dialogRef.current` 时将焦点归位至 `cancelButtonRef.current ?? dialogRef.current`，绝不把焦点滞留在 `document.body`。同理，本地安装窗的「浏览目录…」仅设 `disabled={busy}`，选择目录 `picking` 期间使用 `aria-disabled="true"` + 点击早退守卫保持可聚焦（并在 `[picking]` 由 `true -> false` 且焦点不在窗内时回到 `pathInputRef`/`pickButtonRef`/`cancelButtonRef`）。
 3. 卡片消失回落（`A04`/`A12`）：对于任意 `PluginConfirmDialog` 关闭后触发器可能已从 DOM 移除的场景（包括**「可安装」安装成功后该卡片（含最后一张卡）移出网格 `A04`**、**「已安装」移除成功后该卡片（含最后一张卡）移出网格**，以及**独立 `MarketSourcePanel` 停用 legacy 来源按钮消失**），不能在 `useModalLayer` 的同步 `useLayoutEffect` cleanup 中抢焦点，也不得把 `fallbackFocusRef` 绑在会在空态时卸载的条件 `.market-grid` 上：改为在 `PluginConfirmDialog` 统一通过 `useEffect` cleanup 配合 `queueMicrotask` 做提交后兜底焦点恢复（确认当前无打开的 `[role="dialog"][aria-modal="true"]`、触发器未接管焦点即 `document.activeElement === document.body || document.activeElement === null || !document.activeElement.isConnected`，且 `fallbackFocusRef?.current?.isConnected` 后再调用 `.focus()`），`MarketView` 对所有 `PluginConfirmDialog` 实例传入包住加载／失败／空态／网格的**始终挂载**外层 `<div ref={listRegionRef} tabIndex={-1} className="market-list-region">`（或当前标签按钮）作为 `fallbackFocusRef`，不得在用户已离开市场后抢焦点。取消按钮用 `data-modal-autofocus`，不混用 React autoFocus 破坏触发器捕获。
 
-- [ ] **Step 6: 实现市场渲染与局部弹窗状态。** 页头使用 `page-head`（标题「插件市场」，副标题「浏览企业插件，安装后重启生效」）；工具栏左搜索＋三个 filter button（`aria-pressed`），右并列动作左次「从本地安装」、右主「管理插件」。数量与市场状态 `.market-state-hint` 位于 `.market-list-bar` 左右两侧（右端状态口径：`settingsPending` 或 `marketState.phase === 'loading'` 时留空；`effective === 'disabled'` 时显示 `"市场未启用"`；legacy `effective` 显示 `"来源：${effective}"`；`marketState.phase === 'ready'` 显示 `describeMarketSourceHint(marketState.value, 'ready')`；`marketState.phase === 'error'` 显示 `"市场状态不可读"`；切在 `'installed'` 标签且市场未启用／不可达时省略该右侧提示，避免本地管理显出故障感，`M1`）。错误在列表区内，不替换整页。`.market-grid` 直接包裹 `<article className="market-card">` 子元素（不套多余 `<ul>/<li>`，保证同排等高直接生效，`M3`），目录 item 用 `item.id` 作为 key，本地清单按包名 key；外层由始终挂载的 `<div ref={listRegionRef} tabIndex={-1} className="market-list-region">` 承接所有列表态与 `fallbackFocusRef`。
+- [x] **Step 6: 实现市场渲染与局部弹窗状态。** 页头使用 `page-head`（标题「插件市场」，副标题「浏览企业插件，安装后重启生效」）；工具栏左搜索＋三个 filter button（`aria-pressed`），右并列动作左次「从本地安装」、右主「管理插件」。数量与市场状态 `.market-state-hint` 位于 `.market-list-bar` 左右两侧（右端状态口径：`settingsPending` 或 `marketState.phase === 'loading'` 时留空；`effective === 'disabled'` 时显示 `"市场未启用"`；legacy `effective` 显示 `"来源：${effective}"`；`marketState.phase === 'ready'` 显示 `describeMarketSourceHint(marketState.value, 'ready')`；`marketState.phase === 'error'` 显示 `"市场状态不可读"`；切在 `'installed'` 标签且市场未启用／不可达时省略该右侧提示，避免本地管理显出故障感，`M1`）。错误在列表区内，不替换整页。`.market-grid` 直接包裹 `<article className="market-card">` 子元素（不套多余 `<ul>/<li>`，保证同排等高直接生效，`M3`），目录 item 用 `item.id` 作为 key，本地清单按包名 key；外层由始终挂载的 `<div ref={listRegionRef} tabIndex={-1} className="market-list-region">` 承接所有列表态与 `fallbackFocusRef`。
 
 ```tsx
 <article className="market-card">
@@ -1030,7 +1030,7 @@ return <div className="settings-overlay">
 
 删除 `LocalPanel` 与 sources/local tab JSX，删除 `logic/market.ts` 中已废弃的 `MarketTab`/`MARKET_TABS`/`MARKET_TAB_LABELS`/`describeInstalledEmptyMessage` 及过期注释（`:278`）并同步完成 `market.spec.ts` 迁移；删除从 `Settings` 导入 `PLUGIN_CONFIRM`／`PLUGIN_APPLY_FAIL` 的循环依赖。卡片「管理」仅调 `controller.showInstalled()`，工具栏「管理插件」仅调 `onOpenPluginSettings()`。
 
-- [ ] **Step 7: 写市场局部 CSS 并生成样式。** 必须将 `.market-grid` 的 `@media (max-width: 900px)` 与 `@media (max-width: 640px)` 规则放在 `styles.css:3944`（`.expert-team-list` 的 `@media` 规则）**之后**，防止命中 `styles-generated.spec.ts:49` 只匹配首个 `@media (max-width: 640px)` 块的正则而破坏专家团测试；同时在 `styles-generated.spec.ts` 新增 `.market-grid` 900px／640px 断点断言以及 `.market-switch:focus-visible` 样式回归断言。注意现有 `.switch` 面向 `<button><span className="knob">` 且 `styles.css:2062` 排除了 `input[type="checkbox"]`，因此为 `<input type="checkbox" role="switch">` 显式新增独立的 `.market-switch` 规则并覆盖 `:focus-visible`：
+- [x] **Step 7: 写市场局部 CSS 并生成样式。** 必须将 `.market-grid` 的 `@media (max-width: 900px)` 与 `@media (max-width: 640px)` 规则放在 `styles.css:3944`（`.expert-team-list` 的 `@media` 规则）**之后**，防止命中 `styles-generated.spec.ts:49` 只匹配首个 `@media (max-width: 640px)` 块的正则而破坏专家团测试；同时在 `styles-generated.spec.ts` 新增 `.market-grid` 900px／640px 断点断言以及 `.market-switch:focus-visible` 样式回归断言。注意现有 `.switch` 面向 `<button><span className="knob">` 且 `styles.css:2062` 排除了 `input[type="checkbox"]`，因此为 `<input type="checkbox" role="switch">` 显式新增独立的 `.market-switch` 规则并覆盖 `:focus-visible`：
 
 ```css
 .market-toolbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
@@ -1144,7 +1144,7 @@ env -u ELECTRON_RUN_AS_NODE corepack yarn workspace dsh-plugin-huaanwork test te
 
 此时 App 尚未传新 props，全仓 typecheck 预期仍红；typecheck 与组合绿测统一在 Step 15 运行，不在 A 中途声称全绿。
 
-- [ ] **Step 8: 核对 A 部分交付后继续 B，不单独提交。** 生产 App props 与 plugins 分类须在 B 一并接通；浏览器真实布局与原生验收在 Task 5/6，此时不得称完整 UI 验收通过。
+- [x] **Step 8: 核对 A 部分交付后继续 B，不单独提交。** 生产 App props 与 plugins 分类须在 B 一并接通；浏览器真实布局与原生验收在 Task 5/6，此时不得称完整 UI 验收通过。
 
 ### B. 设置插件模块与 App 导航接线
 
@@ -1152,7 +1152,7 @@ env -u ELECTRON_RUN_AS_NODE corepack yarn workspace dsh-plugin-huaanwork test te
 
 **Interfaces:** `SettingsSection` 加 `plugins`。Settings 增加必需 `pluginMarket: { snapshot: PluginMarketSnapshot; controller: PluginMarketController }` 与 `onOpenPluginMarket: () => void`。`MarketSourcePanel` 接收 `{ snapshot: PluginMarketSnapshot; controller: PluginMarketController; onConfirmingChange?: (open: boolean) => void }`，不自己发起另一套 provider 请求。App 是 controller 的唯一 owner。
 
-- [ ] **Step 9: 先写分类与禁止重复清单红测。** 同时更新 `settings.spec.ts` 的 `settingsProps` 与 `settings-quality.spec.ts` 的 `mountSettings` 工装以传入最小真实 `pluginMarket`（`snapshot` + `controller`）和 `onOpenPluginMarket`（原其他 props 不变），并将 `settings-quality.spec.ts:117` 的 `expect(navButtons).toHaveLength(5)` 同步更新为 `6`。
+- [x] **Step 9: 先写分类与禁止重复清单红测。** 同时更新 `settings.spec.ts` 的 `settingsProps` 与 `settings-quality.spec.ts` 的 `mountSettings` 工装以传入最小真实 `pluginMarket`（`snapshot` + `controller`）和 `onOpenPluginMarket`（原其他 props 不变），并将 `settings-quality.spec.ts:117` 的 `expect(navButtons).toHaveLength(5)` 同步更新为 `6`。
 
 ```ts
 expect([...view.querySelectorAll('.settings-nav button')].map(node => node.textContent))
@@ -1168,7 +1168,7 @@ expect(modelPaneText).not.toContain('本地安装');
 
 上述按钮 `textContent` 断言依赖 Step 12 同步去除导航装饰 SVG 内的重复 `<title>`；以按钮顺序与可访问名称作主要断言，不为通过测试添加仅测试使用的生产标识。
 
-- [ ] **Step 10: 写来源状态与确认流红测。** 对下表逐项渲染实际组件、触发确认，并断言 API 调用／UI；旧 data-market-provider 单选结构与虚线占位源码断言不再保留。本步同步完成两份测件升级，保证 Step 15 所有受影响客户端测试与 `typecheck` 同任务全绿：① 更新 `market-source-panel.spec.ts:31–84`（`mountSourcePanel()` 构造传入真实 `PluginMarketController`（调 `setVisible(false, true)`）并驱动 stubbed `PluginMarketApi` / `marketApi.ts`，保留 `:147–172` 对真组件的测试），迁移 `:106–119,141` 及由 `market-view.spec.ts:509–677,1618–1684` 迁入的 `D10`/`M6`/`P3-2`（`.plugin-confirm-dialog .banner` 使用 `var(--radius-md)`）；② 更新 `marketErrors.spec.ts:38–45`（`unreachable`）与 `:59–73`（`not-registered`，含 `doesNotMatch(/→/)`）验证双 surface `'market'`/`'settings'` 文案。
+- [x] **Step 10: 写来源状态与确认流红测。** 对下表逐项渲染实际组件、触发确认，并断言 API 调用／UI；旧 data-market-provider 单选结构与虚线占位源码断言不再保留。本步同步完成两份测件升级，保证 Step 15 所有受影响客户端测试与 `typecheck` 同任务全绿：① 更新 `market-source-panel.spec.ts:31–84`（`mountSourcePanel()` 构造传入真实 `PluginMarketController`（调 `setVisible(false, true)`）并驱动 stubbed `PluginMarketApi` / `marketApi.ts`，保留 `:147–172` 对真组件的测试），迁移 `:106–119,141` 及由 `market-view.spec.ts:509–677,1618–1684` 迁入的 `D10`/`M6`/`P3-2`（`.plugin-confirm-dialog .banner` 使用 `var(--radius-md)`）；② 更新 `marketErrors.spec.ts:38–45`（`unreachable`）与 `:59–73`（`not-registered`，含 `doesNotMatch(/→/)`）验证双 surface `'market'`/`'settings'` 文案。
 
 | requested / effective 或错误 | 展示／动作 |
 | --- | --- |
@@ -1182,13 +1182,13 @@ expect(modelPaneText).not.toContain('本地安装');
 | 保存失败 | requested 不变，确认框可重试。 |
 | 保存成功但重启取消／失败 | requested 更新，effective 保持，提示已保存与手动重启。 |
 
-- [ ] **Step 11: 跑红测。**
+- [x] **Step 11: 跑红测。**
 
 ```sh
 env -u ELECTRON_RUN_AS_NODE corepack yarn workspace dsh-plugin-huaanwork test tests/client-huaanwork/settings.spec.ts tests/client-huaanwork/settings-quality.spec.ts tests/client-huaanwork/market-source-panel.spec.ts tests/client-huaanwork/marketErrors.spec.ts
 ```
 
-- [ ] **Step 12: 实现来源模块，清理 Settings/ErrorPanel 旧逻辑与 Escape 监听，不增加配置能力。** `Settings.tsx:385-434` 中 6 个装饰性导航 SVG 图标（含新增插件图标）均设 `aria-hidden="true"` 并移除重复 `<title>`（按钮已有明确可见标签，同时避免读屏双读）。删除 `Settings.tsx:1014–1017`（`section === "model"` 末尾旧的 `<h3>插件</h3><p className="hint">...「本地安装」页签...</p>`）。删除 `MarketSourcePanel.tsx:377–379`（`ErrorPanel` 底部旧 `"旁路：切换到「本地安装」页签..."`）以及 `MarketSourcePanel.tsx:139–149,293–298` 的旧 `window` Escape 监听和内联 `onKeyDown`（统一交由 `PluginConfirmDialog` 的 `useModalLayer` 管理）。
+- [x] **Step 12: 实现来源模块，清理 Settings/ErrorPanel 旧逻辑与 Escape 监听，不增加配置能力。** `Settings.tsx:385-434` 中 6 个装饰性导航 SVG 图标（含新增插件图标）均设 `aria-hidden="true"` 并移除重复 `<title>`（按钮已有明确可见标签，同时避免读屏双读）。删除 `Settings.tsx:1014–1017`（`section === "model"` 末尾旧的 `<h3>插件</h3><p className="hint">...「本地安装」页签...</p>`）。删除 `MarketSourcePanel.tsx:377–379`（`ErrorPanel` 底部旧 `"旁路：切换到「本地安装」页签..."`）以及 `MarketSourcePanel.tsx:139–149,293–298` 的旧 `window` Escape 监听和内联 `onKeyDown`（统一交由 `PluginConfirmDialog` 的 `useModalLayer` 管理）。
 
 `MarketSourcePanel` 通过 `onConfirmingChange?.(confirming !== null)` 向 `Settings` 上报确认框开闭状态；在面板顶部按需渲染可关闭的 `snapshot.notice`（关闭调 `controller.clearNotice()`）以及弹窗关闭态下的 `snapshot.operationError`（当 `kind === 'source' || kind === 'restart'` 且 `confirming === null` 时渲染，关闭调 `controller.clearOperationError()`）。`settings.phase === 'idle' | 'loading'` 时渲染加载态（不呈现假开关状态）；`settings.phase === 'error'` 时展示读取失败并提供重试（调 `controller.refreshSettings()`）；仅 `settings.phase === 'ready'` 时按 `requested`/`effective` 渲染开关控制块。**`marketState` 块严格对齐 `shouldProbeMarketRemote`（覆盖 `C10`/`A20`，`I1`）**：只要 `settings.phase === 'error' || (settings.phase === 'ready' && settings.value.market.effective === 'huaanwork-market')`，均渲染 `marketState` 块（`idle`/`loading` 显示读取来源状态中，`ready` 显示「信任锚已配置／未配置」及 `<details>` 只读字段，`error` 展示已按 `'settings'` 上下文格式化的 `marketState.error` 且重试按钮严格调用 **`controller.refreshMarketState()`**）；仅当 `settings.phase === 'ready' && settings.value.market.effective !== 'huaanwork-market'` 时折叠为中性未启用／legacy 来源状态提示。
 
@@ -1220,7 +1220,7 @@ details 默认 closed；保存前说明分别为“启用后重启加载企业�
 
 `Settings.tsx:734` 的 `<div className="settings-overlay" role="dialog" aria-label="设置">` 已有 `role="dialog"`：直接在其上挂 `ref={dialogRef}` 并补齐 `aria-modal="true"` 与 `tabIndex={-1}` 以接入 `useModalLayer(dialogRef, true, closeSettings)`（不在内层 `.settings-panel` 重复加第二个 `role="dialog"`）。计算 `const sourceLocked = sourceConfirming || pluginMarket.snapshot.operation?.kind === 'source' || pluginMarket.snapshot.operation?.kind === 'restart'`：`sourceLocked` 为真时，`closeSettings` 拒绝关闭、「关闭」按钮禁用、左侧分类切换按钮禁用、「前往插件市场」按钮禁用，防止切换来源或点击待重启条触发 `restart('desktop-route')` 原生确认期间通过卸载父层伪装成取消（`M3`）。普通已保存状态可关闭。其他分类现有保存语义保持不变，不重构其业务。
 
-- [ ] **Step 13: 接入 App 唯一控制器和两个不同管理入口。** 两个可见性标志均须门控 `authPhase === 'logged-in'`，防止在市场页登出（`logout()` 不重置 `view`）后仍维持 `marketVisible=true` 并继续后台轮询：
+- [x] **Step 13: 接入 App 唯一控制器和两个不同管理入口。** 两个可见性标志均须门控 `authPhase === 'logged-in'`，防止在市场页登出（`logout()` 不重置 `view`）后仍维持 `marketVisible=true` 并继续后台轮询：
 
 ```tsx
 const authed = authPhase === 'logged-in';
@@ -1241,7 +1241,7 @@ function openPluginMarketFromSettings() {
 
 MarketView 传 `onOpenPluginSettings={() => openSettings('plugins')}`；Settings 传 pluginMarket 和 onOpenPluginMarket。原本就在市场时不 resetBrowse；其他页面进入时 all＋空搜索。requestViewChange 拒绝专家团离开时保留设置弹层，不绕过草稿保护（注意：若设置是从会话视图内触发器如 `⌘,` 打开，之后点击「前往插件市场」卸载了原会话触发器，`useModalLayer` 因 `previous.isConnected === false` 会把焦点中性留回 `document.body`，属正常行为，测试不额外强迫断言聚焦 `<MarketView>` 内某个控件）。侧栏首次市场打开仍为 all；设置右上关闭保留原 view、原标签搜索，不触发安装。同步在 `App.tsx:3156–3174` 全局快捷键监听（`⌘B`/`⌘K`/`⌘,`）中补一行 `if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;` 模态守卫，防止打开设置或插件确认框期间快捷键穿透切换侧栏、新建任务或重设设置焦点（确认既有键盘测试不退化）。
 
-- [ ] **Step 14: 清理上下文文案、双 surface 呈现、旧注释与旧导入。** 显式删除 `Settings.tsx:8-11` 的 `PLUGIN_CONFIRM` 与 `PLUGIN_APPLY_FAIL`、删除 `Settings.tsx:1014–1017` 的旧模型页提示、删除 `MarketSourcePanel.tsx:377–379` 的旧 `ErrorPanel` 旁路段落，同步移除 `App.tsx:27` 对 `PLUGIN_APPLY_FAIL` 的导入，并将 `App.tsx:2738` 的启动前宿主异常退出横幅替换为 `App.tsx` 本地准确文案（如 `"启动失败：请检查插件或配置后重启应用"`，不保留 `"禁用后装插件并重启"`）。同步清理 `MarketView.tsx:50,124`、`MarketSourcePanel.tsx:60`（以及 `:9–32` 历史注释若涉及旧页签说明）、`logic/market.ts:278` 与 `marketErrors.ts:10,18,20,83` 中指向旧「来源」／「本地安装」页签的过期注释。
+- [x] **Step 14: 清理上下文文案、双 surface 呈现、旧注释与旧导入。** 显式删除 `Settings.tsx:8-11` 的 `PLUGIN_CONFIRM` 与 `PLUGIN_APPLY_FAIL`、删除 `Settings.tsx:1014–1017` 的旧模型页提示、删除 `MarketSourcePanel.tsx:377–379` 的旧 `ErrorPanel` 旁路段落，同步移除 `App.tsx:27` 对 `PLUGIN_APPLY_FAIL` 的导入，并将 `App.tsx:2738` 的启动前宿主异常退出横幅替换为 `App.tsx` 本地准确文案（如 `"启动失败：请检查插件或配置后重启应用"`，不保留 `"禁用后装插件并重启"`）。同步清理 `MarketView.tsx:50,124`、`MarketSourcePanel.tsx:60`（以及 `:9–32` 历史注释若涉及旧页签说明）、`logic/market.ts:278` 与 `marketErrors.ts:10,18,20,83` 中指向旧「来源」／「本地安装」页签的过期注释。
 
 `marketErrors.ts` 导出 `MarketErrorSurface = 'market' | 'settings'`，为 `marketErrorPresentation(kind, surface = 'market')` 与 `presentMarketError(error, surface = 'market')` 提供双页面上下文（校验 fail-closed `verification`/`sha256`/`install-gate` 在两侧均保持 `canBypass = false` 与原固定正文）：
 - `not-registered`：
@@ -1260,7 +1260,7 @@ expect(presentMarketError(Object.assign(new Error('bad signature'), {
 
 源码检索范围覆盖本轮受影响插件 UI／logic 文件（`Settings.tsx` 模型与插件段、`MarketView.tsx`、`MarketSourcePanel.tsx`、`PluginConfirmDialog.tsx`、`logic/market.ts`、`logic/marketErrors.ts` 及 `App.tsx:2738` 插件失败提示），使用正则 `(「?来源」?|「?本地安装」?)页签|sidecar|禁用后装插件并重启` 检查（含中文直角引号变体；仅排除 `Settings.tsx:555` 自动化无关注释及 `App.tsx` 既有内部事件识别符 `sidecar/status` 与会话题）。
 
-- [ ] **Step 15: 跑分类／API／样式回归与全任务 typecheck。**
+- [x] **Step 15: 跑分类／API／样式回归与全任务 typecheck。**
 
 ```sh
 corepack yarn workspace dsh-plugin-huaanwork gen:styles
@@ -1268,7 +1268,7 @@ env -u ELECTRON_RUN_AS_NODE corepack yarn workspace dsh-plugin-huaanwork test te
 env -u ELECTRON_RUN_AS_NODE corepack yarn workspace dsh-plugin-huaanwork typecheck
 ```
 
-- [ ] **Step 16: 审查并记录提交点。** 统一审查 A／B 两部分；建议主题 `feat(market): consolidate management and move source controls to settings`。
+- [x] **Step 16: 审查并记录提交点。** 统一审查 A／B 两部分；建议主题 `feat(market): consolidate management and move source controls to settings`。
 
 ## Task 5: 组合行为、浏览器布局与回归闭环
 
@@ -1276,7 +1276,7 @@ env -u ELECTRON_RUN_AS_NODE corepack yarn workspace dsh-plugin-huaanwork typeche
 
 **Interfaces:** 消费真实 MarketView、MarketSourcePanel、Settings、同一 PluginMarketController；浏览器和真实应用分别验证实际 App 的 requestViewChange／openSettings 接线。
 
-- [ ] **Step 1: 建立最小真实组合 harness。** 复用实际三个组件，不复制它们的业务逻辑；可在测试内维护 view/settingsOpen/settingsSection，其回调严格按 Task 4 接线。点击按钮驱动状态，不能只直接调用 controller 验证导航。
+- [x] **Step 1: 建立最小真实组合 harness。** 复用实际三个组件，不复制它们的业务逻辑；可在测试内维护 view/settingsOpen/settingsSection，其回调严格按 Task 4 接线。点击按钮驱动状态，不能只直接调用 controller 验证导航。
 
 ```tsx
 const [view, setView] = useState<'main' | 'market'>('market');
@@ -1292,7 +1292,7 @@ const goToMarket = () => {
 
 harness 中 Settings 的主题／账户／密码 props 用现有 settings.spec.ts 的合法 fixture；函数内完整声明，不从其他 spec import。生产 App 的专家团拒绝离开路径另以真实 App／浏览器覆盖，不能宣称此简化 harness 已验证它。
 
-- [ ] **Step 2: 新组合用例逐个红绿。**
+- [x] **Step 2: 新组合用例逐个红绿。**
 
 | 场景 | 断言 |
 | --- | --- |
@@ -1306,13 +1306,13 @@ harness 中 Settings 的主题／账户／密码 props 用现有 settings.spec.t
 | 本地清单坏、目录正常 | all 显示真实介绍项和未知，installable 不显示可信零，installed 显示读失败。 |
 | 请求乱序、scope 切换后旧写结算 | 当前界面不被旧清单／旧 notice／旧跳转覆盖。 |
 
-- [ ] **Step 3: 核对已迁旧测试映射并补充缺失回归，保留全部仍有价值的行为钉。** Task 4 Step 1–3/6 与 Step 10/14 已完成编译与行为断点迁移；本步核对并补齐全部 8 类旧断言到新用例的 1:1 映射清单（列出被替代断言与新用例对应表，不能以整段删旧 suite 代替迁移；将保护名单、读失败非空态、取消零调用、忙态、重启失败、网络错误分类逐项核验无遗漏）：① `market-view.spec.ts:679-684`（P23 `--error-border` 检查）保留；② `market-view.spec.ts:1695-1717`（P3-3 `.market-state-hint`/`.market-version`、P3-4 `.market-provider-option:focus-visible`）随新 DOM 迁至 `.market-switch:focus-visible` 及新增焦点环样式钉；③ `market-source-panel.spec.ts:141` 与 `market-view.spec.ts:1263` 旧的 `window.dispatchEvent(Escape)` 随 `useModalLayer` 迁为 `document.dispatchEvent(Escape)`；④ `market.spec.ts:18–19,91–99`（旧五标签 `MARKET_TABS`/`MARKET_TAB_LABELS` 断言）迁至三标签 `MarketBrowseTab`；⑤ `market.spec.ts:156-177`（旧 `describeInstalledEmptyMessage` 「请到『本地安装』页签」断言）迁至 §5.3 新空态文案「当前档案暂无插件」及加载/读取失败口径；⑥ `marketErrors.spec.ts:38–45,59–73`（旧 `unreachable`/`not-registered` 中「本地安装页签」「来源页签」与 `doesNotMatch(/→/)` 断言）迁至 `'market'`/`'settings'` 双 surface 断言（验证市场错误可指向「设置 → 插件」与工具栏「从本地安装」，而设置错误不自指「设置 → 插件」）；⑦ `market-source-panel.spec.ts:31–84,106–119`（`mountSourcePanel()` 改接 `PluginMarketController`＋stubbed `PluginMarketApi`，旧源码正则断言 `"当前版本仅支持内网单一受信任源"` 与 `<div className="market-source-disabled" aria-disabled="true">`）迁至 §7.2 文案 `"当前仅支持企业统一配置的单一受信任源。"` 与实际开关／详情渲染断言；⑧ `market-view.spec.ts` 完整改造片区（`:127–146,276–288,353–366,440–452,483–495,1168–1180` 目录夹具补 `revision`/`artifacts` 并去 `installable`/`installations` 路由；`:215–257` `D13`；`:458–506` `P27`；`:509–677` `D10`/`M6` 与 `:1618–1684` `P3-2` `.plugin-confirm-dialog .banner` 迁入 `market-source-panel.spec.ts`；`:711–838` `P24`/`D11`/`aria-labelledby`；`:888–899,1023–1180,1263–1329,1426–1449,1520–1617,1736` 中 `:1126–1130` 卡片「移除」经 `PluginConfirmDialog` 二次确认、`:1523–1577` `P2-3 removeInFlight` 双击确认框「移除」按钮、`:1426–1435` `removeButtonFor` 从 `.market-item`/`.recent-title` 迁 `.market-card` + `h3`/`.market-package-name`，以及旧「本地安装」／「来源」tab 点击迁工具栏与 `Settings`）。测试变少时必须补齐映射说明后全量运行：
+- [x] **Step 3: 核对已迁旧测试映射并补充缺失回归，保留全部仍有价值的行为钉。** Task 4 Step 1–3/6 与 Step 10/14 已完成编译与行为断点迁移；本步核对并补齐全部 8 类旧断言到新用例的 1:1 映射清单（列出被替代断言与新用例对应表，不能以整段删旧 suite 代替迁移；将保护名单、读失败非空态、取消零调用、忙态、重启失败、网络错误分类逐项核验无遗漏）：① `market-view.spec.ts:679-684`（P23 `--error-border` 检查）保留；② `market-view.spec.ts:1695-1717`（P3-3 `.market-state-hint`/`.market-version`、P3-4 `.market-provider-option:focus-visible`）随新 DOM 迁至 `.market-switch:focus-visible` 及新增焦点环样式钉；③ `market-source-panel.spec.ts:141` 与 `market-view.spec.ts:1263` 旧的 `window.dispatchEvent(Escape)` 随 `useModalLayer` 迁为 `document.dispatchEvent(Escape)`；④ `market.spec.ts:18–19,91–99`（旧五标签 `MARKET_TABS`/`MARKET_TAB_LABELS` 断言）迁至三标签 `MarketBrowseTab`；⑤ `market.spec.ts:156-177`（旧 `describeInstalledEmptyMessage` 「请到『本地安装』页签」断言）迁至 §5.3 新空态文案「当前档案暂无插件」及加载/读取失败口径；⑥ `marketErrors.spec.ts:38–45,59–73`（旧 `unreachable`/`not-registered` 中「本地安装页签」「来源页签」与 `doesNotMatch(/→/)` 断言）迁至 `'market'`/`'settings'` 双 surface 断言（验证市场错误可指向「设置 → 插件」与工具栏「从本地安装」，而设置错误不自指「设置 → 插件」）；⑦ `market-source-panel.spec.ts:31–84,106–119`（`mountSourcePanel()` 改接 `PluginMarketController`＋stubbed `PluginMarketApi`，旧源码正则断言 `"当前版本仅支持内网单一受信任源"` 与 `<div className="market-source-disabled" aria-disabled="true">`）迁至 §7.2 文案 `"当前仅支持企业统一配置的单一受信任源。"` 与实际开关／详情渲染断言；⑧ `market-view.spec.ts` 完整改造片区（`:127–146,276–288,353–366,440–452,483–495,1168–1180` 目录夹具补 `revision`/`artifacts` 并去 `installable`/`installations` 路由；`:215–257` `D13`；`:458–506` `P27`；`:509–677` `D10`/`M6` 与 `:1618–1684` `P3-2` `.plugin-confirm-dialog .banner` 迁入 `market-source-panel.spec.ts`；`:711–838` `P24`/`D11`/`aria-labelledby`；`:888–899,1023–1180,1263–1329,1426–1449,1520–1617,1736` 中 `:1126–1130` 卡片「移除」经 `PluginConfirmDialog` 二次确认、`:1523–1577` `P2-3 removeInFlight` 双击确认框「移除」按钮、`:1426–1435` `removeButtonFor` 从 `.market-item`/`.recent-title` 迁 `.market-card` + `h3`/`.market-package-name`，以及旧「本地安装」／「来源」tab 点击迁工具栏与 `Settings`）。测试变少时必须补齐映射说明后全量运行：
 
 ```sh
 env -u ELECTRON_RUN_AS_NODE corepack yarn workspace dsh-plugin-huaanwork test tests/client-huaanwork/plugin-market-flow.spec.tsx tests/client-huaanwork/market-view.spec.ts tests/client-huaanwork/market-source-panel.spec.ts tests/client-huaanwork/settings.spec.ts tests/client-huaanwork/settings-quality.spec.ts tests/client-huaanwork/plugin-market-controller.spec.ts tests/client-huaanwork/plugin-confirm-dialog.spec.tsx
 ```
 
-- [ ] **Step 4: 启动明确标注 MOCK 的浏览器开发预览。** 不直接运行 `vite.client.config.ts` 期待得到 App 页面：它是 Loader library 构建配置，不是独立开发页面。临时预览根放仓外，单独 HTML 挂真实组件／真实 CSS，Vite alias 指向当前任务树，RPC 仅使用本轮测试夹具；使用内置 Browser 技能操作。临时 harness 不进入产品入口、不含真实凭据。
+- [x] **Step 4: 启动明确标注 MOCK 的浏览器开发预览。** 不直接运行 `vite.client.config.ts` 期待得到 App 页面：它是 Loader library 构建配置，不是独立开发页面。临时预览根放仓外，单独 HTML 挂真实组件／真实 CSS，Vite alias 指向当前任务树，RPC 仅使用本轮测试夹具；使用内置 Browser 技能操作。临时 harness 不进入产品入口、不含真实凭据。
 
 浏览器至少测 1280、1000、901、900、641、640 与更窄可用宽度，浅色／深色各一轮；量 grid 列数、scrollWidth/clientWidth、按钮 bounding box 和同排等高。保留截图及 DOM／尺寸 receipt，标 MOCK-UI，不把它当 Electron 真实安装。
 
@@ -1323,9 +1323,9 @@ const expectedColumns = width => width > 900 ? 3 : width > 640 ? 2 : 1;
 
 使用浏览器实际 viewport 尺寸与 `getComputedStyle(grid).gridTemplateColumns` 对照 expectedColumns；每个宽度检查长包名、1000 字符 summary、5000 字符 description 数据、多个分类、错误文案和两个工具栏动作。对专家团与知识库使用实际页面或独立真实组件预览检查既有三列规则未被市场选择器改变。Console／network 错误按预期故障注入和非预期回归分开记录。
 
-- [ ] **Step 5: 进行实现终审与反证。** 重点检查真实 handler、字段真实性、跨页单飞、modal layer 只有一套、scope 识别不依赖短断、无 URL／签名绕过、没有新增源编辑。修复后重跑受影响 suite；测试输出与源码变更时间对应。
+- [x] **Step 5: 进行实现终审与反证。** 重点检查真实 handler、字段真实性、跨页单飞、modal layer 只有一套、scope 识别不依赖短断、无 URL／签名绕过、没有新增源编辑。修复后重跑受影响 suite；测试输出与源码变更时间对应。
 
-- [ ] **Step 6: 审查并记录提交点。** 建议主题 `test(market): cover navigation and async management flows`；真实应用尚未跑完时状态保持待验收。
+- [x] **Step 6: 审查并记录提交点。** 建议主题 `test(market): cover navigation and async management flows`；真实应用尚未跑完时状态保持待验收。
 
 ## Task 6: 完整门禁、真实应用验收与文档闭环
 
@@ -1333,7 +1333,7 @@ const expectedColumns = width => width > 900 ? 3 : width > 640 ? 2 : 1;
 
 **Interfaces:** 消费 Tasks 1–5 的当前最终源码、构建产物和 A01–A28；产出逐平台、逐场景证据与可复核命令记录。
 
-- [ ] **Step 1: 运行最终定向回归和真实服务集成。**
+- [x] **Step 1: 运行最终定向回归和真实服务集成。**
 
 ```sh
 env -u ELECTRON_RUN_AS_NODE corepack yarn workspace dsh-plugin-huaanwork test tests/huaanwork-host/plugins-host.spec.ts tests/huaanwork-host/routes.spec.ts tests/huaanwork-host/route-contract.spec.ts tests/huaanwork-host/market-routes.spec.ts tests/huaanwork-host/market-install.spec.ts tests/client-huaanwork/market.spec.ts tests/client-huaanwork/marketErrors.spec.ts tests/client-huaanwork/plugin-market-controller.spec.ts tests/client-huaanwork/market-view.spec.ts tests/client-huaanwork/market-source-panel.spec.ts tests/client-huaanwork/plugin-confirm-dialog.spec.tsx tests/client-huaanwork/plugin-market-flow.spec.tsx tests/client-huaanwork/settings.spec.ts tests/client-huaanwork/settings-quality.spec.ts tests/client-huaanwork/appWiring.spec.ts tests/client-huaanwork/styles-generated.spec.ts
@@ -1342,7 +1342,7 @@ env -u ELECTRON_RUN_AS_NODE MARKET_SMOKE_LIVE=1 corepack yarn workspace dsh-plug
 
 live smoke 使用真实市场 server／签名／pnpm，但没有 Electron UI，登记为 REAL-SERVICE，不代替 A28。该既有脚本的端口范围可能冲突，失败先诊断并停掉自己拥有的服务，不杀陌生进程、不循环重试掩盖原因。
 
-- [ ] **Step 2: 无 GUI 实例运行时执行根完整门禁。** 不接 tail／tee 管道采信末命令退出码；日志落盘并记录原命令退出码。以下示例先验证父目录，再创建本任务专用日志目录：
+- [x] **Step 2: 无 GUI 实例运行时执行根完整门禁。** 不接 tail／tee 管道采信末命令退出码；日志落盘并记录原命令退出码。以下示例先验证父目录，再创建本任务专用日志目录：
 
 ```sh
 ls /tmp
@@ -1356,7 +1356,7 @@ exit "$CHECK_EXIT"
 
 记录是否包含 typecheck、workspace tests、verify:loader/profile/host/aa/licenses/operations 等实际腿；不把 root check 的提交区间 whitespace 当成对未跟踪文档的验证。对本轮未跟踪计划、规格、证据另检查尾空白／本地链接；获得提交授权并提交后再检查提交区间，不设置 BASE_SHA=HEAD 绕过。
 
-- [ ] **Step 3: 显式启动隔离的最新源码应用，不污染生产数据。** 先确认当前任务树产物、无冲突实例（单实例锁会让重复启动只唤醒旧窗口）。已核实 `src/bin.ts` 的 `parseDesktopCliRequest` 只接受 folder／export-diagnostics／help／version，**不接受 `--user-data-dir`**，因此不能经 `yarn dev` 传隔离参数；root dev 还会刷新 market／AA，同样不使用。正确路径是 workspace build＋prepare:electron-native 后直接以 Electron 启动 `lib/main.js`：
+- [x] **Step 3: 显式启动隔离的最新源码应用，不污染生产数据。** 先确认当前任务树产物、无冲突实例（单实例锁会让重复启动只唤醒旧窗口）。已核实 `src/bin.ts` 的 `parseDesktopCliRequest` 只接受 folder／export-diagnostics／help／version，**不接受 `--user-data-dir`**，因此不能经 `yarn dev` 传隔离参数；root dev 还会刷新 market／AA，同样不使用。正确路径是 workspace build＋prepare:electron-native 后直接以 Electron 启动 `lib/main.js`：
 
 ```sh
 ls /tmp
@@ -1371,56 +1371,56 @@ env -u ELECTRON_RUN_AS_NODE -u NODE_OPTIONS DSH_HOME="$ACCEPT_ROOT/home" \
 
 记录真实 executable／argv／DSH_HOME／userData（macOS 上记录隔离路径前同时用 `realpath` 规范化 `/tmp` → `/private/tmp`）与构建产物时间，证明跑的是当前任务树；首启原生模块重建可能数分钟并访问 electronjs.org，属正常过程。应用首启可能需要正常初始化／登录，使用隔离测试账户，不复制或打印生产密钥。此步骤只改验收启动命令，不改生产启动逻辑。
 
-- [ ] **Step 4: 真实 local 安装／移除／原生重启闭环。** 在仓外创建无依赖、无脚本、明确测试身份的合法 dsh.bundle 目录和 .tgz；可以复用 market-pnpm-fixture 的真实打包形态，但不得安装不明第三方包。先在测试 profile 验证 fixture 可加载，再用于 GUI。记录：原生浏览选目录只回填→取消确认零写入→安装后取消重启→离开返回→真实清单和横幅→立即重启→重新读取→移除确认取消／接受→取消重启卡片已移出→再次重启不再加载。
+- [x] **Step 4: 真实 local 安装／移除／原生重启闭环。**（注：macOS 核心闭环已以 `REAL` 通过，见 `acceptance.md` §3；「浏览目录…」实证触发 `osascript` `NSOpenPanel`，但无 Accessibility 下未自动点选面板路径，记 `PARTIAL`；Windows 见 Step 6。） 在仓外创建无依赖、无脚本、明确测试身份的合法 dsh.bundle 目录和 .tgz；可以复用 market-pnpm-fixture 的真实打包形态，但不得安装不明第三方包。先在测试 profile 验证 fixture 可加载，再用于 GUI。记录：原生浏览选目录只回填→取消确认零写入→安装后取消重启→离开返回→真实清单和横幅→立即重启→重新读取→移除确认取消／接受→取消重启卡片已移出→再次重启不再加载。
 
 用 package.json 前后字节／bundles、实际显示、原生确认结果、进程退出／新启动分别作证据，不能只看通知文案。重启失败注入留在测试能力 seam，明确标 MOCK；正常原生确认必须 REAL。只结束自己创建的实例与清理自己的临时数据；保留已有用户应用和三张历史 PNG 的状态。
 
-- [ ] **Step 5: 真实市场与设置流。** 当前 `PINS_AT_RELEASE` 已配置实际公钥，不能把源码注释中的空默认误认为发布槽为空。正向真实市场安装需要部署方提供与现有公钥匹配的清单／制品及可达环境；缺此环境标 BLOCKED，不能把 throwaway 私钥或测试 pins 写进产品，也不能新增环境公钥旁路。已有测试签名 server 可供 handler 集成测试，不自动成为生产信任根。
+- [x] **Step 5: 真实市场与设置流。**（注：macOS 禁用/开关/取消重启/真实重启/不可达引导/`PINS_AT_RELEASE` 只读指纹/深色/键盘已以 `REAL` 通过；生产部署签名源正向在线安装因环境不可达与私钥出仓仍 `BLOCKED`。） 当前 `PINS_AT_RELEASE` 已配置实际公钥，不能把源码注释中的空默认误认为发布槽为空。正向真实市场安装需要部署方提供与现有公钥匹配的清单／制品及可达环境；缺此环境标 BLOCKED，不能把 throwaway 私钥或测试 pins 写进产品，也不能新增环境公钥旁路。已有测试签名 server 可供 handler 集成测试，不自动成为生产信任根。
 
 真实应用至少执行：disabled 状态本地管理、启用保存且取消重启、重启后有效来源、只读展开、关闭保存、网络不可达与恢复、切标签／打开关闭设置、两个管理入口、深色主题、键盘与焦点。具备真实受信源时补 A03/A04/A09 正向与安装结果；签名／SHA／预检失败以受控测试环境提供，记录是否 REAL-SERVICE 或 MOCK-UI，不混标。
 
-- [ ] **Step 6: Windows 独立执行相同本地目录／.tgz／移除／重启／布局流程。** `env -u` 命令为 macOS／POSIX 写法，Windows 用 PowerShell 清除对应进程环境后调用 Corepack，不照抄 POSIX 命令报成功。没有 Windows 桌面时逐项 BLOCKED；普通 Windows CI 不能代替窗口、路径选择和文件锁证据。已知别的里程碑 waiver 不自动授权本轮豁免。
+- [ ] **Step 6: Windows 独立执行相同本地目录／.tgz／移除／重启／布局流程。**（**BLOCKED**：当前无 Windows 桌面主机，未执行且不以 macOS 或 Windows CI 替代。） `env -u` 命令为 macOS／POSIX 写法，Windows 用 PowerShell 清除对应进程环境后调用 Corepack，不照抄 POSIX 命令报成功。没有 Windows 桌面时逐项 BLOCKED；普通 Windows CI 不能代替窗口、路径选择和文件锁证据。已知别的里程碑 waiver 不自动授权本轮豁免。
 
-- [ ] **Step 7: 回填证据、残余项与复审。** acceptance.md 每项写源码 SHA／未提交 diff 指纹、平台、执行时间、步骤、观察值、证据路径、状态、未覆盖边界；截图先检查账户／目录／地址敏感信息。日志不含 token／私钥，私有临时 profile 不入库。原评审追加校准后处置，不覆盖首轮历史；规格 §12 只更新真实已执行结果。
+- [x] **Step 7: 回填证据、残余项与复审。** acceptance.md 每项写源码 SHA／未提交 diff 指纹、平台、执行时间、步骤、观察值、证据路径、状态、未覆盖边界；截图先检查账户／目录／地址敏感信息。日志不含 token／私钥，私有临时 profile 不入库。原评审追加校准后处置，不覆盖首轮历史；规格 §12 只更新真实已执行结果。
 
 若真实验收修过代码，重跑相关定向测试，再在 GUI 退出后重跑完整 check；最后文档修订至少重新检查工作树与提交区间 whitespace 范围。按实际证据决定是否关闭 AGENTS 市场 UI 残余，不把未执行原生项目关闭。
 
-- [ ] **Step 8: 最终独立审查与提交授权检查。** 审查必须覆盖完整差异而非只看最后补丁；按校准严重度处置，实测反证不可达推论。建议收尾主题 `docs(market): record redesign verification and remaining platform gates`。提交、推送、PR、合并均另获授权；完整 headless PASS 不自动授权带 BLOCKED 合并。
+- [x] **Step 8: 最终独立审查与提交授权检查。**（全量差异自查、链接与空白卫生已通过；当前保留工作区改动，等待用户明确授权后执行收尾提交。） 审查必须覆盖完整差异而非只看最后补丁；按校准严重度处置，实测反证不可达推论。建议收尾主题 `docs(market): record redesign verification and remaining platform gates`。提交、推送、PR、合并均另获授权；完整 headless PASS 不自动授权带 BLOCKED 合并。
 
-## 4. A01–A28 全量映射与初始验收状态
+## 4. A01–A28 全量映射与最终验收状态（2026-12-11）
 
-本表的 PENDING 是计划状态，执行者逐项记录 UNIT-ONLY／MOCK／REAL／BLOCKED；不能因某一列通过就把整行改为全面 PASS。
+详细实测过程、日志与截图见[验收证据报告](../../evidence/plugin-market-settings/acceptance.md)。本表按最高实证层级如实登记 `UNIT-ONLY`／`MOCK-UI`／`REAL-SERVICE`／`REAL (macOS)`／`PARTIAL`／`BLOCKED`；未获 Windows 桌面与生产签名源环境时绝不将未测项虚填为全平台 PASS。
 
 | ID | 实施任务 | 自动证据 | 浏览器／真实应用证据 | 当前状态 |
 | --- | --- | --- | --- | --- |
-| A01 | 2/4 | 三标签、默认 all、工具栏 DOM | 实际侧栏进入与紧凑布局 | PENDING |
-| A02 | 4/5 | 两个管理回调目的地不同 | App 两入口及搜索清空 | PENDING |
-| A03 | 2/4 | 多版本、无制品、单次验签／revision 测试 | 真实受信目录或具名 MOCK | PENDING |
-| A04 | 2/3/4 | installed 过滤＋成功后条目退出 | 可安装／全部落点 | PENDING |
-| A05 | 1/2/4 | 差异集合、去重、保护集不补卡 | 本地／内置／下架项统一网格 | PENDING |
-| A06 | 1/4 | 宿主拒绝＋按钮 aria-describedby | 键盘可读原因，真实保护包不可移除 | PENDING |
-| A07 | 2/4 | 搜索、四态、计数、三类真空 | 标签切换和清搜索 | PENDING |
-| A08 | 2/4/5 | 字段缺省、摘要投影、可安装版本／大小 | 长文本各宽度无溢出 | PENDING |
-| A09 | 2/3/4 | preview 单飞、跨切离失效、错误链、风险提示与确认 | 受信市场安装和取消重启 | PENDING |
-| A10 | 1/3/4/6 | picker 回填、旧应答后重读 | 真目录／.tgz、原生确认 | PENDING |
-| A11 | 3/4 | 空路径、URL拒绝、取消、失败保留 | 原生选择器取消／可用性 | PENDING |
-| A12 | 1/3/4 | 二次确认、零调用、失败／移出 | 真移除与焦点回列表 | PENDING |
-| A13 | 3/5/6 | 跨页 pending、读写错误分离 | 原生取消后离开重进 | PENDING |
-| A14 | 3/5 | deferred 后台结束／未知、冲突 | 在飞切页、返回和错误反馈 | PENDING |
-| A15 | 1/3/4 | disabled／502 独立读取和本地写 | 关闭市场仍本地管理 | PENDING |
-| A16 | 2/4/6 | 签名、SHA、预检拒绝，无旁路 | 实际错误面无绕过动作 | PENDING |
-| A17 | 1/2/3/4 | 损坏本地 JSON＋正常目录 | 未知态与独立重试 | PENDING |
-| A18 | 4/5 | 六分类顺序、无重复清单 | 普通设置入口 | PENDING |
-| A19 | 4/5 | switch/details/只读模块 | 按规格 §7.2，不依赖 Canvas | PENDING |
-| A20 | 3/4 | disabled、真实失败、异常404 | 中性／故障区分及重试 | PENDING |
-| A21 | 3/4 | requested/effective、legacy转换 | 保存、取消原生重启、重新打开 | PENDING |
-| A22 | 3/4/6 | 独立 restart 失败与能力缺席；C21a–c 写后 requestRestart reject 不错报写失败 | 正常重启REAL，故障注入单列MOCK | PENDING |
-| A23 | 4/5 | 旧文案扫描＋上下文动作 | 错误区不自指、不误导 | PENDING |
-| A24 | 4/5 | CSS生成及局部选择器 | 各视口实际列数和尺寸 | PENDING |
-| A25 | 4/5 | 真modal hook、Tab/Escape/焦点 | 键盘、深色、写入忙态 | PENDING |
-| A26 | 4/5/6 | settings各页＋原有样式测试 | 专家团／知识库／模型保存回归 | PENDING |
-| A27 | 1/3/4/5 | scope换代、乱序、切离preview失效、卸载旧回调 | 隔离profile重启＋实际App导航 | PENDING |
-| A28 | 6 | 服务集成仅作辅助 | macOS和Windows分别原生全链路 | PENDING |
+| A01 | 2/4 | `market-view.spec.ts` / `plugin-market-flow.spec.tsx` | `MOCK-UI` + `REAL (macOS)` 侧栏与工具栏实测；Windows 未测 | PARTIAL |
+| A02 | 4/5 | `plugin-market-flow.spec.tsx` / `appWiring.spec.ts` | `REAL (macOS)` 两入口实测 + `UNIT-ONLY` 卡片管理清搜索 | PARTIAL |
+| A03 | 2/4 | `market-routes.spec.ts` / `market.spec.ts` / `REAL-SERVICE` | `MOCK-UI` 覆盖多版本与无制品卡片；**生产 `PINS_AT_RELEASE` 在线正源 `BLOCKED`** | PARTIAL |
+| A04 | 2/3/4 | `market.spec.ts` / `market-view.spec.ts` / `REAL-SERVICE` | `MOCK-UI` 退场交互 + `REAL-SERVICE`；Electron 正向远程安装因签名源 `BLOCKED` | PARTIAL |
+| A05 | 1/2/4 | `plugins-host.spec.ts` / `market.spec.ts` / `market-view.spec.ts` | `REAL (macOS)` 内置与本地清单统一网格；远端下架混排由 `MOCK-UI` 覆盖 | PARTIAL |
+| A06 | 1/4 | `plugins-host.spec.ts` / `market-view.spec.ts` | `REAL (macOS)` 内置移除禁用与 `aria-describedby` 可读；Windows 未测 | PARTIAL |
+| A07 | 2/4 | `market.spec.ts` / `market-view.spec.ts` / `plugin-market-flow.spec.tsx` | `REAL (macOS)` + `MOCK-UI` 搜索、计数与三类空态通过 | PARTIAL |
+| A08 | 2/4/5 | `market.spec.ts` / `market-view.spec.ts` | `MOCK-UI` 1000/5000 长文本全视口无溢出；生产签名远端目录 `BLOCKED` | PARTIAL |
+| A09 | 2/3/4 | `plugin-market-controller.spec.ts` / `market-view.spec.ts` / `REAL-SERVICE` | `REAL-SERVICE` 离线签名预览安装通过；Electron 在线安装因签名源 `BLOCKED` | PARTIAL |
+| A10 | 1/3/4/6 | `plugins-host.spec.ts` / `routes.spec.ts` / `market-view.spec.ts` | `REAL (macOS)` dir/`.tgz` 安装、原生重启取消/确认与新 `PID` 持久化；macOS `NSOpenPanel` 选径回填与 Windows `BLOCKED` | PARTIAL |
+| A11 | 3/4 | `plugin-market-controller.spec.ts` / `market-view.spec.ts` | `REAL (macOS)` 证实拉起 `osascript` `NSOpenPanel` 并取消恢复、取消确认零写入；自动点选与 Windows `BLOCKED` | PARTIAL |
+| A12 | 1/3/4 | `plugins-host.spec.ts` / `market-view.spec.ts` | `REAL (macOS)` 确认安全焦点、`Escape` 零写入、取消重启移出与二次重启不加载；Windows 未测 | PARTIAL |
+| A13 | 3/5/6 | `plugin-market-controller.spec.ts` / `plugin-market-flow.spec.tsx` | `REAL (macOS)` 安装/移除取消重启跨页切离返回持久保留 | REAL (macOS) |
+| A14 | 3/5 | `plugin-market-controller.spec.ts` / `plugin-market-flow.spec.tsx` | 控制器与组合异步竞态单测通过（真实远端/缓慢安装切页未实测） | UNIT-ONLY |
+| A15 | 1/3/4 | `market-view.spec.ts` / `REAL-SERVICE` | `REAL (macOS)` 禁用及不可达态均保持「已安装」与「从本地安装」可用 | REAL (macOS) |
+| A16 | 2/4/6 | `market-install.spec.ts` / `marketErrors.spec.ts` / `REAL-SERVICE` | `REAL-SERVICE` 校验拒绝；Electron 内无签名故障源可直测，源码无旁路 | REAL-SERVICE + UNIT-ONLY |
+| A17 | 1/2/3/4 | `plugins-host.spec.ts` / `market-routes.spec.ts` / `plugin-market-flow.spec.tsx` | 组合与单测故障注入通过 | UNIT-ONLY |
+| A18 | 4/5 | `settings.spec.ts` / `settings-quality.spec.ts` | `REAL (macOS)` 6 分类顺序及无重复本地/内置控件通过 | REAL (macOS) |
+| A19 | 4/5 | `market-source-panel.spec.ts` | `REAL (macOS)` 与 `MOCK-UI` 符合 §7.2 控件、默认折叠与文案 | REAL (macOS) |
+| A20 | 3/4 | `plugin-market-controller.spec.ts` / `market-source-panel.spec.ts` / `marketErrors.spec.ts` | `REAL (macOS)` 中性禁用态、启用 `PINS_AT_RELEASE` 只读字段及不可达重试通过 | REAL (macOS) |
+| A21 | 3/4 | `market-source-panel.spec.ts` / `plugin-market-controller.spec.ts` | `REAL (macOS)` switch 开关确认、`Escape`、`requested`/`effective` 分离与真重启生效（legacy 由 `UNIT-ONLY` 覆盖） | PARTIAL (REAL macOS 核心流) |
+| A22 | 3/4/6 | `plugin-market-controller.spec.ts` / `routes.spec.ts` / `market-source-panel.spec.ts` | `REAL (macOS)` 正常重启通过；restart 故障注入为 `UNIT-ONLY (MOCK)`；Windows `BLOCKED` | PARTIAL (正常 REAL macOS / 异常 MOCK / Win BLOCKED) |
+| A23 | 4/5 | `marketErrors.spec.ts` / `settings.spec.ts` / `market-source-panel.spec.ts` | `REAL (macOS)` 无旧文案与设置页自指循环 | REAL (macOS) |
+| A24 | 4/5 | `styles-generated.spec.ts` / `market-view.spec.ts` | `MOCK-UI` 浅/深 `1280`–`520` px 全视口实测 + `REAL (macOS)` `1280×820` 通过 | MOCK-UI + REAL (1280 macOS) |
+| A25 | 4/5 | `plugin-confirm-dialog.spec.tsx` / `settings.spec.ts` / `market-source-panel.spec.ts` | `REAL (macOS)` + `MOCK-UI` 嵌套 `Escape`、遮罩不关、焦点恢复、深色与禁用描述通过 | REAL (macOS) + MOCK-UI |
+| A26 | 4/5/6 | `settings.spec.ts` / `settings-quality.spec.ts` / 完整 `corepack yarn check` | `MOCK-UI` 核对 `.expert-team-list` 与 `.kb-list` 3 列布局未变 | MOCK-UI + UNIT-ONLY |
+| A27 | 1/3/4/5 | `plugins-host.spec.ts` / `plugin-market-controller.spec.ts` / `plugin-market-flow.spec.tsx` | `REAL (macOS)` 多代重启换代重算与跨页保持待重启通过 | REAL (macOS) + UNIT-ONLY |
+| A28 | 6 | `market-smoke-live.spec.ts`（`REAL-SERVICE` 辅助） | `REAL (macOS)` 核心本地/设置/重启闭环通过；**Windows 全链路与部署签名源 `BLOCKED`**，macOS `NSOpenPanel` 自动选径为 `PARTIAL` | PARTIAL |
 
 ## 5. 执行与交付纪律
 

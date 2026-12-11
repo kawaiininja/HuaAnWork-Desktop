@@ -405,6 +405,13 @@ SHA-256 88844767c9c6b6015c0f1e9bbaa801d01ccfa33c9c3c7ba3a94b6f6759820f03
 
 校准时在上述源码基线运行 `env -u ELECTRON_RUN_AS_NODE corepack yarn workspace dsh-plugin-huaanwork test tests/huaanwork-host/plugins-host.spec.ts tests/huaanwork-host/market-routes.spec.ts tests/huaanwork-host/route-contract.spec.ts`，结果为 **3 个套件、62 项通过，退出码 0**。这仅验证现有基线行为；其中契约表同错仍能通过，正是需补真实响应断言的原因。未执行本改版的产品实现、完整门禁或真实 UI 验收，不将此结果计作 A01–A28 通过。
 
+### 12.2 2026-12-11 实施与验收现状
+
+- **实施交付**：已在独立 worktree 分支 `feat/plugin-market-settings`（基线 `92233fb9c9`）完成 Tasks 1–5 全部产品与测试代码（提交 `2cc85691d6`、`0d7e885635`、`556e11e4c0`），并在未提交闭环补丁中重指 [`test-port-mapping.ts`](../../../dsh-plugin-huaanwork/tests/huaanwork-host/test-port-mapping.ts) 29 处偏移行号，详见[验收证据报告](../../evidence/plugin-market-settings/acceptance.md)。
+- **无头门禁与服务集成**：16 套定向回归（`16/16` 文件、`548/548` 用例）与 `MARKET_SMOKE_LIVE=1` 真实服务集成（`REAL-SERVICE`，`1/1` 文件、`2/2` 用例）通过；根完整门禁 `corepack yarn check`（`2026-12-11T05:45:11Z–05:48:47Z`，`CHECK_EXIT=0`）全腿通过（含 `dsh-plugin-huaanwork` `366 passed | 4 skipped (370)` / `5956 passed | 15 skipped (5971)`、`verify:licenses` 705 包、`dsh-community-market`、`market-server`、`update-server`、`agent-catalog-server`）。
+- **浏览器布局与真实 Electron 验收**：仓外浏览器预览（`MOCK-UI`）验证浅/深主题 `1280/1000/901/900/641/640/520` 三/二/一列切换、`summary`/`description` 溢出防护、嵌套 `Escape` 与专家团/知识库无回归；macOS 隔离真实 Electron 应用验收（`REAL`，`PID 16976 → 17097 → 17215 → 17321`）验证禁用基线、内置包不可移除、本地目录/``.tgz`` 安装、取消重启跨页持久、移除确认/立即移出、多轮真重启、开关与 `PINS_AT_RELEASE` 只读详情、不可达引导无旁路及深色主题，且未污染生产设置文件。
+- **明确未覆盖与阻塞边界**：① macOS 点击「浏览目录…」实证拉起真实 `osascript` `NSOpenPanel`（`PID 17034`）并可取消恢复，但无 Accessibility 授权下未自动化点击面板选目录回填（`PARTIAL`）；② Windows 桌面端目录选择/安装包/原生弹窗/重启/文件锁真实应用验收仍 **`BLOCKED`**（当前无 Windows 桌面主机，Windows CI 不作替代）；③ `PINS_AT_RELEASE`（`f34f6afeb6d36759...` / `http://market.intranet.lan:8787`）生产部署签名内网市场的在线正装验收因私钥出仓与环境不可达仍 **`BLOCKED`**。
+
 ## 13. 源码与相关规格索引
 
 以下路径均指本文源码基线，帮助实施者定位现有能力，不是要求逐个修改这些文件。
