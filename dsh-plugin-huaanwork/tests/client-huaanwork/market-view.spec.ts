@@ -268,6 +268,7 @@ describe("MarketView consolidated three-tab layout, toolbar and entry boundaries
 
     expect(view.querySelector('[role="tablist"]')).toBeNull();
     expect(view.querySelector('[role="tab"]')).toBeNull();
+    expect(view.querySelector('[aria-selected]')).toBeNull();
     expect(
       [...view.querySelectorAll('[aria-pressed="true"]')].some((button) => button.textContent === "全部"),
     ).toBe(true);
@@ -827,6 +828,7 @@ describe("MarketView local install dialog, remove confirm, and cross-unmount rec
     });
     const dialog2 = view.querySelector('[role="dialog"][aria-modal="true"]') as HTMLElement;
     const pathInput = dialog2.querySelector<HTMLInputElement>('input[aria-label="本地插件路径"]')!;
+    expect(pathInput.classList.contains("market-path-input")).toBe(true);
     const confirmBtn = buttonByText(dialog2, "安装");
     expect(confirmBtn.disabled).toBe(true);
 
@@ -1076,5 +1078,8 @@ describe("MarketView local install dialog, remove confirm, and cross-unmount rec
     expect(version).toContain("font-size: 12.5px;");
     expect(hint).not.toContain("font-size: 12px;");
     expect(version).not.toContain("font-size: 12px;");
+    const pathCss = cssBlock(css, ".market-path-input {");
+    expect(pathCss).toContain("flex: 1;");
+    expect(pathCss).toContain("min-width: 0;");
   });
 });
