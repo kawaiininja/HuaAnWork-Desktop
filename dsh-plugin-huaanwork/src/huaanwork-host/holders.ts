@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+
 import { Context } from '@deepseek-ai/cordis'
 import type { RpcEvent } from '../client-huaanwork/rpc-types.ts'
 import type { DesktopPnpm } from '../pnpm.ts'
@@ -260,6 +262,7 @@ export function installHuaanworkHolders(
   return {
     dshHome: config.dshHome,
     profileDir: config.profileDir,
+    pluginInventoryScope: randomUUID(),
     workspaceRoot: workspaceRootRef,
     emit,
     logger: (message: string) => {

@@ -4,6 +4,7 @@ import { isAbsolute, join, relative, resolve } from 'node:path'
 
 import { PROFILE_TEMPLATES } from '@deepseek-ai/dsh-app-boot'
 
+import type { PluginInventoryView } from '../client-huaanwork/rpc-types.ts'
 import type { DesktopPnpm, DesktopPnpmHandle } from '../pnpm.ts'
 import { DESKTOP_PACKAGE_NAMES } from '../product-identity.ts'
 import {
@@ -77,6 +78,66 @@ export const RESTART_CANCELLED_MESSAGES = {
 
 export function listPlugins(storageRoot: string): { bundles: string[] } {
   return { bundles: readBundleList(storageRoot) }
+}
+
+export function readPluginInventory(profileDir: string, scope: string): PluginInventoryView {
+  let source: string
+  try {
+    source = readFileSync(join(profileDir, 'package.json'), 'utf8')
+  } catch (error: unknown) {
+    const errno = (error as NodeJS.ErrnoException | null)?.code
+    if (errno === 'ENOENT') {
+      return {
+        scope,
+        basis: 'template',
+        bundles: [...new Set(fallbackProfileBundles())],
+        immutable: [...IMMUTABLE_BUNDLES],
+        dependencyNames: [],
+      }
+    }
+    throw new Error(`plugin manifest could not be read (${typeof errno === 'string' ? errno : 'unknown'})`)
+  }
+
+  let manifest: unknown
+  try {
+    manifest = JSON.parse(source)
+  } catch {
+    throw new Error('plugin manifest could not be parsed as JSON')
+  }
+  if (!isPlainObject(manifest)) throw new Error('plugin manifest root must be a plain object')
+  const dsh = manifest.dsh
+  if (dsh !== undefined && !isPlainObject(dsh)) throw new Error('plugin manifest dsh must be a plain object')
+  const profile = dsh?.profile
+  if (profile !== undefined && !isPlainObject(profile)) {
+    throw new Error('plugin manifest dsh.profile must be a plain object')
+  }
+  const dependencies = manifest.dependencies
+  if (dependencies !== undefined && !isPlainObject(dependencies)) {
+    throw new Error('plugin manifest dependencies must be a plain object')
+  }
+
+  const rawBundles = profile?.bundles
+  let bundles: string[] = []
+  if (rawBundles !== undefined) {
+    if (!Array.isArray(rawBundles)) throw new Error('plugin manifest dsh.profile.bundles must be an array')
+    for (const item of rawBundles) {
+      if (typeof item !== 'string' || item.trim().length === 0) {
+        throw new Error('plugin manifest dsh.profile.bundles entries must be non-blank strings')
+      }
+    }
+    bundles = [...new Set(rawBundles)]
+  }
+  return {
+    scope,
+    basis: 'manifest',
+    bundles,
+    immutable: [...IMMUTABLE_BUNDLES],
+    dependencyNames: dependencies === undefined ? [] : Object.keys(dependencies),
+  }
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function readBundleList(storageRoot: string): string[] {

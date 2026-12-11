@@ -82,6 +82,7 @@ function makeCtx(home: string, logs: string[] = []) {
   return {
     dshHome: home,
     profileDir: home,
+    pluginInventoryScope: 'fixture-scope',
     workspaceRoot: { current: home },
     emit: () => {},
     logger: (message: string) => { logs.push(message) },
@@ -706,6 +707,7 @@ describe('automations-store 写路径与纯函数', () => {
     const ctx = {
       dshHome: home,
       profileDir: home,
+      pluginInventoryScope: 'fixture-scope',
       workspaceRoot: { current: home },
       emit: () => {},
       logger: () => {},
@@ -1023,6 +1025,7 @@ describe('automations-store 写路径与纯函数', () => {
     const ctx = {
       dshHome,
       profileDir,
+      pluginInventoryScope: 'fixture-scope',
       workspaceRoot: { current: dshHome },
       emit: () => {},
       logger: () => {},
@@ -1699,6 +1702,7 @@ describe('automation.deleteRun (Task 9)', () => {
     const ctx = {
       dshHome,
       profileDir,
+      pluginInventoryScope: 'fixture-scope',
       workspaceRoot: { current: dshHome },
       emit: () => {},
       logger: () => {},
@@ -1746,6 +1750,7 @@ describe('automation.deleteRun (Task 9)', () => {
     const ctx = {
       dshHome,
       profileDir,
+      pluginInventoryScope: 'fixture-scope',
       workspaceRoot: { current: dshHome },
       emit: () => {},
       logger: () => {},
@@ -1783,6 +1788,7 @@ describe('automation.deleteRun (Task 9)', () => {
     const ctx = {
       dshHome,
       profileDir,
+      pluginInventoryScope: 'fixture-scope',
       workspaceRoot: { current: dshHome },
       emit: () => {},
       logger: () => {},
@@ -1835,6 +1841,7 @@ describe('automation.deleteRun (Task 9)', () => {
         {
           dshHome,
           profileDir,
+          pluginInventoryScope: 'fixture-scope',
           workspaceRoot: { current: dshHome },
           emit: () => {},
           logger: () => {},
@@ -1959,6 +1966,7 @@ describe('automation deletion anchor and guard (Task 7)', () => {
     const ctx = {
       dshHome,
       profileDir,
+      pluginInventoryScope: 'fixture-scope',
       workspaceRoot: { current: dshHome },
       emit: () => {},
       logger: () => {},

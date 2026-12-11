@@ -1,4 +1,6 @@
 import { spawnSync } from 'node:child_process'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
@@ -10,6 +12,7 @@ import { withDesktopPnpmPolicy } from '../../src/pnpm-policy.ts'
 import { DesktopProfileCheckpoint } from '../../src/profile-checkpoint.ts'
 import {
   addPlugin,
+  fallbackProfileBundles,
   IMMUTABLE_BUNDLES,
   PluginCommandError,
   removePlugin,
@@ -24,7 +27,7 @@ import {
   sweepOrphanMarketArtifacts,
 } from '../../src/huaanwork-host/market/artifacts.ts'
 import { readTarballPackageJson } from '../../src/huaanwork-host/market/install.ts'
-import { ROUTE_TABLE, RouteError, type RouteContext } from '../../src/huaanwork-host/routes.ts'
+import { ROUTE_TABLE, RouteError, handleHuaanworkRequest, type RouteContext } from '../../src/huaanwork-host/routes.ts'
 import {
   createMarketSandbox,
   disposeAllMarketSandboxes,
@@ -122,6 +125,230 @@ function makeCtx(
     desktopPnpm: { runPlugin: vi.fn(runPlugin), run },
   }
 }
+
+function pluginListRoute() {
+  const route = ROUTE_TABLE.find((item) => item.method === 'plugin.list')
+  if (!route) throw new Error('missing plugin.list')
+  return route
+}
+
+function makeInventoryCtx(home: string, scope = 'inventory-test') {
+  return {
+    ...makeCtx(home, () => completedHandle()),
+    dshHome: home,
+    workspaceRoot: { current: home },
+    emit() {},
+    pluginInventoryScope: scope,
+  }
+}
+
+function listInventory(home: string, scope = 'inventory-test') {
+  return pluginListRoute().handler(
+    { params: {}, body: undefined, query: new URLSearchParams() },
+    makeInventoryCtx(home, scope),
+  )
+}
+
+describe('plugin inventory', () => {
+  test('plugin.list reads local inventory without a market provider', async () => {
+    const home = makeHome()
+    writeFileSync(join(home, 'package.json'), JSON.stringify({
+      dependencies: { 'dependency-only': 'file:/not-exposed/plugin.tgz' },
+      dsh: { profile: { bundles: ['local-plugin', 'local-plugin'] } },
+    }))
+    const route = ROUTE_TABLE.find(item => item.method === 'plugin.list')
+    if (!route) throw new Error('missing plugin.list')
+    const ctx = {
+      ...makeCtx(home, () => completedHandle()),
+      dshHome: home,
+      workspaceRoot: { current: home },
+      emit() {},
+      pluginInventoryScope: 'inventory-test-a',
+    }
+    const result = await route.handler({ params: {}, body: undefined, query: new URLSearchParams() }, ctx)
+    expect(result).toEqual({
+      scope: 'inventory-test-a', basis: 'manifest',
+      bundles: ['local-plugin'], dependencyNames: ['dependency-only'],
+      immutable: [...IMMUTABLE_BUNDLES],
+    })
+    expect(Object.keys(result as Record<string, unknown>).sort()).toEqual(
+      ['scope', 'basis', 'bundles', 'immutable', 'dependencyNames'].sort(),
+    )
+    expect(JSON.stringify(result)).not.toContain('/not-exposed/')
+    expect(ctx.desktopPnpm.runPlugin).not.toHaveBeenCalled()
+  })
+
+  test.each([
+    {
+      name: 'empty bundles',
+      manifest: { dsh: { profile: { bundles: [] } } },
+      bundles: [],
+      dependencyNames: [],
+    },
+    {
+      name: 'only bundles',
+      manifest: { dsh: { profile: { bundles: ['bundle-only'] } } },
+      bundles: ['bundle-only'],
+      dependencyNames: [],
+    },
+    {
+      name: 'only dependencies',
+      manifest: { dependencies: { 'dependency-only': '1.0.0' } },
+      bundles: [],
+      dependencyNames: ['dependency-only'],
+    },
+    {
+      name: 'ordinary manifest with omitted inventory fields',
+      manifest: { name: 'ordinary-manifest' },
+      bundles: [],
+      dependencyNames: [],
+    },
+  ])('plugin.list projects $name', async ({ manifest, bundles, dependencyNames }) => {
+    const home = makeHome()
+    writeFileSync(join(home, 'package.json'), JSON.stringify(manifest))
+
+    await expect(listInventory(home)).resolves.toEqual({
+      scope: 'inventory-test',
+      basis: 'manifest',
+      bundles,
+      immutable: [...IMMUTABLE_BUNDLES],
+      dependencyNames,
+    })
+  })
+
+  test('plugin.list uses the deduped template only for a missing manifest', async () => {
+    const home = makeHome()
+
+    await expect(listInventory(home, 'missing-manifest')).resolves.toEqual({
+      scope: 'missing-manifest',
+      basis: 'template',
+      bundles: [...new Set(fallbackProfileBundles())],
+      immutable: [...IMMUTABLE_BUNDLES],
+      dependencyNames: [],
+    })
+  })
+
+  test('plugin.list keeps immutable protection broader than the actual manifest', async () => {
+    const home = makeHome()
+    writeProfile(home, ['local-only'])
+
+    const result = await listInventory(home) as { bundles: string[]; immutable: string[] }
+    expect(result.bundles).toEqual(['local-only'])
+    expect(result.immutable).toEqual([...IMMUTABLE_BUNDLES])
+    expect(result.immutable.length).toBeGreaterThan(result.bundles.length)
+  })
+
+  test('plugin.list preserves the malformed JSON read failure without exposing input', async () => {
+    const home = makeHome()
+    writeFileSync(join(home, 'package.json'), '{"dependencies":{"x":file:/tmp/secret-key}}')
+
+    const error = await listInventory(home).catch((cause: unknown) => cause)
+    expect(error).toMatchObject({ status: 400, code: 'store-error' })
+    const message = error instanceof Error ? error.message : ''
+    expect(message).toBe('plugin manifest could not be parsed as JSON')
+    expect(message).not.toContain('file:/tmp/')
+    expect(message).not.toContain('secret-key')
+  })
+
+  test.each([
+    { name: 'null', value: null },
+    { name: 'array', value: [] },
+    { name: 'string', value: 'root' },
+    { name: 'number', value: 1 },
+    { name: 'boolean', value: true },
+  ])('plugin.list rejects a $name manifest root', async ({ value }) => {
+    const home = makeHome()
+    writeFileSync(join(home, 'package.json'), JSON.stringify(value))
+
+    await expect(listInventory(home)).rejects.toMatchObject({ status: 400, code: 'store-error' })
+  })
+
+  test.each([
+    { name: 'dsh null', manifest: { dsh: null } },
+    { name: 'dsh array', manifest: { dsh: [] } },
+    { name: 'dsh string', manifest: { dsh: 'invalid' } },
+    { name: 'dsh number', manifest: { dsh: 1 } },
+    { name: 'profile null', manifest: { dsh: { profile: null } } },
+    { name: 'profile array', manifest: { dsh: { profile: [] } } },
+    { name: 'profile string', manifest: { dsh: { profile: 'invalid' } } },
+    { name: 'profile boolean', manifest: { dsh: { profile: true } } },
+    { name: 'dependencies null', manifest: { dependencies: null } },
+    { name: 'dependencies array', manifest: { dependencies: [] } },
+    { name: 'dependencies string', manifest: { dependencies: 'invalid' } },
+    { name: 'dependencies number', manifest: { dependencies: 1 } },
+  ])('plugin.list rejects non-plain $name', async ({ manifest }) => {
+    const home = makeHome()
+    writeFileSync(join(home, 'package.json'), JSON.stringify(manifest))
+
+    await expect(listInventory(home)).rejects.toMatchObject({ status: 400, code: 'store-error' })
+  })
+
+  test.each([
+    { name: 'string', bundles: 'local-plugin' },
+    { name: 'null', bundles: null },
+    { name: 'object', bundles: {} },
+    { name: 'number item', bundles: ['valid', 1] },
+    { name: 'null item', bundles: [null] },
+    { name: 'boolean item', bundles: [true] },
+    { name: 'empty item', bundles: [''] },
+    { name: 'whitespace item', bundles: ['   '] },
+  ])('plugin.list rejects $name bundles', async ({ bundles }) => {
+    const home = makeHome()
+    writeFileSync(join(home, 'package.json'), JSON.stringify({ dsh: { profile: { bundles } } }))
+
+    await expect(listInventory(home)).rejects.toMatchObject({ status: 400, code: 'store-error' })
+  })
+
+  test('plugin.list sanitizes non-ENOENT manifest read failures', async () => {
+    const home = makeHome()
+    // A directory at package.json gives a real EISDIR/EPERM read failure without
+    // relying on chmod permission semantics (which differ for root and Windows).
+    mkdirSync(join(home, 'package.json'))
+
+    const error = await listInventory(home).catch((cause: unknown) => cause)
+    expect(error).toMatchObject({ status: 400, code: 'store-error' })
+    const message = error instanceof Error ? error.message : ''
+    expect(message).toMatch(/^plugin manifest could not be read \((?:EISDIR|EPERM|EACCES)\)$/u)
+    expect(message).not.toContain(home)
+  })
+
+  test('plugin.list scope is stable within one holders assembly and differs across assemblies', async () => {
+    const home = makeHome()
+    writeProfile(home, ['local-plugin'])
+    const { Context } = await import('@deepseek-ai/cordis')
+    const { createHuaanworkEventHub } = await import('../../src/huaanwork-host/events.ts')
+    const { installHuaanworkHolders } = await import('../../src/huaanwork-host/holders.ts')
+    const hub = createHuaanworkEventHub()
+    const previousProfile = process.env.HUAANWORK_PROFILE_DIR
+    const config = { dshHome: home, profileDir: home, workspaceRoot: home }
+    const readWith = async (ctx: RouteContext): Promise<{ scope: string }> =>
+      await pluginListRoute().handler(
+        { params: {}, body: undefined, query: new URLSearchParams() },
+        ctx,
+      ) as { scope: string }
+
+    try {
+      const firstCtx = installHuaanworkHolders(new Context(), config, hub, async () => false)
+      expect(firstCtx.pluginInventoryScope).toEqual(expect.any(String))
+      const first = await readWith(firstCtx)
+      const repeated = await readWith(firstCtx)
+      const secondCtx = installHuaanworkHolders(new Context(), config, hub, async () => false)
+      const second = await readWith(secondCtx)
+
+      expect(first.scope).toBe(firstCtx.pluginInventoryScope)
+      expect(repeated.scope).toBe(first.scope)
+      expect(second.scope).toBe(secondCtx.pluginInventoryScope)
+      expect(second.scope).not.toBe(first.scope)
+      expect(first.scope.length).toBeGreaterThan(0)
+      expect(JSON.stringify(first)).not.toContain(home)
+      expect(JSON.stringify(second)).not.toContain(home)
+    } finally {
+      hub.dispose()
+      if (previousProfile === undefined) delete process.env.HUAANWORK_PROFILE_DIR
+      else process.env.HUAANWORK_PROFILE_DIR = previousProfile
+    }
+  })
+})
 
 describe('plugin add/remove', () => {
   test('add 拒绝远程来源,且不调用 runPlugin、不改 profile', async () => {
@@ -316,6 +543,7 @@ describe('plugin add/remove', () => {
     const ctx = {
       dshHome: profileDir,
       profileDir,
+      pluginInventoryScope: 'fixture-scope',
       workspaceRoot: { current: profileDir },
       emit: () => {},
       logger: () => {},
@@ -342,6 +570,48 @@ describe('plugin add/remove', () => {
       body: { source: pluginDir },
       query: new URLSearchParams(),
     }, ctx)).rejects.toMatchObject({ status: 409, code: 'pnpm-busy' })
+  })
+
+  test('C21a: plugin.add 写盘后 requestRestart 异常仍回 HTTP400 plugin-error', async () => {
+    const profileDir = makeHome()
+    writeProfile(profileDir, ['base'])
+    const pluginDir = writePluginDir(makeHome(), 'demo')
+    const mutation = makeCtx(profileDir, () => {
+      writeProfile(profileDir, ['base', 'demo'])
+      return completedHandle()
+    })
+    mutation.requestRestart.mockRejectedValue(new Error('native restart failed after write'))
+    const ctx: RouteContext = {
+      ...mutation,
+      dshHome: profileDir,
+      pluginInventoryScope: 'c21a-scope',
+      workspaceRoot: { current: profileDir },
+      emit: () => {},
+    }
+    let baseUrl = ''
+    const server = createServer((req, res) => {
+      void handleHuaanworkRequest(req, res, ctx, () => baseUrl)
+    })
+    await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', resolveListen))
+    baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    try {
+      const response = await fetch(`${baseUrl}/huaanwork/plugin/add`, {
+        method: 'POST',
+        headers: { Origin: baseUrl, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ source: pluginDir }),
+      })
+      expect(response.status).toBe(400)
+      expect(await response.json()).toEqual({
+        error: { code: 'plugin-error', message: 'native restart failed after write' },
+      })
+      expect(JSON.parse(readFileSync(join(profileDir, 'package.json'), 'utf8')).dsh.profile.bundles)
+        .toEqual(['base', 'demo'])
+      expect(ctx.desktopPnpm?.runPlugin).toHaveBeenCalledTimes(1)
+    } finally {
+      await new Promise<void>((resolveClose, rejectClose) => {
+        server.close(error => error ? rejectClose(error) : resolveClose())
+      })
+    }
   })
 
   test('runPlugin 失败时不重启,profile 不被本函数改写', async () => {

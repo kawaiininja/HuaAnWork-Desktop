@@ -25,6 +25,7 @@ function makeRouteCtx(registry: SubagentRunRegistry): RouteContext {
   return {
     dshHome: '/tmp/huaanwork-dsh',
     profileDir: '/tmp/huaanwork-profile',
+    pluginInventoryScope: 'fixture-scope',
     workspaceRoot: { current: '/tmp/huaanwork-workspace' },
     emit: () => undefined,
     logger: () => undefined,

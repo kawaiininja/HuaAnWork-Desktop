@@ -189,6 +189,7 @@ function routeCtxForTest(): RouteContext {
   return {
     dshHome: '/tmp/huaanwork-turn-anchors-dsh',
     profileDir: '/tmp/huaanwork-turn-anchors-profile',
+    pluginInventoryScope: 'fixture-scope',
     workspaceRoot: { current: '/tmp/huaanwork-turn-anchors-workspace' },
     emit: () => undefined,
     logger: () => undefined,

@@ -307,16 +307,13 @@ function describeManifestValue(value: unknown): string {
 }
 
 /**
- * P19(Task 6.9):已验签清单的 `files` 形状守卫(数组 + 每个条目是非数组对象)。
+ * P19(Task 6.9):已验签清单的 `files` 形状守卫(数组、条目对象、投影字段与
+ * `(name,version)` 唯一性)。验签只保证**字节与信封**可信,不保证结构可消费;
+ * 此处 fail-closed 拒绝整份清单并给出具名错误码,且在持久化 max revision 前执行。
+ * tarballPath 不在此分类,仍由 preview/execute 的 resolveSameOriginUrl 同源钉扎。
  *
- * 验签只保证**字节与信封**可信,不保证结构可消费:routes.ts 的两处消费点
- * (`.find` ~:142 / `.map` ~:195)对非数组会抛裸 TypeError(`.find is not a function`),
- * 条目非对象则在 `file.name` 解引用时抛 TypeError —— 到了 toRouteError 只会变成
- * 500 internal + 通用文案,不可诊断。此处 fail-closed 拒绝整份清单,错误码具名。
- *
- * 口径分工(不与 Task 6.3 的 sha256 形状预检重复):本层管「清单结构能不能被消费」
- * (结构边界,拒绝整份清单);install.ts 管「被选中条目的 sha256 能不能当暂存名与
- * 校验值」(安装边界,只针对被选中的那一条)。两者都在各自的信任边界上判一次。
+ * install.ts 仍在安装边界重验被选中条目的 sha256 与实际制品字节;本层守卫不替代
+ * 下载后的 SHA-256 比对、零依赖/无脚本预检或离线安装门。
  */
 function assertManifestFilesShape(files: unknown): asserts files is readonly MarketManifestFile[] {
   if (!Array.isArray(files)) {
@@ -326,6 +323,7 @@ function assertManifestFilesShape(files: unknown): asserts files is readonly Mar
       'market-manifest-files',
     )
   }
+  const seen = new Map<string, Set<string>>()
   for (const [index, entry] of files.entries()) {
     if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
       throw new MarketFetchError(
@@ -334,6 +332,29 @@ function assertManifestFilesShape(files: unknown): asserts files is readonly Mar
         'market-manifest-files',
       )
     }
+    const { name, version, sha256, size } = entry as Record<string, unknown>
+    if (
+      typeof name !== 'string' || name.trim().length === 0
+      || typeof version !== 'string' || version.trim().length === 0
+      || typeof sha256 !== 'string' || !/^[0-9a-fA-F]{64}$/u.test(sha256)
+      || typeof size !== 'number' || !Number.isSafeInteger(size) || size < 0
+    ) {
+      throw new MarketFetchError(
+        `已验签清单的 files[${String(index)}] 的 name/version/sha256/size 字段不合法:清单结构不可消费,已拒绝整份清单,其中任何 sha256 均不被采用`,
+        502,
+        'market-manifest-files',
+      )
+    }
+    const versions = seen.get(name)
+    if (versions?.has(version) === true) {
+      throw new MarketFetchError(
+        `已验签清单的 files[${String(index)}] 与先前条目重复 (name,version):清单结构不可消费,已拒绝整份清单,其中任何 sha256 均不被采用`,
+        502,
+        'market-manifest-files',
+      )
+    }
+    if (versions === undefined) seen.set(name, new Set([version]))
+    else versions.add(version)
   }
 }
 

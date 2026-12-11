@@ -126,6 +126,7 @@ function makeHarness(current?: string): Harness {
   const routeCtx: RouteContext = {
     dshHome,
     profileDir,
+    pluginInventoryScope: 'fixture-scope',
     workspaceRoot: { current: current ?? neutral },
     emit(event) {
       events.push(event)

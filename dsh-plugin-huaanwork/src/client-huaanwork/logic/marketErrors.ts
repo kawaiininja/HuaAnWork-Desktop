@@ -34,6 +34,8 @@ export type MarketErrorKind =
   | "not-registered"
   | "unknown";
 
+export type MarketErrorSurface = "market" | "settings";
+
 /** 错误展示：标题 + 正文 + 是否可经本地安装旁路。 */
 export interface MarketErrorPresentation {
   readonly kind: MarketErrorKind;
@@ -86,10 +88,24 @@ const NOT_REGISTERED_PRESENTATION: MarketErrorPresentation = {
   canBypass: false,
 };
 
+const SETTINGS_NOT_REGISTERED_PRESENTATION: MarketErrorPresentation = {
+  kind: "not-registered",
+  title: "插件市场未启用",
+  body: "当前市场来源为「禁用」，市场路由未注册，目录与安装均不可用。可在「设置」的「插件市场」中选择「华安内网市场」（huaanwork-market），保存并重启应用后启用；来源地址由部署方配置。",
+  canBypass: false,
+};
+
 const UNKNOWN_PRESENTATION: MarketErrorPresentation = {
   kind: "unknown",
   title: "市场操作失败",
   body: "操作失败，请稍后重试或联系市场管理员。",
+  canBypass: false,
+};
+
+const SETTINGS_UNKNOWN_PRESENTATION: MarketErrorPresentation = {
+  kind: "unknown",
+  title: "插件市场设置失败",
+  body: "设置操作失败，请稍后重试。",
   canBypass: false,
 };
 
@@ -132,7 +148,10 @@ export function classifyMarketError(code: string | undefined, status?: number): 
 }
 
 /** 分类 → 展示文案。fail-closed 类（verification/sha256/install-gate）恒 canBypass = false。 */
-export function marketErrorPresentation(kind: MarketErrorKind): MarketErrorPresentation {
+export function marketErrorPresentation(
+  kind: MarketErrorKind,
+  surface: MarketErrorSurface = "market",
+): MarketErrorPresentation {
   switch (kind) {
     case "unreachable":
       return UNREACHABLE_PRESENTATION;
@@ -145,14 +164,17 @@ export function marketErrorPresentation(kind: MarketErrorKind): MarketErrorPrese
     case "busy":
       return BUSY_PRESENTATION;
     case "not-registered":
-      return NOT_REGISTERED_PRESENTATION;
+      return surface === "settings" ? SETTINGS_NOT_REGISTERED_PRESENTATION : NOT_REGISTERED_PRESENTATION;
     default:
-      return UNKNOWN_PRESENTATION;
+      return surface === "settings" ? SETTINGS_UNKNOWN_PRESENTATION : UNKNOWN_PRESENTATION;
   }
 }
 
 /** 从（可能带 .code / .status 的）Error 值一步得到展示形态。 */
-export function presentMarketError(error: unknown): MarketErrorPresentation {
+export function presentMarketError(
+  error: unknown,
+  surface: MarketErrorSurface = "market",
+): MarketErrorPresentation {
   const code =
     error instanceof Error && typeof (error as { code?: unknown }).code === "string"
       ? (error as unknown as { code: string }).code
@@ -162,13 +184,14 @@ export function presentMarketError(error: unknown): MarketErrorPresentation {
       ? (error as unknown as { status: number }).status
       : undefined;
   const kind = classifyMarketError(code, status);
-  if (kind !== "unknown") return marketErrorPresentation(kind);
+  if (kind !== "unknown") return marketErrorPresentation(kind, surface);
   // unknown：附服务端原始信息（D12）——plugin-error 500 / pnpm-unavailable 503 /
   // market-package-not-found 404 等最常真实发生的失败全部落进此类，排障线索不得归零。
   // 截断（修复轮 N-6）：服务端 message 由 routes.ts 的具名错误类提供、已不含路径，
   // 但本函数无法约束未来的错误来源，故对透出到 UI 的原文设上限作纵深。
   const raw = error instanceof Error ? error.message.trim() : "";
-  if (raw === "") return UNKNOWN_PRESENTATION;
+  const unknownPresentation = surface === "settings" ? SETTINGS_UNKNOWN_PRESENTATION : UNKNOWN_PRESENTATION;
+  if (raw === "") return unknownPresentation;
   const message = raw.length > UNKNOWN_DETAIL_MAX_CHARS ? `${raw.slice(0, UNKNOWN_DETAIL_MAX_CHARS)}…` : raw;
-  return { ...UNKNOWN_PRESENTATION, body: `${UNKNOWN_PRESENTATION.body}（${message}）` };
+  return { ...unknownPresentation, body: `${unknownPresentation.body}（${message}）` };
 }

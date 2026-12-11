@@ -243,18 +243,29 @@ export async function rpcCall<T>(method: string, params?: unknown): Promise<T> {
     response = await fetch(route.path + queryString, init)
   } catch (err) {
     const name = (err as { name?: string } | null)?.name
-    if (name === 'AbortError' || name === 'TimeoutError') {
-      throw new Error(`请求超时(${timeoutMs / 1000}s)`)
+    const message = name === 'AbortError' || name === 'TimeoutError'
+      ? `请求超时(${timeoutMs / 1000}s)`
+      : err instanceof Error ? err.message : String(err)
+    const error = new Error(message) as Error & { code?: string; status?: number; uncertainOutcome?: boolean }
+    if (err instanceof Error) {
+      const source = err as Error & { code?: unknown; status?: unknown }
+      if (typeof source.code === 'string') error.code = source.code
+      if (typeof source.status === 'number') error.status = source.status
     }
-    throw err
+    // fetch 已发出后无法证明 Host 未执行写操作。通用读取层只附加事实，
+    // 档案写是否按 unknown 呈现由 marketApi 的白名单最终裁定。
+    error.uncertainOutcome = true
+    throw error
   }
   const payload = await response.json().catch(() => undefined) as ErrorEnvelope | undefined
   if (!response.ok) {
     const message = payload?.error?.message ?? `HTTP ${response.status}`
-    const error = new Error(message) as Error & { code?: string }
+    const error = new Error(message) as Error & { code?: string; status?: number; uncertainOutcome?: boolean }
     if (payload?.error?.code !== undefined) {
       error.code = payload.error.code
     }
+    error.status = response.status
+    error.uncertainOutcome = payload?.error?.code === 'plugin-error'
     throw error
   }
   return payload as T

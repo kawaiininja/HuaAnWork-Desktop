@@ -12,6 +12,18 @@
  */
 
 import type { CatalogSnapshot } from 'dsh-community-market/contracts'
+import type { MarketArtifactSummary } from '../../client-huaanwork/logic/market.ts'
+import type { MarketManifestFile } from './verify.ts'
+
+/** 已验签 files 的响应投影：只暴露卡片所需字段，制品 URL 仍由 preview 同源解析。 */
+export function projectCatalogArtifacts(files: readonly MarketManifestFile[]): MarketArtifactSummary[] {
+  return files.map(file => ({
+    name: file.name,
+    version: file.version,
+    sha256: file.sha256.toLowerCase(),
+    size: file.size,
+  }))
+}
 
 /** canonical 内网源身份(单源裁定;多源为 M6 裁定不实现的升级路径,见 `docs/market-upgrade-paths.md`)。 */
 export const HUAANWORK_MARKET_SOURCE_RECORD_ID = 'huaanwork-intranet' as const

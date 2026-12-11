@@ -89,6 +89,7 @@ function makeRouteCtx(root: string): RouteContext {
   return {
     dshHome: join(root, 'dsh'),
     profileDir: root,
+    pluginInventoryScope: 'fixture-scope',
     workspaceRoot: { current: join(root, 'workspace') },
     emit: () => undefined,
     logger: () => undefined,

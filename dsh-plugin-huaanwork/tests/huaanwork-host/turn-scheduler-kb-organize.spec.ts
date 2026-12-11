@@ -158,6 +158,7 @@ function makeRouteCtx(root: string): RouteContext {
   return {
     dshHome: join(root, 'dsh'),
     profileDir: root,
+    pluginInventoryScope: 'fixture-scope',
     workspaceRoot: { current: join(root, 'workspace') },
     emit: () => undefined,
     logger: () => undefined,
@@ -282,6 +283,7 @@ function makeSendHarness() {
   const routeCtx: RouteContext = {
     dshHome: join(profile, 'dsh'),
     profileDir: profile,
+    pluginInventoryScope: 'fixture-scope',
     workspaceRoot: { current: workspace },
     emit: (event) => {
       events.push(event)

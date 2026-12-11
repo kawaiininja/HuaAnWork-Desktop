@@ -537,6 +537,7 @@ async function createHarness(options: HarnessOptions = {}): Promise<Harness> {
   const routeCtx = {
     dshHome,
     profileDir,
+    pluginInventoryScope: 'fixture-scope',
     workspaceRoot: { current: join(root, 'workspace') },
     emit: (event: RpcEvent) => events.push(event),
     logger,

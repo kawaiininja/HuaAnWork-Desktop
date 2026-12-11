@@ -1,3 +1,4 @@
+import type { PluginInventoryView } from "../rpc-types.ts";
 import type { MarketErrorPresentation } from "./marketErrors.ts";
 
 /**
@@ -43,12 +44,23 @@ export interface MarketStateView {
 /** 三条取数（state/catalog/installations）共用的加载态。 */
 export type MarketLoadState = "loading" | "ready" | "error";
 
+export interface MarketArtifactSummary {
+  name: string;
+  version: string;
+  sha256: string;
+  size: number;
+}
+
 /** GET /api/huaanwork-market/catalog —— CatalogSnapshot 展示形态（items 为 provider-page item）。 */
 export interface MarketCatalogItem {
-  id?: string;
-  name?: string;
+  id: string;
+  name: string;
   displayName?: string;
   summary?: string;
+  description?: string;
+  categories?: string[];
+  package?: { registry: "npm"; name: string };
+  latestVersion?: string;
 }
 
 export interface MarketCatalogView {
@@ -64,6 +76,64 @@ export interface MarketCatalogView {
   };
   items: MarketCatalogItem[];
   page: { total?: number };
+  revision: number;
+  artifacts: MarketArtifactSummary[];
+}
+
+export type MarketBrowseTab = "all" | "installable" | "installed";
+
+export type MarketCardState =
+  | "available"
+  | "installed"
+  | "dependency-only"
+  | "unknown"
+  | "no-artifact";
+
+export interface MarketCard {
+  item: MarketCatalogItem;
+  packageName: string;
+  artifact: MarketArtifactSummary | null;
+  state: MarketCardState;
+}
+
+/** 将同一份已验签目录与独立读取的本地清单投影成卡片，不用远端字段伪造本地事实。 */
+export function projectMarketCards(
+  catalog: MarketCatalogView,
+  inventory: PluginInventoryView | null,
+): MarketCard[] {
+  return catalog.items.map((item) => {
+    const packageName = item.package?.name ?? item.name;
+    const latestVersion = item.latestVersion;
+    const artifact = latestVersion !== undefined
+      ? (catalog.artifacts.find((file) => file.name === packageName && file.version === latestVersion) ?? null)
+      : null;
+    const state: MarketCardState = inventory === null ? "unknown"
+      : inventory.bundles.includes(packageName) ? "installed"
+      : inventory.dependencyNames.includes(packageName) ? "dependency-only"
+      : artifact !== null ? "available" : "no-artifact";
+    return { item, packageName, artifact, state };
+  });
+}
+
+/** 当前卡片视图搜索：展示名、包名、目录名、摘要与描述，大小写不敏感。 */
+export function filterMarketCards(cards: readonly MarketCard[], query: string): MarketCard[] {
+  const normalized = query.trim().toLowerCase();
+  if (!normalized) return [...cards];
+  return cards.filter((card) => [
+    card.item.displayName ?? "",
+    card.packageName,
+    card.item.name,
+    card.item.summary ?? "",
+    card.item.description ?? "",
+  ].some((value) => value.toLowerCase().includes(normalized)));
+}
+
+/** 管理列表只来自去重后的 bundles；immutable 是保护集合，不是存在性来源。 */
+export function filterInstalledBundles(bundles: readonly string[], query: string): string[] {
+  const normalized = query.trim().toLowerCase();
+  const managed = [...new Set(bundles)];
+  if (!normalized) return managed;
+  return managed.filter((name) => name.toLowerCase().includes(normalized));
 }
 
 /** GET /api/huaanwork-market/installable 的单条可安装项。 */
@@ -173,7 +243,7 @@ export function installableLabel(item: Pick<MarketInstallableItem, "name" | "dis
 }
 
 /** 目录条目的展示名。 */
-export function catalogItemLabel(item: MarketCatalogItem): string {
+export function catalogItemLabel(item: Partial<MarketCatalogItem>): string {
   const display = item.displayName?.trim();
   return display && display.length > 0 ? display : (item.name ?? item.id ?? "未命名条目");
 }
@@ -188,7 +258,7 @@ export function filterInstallable(items: readonly MarketInstallableItem[], query
 }
 
 /** 目录条目过滤（同口径）。 */
-export function filterCatalogItems(items: readonly MarketCatalogItem[], query: string): MarketCatalogItem[] {
+export function filterCatalogItems(items: readonly Partial<MarketCatalogItem>[], query: string): Partial<MarketCatalogItem>[] {
   const normalized = query.trim().toLowerCase();
   if (!normalized) return [...items];
   return items.filter((item) =>

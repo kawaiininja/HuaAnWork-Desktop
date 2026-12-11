@@ -176,6 +176,7 @@ function makeRouteCtx(workspace: Workspace, runtime: KnowledgeRuntime, logs: str
   return {
     dshHome: workspace.dshHome,
     profileDir: workspace.profileDir,
+    pluginInventoryScope: 'fixture-scope',
     workspaceRoot: { current: join(workspace.root, 'workspace') },
     emit: () => undefined,
     logger: (message: string) => {

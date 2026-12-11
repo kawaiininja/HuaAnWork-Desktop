@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { test } from "vitest";
+import { expect, test } from "vitest";
+
+import type { PluginInventoryView } from "../../src/client-huaanwork/rpc-types.ts";
 
 import {
   catalogItemLabel,
@@ -10,6 +12,8 @@ import {
   describeMarketSourceHint,
   filterCatalogItems,
   filterInstallable,
+  filterInstalledBundles,
+  filterMarketCards,
   formatMarketSize,
   IMMUTABLE_REMOVE_REASON,
   immutableRemoveReason,
@@ -18,10 +22,12 @@ import {
   MARKET_TAB_LABELS,
   MARKET_TABS,
   parseImmutableBundles,
+  projectMarketCards,
   RESTART_CANCELLED_NOTICE,
   RESTART_CANCELLED_PENDING_NOTICE,
   RESTART_CANCELLED_REMOVED_NOTICE,
   shortSha256,
+  type MarketCatalogView,
   type MarketInstallableItem,
   type MarketStateView,
 } from "../../src/client-huaanwork/logic/market.ts";
@@ -72,6 +78,150 @@ test("filterCatalogItems matches name and summary", () => {
   const items = [{ name: "alpha" }, { name: "beta", summary: "报表导出" }];
   assert.deepEqual(filterCatalogItems(items, ""), items);
   assert.deepEqual(filterCatalogItems(items, "报表"), [{ name: "beta", summary: "报表导出" }]);
+});
+
+const inventory: PluginInventoryView = {
+  scope: "scope-a",
+  basis: "manifest",
+  bundles: ["installed-plugin"],
+  immutable: ["protected-not-present"],
+  dependencyNames: ["installed-plugin", "dependency-only"],
+};
+
+const catalog: MarketCatalogView = {
+  schemaVersion: "1.0.0",
+  source: {
+    sourceRecordId: "test",
+    providerId: "huaanwork-market",
+    adapterId: "test",
+    registrationKind: "built-in",
+    fetchedAt: "2026-12-09T00:00:00.000Z",
+    finalUrl: "http://127.0.0.1:1",
+  },
+  page: { total: 5 },
+  revision: 1,
+  items: [
+    { id: "one", name: "demo", latestVersion: "1.0.0", summary: "first" },
+    { id: "two", name: "demo", latestVersion: "2.0.0", summary: "second" },
+    { id: "intro", name: "intro-only", summary: "introduction" },
+    { id: "dep", name: "dependency-only", latestVersion: "1.0.0" },
+    { id: "local", name: "installed-plugin", latestVersion: "3.0.0" },
+  ],
+  artifacts: [
+    { name: "demo", version: "2.0.0", sha256: "b".repeat(64), size: 80 },
+    { name: "dependency-only", version: "1.0.0", sha256: "c".repeat(64), size: 10 },
+    { name: "installed-plugin", version: "3.0.0", sha256: "d".repeat(64), size: 10 },
+  ],
+};
+
+test("catalog item identity, version matching and local membership remain distinct", () => {
+  const cards = projectMarketCards(catalog, inventory);
+  expect(cards.map((card) => [card.item.id, card.state, card.artifact?.version ?? null])).toEqual([
+    ["one", "no-artifact", null],
+    ["two", "available", "2.0.0"],
+    ["intro", "no-artifact", null],
+    ["dep", "dependency-only", "1.0.0"],
+    ["local", "installed", "3.0.0"],
+  ]);
+  expect(projectMarketCards(catalog, null).every((card) => card.state === "unknown")).toBe(true);
+  expect(filterMarketCards(cards, " SECOND ").map((card) => card.item.id)).toEqual(["two"]);
+  expect(filterInstalledBundles(inventory.bundles, "protected")).toEqual([]);
+});
+
+const emptyInventory: PluginInventoryView = {
+  ...inventory,
+  bundles: [],
+  immutable: [],
+  dependencyNames: [],
+};
+
+test("projectMarketCards uses package.name and requires latestVersion for an exact artifact match", () => {
+  const packageCatalog: MarketCatalogView = {
+    ...catalog,
+    items: [
+      {
+        id: "renamed",
+        name: "catalog-display-name",
+        package: { registry: "npm", name: "actual-package" },
+        latestVersion: "1.0.0",
+      },
+      { id: "unversioned", name: "unversioned" },
+    ],
+    artifacts: [
+      { name: "actual-package", version: "1.0.0", sha256: "e".repeat(64), size: 20 },
+      { name: "unversioned", version: "1.0.0", sha256: "f".repeat(64), size: 20 },
+    ],
+  };
+  const cards = projectMarketCards(packageCatalog, emptyInventory);
+  expect(cards.map((card) => [card.item.id, card.packageName, card.state, card.artifact?.version ?? null])).toEqual([
+    ["renamed", "actual-package", "available", "1.0.0"],
+    ["unversioned", "unversioned", "no-artifact", null],
+  ]);
+});
+
+test("an installed package keeps every catalog version in the installed state", () => {
+  const versionCatalog: MarketCatalogView = {
+    ...catalog,
+    items: [
+      { id: "v1", name: "demo", latestVersion: "1.0.0" },
+      { id: "v2", name: "demo", latestVersion: "2.0.0" },
+    ],
+    artifacts: [
+      { name: "demo", version: "1.0.0", sha256: "a".repeat(64), size: 10 },
+      { name: "demo", version: "2.0.0", sha256: "b".repeat(64), size: 20 },
+    ],
+  };
+  const cards = projectMarketCards(versionCatalog, { ...emptyInventory, bundles: ["demo"] });
+  expect(cards.map((card) => [card.item.id, card.state, card.artifact?.version])).toEqual([
+    ["v1", "installed", "1.0.0"],
+    ["v2", "installed", "2.0.0"],
+  ]);
+});
+
+const richItem = {
+  id: "description",
+  name: "description-item",
+  categories: ["office", "documents"],
+  description: "A long description containing Description-Needle for search only.",
+};
+
+const searchCards = projectMarketCards({
+  ...catalog,
+  items: [
+    { id: "display", name: "alpha", displayName: "Visible Name" },
+    { id: "package", name: "fallback-name", package: { registry: "npm", name: "actual-package" } },
+    { id: "name", name: "Needle-Name" },
+    { id: "summary", name: "summary-item", summary: "Summary Needle" },
+    richItem,
+  ],
+  artifacts: [],
+}, emptyInventory);
+
+test.each([
+  { field: "displayName", query: " VISIBLE ", id: "display" },
+  { field: "packageName", query: "ACTUAL-PACKAGE", id: "package" },
+  { field: "item.name", query: "needle-name", id: "name" },
+  { field: "summary", query: "summary needle", id: "summary" },
+  { field: "description", query: "DESCRIPTION-NEEDLE", id: "description" },
+])("filterMarketCards searches $field", ({ query, id }) => {
+  expect(filterMarketCards(searchCards, query).map((card) => card.item.id)).toEqual([id]);
+});
+
+test("projectMarketCards preserves categories and long descriptions without inventing displayName", () => {
+  const card = searchCards.find((candidate) => candidate.item.id === "description");
+  expect(card?.item).toEqual(richItem);
+  expect(card?.item.displayName).toBeUndefined();
+});
+
+test("filterMarketCards only searches the supplied current view", () => {
+  const cards = projectMarketCards(catalog, inventory);
+  expect(filterMarketCards(cards.slice(0, 1), "second")).toEqual([]);
+  expect(filterMarketCards(cards.slice(1, 2), "second").map((card) => card.item.id)).toEqual(["two"]);
+});
+
+test("filterInstalledBundles deduplicates managed bundles and filters package names", () => {
+  expect(filterInstalledBundles(["alpha", "alpha", "Beta"], " ALPHA ")).toEqual(["alpha"]);
+  expect(filterInstalledBundles(["alpha", "alpha", "Beta"], "")).toEqual(["alpha", "Beta"]);
 });
 
 test("formatMarketSize renders B/KB/MB/GB", () => {
