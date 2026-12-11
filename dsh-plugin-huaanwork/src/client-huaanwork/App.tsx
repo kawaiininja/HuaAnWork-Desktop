@@ -24,7 +24,6 @@ import KnowledgeBaseView, { type KnowledgeEventPayload } from "./KnowledgeBaseVi
 import MarketView from "./MarketView.tsx";
 import ProjectsPanel, { ProjectCreateModal, createAndOpen } from "./ProjectsPanel.tsx";
 import Settings, {
-  PLUGIN_APPLY_FAIL,
   ModelChip,
   applySettingsModels,
   modelDisplayName,
@@ -33,6 +32,7 @@ import Settings, {
   type ModelSettingsPayload,
   type SettingsSection,
 } from "./Settings.tsx";
+import { usePluginMarket } from "./usePluginMarket.ts";
 import {
   GUARD_MODE_LABELS,
   commitGuardMode,
@@ -704,6 +704,7 @@ export default function App() {
   const [theme, setTheme] = useState<ThemePref>("system");
   const [username, setUsername] = useState("");
   const [authPhase, setAuthPhase] = useState<AuthPhase>("unknown");
+  const authed = authPhase === "logged-in";
   const [ready, setReady] = useState(false);
   const [sidecarDead, setSidecarDead] = useState(false);
   const [pluginFail, setPluginFail] = useState("");
@@ -2735,7 +2736,7 @@ export default function App() {
           // 执行进程没了，所有在途运行都不再可能回报 run-end；不清会让任务行、
           // 运行对话与工作区切换永久卡在「运行中」。
           setRunningRuns((prev) => (prev.size === 0 ? prev : new Map()));
-          if (!payload.ready && !sawReady.current) setPluginFail(PLUGIN_APPLY_FAIL);
+          if (!payload.ready && !sawReady.current) setPluginFail("启动失败：请检查插件或配置后重启应用");
           // 用户主动停止不是崩溃：中性脚注、不标失败（失败标签会拉起红色横幅）。
           const exitNotice = hostExitNotice(hostStoppedByUserRef.current);
           setChatTabs((prev) =>
@@ -3157,6 +3158,7 @@ export default function App() {
     const onKey = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey)) return;
       if (authPhaseRef.current !== "logged-in") return;
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
       const key = event.key.toLowerCase();
       if (key === "b") {
         event.preventDefault();
@@ -4816,9 +4818,23 @@ export default function App() {
     }
   }
 
+  const pluginMarket = usePluginMarket({
+    marketVisible: authed && view === "market",
+    settingsVisible: authed && settingsOpen && settingsSection === "plugins",
+  });
+
   function openSettings(section?: SettingsSection) {
     if (section) setSettingsSection(section);
     setSettingsOpen(true);
+  }
+
+  function openPluginMarketFromSettings() {
+    if (view !== "market") {
+      if (!requestViewChange("market")) return;
+      pluginMarket.controller.resetBrowse();
+    }
+    setSettingsOpen(false);
+    void refreshModelLabel();
   }
 
   async function logout() {
@@ -5122,7 +5138,11 @@ export default function App() {
               }}
             />
           ) : view === "market" ? (
-            <MarketView />
+            <MarketView
+              snapshot={pluginMarket.snapshot}
+              controller={pluginMarket.controller}
+              onOpenPluginSettings={() => openSettings("plugins")}
+            />
           ) : historyView ? (
             <HistoryDetailPane
               view={historyView}
@@ -5760,6 +5780,8 @@ export default function App() {
           }}
           keepAwakeUnavailable={keepAwakeUnavailable}
           onAgentsConfigSaved={() => setAgentChangeSignal((prev) => prev + 1)}
+          pluginMarket={pluginMarket}
+          onOpenPluginMarket={openPluginMarketFromSettings}
         />
       ) : null}
     </div>

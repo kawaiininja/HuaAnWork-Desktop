@@ -1,11 +1,17 @@
 // @vitest-environment jsdom
-import { act, createElement } from "react";
+import { act, createElement, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 
 vi.mock("../../src/client-huaanwork/api.ts", () => ({ rpcCall: vi.fn() }));
 
+import type { DesktopSettingsView } from "../../src/client/desktop-settings-api.ts";
 import { rpcCall } from "../../src/client-huaanwork/api.ts";
+import { type PluginMarketApi } from "../../src/client-huaanwork/logic/marketApi.ts";
+import {
+  createPluginMarketController,
+  type PluginMarketController,
+} from "../../src/client-huaanwork/logic/pluginMarketController.ts";
 import type { TestEmbeddingResult } from "../../src/client-huaanwork/rpc-types.ts";
 import Settings, {
   clampConcurrentTurns,
@@ -34,15 +40,73 @@ const rpc = vi.mocked(rpcCall);
 
 let root: Root | undefined;
 let container: HTMLDivElement | undefined;
+let activeController: PluginMarketController | undefined;
 
 type MountOverrides = {
   section?: SettingsSection;
   onSectionChange?: (section: SettingsSection) => void;
+  onClose?: () => void;
+  onOpenPluginMarket?: () => void;
+  marketApi?: Partial<PluginMarketApi>;
+  controller?: PluginMarketController;
 };
 
-function settingsProps(overrides: MountOverrides = {}) {
+function stubDesktopSettings(): DesktopSettingsView {
   return {
-    onClose: () => undefined,
+    current: "default",
+    profiles: [],
+    aa: { requested: false, effective: false },
+    market: { requested: "disabled", effective: "disabled", legacyDefaulted: false },
+    web: {
+      localUrl: `http://127.0.0.1:53000/?token=${"a".repeat(43)}`,
+      lanUrls: [],
+      lanState: "inactive",
+      lanError: null,
+      lanCaFingerprint: null,
+      lanCaUrls: [],
+    },
+  };
+}
+
+function createTestMarketController(overrides: Partial<PluginMarketApi> = {}): PluginMarketController {
+  const api: PluginMarketApi = {
+    inventory: vi.fn(async () => ({
+      scope: "settings-test",
+      basis: "manifest" as const,
+      bundles: [],
+      immutable: [],
+      dependencyNames: [],
+    })),
+    catalog: vi.fn(async () => {
+      throw new Error("catalog unused");
+    }),
+    state: vi.fn(async () => {
+      throw new Error("state unused");
+    }),
+    settings: vi.fn(async () => stubDesktopSettings()),
+    preview: vi.fn(async () => {
+      throw new Error("preview unused");
+    }),
+    installMarket: vi.fn(async () => ({ bundles: [] })),
+    installLocal: vi.fn(async () => ({ bundles: [] })),
+    remove: vi.fn(async () => ({ bundles: [] })),
+    selectMarket: vi.fn(async () => ({ accepted: true as const, restartRequired: true })),
+    restart: vi.fn(async () => ({ status: "accepted" as const })),
+    ...overrides,
+  };
+  return createPluginMarketController(api);
+}
+
+function SettingsHarness({
+  overrides,
+  controller,
+}: {
+  overrides: MountOverrides;
+  controller: PluginMarketController;
+}) {
+  const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
+  return createElement(Settings, {
+    onClose: overrides.onClose ?? (() => undefined),
     section: overrides.section ?? "model",
     onSectionChange: overrides.onSectionChange ?? (() => undefined),
     theme: "system" as const,
@@ -50,7 +114,9 @@ function settingsProps(overrides: MountOverrides = {}) {
     username: "tester",
     onChangePassword: async () => undefined,
     keepAwakeUnavailable: false,
-  };
+    pluginMarket: { snapshot, controller },
+    onOpenPluginMarket: overrides.onOpenPluginMarket ?? (() => undefined),
+  });
 }
 
 async function mountSettings(overrides: MountOverrides = {}): Promise<HTMLDivElement> {
@@ -58,17 +124,19 @@ async function mountSettings(overrides: MountOverrides = {}): Promise<HTMLDivEle
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
+  const controller = overrides.controller ?? createTestMarketController(overrides.marketApi);
+  activeController = controller;
   await act(async () => {
-    root!.render(createElement(Settings, settingsProps(overrides)));
+    root!.render(createElement(SettingsHarness, { overrides, controller }));
   });
   return container;
 }
 
 /** 同实例换 section 属性（App 的 settingsSection 就是这种更新方式，不重新挂载）。 */
 async function rerenderSettings(overrides: MountOverrides = {}): Promise<void> {
-  if (!root) throw new Error("settings not mounted");
+  if (!root || !activeController) throw new Error("settings not mounted");
   await act(async () => {
-    root!.render(createElement(Settings, settingsProps(overrides)));
+    root!.render(createElement(SettingsHarness, { overrides, controller: activeController! }));
   });
 }
 
@@ -184,6 +252,8 @@ afterEach(async () => {
   await act(async () => {
     root?.unmount();
   });
+  activeController?.dispose();
+  activeController = undefined;
   root = undefined;
   container?.remove();
   container = undefined;
@@ -744,4 +814,93 @@ it("renders stable Chinese for known test failures and only the masked error for
   result = { ok: false, errorCode: "mystery-code", error: "脱敏后的上游错误" };
   await clickButton(buttonByText(view, "测试连接"));
   expect(kbCard(view).querySelector(".kb-test-result")?.textContent ?? "").toContain("脱敏后的上游错误");
+});
+
+it("orders the six settings sections with 插件 and removes legacy model-pane copy", async () => {
+  rpc.mockImplementation(async (method) => (method === "settings.get" ? { ...BASE_SETTINGS } : {}));
+  const onOpenPluginMarket = vi.fn();
+  const controller = createTestMarketController();
+  controller.setVisible(false, true);
+
+  const view = await mountSettings({ section: "model", controller, onOpenPluginMarket });
+  expect([...view.querySelectorAll(".settings-nav button")].map((node) => node.textContent)).toEqual([
+    "账户",
+    "外观",
+    "模型",
+    "插件",
+    "质检",
+    "权限",
+  ]);
+  const modelPaneText = view.querySelector(".settings-pane")?.textContent ?? "";
+  expect(modelPaneText).not.toContain("本地安装");
+
+  await rerenderSettings({ section: "plugins", controller, onOpenPluginMarket });
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(view.textContent).toContain("管理插件市场的开关与来源");
+  expect(view.textContent).toContain("前往插件市场");
+  expect(view.textContent).not.toContain("已安装插件");
+  expect(view.textContent).not.toContain("从本地安装");
+  expect(view.querySelector('[role="switch"]')).not.toBeNull();
+
+  await clickButton(buttonByText(view, "前往插件市场"));
+  expect(onOpenPluginMarket).toHaveBeenCalledTimes(1);
+});
+
+it("wires useModalLayer onto Settings and locks closing/navigation while saving market source", async () => {
+  rpc.mockImplementation(async (method) => (method === "settings.get" ? { ...BASE_SETTINGS } : {}));
+  const onClose = vi.fn();
+  const onOpenPluginMarket = vi.fn();
+  let resolveSelect!: (value: { accepted: true; restartRequired: boolean }) => void;
+  const controller = createTestMarketController({
+    selectMarket: vi.fn(
+      () =>
+        new Promise<{ accepted: true; restartRequired: boolean }>((resolve) => {
+          resolveSelect = resolve;
+        }),
+    ),
+  });
+  controller.setVisible(false, true);
+
+  const view = await mountSettings({ section: "plugins", controller, onClose, onOpenPluginMarket });
+  await act(async () => {
+    await Promise.resolve();
+  });
+
+  // Unlocked: Escape closes Settings.
+  const dialog = view.querySelector(".settings-overlay");
+  expect(dialog?.getAttribute("role")).toBe("dialog");
+  expect(dialog?.getAttribute("aria-modal")).toBe("true");
+  await act(async () => {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  });
+  expect(onClose).toHaveBeenCalledTimes(1);
+  onClose.mockClear();
+
+  // Open source confirmation -> sourceLocked disables close, nav, and 前往插件市场.
+  const switchInput = view.querySelector('[role="switch"]') as HTMLInputElement;
+  await toggleCheckbox(switchInput, true);
+  expect(buttonByText(view, "关闭").disabled).toBe(true);
+  expect(buttonByText(view, "前往插件市场").disabled).toBe(true);
+  for (const navBtn of view.querySelectorAll<HTMLButtonElement>(".settings-nav button")) {
+    expect(navBtn.disabled).toBe(true);
+  }
+
+  // Start saving -> busy state keeps Settings locked even as selectMarket promise is in flight.
+  await clickButton(buttonByText(view, "保存并重启"));
+  await act(async () => {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  });
+  expect(onClose).not.toHaveBeenCalled();
+  expect(buttonByText(view, "关闭").disabled).toBe(true);
+
+  await act(async () => {
+    resolveSelect({ accepted: true, restartRequired: true });
+    await Promise.resolve();
+  });
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(buttonByText(view, "关闭").disabled).toBe(false);
 });

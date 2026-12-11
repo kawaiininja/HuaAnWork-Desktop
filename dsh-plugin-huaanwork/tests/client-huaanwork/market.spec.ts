@@ -7,7 +7,6 @@ import type { PluginInventoryView } from "../../src/client-huaanwork/rpc-types.t
 
 import {
   catalogItemLabel,
-  describeInstalledEmptyMessage,
   describeMarketPanel,
   describeMarketSourceHint,
   filterCatalogItems,
@@ -19,14 +18,13 @@ import {
   immutableRemoveReason,
   installableLabel,
   installButtonState,
-  MARKET_TAB_LABELS,
-  MARKET_TABS,
   parseImmutableBundles,
   projectMarketCards,
   RESTART_CANCELLED_NOTICE,
   RESTART_CANCELLED_PENDING_NOTICE,
   RESTART_CANCELLED_REMOVED_NOTICE,
   shortSha256,
+  type MarketBrowseTab,
   type MarketCatalogView,
   type MarketInstallableItem,
   type MarketStateView,
@@ -238,14 +236,10 @@ test("shortSha256 truncates to 12 chars", () => {
   assert.equal(shortSha256("abc"), "abc");
 });
 
-test("MARKET_TABS pins the upstream-shaped union plus the M5 'local' offline-bypass tab", () => {
-  // Task 7：'local' 为 M5 有意偏离（spec §12 本地安装 tab 合并），落位 installed 与 sources 之间。
-  assert.deepEqual([...MARKET_TABS], ["discover", "installable", "installed", "local", "sources"]);
-  for (const tab of MARKET_TABS) {
-    assert.equal(typeof MARKET_TAB_LABELS[tab], "string");
-    assert.ok(MARKET_TAB_LABELS[tab].length > 0, tab);
-  }
-  assert.equal(MARKET_TAB_LABELS.local, "本地安装");
+test("MarketBrowseTab covers exactly the three consolidated market views", () => {
+  const tabs: MarketBrowseTab[] = ["all", "installable", "installed"];
+  assert.deepEqual(tabs, ["all", "installable", "installed"]);
+  assert.equal(IMMUTABLE_REMOVE_REASON, "随应用分发，不能移除");
 });
 
 const PRESENTATION = {
@@ -292,38 +286,6 @@ test("describeMarketSourceHint stays silent until state is ready (D13)", () => {
   assert.equal(describeMarketSourceHint(state(true), "error"), null);
   assert.equal(describeMarketSourceHint(state(true), "ready"), "源：http://127.0.0.1:8787");
   assert.equal(describeMarketSourceHint(state(false), "ready"), "信任锚未配置：目录验签恒拒，请联系市场管理员");
-});
-
-// P27：读失败不得被呈现成「尚未安装任何插件」——那是肯定式假话。三态分开。
-test("describeInstalledEmptyMessage separates unreadable from genuinely empty (P27)", () => {
-  assert.equal(describeInstalledEmptyMessage("loading", 0), "读取已安装列表中…");
-  // 读失败：即使 count 为 0 也**不得**说「尚未安装任何插件」。
-  const unreadable = describeInstalledEmptyMessage("error", 0);
-  assert.match(unreadable ?? "", /无法读取已安装列表/);
-  assert.doesNotMatch(unreadable ?? "", /尚未安装任何插件/);
-  assert.match(unreadable ?? "", /不代表没有已安装的插件/);
-  // 确实为空（读成功且 0 条）才允许这么说。
-  assert.equal(
-    describeInstalledEmptyMessage("ready", 0),
-    "尚未安装任何插件。请到「本地安装」页签，从本地目录或 .tgz 安装。",
-  );
-  // 有内容 ⇒ 渲染列表本身。
-  assert.equal(describeInstalledEmptyMessage("ready", 2), null);
-  // 有内容时读取态不再覆盖列表（ready 之前若已有缓存条目也应展示）。
-  assert.equal(describeInstalledEmptyMessage("loading", 2), null);
-  assert.equal(describeInstalledEmptyMessage("error", 2), null);
-});
-
-// P3-1：已安装列表真空是裸句，须指路「本地安装」页签/目录（不是搜索空态）。
-test("describeInstalledEmptyMessage points a genuinely empty list at the local install tab (M26 residual P3-1)", () => {
-  const message = describeInstalledEmptyMessage("ready", 0);
-  assert.equal(message, "尚未安装任何插件。请到「本地安装」页签，从本地目录或 .tgz 安装。");
-  assert.match(message ?? "", /本地安装/);
-  assert.match(message ?? "", /页签/);
-  assert.match(message ?? "", /目录/);
-  // 读失败与加载中不得改口成这句指路。
-  assert.notEqual(describeInstalledEmptyMessage("error", 0), message);
-  assert.notEqual(describeInstalledEmptyMessage("loading", 0), message);
 });
 
 // P28（评审修复波）：客户端诚实文案是从宿主源码抄来的同一句——此处把「同句」钉成

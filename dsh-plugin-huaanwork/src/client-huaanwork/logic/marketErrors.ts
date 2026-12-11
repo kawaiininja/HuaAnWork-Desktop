@@ -6,19 +6,16 @@
  * ② 目录签名验签失败 —— fail-closed，无旁路；
  * ③ 制品 sha256 不符 —— fail-closed，无旁路。
  *
- * R23 收窄：验签/sha 失败**远程流程内绝不提供「仍要安装」绕过**；本地安装 tab
- * 是用户自主路径（Task 7 已并入 MarketView「本地安装」页签），unreachable 文案指路该页签。
+ * R23 收窄：验签/sha 失败**远程流程内绝不提供「仍要安装」绕过**；工具栏「从本地安装」
+ * 是用户自主路径，unreachable 文案分别按 `'market'` / `'settings'` 上下文给出引导。
  *
  * 评审 D10：provider 未启用（出厂默认 disabled ⇒ wrapper bundle 未加载 ⇒
  * market routes 未注册）时 webserver 对 `/api/huaanwork-market/*` 统一答
  * 404 `not-found`（或 frontend-static fallback 的无 code 404/405）——归为
  * not-registered 态，而非落进 unknown 的通用文案。
  *
- * M6 Task 5.1（债务 N-1 摘除）：来源选择入口已接入 `client-huaanwork/`
- * （MarketView「来源」页签内的 provider 开关，读/写走 M5 既有 desktop settings
- * route）。故该态文案不再声称「本界面无法切换」，改为指向本界面真实可达的
- * 「来源」页签与 provider 值；来源地址仍由部署方配置（spec §7.3），文案如实
- * 保留部署方口径。
+ * 来源设置已迁入「设置 → 插件」（MarketSourcePanel）：`'market'` 上下文指引前往
+ * 「设置 → 插件」检查开关，`'settings'` 上下文不自指自身路径而引导核对开关、重试或联系管理员。
  *
  * 评审 D12：unknown 不再丢弃诊断信息——服务端原始 message 附进正文；
  * `pnpm-busy`（plugins-host 的 asPnpmBusy 映射）走 busy 文案。
@@ -47,7 +44,14 @@ export interface MarketErrorPresentation {
 const UNREACHABLE_PRESENTATION: MarketErrorPresentation = {
   kind: "unreachable",
   title: "内网市场不可达",
-  body: "无法连接内网市场服务（宕机或网络不可达），远程安装暂不可用。可稍后重试，或切换到「本地安装」页签安装本地目录或 .tgz 插件（不经签名与 sha256 校验，风险披露见该页确认框）。",
+  body: "无法连接内网市场服务（宕机或网络不可达），远程安装暂不可用。可稍后重试，或点击工具栏「从本地安装」安装本地目录或 .tgz 插件（不经签名与 sha256 校验，风险披露见确认框）。",
+  canBypass: true,
+};
+
+const SETTINGS_UNREACHABLE_PRESENTATION: MarketErrorPresentation = {
+  kind: "unreachable",
+  title: "内网市场不可达",
+  body: "无法连接内网市场服务（宕机或网络不可达），来源与校验信息暂不可读取。请稍后重试，或前往插件市场使用「从本地安装」。",
   canBypass: true,
 };
 
@@ -81,17 +85,15 @@ const BUSY_PRESENTATION: MarketErrorPresentation = {
 
 const NOT_REGISTERED_PRESENTATION: MarketErrorPresentation = {
   kind: "not-registered",
-  title: "插件市场未启用",
-  // M6 Task 5.1：入口已落地（「来源」页签内的 provider 开关），文案指向真实路径；
-  // 不得再声称「尚未接入」，也不得给出本界面走不通的箭头导航（承 N-1 回归门）。
-  body: "当前市场来源为「禁用」，市场路由未注册，目录与安装均不可用。可在本页「来源」页签选择「华安内网市场」（huaanwork-market），确认并重启应用后启用；来源地址由部署方配置。",
+  title: "市场接口暂不可用",
+  body: "市场接口暂不可用，请前往「设置 → 插件」检查市场开关，或稍后重试。",
   canBypass: false,
 };
 
 const SETTINGS_NOT_REGISTERED_PRESENTATION: MarketErrorPresentation = {
   kind: "not-registered",
-  title: "插件市场未启用",
-  body: "当前市场来源为「禁用」，市场路由未注册，目录与安装均不可用。可在「设置」的「插件市场」中选择「华安内网市场」（huaanwork-market），保存并重启应用后启用；来源地址由部署方配置。",
+  title: "市场接口暂不可用",
+  body: "市场接口暂不可用，请核对当前市场开关状态、点击重试，或联系管理员检查部署配置。",
   canBypass: false,
 };
 
@@ -154,7 +156,7 @@ export function marketErrorPresentation(
 ): MarketErrorPresentation {
   switch (kind) {
     case "unreachable":
-      return UNREACHABLE_PRESENTATION;
+      return surface === "settings" ? SETTINGS_UNREACHABLE_PRESENTATION : UNREACHABLE_PRESENTATION;
     case "verification":
       return VERIFICATION_PRESENTATION;
     case "sha256":
