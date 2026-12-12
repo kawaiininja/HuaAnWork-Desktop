@@ -15,6 +15,7 @@ test("classifyMarketError maps wrapper codes to the three distinguished states",
   assert.equal(classifyMarketError("market-sha256-mismatch"), "sha256");
   assert.equal(classifyMarketError("market-execute-busy"), "busy");
   assert.equal(classifyMarketError("market-install-gate"), "install-gate");
+  assert.equal(classifyMarketError("invalid-package-identity"), "install-gate");
   assert.equal(classifyMarketError("market-artifact-origin"), "install-gate");
   assert.equal(classifyMarketError(undefined), "unknown");
   assert.equal(classifyMarketError("internal"), "unknown");
@@ -35,13 +36,23 @@ test("unregistered market routes classify as not-registered (D10)", () => {
   assert.equal(classifyMarketError(undefined), "unknown");
 });
 
-test("unreachable presentation offers the local-install bypass hint (Task 7: tab now exists)", () => {
-  const presentation = marketErrorPresentation("unreachable");
-  assert.equal(presentation.canBypass, true);
-  assert.match(presentation.body, /本地安装/);
-  assert.match(presentation.body, /本地目录或 \.tgz/);
-  // Task 6 的占位口径（「将在后续版本并入本页」）不得回潮。
-  assert.doesNotMatch(presentation.body, /后续版本/);
+test("unreachable presentation offers toolbar local install copy for both market and settings surfaces", () => {
+  const market = marketErrorPresentation("unreachable", "market");
+  assert.equal(market.canBypass, true);
+  assert.equal(
+    market.body,
+    "无法连接内网市场服务（宕机或网络不可达），远程安装暂不可用。可稍后重试，或点击工具栏「从本地安装」安装本地目录或 .tgz 插件（不经签名与 sha256 校验，风险披露见确认框）。",
+  );
+  assert.doesNotMatch(market.body, /页签/);
+  assert.doesNotMatch(market.body, /后续版本/);
+
+  const settings = marketErrorPresentation("unreachable", "settings");
+  assert.equal(settings.canBypass, true);
+  assert.equal(
+    settings.body,
+    "无法连接内网市场服务（宕机或网络不可达），来源与校验信息暂不可读取。请稍后重试，或前往插件市场使用「从本地安装」。",
+  );
+  assert.doesNotMatch(settings.body, /页签/);
 });
 
 test("verification failure is fail-closed with the mandated copy", () => {
@@ -56,25 +67,28 @@ test("sha256 mismatch is fail-closed with the mandated copy", () => {
   assert.equal(presentation.body, "插件文件校验失败，已拒绝安装。");
 });
 
-test("not-registered presentation points at the real in-app entry (M6 Task 5.1: N-1 retired)", () => {
-  const presentation = marketErrorPresentation("not-registered");
-  assert.equal(presentation.canBypass, false);
-  // 入口已落地（MarketView「来源」页签内的 provider 开关）：文案必须指向真实可达
-  // 路径与 provider 值，并诚实说明需要重启才生效。
-  assert.match(presentation.body, /来源/);
-  assert.match(presentation.body, /huaanwork-market/);
-  assert.match(presentation.body, /重启/);
-  // spec §7.3：来源地址仍由部署方配置（终端用户不改来源）。
-  assert.match(presentation.body, /部署方/);
-  // N-1 旧口径「华安工作台界面尚未接入该设置项」现在是假话（入口已在同一个界面
-  // 里），不得回潮；也不得给出本界面不存在的箭头导航路径。
-  assert.doesNotMatch(presentation.body, /尚未接入/);
-  assert.doesNotMatch(presentation.body, /→/);
+test("not-registered presentation differentiates market and settings surfaces without old tab copy", () => {
+  const market = marketErrorPresentation("not-registered", "market");
+  assert.equal(market.canBypass, false);
+  assert.equal(market.title, "市场接口暂不可用");
+  assert.equal(market.body, "市场接口暂不可用，请前往「设置 → 插件」检查市场开关，或稍后重试。");
+  assert.doesNotMatch(market.body, /页签|尚未接入/);
+
+  const settings = marketErrorPresentation("not-registered", "settings");
+  assert.equal(settings.canBypass, false);
+  assert.equal(settings.title, "市场接口暂不可用");
+  assert.equal(
+    settings.body,
+    "市场接口暂不可用，请核对当前市场开关状态、点击重试，或联系管理员检查部署配置。",
+  );
+  assert.doesNotMatch(settings.body, /→|设置 → 插件|页签|尚未接入/);
 });
 
-test("no presentation other than unreachable offers a bypass (R23)", () => {
-  for (const kind of ["verification", "sha256", "install-gate", "busy", "not-registered", "unknown"] as const) {
-    assert.equal(marketErrorPresentation(kind).canBypass, false, kind);
+test("no presentation other than unreachable offers a bypass on either surface (R23)", () => {
+  for (const surface of ["market", "settings"] as const) {
+    for (const kind of ["verification", "sha256", "install-gate", "busy", "not-registered", "unknown"] as const) {
+      assert.equal(marketErrorPresentation(kind, surface).canBypass, false, `${surface}:${kind}`);
+    }
   }
 });
 

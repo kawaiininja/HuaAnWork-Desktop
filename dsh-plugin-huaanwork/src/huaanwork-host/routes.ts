@@ -41,7 +41,7 @@ import type { AgentPackageHost, AgentPackageListResult as HostAgentPackageListRe
 import { isSameOriginLoopbackRequest } from './loopback.ts'
 import { getKnowledgeHost } from './knowledge/host-ref.ts'
 import { hasGit, listTree } from './native.ts'
-import { addPlugin, listPlugins, PluginCommandError, removePlugin, type PluginPnpmCapability } from './plugins-host.ts'
+import { addPlugin, PluginCommandError, readPluginInventory, removePlugin, type PluginPnpmCapability } from './plugins-host.ts'
 import { getAgentPackageHost, getAgentsDirectory } from './sessions.ts'
 import { removeSessionFilesById } from './session-sweep.ts'
 import {
@@ -157,6 +157,8 @@ export interface RouteRequest {
 export interface RouteContext {
   dshHome: string
   profileDir: string
+  /** 本次 Host 装配的不透明清单身份;不落盘,也不包含本机路径。 */
+  pluginInventoryScope: string
   workspaceRoot: { current: string }
   emit(event: RpcEvent): void
   logger(message: string): void
@@ -857,7 +859,12 @@ export const ROUTE_TABLE: readonly RouteTableEntry[] = [
       }
     }),
   },
-  { method: 'plugin.list', http: 'GET', path: '/huaanwork/plugin/list', handler: storeRoute(async (_req, ctx) => listPlugins(ctx.profileDir)) }, // Task 10 (文件 I/O 读 package.json bundles)
+  {
+    method: 'plugin.list',
+    http: 'GET',
+    path: '/huaanwork/plugin/list',
+    handler: storeRoute(async (_req, ctx) => readPluginInventory(ctx.profileDir, ctx.pluginInventoryScope)),
+  }, // Task 10 (文件 I/O 读 package.json bundles)
 
   // skill
   {

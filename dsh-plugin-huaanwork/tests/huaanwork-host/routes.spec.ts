@@ -3,6 +3,7 @@ import type { AddressInfo } from 'node:net'
 import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { Readable } from 'node:stream'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import {
   ROUTE_TABLE,
@@ -341,6 +342,7 @@ describe('HTTP dispatch & security checks', () => {
     routeCtx = {
       dshHome: join(profileTempDir, 'dsh'),
       profileDir: profileTempDir,
+      pluginInventoryScope: 'fixture-scope',
       workspaceRoot: { current: join(profileTempDir, 'workspace') },
       emit: (_event: RpcEvent) => {},
       logger: (msg: string) => {
@@ -794,6 +796,7 @@ describe('M4 域读路径路由(Task 10 真实化)', () => {
     routeCtx = {
       dshHome: join(profileTempDir, 'dsh'),
       profileDir: profileTempDir,
+      pluginInventoryScope: 'fixture-scope',
       workspaceRoot: { current: join(profileTempDir, 'workspace') },
       emit: (_event: RpcEvent) => {},
       logger: () => {},
@@ -1768,9 +1771,74 @@ describe('M4 域读路径路由(Task 10 真实化)', () => {
   })
 
   test('plugin.list:manifest 缺失时回落 REQUIRED_BUNDLES(web 模板前导)', async () => {
+    const { IMMUTABLE_BUNDLES, fallbackProfileBundles } = await import('../../src/huaanwork-host/plugins-host.ts')
     const listed = await fetch(`${baseUrl}/huaanwork/plugin/list`, authed())
     expect(listed.status).toBe(200)
-    expect(await listed.json()).toEqual({ bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'] })
+    expect(await listed.json()).toEqual({
+      scope: 'fixture-scope',
+      basis: 'template',
+      bundles: [...new Set(fallbackProfileBundles())],
+      immutable: [...IMMUTABLE_BUNDLES],
+      dependencyNames: [],
+    })
+  })
+
+  test('plugin.list:malformed JSON 的 HTTP 错误不泄露 manifest 输入', async () => {
+    const manifestPath = join(profileTempDir, 'package.json')
+    writeFileSync(manifestPath, '{"dependencies":{"x":file:/tmp/secret-key}}')
+    try {
+      const listed = await fetch(`${baseUrl}/huaanwork/plugin/list`, authed())
+      expect(listed.status).toBe(400)
+      const body = await listed.json()
+      expect(body).toEqual({
+        error: { code: 'store-error', message: 'plugin manifest could not be parsed as JSON' },
+      })
+      expect(JSON.stringify(body)).not.toContain('file:/tmp/')
+      expect(JSON.stringify(body)).not.toContain('secret-key')
+    } finally {
+      rmSync(manifestPath, { force: true })
+    }
+  })
+
+  test('C21b: plugin.remove 写盘后 requestRestart 异常回 HTTP400 plugin-error 且保留新清单', async () => {
+    const manifestPath = join(profileTempDir, 'package.json')
+    const previousManifest = existsSync(manifestPath) ? readFileSync(manifestPath) : null
+    const previousRestart = routeCtx.requestRestart
+    const previousPnpm = routeCtx.desktopPnpm
+    let runPluginCalls = 0
+    writeFileSync(manifestPath, JSON.stringify({ dsh: { profile: { bundles: ['base', 'demo'] } } }))
+    routeCtx.requestRestart = async () => { throw new Error('native restart failed after remove') }
+    routeCtx.desktopPnpm = {
+      runPlugin: () => {
+        runPluginCalls += 1
+        writeFileSync(manifestPath, JSON.stringify({ dsh: { profile: { bundles: ['base'] } } }))
+        return {
+          stdout: Readable.from([]),
+          stderr: Readable.from([]),
+          done: Promise.resolve({ exitCode: 0, signal: null }),
+          cancel() {},
+        }
+      },
+    }
+    try {
+      const response = await fetch(`${baseUrl}/huaanwork/plugin/remove`, authed({
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'demo' }),
+      }))
+      expect(response.status).toBe(400)
+      expect(await response.json()).toEqual({
+        error: { code: 'plugin-error', message: 'native restart failed after remove' },
+      })
+      expect(JSON.parse(readFileSync(manifestPath, 'utf8')).dsh.profile.bundles).toEqual(['base'])
+      expect(runPluginCalls).toBe(1)
+    } finally {
+      routeCtx.requestRestart = previousRestart
+      if (previousPnpm === undefined) delete routeCtx.desktopPnpm
+      else routeCtx.desktopPnpm = previousPnpm
+      if (previousManifest === null) rmSync(manifestPath, { force: true })
+      else writeFileSync(manifestPath, previousManifest)
+    }
   })
 
   test('IMMUTABLE_BUNDLES 与 desktop-plugins.ts 同口径:含 web carrier;回落清单不含 dsh-plugin-huaanwork', async () => {
@@ -1828,6 +1896,7 @@ describe('errorRoute wrapper factory & handler error injection (N1)', () => {
       const failCtx: RouteContext = {
         dshHome: dshFile,
         profileDir: tempDir,
+        pluginInventoryScope: 'fixture-scope',
         workspaceRoot: { current: tempDir },
         emit: () => {},
         logger: () => {},
@@ -1914,6 +1983,7 @@ describe('errorRoute wrapper factory & handler error injection (N1)', () => {
       const failCtx: RouteContext = {
         dshHome: join(tempDir, 'dsh'),
         profileDir: tempDir,
+        pluginInventoryScope: 'fixture-scope',
         workspaceRoot: { current: join(tempDir, 'workspace') },
         emit: () => {},
         logger: () => {},
@@ -1946,6 +2016,7 @@ describe('automation.stop 成功路径(Task 8)', () => {
     const routeCtx = {
       dshHome: profileDir,
       profileDir,
+      pluginInventoryScope: 'fixture-scope',
       workspaceRoot: { current: profileDir },
       emit: () => {},
       logger: () => {},
@@ -1980,6 +2051,7 @@ describe('删除 guard 与跨项目级联 (Task 7)', () => {
     return {
       dshHome: join(home, 'dsh'),
       profileDir: home,
+      pluginInventoryScope: 'fixture-scope',
       workspaceRoot: { current: join(home, 'workspace') },
       emit: () => {},
       logger: () => {},

@@ -3,13 +3,19 @@
  * 设置「质检」页(2026-11-10 UI 调整):公用机配置从智能体页迁入设置,
  * 导航位于「模型」与「权限」之间;字段、校验与 settings.set 形状与原配置栏一致。
  */
-import { act, createElement } from "react";
+import { act, createElement, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../src/client-huaanwork/api.ts", () => ({ rpcCall: vi.fn() }));
 
+import type { DesktopSettingsView } from "../../src/client/desktop-settings-api.ts";
 import { rpcCall } from "../../src/client-huaanwork/api.ts";
+import { type PluginMarketApi } from "../../src/client-huaanwork/logic/marketApi.ts";
+import {
+  createPluginMarketController,
+  type PluginMarketController,
+} from "../../src/client-huaanwork/logic/pluginMarketController.ts";
 import Settings, { type SettingsSection } from "../../src/client-huaanwork/Settings.tsx";
 
 const rpc = vi.mocked(rpcCall);
@@ -29,6 +35,77 @@ const QUALITY_SETTINGS = {
 
 let root: Root | undefined;
 let container: HTMLDivElement | undefined;
+let activeController: PluginMarketController | undefined;
+
+function stubDesktopSettings(): DesktopSettingsView {
+  return {
+    current: "default",
+    profiles: [],
+    aa: { requested: false, effective: false },
+    market: { requested: "disabled", effective: "disabled", legacyDefaulted: false },
+    web: {
+      localUrl: `http://127.0.0.1:53000/?token=${"a".repeat(43)}`,
+      lanUrls: [],
+      lanState: "inactive",
+      lanError: null,
+      lanCaFingerprint: null,
+      lanCaUrls: [],
+    },
+  };
+}
+
+function createStubMarketController(): PluginMarketController {
+  const api: PluginMarketApi = {
+    inventory: vi.fn(async () => ({
+      scope: "quality-test",
+      basis: "manifest" as const,
+      bundles: [],
+      immutable: [],
+      dependencyNames: [],
+    })),
+    catalog: vi.fn(async () => {
+      throw new Error("catalog unused");
+    }),
+    state: vi.fn(async () => {
+      throw new Error("state unused");
+    }),
+    settings: vi.fn(async () => stubDesktopSettings()),
+    preview: vi.fn(async () => {
+      throw new Error("preview unused");
+    }),
+    installMarket: vi.fn(async () => ({ bundles: [] })),
+    installLocal: vi.fn(async () => ({ bundles: [] })),
+    remove: vi.fn(async () => ({ bundles: [] })),
+    selectMarket: vi.fn(async () => ({ accepted: true as const, restartRequired: true })),
+    restart: vi.fn(async () => ({ status: "accepted" as const })),
+  };
+  return createPluginMarketController(api);
+}
+
+function SettingsHarness({
+  section,
+  onAgentsConfigSaved,
+  controller,
+}: {
+  section: SettingsSection;
+  onAgentsConfigSaved?: () => void;
+  controller: PluginMarketController;
+}) {
+  const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
+  return createElement(Settings, {
+    onClose: () => undefined,
+    section,
+    onSectionChange: () => undefined,
+    theme: "system",
+    onThemeChange: async () => undefined,
+    username: "tester",
+    onChangePassword: async () => undefined,
+    keepAwakeUnavailable: false,
+    onAgentsConfigSaved,
+    pluginMarket: { snapshot, controller },
+    onOpenPluginMarket: () => undefined,
+  });
+}
 
 async function mountSettings(
   section: SettingsSection,
@@ -38,18 +115,13 @@ async function mountSettings(
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
+  activeController = createStubMarketController();
   await act(async () => {
     root!.render(
-      createElement(Settings, {
-        onClose: () => undefined,
+      createElement(SettingsHarness, {
         section,
-        onSectionChange: () => undefined,
-        theme: "system",
-        onThemeChange: async () => undefined,
-        username: "tester",
-        onChangePassword: async () => undefined,
-        keepAwakeUnavailable: false,
         onAgentsConfigSaved,
+        controller: activeController!,
       }),
     );
   });
@@ -103,6 +175,8 @@ afterEach(async () => {
   await act(async () => {
     root?.unmount();
   });
+  activeController?.dispose();
+  activeController = undefined;
   root = undefined;
   container?.remove();
   container = undefined;
@@ -110,16 +184,17 @@ afterEach(async () => {
 });
 
 describe("设置导航", () => {
-  it("「质检」位于「模型」与「权限」之间,既有分组全部保留", async () => {
+  it("「插件」位于「模型」与「质检」之间,既有分组全部保留", async () => {
     const view = await mountSettings("model");
     const navButtons = [...view.querySelectorAll(".settings-nav button")];
     const labels = navButtons.map((button) => button.textContent ?? "");
-    expect(navButtons).toHaveLength(5);
+    expect(navButtons).toHaveLength(6);
     const index = (label: string) => labels.findIndex((text) => text.includes(label));
     expect(index("账户")).toBeGreaterThanOrEqual(0);
     expect(index("外观")).toBeGreaterThan(index("账户"));
     expect(index("模型")).toBeGreaterThan(index("外观"));
-    expect(index("质检")).toBeGreaterThan(index("模型"));
+    expect(index("插件")).toBeGreaterThan(index("模型"));
+    expect(index("质检")).toBeGreaterThan(index("插件"));
     expect(index("权限")).toBeGreaterThan(index("质检"));
   });
 });

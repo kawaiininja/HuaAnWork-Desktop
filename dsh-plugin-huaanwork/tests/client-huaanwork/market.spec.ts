@@ -1,27 +1,31 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { test } from "vitest";
+import { expect, test } from "vitest";
+
+import type { PluginInventoryView } from "../../src/client-huaanwork/rpc-types.ts";
 
 import {
   catalogItemLabel,
-  describeInstalledEmptyMessage,
   describeMarketPanel,
   describeMarketSourceHint,
   filterCatalogItems,
   filterInstallable,
+  filterInstalledBundles,
+  filterMarketCards,
   formatMarketSize,
   IMMUTABLE_REMOVE_REASON,
   immutableRemoveReason,
   installableLabel,
   installButtonState,
-  MARKET_TAB_LABELS,
-  MARKET_TABS,
   parseImmutableBundles,
+  projectMarketCards,
   RESTART_CANCELLED_NOTICE,
   RESTART_CANCELLED_PENDING_NOTICE,
   RESTART_CANCELLED_REMOVED_NOTICE,
   shortSha256,
+  type MarketBrowseTab,
+  type MarketCatalogView,
   type MarketInstallableItem,
   type MarketStateView,
 } from "../../src/client-huaanwork/logic/market.ts";
@@ -74,6 +78,150 @@ test("filterCatalogItems matches name and summary", () => {
   assert.deepEqual(filterCatalogItems(items, "报表"), [{ name: "beta", summary: "报表导出" }]);
 });
 
+const inventory: PluginInventoryView = {
+  scope: "scope-a",
+  basis: "manifest",
+  bundles: ["installed-plugin"],
+  immutable: ["protected-not-present"],
+  dependencyNames: ["installed-plugin", "dependency-only"],
+};
+
+const catalog: MarketCatalogView = {
+  schemaVersion: "1.0.0",
+  source: {
+    sourceRecordId: "test",
+    providerId: "huaanwork-market",
+    adapterId: "test",
+    registrationKind: "built-in",
+    fetchedAt: "2026-12-09T00:00:00.000Z",
+    finalUrl: "http://127.0.0.1:1",
+  },
+  page: { total: 5 },
+  revision: 1,
+  items: [
+    { id: "one", name: "demo", latestVersion: "1.0.0", summary: "first" },
+    { id: "two", name: "demo", latestVersion: "2.0.0", summary: "second" },
+    { id: "intro", name: "intro-only", summary: "introduction" },
+    { id: "dep", name: "dependency-only", latestVersion: "1.0.0" },
+    { id: "local", name: "installed-plugin", latestVersion: "3.0.0" },
+  ],
+  artifacts: [
+    { name: "demo", version: "2.0.0", sha256: "b".repeat(64), size: 80 },
+    { name: "dependency-only", version: "1.0.0", sha256: "c".repeat(64), size: 10 },
+    { name: "installed-plugin", version: "3.0.0", sha256: "d".repeat(64), size: 10 },
+  ],
+};
+
+test("catalog item identity, version matching and local membership remain distinct", () => {
+  const cards = projectMarketCards(catalog, inventory);
+  expect(cards.map((card) => [card.item.id, card.state, card.artifact?.version ?? null])).toEqual([
+    ["one", "no-artifact", null],
+    ["two", "available", "2.0.0"],
+    ["intro", "no-artifact", null],
+    ["dep", "dependency-only", "1.0.0"],
+    ["local", "installed", "3.0.0"],
+  ]);
+  expect(projectMarketCards(catalog, null).every((card) => card.state === "unknown")).toBe(true);
+  expect(filterMarketCards(cards, " SECOND ").map((card) => card.item.id)).toEqual(["two"]);
+  expect(filterInstalledBundles(inventory.bundles, "protected")).toEqual([]);
+});
+
+const emptyInventory: PluginInventoryView = {
+  ...inventory,
+  bundles: [],
+  immutable: [],
+  dependencyNames: [],
+};
+
+test("projectMarketCards uses package.name and requires latestVersion for an exact artifact match", () => {
+  const packageCatalog: MarketCatalogView = {
+    ...catalog,
+    items: [
+      {
+        id: "renamed",
+        name: "catalog-display-name",
+        package: { registry: "npm", name: "actual-package" },
+        latestVersion: "1.0.0",
+      },
+      { id: "unversioned", name: "unversioned" },
+    ],
+    artifacts: [
+      { name: "actual-package", version: "1.0.0", sha256: "e".repeat(64), size: 20 },
+      { name: "unversioned", version: "1.0.0", sha256: "f".repeat(64), size: 20 },
+    ],
+  };
+  const cards = projectMarketCards(packageCatalog, emptyInventory);
+  expect(cards.map((card) => [card.item.id, card.packageName, card.state, card.artifact?.version ?? null])).toEqual([
+    ["renamed", "actual-package", "available", "1.0.0"],
+    ["unversioned", "unversioned", "no-artifact", null],
+  ]);
+});
+
+test("an installed package keeps every catalog version in the installed state", () => {
+  const versionCatalog: MarketCatalogView = {
+    ...catalog,
+    items: [
+      { id: "v1", name: "demo", latestVersion: "1.0.0" },
+      { id: "v2", name: "demo", latestVersion: "2.0.0" },
+    ],
+    artifacts: [
+      { name: "demo", version: "1.0.0", sha256: "a".repeat(64), size: 10 },
+      { name: "demo", version: "2.0.0", sha256: "b".repeat(64), size: 20 },
+    ],
+  };
+  const cards = projectMarketCards(versionCatalog, { ...emptyInventory, bundles: ["demo"] });
+  expect(cards.map((card) => [card.item.id, card.state, card.artifact?.version])).toEqual([
+    ["v1", "installed", "1.0.0"],
+    ["v2", "installed", "2.0.0"],
+  ]);
+});
+
+const richItem = {
+  id: "description",
+  name: "description-item",
+  categories: ["office", "documents"],
+  description: "A long description containing Description-Needle for search only.",
+};
+
+const searchCards = projectMarketCards({
+  ...catalog,
+  items: [
+    { id: "display", name: "alpha", displayName: "Visible Name" },
+    { id: "package", name: "fallback-name", package: { registry: "npm", name: "actual-package" } },
+    { id: "name", name: "Needle-Name" },
+    { id: "summary", name: "summary-item", summary: "Summary Needle" },
+    richItem,
+  ],
+  artifacts: [],
+}, emptyInventory);
+
+test.each([
+  { field: "displayName", query: " VISIBLE ", id: "display" },
+  { field: "packageName", query: "ACTUAL-PACKAGE", id: "package" },
+  { field: "item.name", query: "needle-name", id: "name" },
+  { field: "summary", query: "summary needle", id: "summary" },
+  { field: "description", query: "DESCRIPTION-NEEDLE", id: "description" },
+])("filterMarketCards searches $field", ({ query, id }) => {
+  expect(filterMarketCards(searchCards, query).map((card) => card.item.id)).toEqual([id]);
+});
+
+test("projectMarketCards preserves categories and long descriptions without inventing displayName", () => {
+  const card = searchCards.find((candidate) => candidate.item.id === "description");
+  expect(card?.item).toEqual(richItem);
+  expect(card?.item.displayName).toBeUndefined();
+});
+
+test("filterMarketCards only searches the supplied current view", () => {
+  const cards = projectMarketCards(catalog, inventory);
+  expect(filterMarketCards(cards.slice(0, 1), "second")).toEqual([]);
+  expect(filterMarketCards(cards.slice(1, 2), "second").map((card) => card.item.id)).toEqual(["two"]);
+});
+
+test("filterInstalledBundles deduplicates managed bundles and filters package names", () => {
+  expect(filterInstalledBundles(["alpha", "alpha", "Beta"], " ALPHA ")).toEqual(["alpha"]);
+  expect(filterInstalledBundles(["alpha", "alpha", "Beta"], "")).toEqual(["alpha", "Beta"]);
+});
+
 test("formatMarketSize renders B/KB/MB/GB", () => {
   assert.equal(formatMarketSize(512), "512 B");
   assert.equal(formatMarketSize(2048), "2.0 KB");
@@ -88,14 +236,10 @@ test("shortSha256 truncates to 12 chars", () => {
   assert.equal(shortSha256("abc"), "abc");
 });
 
-test("MARKET_TABS pins the upstream-shaped union plus the M5 'local' offline-bypass tab", () => {
-  // Task 7：'local' 为 M5 有意偏离（spec §12 本地安装 tab 合并），落位 installed 与 sources 之间。
-  assert.deepEqual([...MARKET_TABS], ["discover", "installable", "installed", "local", "sources"]);
-  for (const tab of MARKET_TABS) {
-    assert.equal(typeof MARKET_TAB_LABELS[tab], "string");
-    assert.ok(MARKET_TAB_LABELS[tab].length > 0, tab);
-  }
-  assert.equal(MARKET_TAB_LABELS.local, "本地安装");
+test("MarketBrowseTab covers exactly the three consolidated market views", () => {
+  const tabs: MarketBrowseTab[] = ["all", "installable", "installed"];
+  assert.deepEqual(tabs, ["all", "installable", "installed"]);
+  assert.equal(IMMUTABLE_REMOVE_REASON, "随应用分发，不能移除");
 });
 
 const PRESENTATION = {
@@ -142,38 +286,6 @@ test("describeMarketSourceHint stays silent until state is ready (D13)", () => {
   assert.equal(describeMarketSourceHint(state(true), "error"), null);
   assert.equal(describeMarketSourceHint(state(true), "ready"), "源：http://127.0.0.1:8787");
   assert.equal(describeMarketSourceHint(state(false), "ready"), "信任锚未配置：目录验签恒拒，请联系市场管理员");
-});
-
-// P27：读失败不得被呈现成「尚未安装任何插件」——那是肯定式假话。三态分开。
-test("describeInstalledEmptyMessage separates unreadable from genuinely empty (P27)", () => {
-  assert.equal(describeInstalledEmptyMessage("loading", 0), "读取已安装列表中…");
-  // 读失败：即使 count 为 0 也**不得**说「尚未安装任何插件」。
-  const unreadable = describeInstalledEmptyMessage("error", 0);
-  assert.match(unreadable ?? "", /无法读取已安装列表/);
-  assert.doesNotMatch(unreadable ?? "", /尚未安装任何插件/);
-  assert.match(unreadable ?? "", /不代表没有已安装的插件/);
-  // 确实为空（读成功且 0 条）才允许这么说。
-  assert.equal(
-    describeInstalledEmptyMessage("ready", 0),
-    "尚未安装任何插件。请到「本地安装」页签，从本地目录或 .tgz 安装。",
-  );
-  // 有内容 ⇒ 渲染列表本身。
-  assert.equal(describeInstalledEmptyMessage("ready", 2), null);
-  // 有内容时读取态不再覆盖列表（ready 之前若已有缓存条目也应展示）。
-  assert.equal(describeInstalledEmptyMessage("loading", 2), null);
-  assert.equal(describeInstalledEmptyMessage("error", 2), null);
-});
-
-// P3-1：已安装列表真空是裸句，须指路「本地安装」页签/目录（不是搜索空态）。
-test("describeInstalledEmptyMessage points a genuinely empty list at the local install tab (M26 residual P3-1)", () => {
-  const message = describeInstalledEmptyMessage("ready", 0);
-  assert.equal(message, "尚未安装任何插件。请到「本地安装」页签，从本地目录或 .tgz 安装。");
-  assert.match(message ?? "", /本地安装/);
-  assert.match(message ?? "", /页签/);
-  assert.match(message ?? "", /目录/);
-  // 读失败与加载中不得改口成这句指路。
-  assert.notEqual(describeInstalledEmptyMessage("error", 0), message);
-  assert.notEqual(describeInstalledEmptyMessage("loading", 0), message);
 });
 
 // P28（评审修复波）：客户端诚实文案是从宿主源码抄来的同一句——此处把「同句」钉成

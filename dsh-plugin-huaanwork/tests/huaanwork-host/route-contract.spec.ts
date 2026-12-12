@@ -171,7 +171,7 @@ export const CLIENT_REQUIRED_KEYS: Record<string, string[]> = {
   // plugin
   'plugin.add': ['bundles'],
   'plugin.remove': ['bundles'],
-  'plugin.list': ['plugins'],
+  'plugin.list': ['scope', 'basis', 'bundles', 'immutable', 'dependencyNames'],
 
   // skill
   'skill.centerList': ['skills'],
@@ -355,7 +355,7 @@ export const SERVER_EXPECTED_KEYS: Record<string, string[]> = {
   // plugin
   'plugin.add': ['bundles'],
   'plugin.remove': ['bundles'],
-  'plugin.list': ['plugins'],
+  'plugin.list': ['scope', 'basis', 'bundles', 'immutable', 'dependencyNames'],
 
   // skill
   'skill.centerList': ['skills'],

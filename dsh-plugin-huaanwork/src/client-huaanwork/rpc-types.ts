@@ -98,6 +98,14 @@ export type RpcRequest = {
   params?: unknown;
 };
 
+export interface PluginInventoryView {
+  scope: string;
+  basis: "manifest" | "template";
+  bundles: string[];
+  immutable: string[];
+  dependencyNames: string[];
+}
+
 export type SkillSource = "bundled" | "catalog" | "user";
 
 /** `skill.get` 的只读详情模型;列表 UI 状态不进入详情。 */

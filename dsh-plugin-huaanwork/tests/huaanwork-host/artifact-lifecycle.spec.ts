@@ -162,6 +162,7 @@ function routeCtx(profileDir: string, dshHome: string): RouteContext {
   return {
     dshHome,
     profileDir,
+    pluginInventoryScope: 'fixture-scope',
     workspaceRoot: { current: profileDir },
     emit() {},
     logger() {},

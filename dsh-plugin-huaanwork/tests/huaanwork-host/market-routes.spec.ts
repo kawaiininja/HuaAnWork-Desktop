@@ -324,6 +324,80 @@ describe('GET catalog / installable / installations', () => {
     })
   })
 
+  test('catalog keeps a verified artifact snapshot when local manifest is corrupt', async () => {
+    const server = await createMarketTestServer()
+    servers.push(server)
+    const home = tempProfile()
+    writeFileSync(join(home, 'package.json'), '{broken')
+    const manifest = manifestFor(server.origin, 7, [{
+      name: 'demo-plugin', version: '1.0.0', sha256: 'a'.repeat(64),
+      tarballPath: '/artifacts/demo.tgz', size: 42,
+    }])
+    activate(server, manifest)
+    const requests: string[] = []
+    const http = createMarketHttpClient()
+    const { ctx, recorded } = fakeCtx()
+    registerMarketRoutes(ctx, depsFor(home, server.origin, {
+      http: {
+        fetchText: async (url: string, label: string) => {
+          requests.push(url)
+          return http.fetchText(url, label)
+        },
+        fetchStream: http.fetchStream.bind(http),
+      },
+    }))
+    const out = await callRoute(recorded, MARKET_ROUTE_PATHS.catalog, getRequest())
+    expect(out.status()).toBe(200)
+    expect(out.json().revision).toBe(7)
+    expect(out.json().artifacts).toEqual([{
+      name: 'demo-plugin', version: '1.0.0', sha256: 'a'.repeat(64), size: 42,
+    }])
+    expect(requests.filter(url => new URL(url).pathname === '/v1/manifest')).toHaveLength(1)
+    expect(requests.filter(url => new URL(url).pathname === '/v1/manifest/signature')).toHaveLength(1)
+  })
+
+  test('catalog items and artifacts stay on one fetched snapshot when the active revision changes', async () => {
+    const server = await createMarketTestServer()
+    servers.push(server)
+    const first = manifestFor(server.origin, 7, [{
+      name: 'demo-plugin', version: '1.0.0', sha256: 'a'.repeat(64),
+      tarballPath: '/artifacts/demo-1.tgz', size: 42,
+    }])
+    const second = manifestFor(server.origin, 8, [{
+      name: 'demo-plugin', version: '2.0.0', sha256: 'B'.repeat(64),
+      tarballPath: '/artifacts/demo-2.tgz', size: 84,
+    }])
+    activate(server, first)
+    const revisions = createMemoryRevisionStore()
+    const revisionStore = {
+      loadMaxRevision: revisions.store.loadMaxRevision,
+      saveMaxRevision(origin: string, revision: number) {
+        revisions.store.saveMaxRevision(origin, revision)
+        // 验签与 shape 守卫完成后、响应序列化前切换活跃清单。本次响应仍必须
+        // 全部来自 fetched.manifest；下一次 GET 才读取 revision 8。
+        if (revision === 7) activate(server, second)
+      },
+    }
+    const { ctx, recorded } = fakeCtx()
+    registerMarketRoutes(ctx, depsFor(tempProfile(), server.origin, { revisionStore }))
+
+    const firstOut = await callRoute(recorded, MARKET_ROUTE_PATHS.catalog, getRequest())
+    expect(firstOut.status()).toBe(200)
+    expect(firstOut.json()).toMatchObject({
+      revision: 7,
+      items: [{ name: 'demo-plugin', latestVersion: '1.0.0' }],
+      artifacts: [{ name: 'demo-plugin', version: '1.0.0', sha256: 'a'.repeat(64), size: 42 }],
+    })
+
+    const secondOut = await callRoute(recorded, MARKET_ROUTE_PATHS.catalog, getRequest())
+    expect(secondOut.status()).toBe(200)
+    expect(secondOut.json()).toMatchObject({
+      revision: 8,
+      items: [{ name: 'demo-plugin', latestVersion: '2.0.0' }],
+      artifacts: [{ name: 'demo-plugin', version: '2.0.0', sha256: 'b'.repeat(64), size: 84 }],
+    })
+  })
+
   test('installations reuses listPlugins semantics (dsh.profile.bundles) + the host immutable set (P26)', async () => {
     const profileDir = tempProfile()
     const { ctx, recorded } = fakeCtx()
@@ -582,6 +656,51 @@ describe('POST operations/preview + execute(单飞 R16 / X1 / 取消诚实)', ()
     expect(out.json().message).toMatch(/已取消重启/u)
   })
 
+  test('C21c: execute 写盘后 requestConfirmedRestart 异常回 500 internal，清单保留且 executing 复位', async () => {
+    const server = await createMarketTestServer()
+    servers.push(server)
+    const profileDir = tempProfile()
+    const buildDir = mkdtempSync(join(tmpdir(), 'hw-market-post-write-error-'))
+    roots.push(buildDir)
+    const bytes = buildTgz(buildDir, { name: '@huaanwork/sample', version: '1.2.3' })
+    server.addArtifact('/artifacts/a.tgz', bytes)
+    const manifest = manifestFor(server.origin, 1, [{
+      name: '@huaanwork/sample', version: '1.2.3', sha256: sha256Hex(bytes), tarballPath: '/artifacts/a.tgz', size: bytes.byteLength,
+    }])
+    activate(server, manifest)
+    let runPluginCalls = 0
+    const { ctx, recorded } = fakeCtx({
+      desktopPnpm: {
+        runPlugin: () => {
+          runPluginCalls += 1
+          writeFileSync(join(profileDir, 'package.json'), JSON.stringify({
+            dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@huaanwork/sample'] } },
+          }))
+          return {
+            stdout: { resume() {} },
+            stderr: { resume() {} },
+            done: Promise.resolve({ exitCode: 0, signal: null }),
+            cancel() {},
+          }
+        },
+      },
+      desktopRuntime: {
+        requestConfirmedRestart: async () => { throw new Error('native confirmation failed after write') },
+      },
+    })
+    registerMarketRoutes(ctx, depsFor(profileDir, server.origin))
+
+    const out = await callRoute(recorded, MARKET_ROUTE_PATHS.execute, request({ name: '@huaanwork/sample', version: '1.2.3' }))
+    expect(out.status()).toBe(500)
+    expect(out.json().error.code).toBe('internal')
+    expect(JSON.parse(readFileSync(join(profileDir, 'package.json'), 'utf8')).dsh.profile.bundles)
+      .toEqual(['@deepseek-ai/dsh-base', '@huaanwork/sample'])
+    expect(runPluginCalls).toBe(1)
+    const stateOut = await callRoute(recorded, MARKET_ROUTE_PATHS.state, getRequest())
+    expect(stateOut.status()).toBe(200)
+    expect(stateOut.json().executing).toBe(false)
+  })
+
   test('cross-origin tarball URL in the signed manifest is rejected (X1)', async () => {
     const server = await createMarketTestServer()
     servers.push(server)
@@ -746,7 +865,8 @@ describe('POST desktop/request-restart', () => {
 })
 
 describe('P19/P20: signed-manifest shape guard and the consumer-less revision field', () => {
-  const singleFile = () => [{ name: 'a', version: '1.0.0', sha256: '0'.repeat(64), tarballPath: '/artifacts/a.tgz', size: 1 }]
+  const validFile = { name: 'a', version: '1.0.0', sha256: '0'.repeat(64), tarballPath: '/artifacts/a.tgz', size: 1 }
+  const singleFile = () => [validFile]
 
   /**
    * P19:清单按合法形状构造(catalog.items 由 files 派生)并**真实签名**后再把
@@ -790,6 +910,48 @@ describe('P19/P20: signed-manifest shape guard and the consumer-less revision fi
     const out = await callRoute(recorded, MARKET_ROUTE_PATHS.installable, getRequest())
     expect(out.status()).toBe(502)
     expect(out.json().error.code).toBe('market-manifest-files')
+  })
+
+  const malformedFileCases: readonly { label: string; files: unknown }[] = [
+    { label: 'blank name', files: [{ ...validFile, name: ' \t' }] },
+    { label: 'blank version', files: [{ ...validFile, version: '' }] },
+    { label: 'short sha256', files: [{ ...validFile, sha256: 'a'.repeat(63) }] },
+    { label: 'non-hex sha256', files: [{ ...validFile, sha256: 'g'.repeat(64) }] },
+    { label: 'negative size', files: [{ ...validFile, size: -1 }] },
+    { label: 'fractional size', files: [{ ...validFile, size: 1.5 }] },
+    { label: 'unsafe integer size', files: [{ ...validFile, size: Number.MAX_SAFE_INTEGER + 1 }] },
+    {
+      label: 'duplicate name/version pair',
+      files: [validFile, { ...validFile, sha256: '1'.repeat(64) }],
+    },
+  ]
+
+  test.each(malformedFileCases)('P19: $label rejects catalog/preview/execute before revision persistence', async ({ files }) => {
+    const server = await createMarketTestServer()
+    servers.push(server)
+    const revisions = createMemoryRevisionStore()
+    const { ctx, recorded, pnpmCalls } = fakeCtx()
+    registerMarketRoutes(ctx, depsFor(tempProfile(), server.origin, { revisionStore: revisions.store }))
+
+    activate(server, manifestFor(server.origin, 1, singleFile()))
+    const baseline = await callRoute(recorded, MARKET_ROUTE_PATHS.catalog, getRequest())
+    expect(baseline.status()).toBe(200)
+    expect(revisions.store.loadMaxRevision(server.origin)).toBe(1)
+
+    // catalog 单独保持合法，确保命中 files shape 守卫而非上游 provider-page parser。
+    const nextValid = manifestFor(server.origin, 2, singleFile())
+    activate(server, { ...nextValid, files } as unknown as MarketManifest)
+    const responses = [
+      await callRoute(recorded, MARKET_ROUTE_PATHS.catalog, getRequest()),
+      await callRoute(recorded, MARKET_ROUTE_PATHS.preview, request({ name: 'a', version: '1.0.0' })),
+      await callRoute(recorded, MARKET_ROUTE_PATHS.execute, request({ name: 'a', version: '1.0.0' })),
+    ]
+    for (const out of responses) {
+      expect(out.status()).toBe(502)
+      expect(out.json().error.code).toBe('market-manifest-files')
+    }
+    expect(revisions.store.loadMaxRevision(server.origin)).toBe(1)
+    expect(pnpmCalls).toEqual([])
   })
 
   /**

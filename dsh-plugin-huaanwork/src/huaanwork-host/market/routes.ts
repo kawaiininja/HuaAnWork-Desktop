@@ -45,7 +45,7 @@ import {
   executeMarketInstall,
   MarketInstallGateError,
 } from './install.ts'
-import { normalizeProviderPageToSnapshot } from './normalize.ts'
+import { normalizeProviderPageToSnapshot, projectCatalogArtifacts } from './normalize.ts'
 import type { MarketManifestFile } from './verify.ts'
 
 /** 表外 market routes(round3 R19 枚举清单;index.ts re-export 为 HUAANWORK_MARKET_ROUTES)。 */
@@ -181,7 +181,12 @@ async function handleCatalog(services: MarketRouteServices, res: ServerResponse)
   const fetched = await verified(services)
   // 契约负载经上游 parseCatalogProviderPage 自校(不自造方言);旁挂信封剥离后 parse。
   const page = parseCatalogProviderPage(fetched.manifest.catalog)
-  finishJson(res, 200, normalizeProviderPageToSnapshot(page, services.deps.origin, new Date(services.deps.now()).toISOString()))
+  const snapshot = normalizeProviderPageToSnapshot(page, services.deps.origin, new Date(services.deps.now()).toISOString())
+  finishJson(res, 200, {
+    ...snapshot,
+    revision: fetched.manifest.envelope.revision,
+    artifacts: projectCatalogArtifacts(fetched.manifest.files),
+  })
 }
 
 async function handleInstallable(services: MarketRouteServices, res: ServerResponse): Promise<void> {

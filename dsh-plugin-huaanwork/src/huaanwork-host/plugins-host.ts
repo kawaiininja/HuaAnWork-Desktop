@@ -4,6 +4,7 @@ import { isAbsolute, join, relative, resolve } from 'node:path'
 
 import { PROFILE_TEMPLATES } from '@deepseek-ai/dsh-app-boot'
 
+import type { PluginInventoryView } from '../client-huaanwork/rpc-types.ts'
 import type { DesktopPnpm, DesktopPnpmHandle } from '../pnpm.ts'
 import { DESKTOP_PACKAGE_NAMES } from '../product-identity.ts'
 import {
@@ -79,6 +80,66 @@ export function listPlugins(storageRoot: string): { bundles: string[] } {
   return { bundles: readBundleList(storageRoot) }
 }
 
+export function readPluginInventory(profileDir: string, scope: string): PluginInventoryView {
+  let source: string
+  try {
+    source = readFileSync(join(profileDir, 'package.json'), 'utf8')
+  } catch (error: unknown) {
+    const errno = (error as NodeJS.ErrnoException | null)?.code
+    if (errno === 'ENOENT') {
+      return {
+        scope,
+        basis: 'template',
+        bundles: [...new Set(fallbackProfileBundles())],
+        immutable: [...IMMUTABLE_BUNDLES],
+        dependencyNames: [],
+      }
+    }
+    throw new Error(`plugin manifest could not be read (${typeof errno === 'string' ? errno : 'unknown'})`)
+  }
+
+  let manifest: unknown
+  try {
+    manifest = JSON.parse(source)
+  } catch {
+    throw new Error('plugin manifest could not be parsed as JSON')
+  }
+  if (!isPlainObject(manifest)) throw new Error('plugin manifest root must be a plain object')
+  const dsh = manifest.dsh
+  if (dsh !== undefined && !isPlainObject(dsh)) throw new Error('plugin manifest dsh must be a plain object')
+  const profile = dsh?.profile
+  if (profile !== undefined && !isPlainObject(profile)) {
+    throw new Error('plugin manifest dsh.profile must be a plain object')
+  }
+  const dependencies = manifest.dependencies
+  if (dependencies !== undefined && !isPlainObject(dependencies)) {
+    throw new Error('plugin manifest dependencies must be a plain object')
+  }
+
+  const rawBundles = profile?.bundles
+  let bundles: string[] = []
+  if (rawBundles !== undefined) {
+    if (!Array.isArray(rawBundles)) throw new Error('plugin manifest dsh.profile.bundles must be an array')
+    for (const item of rawBundles) {
+      if (typeof item !== 'string' || item.trim().length === 0) {
+        throw new Error('plugin manifest dsh.profile.bundles entries must be non-blank strings')
+      }
+    }
+    bundles = [...new Set(rawBundles)]
+  }
+  return {
+    scope,
+    basis: 'manifest',
+    bundles,
+    immutable: [...IMMUTABLE_BUNDLES],
+    dependencyNames: dependencies === undefined ? [] : Object.keys(dependencies),
+  }
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
 function readBundleList(storageRoot: string): string[] {
   return readBundleManifest(storageRoot) ?? fallbackProfileBundles()
 }
@@ -135,7 +196,9 @@ export type PluginMutationResult = { bundles: string[]; restarting?: true; messa
 
 /**
  * 带 HTTP 状态的插件命令失败(单并发 409、执行器缺席 503)。
- * 其余校验失败抛普通 Error,由 pluginRoute 映成 400 plugin-error。
+ * 其余校验失败抛普通 Error,由 pluginRoute 映成 400 plugin-error(写后失败语义:客户端按
+ * 「结果不明」处理)。**确定发生在 profile 写入之前**的拒绝必须经 preWriteRejection 抛出
+ * 400 bad-request,客户端才能判为确定失败并就地重试(spec A11)。
  */
 export class PluginCommandError extends Error {
   readonly status: number
@@ -187,7 +250,7 @@ export async function addPlugin(
   source: string,
   opts?: AddPluginOptions,
 ): Promise<PluginMutationResult> {
-  if (!source) throw new Error('plugin.add requires source')
+  if (!source) throw preWriteRejection('plugin.add requires source')
   assertNotRemote(source)
   const resolved = resolve(source)
   // 本地源先落 `.market-artifacts/`(裁定 R-2):安装的是**制品路径**而非源路径,
@@ -278,9 +341,12 @@ function stageLocalBytes(
     return stageMarketArtifact(routeCtx.profileDir, identity.name, identity.version, bytes).artifactPath
   } catch (error) {
     if (error instanceof MarketArtifactIoError) {
+      // 制品落盘发生在 profile 写入之前(目录源/.tgz 源制品化),必须是确定的写前拒绝,
+      // 不能沿用写后(runDesktopPlugin/requestRestart)的 plugin-error → unknown。
+      // 仍是 500 宿主故障、errno-only 不泄路径,只把码从笼统 plugin-error 细分出来。
       throw new PluginCommandError(
         500,
-        'plugin-error',
+        'plugin-stage-failed',
         `plugin add: could not stage the local source into .market-artifacts (${error.errno})`,
       )
     }
@@ -309,17 +375,19 @@ async function readLocalTarballManifest(
   } catch (error) {
     if (error instanceof MarketInstallGateError) {
       logger(`plugin add: local source is not a usable .tgz archive: ${error.message}`)
-      throw new Error(`plugin source is not a usable .tgz package archive (${error.code})`)
+      throw preWriteRejection(`plugin source is not a usable .tgz package archive (${error.code})`)
     }
     throw error
   }
 }
 
 /** `.tgz` 源的自述身份(name/version 必须是字符串;合法性另由 assertStorableIdentity 判)。 */
-function localArchiveIdentity(manifest: Record<string, unknown>): { name: string; version: string } {
-  const { name, version } = manifest
-  if (typeof name !== 'string' || !name) throw new Error('plugin package.json is missing name')
-  if (typeof version !== 'string' || !version) throw new Error('plugin package.json is missing version')
+function localArchiveIdentity(manifest: unknown): { name: string; version: string } {
+  if (!isJsonObject(manifest)) throw preWriteRejection('plugin package.json must be a JSON object')
+  const name = manifest.name
+  const version = manifest.version
+  if (typeof name !== 'string' || !name) throw preWriteRejection('plugin package.json is missing name')
+  if (typeof version !== 'string' || !version) throw preWriteRejection('plugin package.json is missing version')
   return { name, version }
 }
 
@@ -331,7 +399,7 @@ function readLocalSourceBytes(source: string): Buffer {
     const errno = typeof (error as { code?: unknown } | null)?.code === 'string'
       ? (error as { code: string }).code
       : 'unknown'
-    throw new Error(`plugin source could not be read (${errno}): ${source}`)
+    throw preWriteRejection(`plugin source could not be read (${errno}): ${source}`)
   }
 }
 
@@ -347,24 +415,42 @@ function readLocalSourceBytes(source: string): Buffer {
 async function packLocalDirectory(routeCtx: PluginMutationContext, source: string): Promise<Buffer> {
   const destination = mkdtempSync(join(tmpdir(), 'huaanwork-plugin-pack-'))
   try {
-    await runDesktopPnpm(
-      routeCtx,
-      ['-C', source, 'pack', '--pack-destination', destination],
-      (exitCode) => `pnpm pack of the plugin source failed (exit ${exitCode})`,
-    )
-    const tarballs = readdirSync(destination).filter((entry) => entry.endsWith('.tgz'))
-    const packedName = tarballs[0]
-    if (tarballs.length !== 1 || packedName === undefined) {
-      throw new PluginCommandError(
-        500,
-        'plugin-error',
-        `plugin pack: expected exactly one packed tarball, found ${String(tarballs.length)}`,
+    try {
+      await runDesktopPnpm(
+        routeCtx,
+        ['-C', source, 'pack', '--pack-destination', destination],
+        (exitCode) => `pnpm pack of the plugin source failed (exit ${exitCode})`,
       )
+      const tarballs = readdirSync(destination).filter((entry) => entry.endsWith('.tgz'))
+      const packedName = tarballs[0]
+      if (tarballs.length !== 1 || packedName === undefined) {
+        throw new PluginCommandError(
+          500,
+          'plugin-error',
+          `plugin pack: expected exactly one packed tarball, found ${String(tarballs.length)}`,
+        )
+      }
+      return readFileSync(join(destination, packedName))
+    } catch (error) {
+      throw definitePackFailure(error)
     }
-    return readFileSync(join(destination, packedName))
   } finally {
     rmSync(destination, { recursive: true, force: true })
   }
+}
+
+/** pack 发生在 profile 写入之前，失败必须是确定拒绝，不能沿用写后的 plugin-error。 */
+function definitePackFailure(error: unknown): PluginCommandError {
+  if (error instanceof PluginCommandError && (error.code === 'pnpm-busy' || error.code === 'pnpm-unavailable')) {
+    return error
+  }
+  if (error instanceof PluginCommandError && error.code === 'plugin-error') {
+    return new PluginCommandError(500, 'plugin-pack-failed', error.message)
+  }
+  const errno = typeof (error as { code?: unknown } | null)?.code === 'string'
+    ? (error as { code: string }).code
+    : 'unknown'
+  return new PluginCommandError(500, 'plugin-pack-failed', `plugin pack failed (${errno})`)
 }
 
 /** 制品名里不允许出现的字符(控制字符;路径分隔符已由 safeArtifactName 折成 `-`)。 */
@@ -377,10 +463,10 @@ const UNSAFE_ARTIFACT_NAME = /[\u0000-\u001f\u007f]/u
  */
 function assertStorableIdentity(name: string, version: string): void {
   if (UNSAFE_ARTIFACT_NAME.test(name)) {
-    throw new Error(`plugin name ${JSON.stringify(name)} cannot be staged as a plugin artifact; names must not contain control characters`)
+    throw preWriteRejection(`plugin name ${JSON.stringify(name)} cannot be staged as a plugin artifact; names must not contain control characters`)
   }
   if (!isMarketArtifactVersion(version)) {
-    throw new Error(
+    throw preWriteRejection(
       `plugin version ${JSON.stringify(version)} cannot be staged as a plugin artifact; ` +
       'versions must be 1-3 dot-separated numeric segments with an optional -/+ suffix (e.g. "1.0", "1.0.0", "1.0.0-beta.1")',
     )
@@ -392,9 +478,9 @@ function assertStorableIdentity(name: string, version: string): void {
  * M5(N1 GC):pnpm remove 成功后清理 `.market-artifacts/` 里该包的制品
  * (其 `file:` 引用已被移除;best-effort,绝不阻断卸载)。 */
 export async function removePlugin(routeCtx: PluginMutationContext, name: string): Promise<PluginMutationResult> {
-  if (!name) throw new Error('plugin.remove requires name')
+  if (!name) throw preWriteRejection('plugin.remove requires name')
   if (IMMUTABLE_BUNDLES.has(name)) {
-    throw new Error(`cannot remove protected package ${name}`)
+    throw preWriteRejection(`cannot remove protected package ${name}`)
   }
   const before = listPlugins(routeCtx.profileDir).bundles
   await runDesktopPlugin(routeCtx, ['remove', name])
@@ -425,7 +511,7 @@ export async function removePlugin(routeCtx: PluginMutationContext, name: string
 
 function assertNotRemote(source: string): void {
   if (remoteSource.test(source)) {
-    throw new Error(`remote plugin sources are not allowed: ${source}`)
+    throw preWriteRejection(`remote plugin sources are not allowed: ${source}`)
   }
 }
 
@@ -438,6 +524,11 @@ function isTarballFile(source: string): boolean {
   }
 }
 
+/** profile 写入之前的确定拒绝:400 `bad-request`(客户端白名单内的确定失败)。 */
+function preWriteRejection(message: string): PluginCommandError {
+  return new PluginCommandError(400, 'bad-request', message)
+}
+
 /**
  * 本地目录源的身份与声明校验(M4 语义:name 必填、`dsh.bundle` 必声明);
  * Task 6.2 起 version 也必填——制品名是 `<name>-<version>-<sha256前12>.tgz`,
@@ -446,22 +537,42 @@ function isTarballFile(source: string): boolean {
 function validatedDirectoryPackage(source: string): { name: string; version: string } {
   const manifest = readManifest(join(source, 'package.json'))
   if (typeof manifest.name !== 'string' || !manifest.name) {
-    throw new Error('plugin package.json is missing name')
+    throw preWriteRejection('plugin package.json is missing name')
   }
   if (manifest.dsh?.bundle == null) {
-    throw new Error('package must declare dsh.bundle')
+    throw preWriteRejection('package must declare dsh.bundle')
   }
   if (typeof manifest.version !== 'string' || !manifest.version) {
-    throw new Error('plugin package.json is missing version')
+    throw preWriteRejection('plugin package.json is missing version')
   }
   return { name: manifest.name, version: manifest.version }
 }
 
+function isJsonObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
 function readManifest(path: string): { name?: string; version?: string; dsh?: { bundle?: unknown } } {
   if (!existsSync(path)) {
-    throw new Error(`plugin source is not a local package: ${path}`)
+    throw preWriteRejection(`plugin source is not a local package: ${path}`)
   }
-  return JSON.parse(readFileSync(path, 'utf8')) as { name?: string; version?: string; dsh?: { bundle?: unknown } }
+  let text: string
+  try {
+    text = readFileSync(path, 'utf8')
+  } catch (error) {
+    const errno = typeof (error as { code?: unknown } | null)?.code === 'string'
+      ? (error as { code: string }).code
+      : 'unknown'
+    throw preWriteRejection(`plugin package.json could not be read (${errno})`)
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    throw preWriteRejection('plugin package.json is not valid JSON')
+  }
+  if (!isJsonObject(parsed)) throw preWriteRejection('plugin package.json must be a JSON object')
+  return parsed as { name?: string; version?: string; dsh?: { bundle?: unknown } }
 }
 
 function desktopPnpmOf(routeCtx: PluginMutationContext): PluginPnpmCapability {

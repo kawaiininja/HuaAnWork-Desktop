@@ -3693,3 +3693,31 @@ test("R3-1: a queue fail after its dequeued response rolls back, and ordinary re
   assert.equal(waiting.opens(), 1);
   assert.deepEqual(waiting.state(), { running: true, waitingIds: [] });
 });
+
+test("App wires sole usePluginMarket controller, MarketView/Settings entries, and modal shortcut guard (Task 4)", () => {
+  assert.match(
+    APP_SOURCE,
+    /const pluginMarket = usePluginMarket\(\{\s*marketVisible:\s*authed && view === "market",\s*settingsVisible:\s*authed && settingsOpen && settingsSection === "plugins",\s*\}\);/,
+  );
+  const openMarketMatch = APP_SOURCE.match(
+    /function openPluginMarketFromSettings\(\)\s*\{[\s\S]*?\n  \}/,
+  );
+  assert.ok(openMarketMatch, "openPluginMarketFromSettings exists in App.tsx");
+  assert.match(openMarketMatch[0], /if \(!requestViewChange\("market"\)\) return;/);
+  assert.match(openMarketMatch[0], /pluginMarket\.controller\.resetBrowse\(\);/);
+  assert.match(openMarketMatch[0], /setSettingsOpen\(false\);/);
+
+  assert.match(
+    APP_SOURCE,
+    /<MarketView[\s\S]*?snapshot=\{pluginMarket\.snapshot\}[\s\S]*?controller=\{pluginMarket\.controller\}[\s\S]*?onOpenPluginSettings=\{\(\) => openSettings\("plugins"\)\}/,
+  );
+  assert.match(
+    APP_SOURCE,
+    /<Settings[\s\S]*?pluginMarket=\{pluginMarket\}[\s\S]*?onOpenPluginMarket=\{openPluginMarketFromSettings\}/,
+  );
+  assert.match(
+    APP_SOURCE,
+    /if \(document\.querySelector\('\[role="dialog"\]\[aria-modal="true"\]'\)\) return;/,
+  );
+  assert.doesNotMatch(APP_SOURCE, /PLUGIN_APPLY_FAIL|禁用后装插件并重启/);
+});

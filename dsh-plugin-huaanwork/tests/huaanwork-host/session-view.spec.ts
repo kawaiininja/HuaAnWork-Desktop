@@ -727,6 +727,7 @@ describe('session.list fixture directory (旧 session-view.test.ts 存储段)', 
     const routeCtx = {
       dshHome: tmpDsh,
       profileDir: tmpDsh,
+      pluginInventoryScope: 'fixture-scope',
       workspaceRoot: { current: '/repo' },
       emit: () => undefined,
       logger: () => undefined,

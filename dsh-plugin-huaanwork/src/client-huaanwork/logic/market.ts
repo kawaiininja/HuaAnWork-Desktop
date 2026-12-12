@@ -1,3 +1,4 @@
+import type { PluginInventoryView } from "../rpc-types.ts";
 import type { MarketErrorPresentation } from "./marketErrors.ts";
 
 /**
@@ -10,20 +11,6 @@ import type { MarketErrorPresentation } from "./marketErrors.ts";
  *
  * 所有函数保持纯（无副作用、可 node 测试），承 M4 keepAwake/missedBanner 惯例。
  */
-
-/** MarketView 页内 tab 联合（形态参照 dsh-community-market MarketSettingsTab，重写为 renderer 实现）。
- * 「local」为 M5 有意偏离（spec §12 本地安装 tab 合并）：内网宕机旁路，走纯本地 plugin.add/remove。 */
-export type MarketTab = "discover" | "installable" | "installed" | "local" | "sources";
-
-export const MARKET_TABS: readonly MarketTab[] = ["discover", "installable", "installed", "local", "sources"];
-
-export const MARKET_TAB_LABELS: Record<MarketTab, string> = {
-  discover: "发现",
-  installable: "可安装",
-  installed: "已安装",
-  local: "本地安装",
-  sources: "来源",
-};
 
 /** GET /api/huaanwork-market/state —— wrapper 自有形态（round3 R14，不假设上游 MarketStateResponse）。 */
 export interface MarketStateView {
@@ -43,12 +30,23 @@ export interface MarketStateView {
 /** 三条取数（state/catalog/installations）共用的加载态。 */
 export type MarketLoadState = "loading" | "ready" | "error";
 
+export interface MarketArtifactSummary {
+  name: string;
+  version: string;
+  sha256: string;
+  size: number;
+}
+
 /** GET /api/huaanwork-market/catalog —— CatalogSnapshot 展示形态（items 为 provider-page item）。 */
 export interface MarketCatalogItem {
-  id?: string;
-  name?: string;
+  id: string;
+  name: string;
   displayName?: string;
   summary?: string;
+  description?: string;
+  categories?: string[];
+  package?: { registry: "npm"; name: string };
+  latestVersion?: string;
 }
 
 export interface MarketCatalogView {
@@ -64,6 +62,64 @@ export interface MarketCatalogView {
   };
   items: MarketCatalogItem[];
   page: { total?: number };
+  revision: number;
+  artifacts: MarketArtifactSummary[];
+}
+
+export type MarketBrowseTab = "all" | "installable" | "installed";
+
+export type MarketCardState =
+  | "available"
+  | "installed"
+  | "dependency-only"
+  | "unknown"
+  | "no-artifact";
+
+export interface MarketCard {
+  item: MarketCatalogItem;
+  packageName: string;
+  artifact: MarketArtifactSummary | null;
+  state: MarketCardState;
+}
+
+/** 将同一份已验签目录与独立读取的本地清单投影成卡片，不用远端字段伪造本地事实。 */
+export function projectMarketCards(
+  catalog: MarketCatalogView,
+  inventory: PluginInventoryView | null,
+): MarketCard[] {
+  return catalog.items.map((item) => {
+    const packageName = item.package?.name ?? item.name;
+    const latestVersion = item.latestVersion;
+    const artifact = latestVersion !== undefined
+      ? (catalog.artifacts.find((file) => file.name === packageName && file.version === latestVersion) ?? null)
+      : null;
+    const state: MarketCardState = inventory === null ? "unknown"
+      : inventory.bundles.includes(packageName) ? "installed"
+      : inventory.dependencyNames.includes(packageName) ? "dependency-only"
+      : artifact !== null ? "available" : "no-artifact";
+    return { item, packageName, artifact, state };
+  });
+}
+
+/** 当前卡片视图搜索：展示名、包名、目录名、摘要与描述，大小写不敏感。 */
+export function filterMarketCards(cards: readonly MarketCard[], query: string): MarketCard[] {
+  const normalized = query.trim().toLowerCase();
+  if (!normalized) return [...cards];
+  return cards.filter((card) => [
+    card.item.displayName ?? "",
+    card.packageName,
+    card.item.name,
+    card.item.summary ?? "",
+    card.item.description ?? "",
+  ].some((value) => value.toLowerCase().includes(normalized)));
+}
+
+/** 管理列表只来自去重后的 bundles；immutable 是保护集合，不是存在性来源。 */
+export function filterInstalledBundles(bundles: readonly string[], query: string): string[] {
+  const normalized = query.trim().toLowerCase();
+  const managed = [...new Set(bundles)];
+  if (!normalized) return managed;
+  return managed.filter((name) => name.toLowerCase().includes(normalized));
 }
 
 /** GET /api/huaanwork-market/installable 的单条可安装项。 */
@@ -126,7 +182,7 @@ export function parseImmutableBundles(payload: unknown): string[] {
  * host 的 `plugin.remove` 对 IMMUTABLE_BUNDLES 恒拒绝（失败信息诚实但带英文
  * 包名语境），按钮侧改用本条中文说明，用户不必点一次才知道点不动。
  */
-export const IMMUTABLE_REMOVE_REASON = "随应用分发（应用本体或市场载体），不能移除";
+export const IMMUTABLE_REMOVE_REASON = "随应用分发，不能移除";
 
 /**
  * 移除控件的禁用理由（P26）：bundle 在 host 下发的不可移除集合里 ⇒ 返回说明
@@ -173,7 +229,7 @@ export function installableLabel(item: Pick<MarketInstallableItem, "name" | "dis
 }
 
 /** 目录条目的展示名。 */
-export function catalogItemLabel(item: MarketCatalogItem): string {
+export function catalogItemLabel(item: Partial<MarketCatalogItem>): string {
   const display = item.displayName?.trim();
   return display && display.length > 0 ? display : (item.name ?? item.id ?? "未命名条目");
 }
@@ -188,7 +244,7 @@ export function filterInstallable(items: readonly MarketInstallableItem[], query
 }
 
 /** 目录条目过滤（同口径）。 */
-export function filterCatalogItems(items: readonly MarketCatalogItem[], query: string): MarketCatalogItem[] {
+export function filterCatalogItems(items: readonly Partial<MarketCatalogItem>[], query: string): Partial<MarketCatalogItem>[] {
   const normalized = query.trim().toLowerCase();
   if (!normalized) return [...items];
   return items.filter((item) =>
@@ -257,24 +313,4 @@ export function installButtonState(
 export function describeMarketSourceHint(state: MarketStateView | null, load: MarketLoadState): string | null {
   if (load !== "ready" || state === null) return null;
   return state.verification.ready ? `源：${state.origin}` : "信任锚未配置：目录验签恒拒，请联系市场管理员";
-}
-
-/**
- * 已安装列表的空态/失败态文案（P27）。返回 null = 应当渲染列表本身。
- *
- * 读失败**不得**显示「尚未安装任何插件」——那是一句肯定式假话：旧实现把
- * `loadInstallations` 的 catch 静默降级为 `bundles = []`，于是「读不到」与
- * 「确实没有」在 UI 上不可区分。
- *
- * **有内容一律先渲染列表**（`count > 0` 优先于 load 态）：安装/移除后的刷新会
- * 短暂回到 loading，若按 load 态优先会让已有列表闪成「读取中…」。
- */
-export function describeInstalledEmptyMessage(load: MarketLoadState, count: number): string | null {
-  if (count > 0) return null;
-  if (load === "loading") return "读取已安装列表中…";
-  if (load === "error") {
-    return "无法读取已安装列表，请稍后重试或重启应用；这不代表没有已安装的插件。";
-  }
-  // P3-1：真空列表不是搜索空态。裸句不告诉用户下一步，指路「本地安装」页签。
-  return "尚未安装任何插件。请到「本地安装」页签，从本地目录或 .tgz 安装。";
 }

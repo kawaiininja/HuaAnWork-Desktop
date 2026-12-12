@@ -1,16 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useModalLayer } from "@deepseek-ai/dsh-client-ui-primitives";
 import type { ThemePref } from "./logic/accountStatus.ts";
 import { looksLikeLanUrl } from "./logic/agentsLogic.ts";
+import type { PluginMarketController, PluginMarketSnapshot } from "./logic/pluginMarketController.ts";
+import MarketSourcePanel from "./MarketSourcePanel.tsx";
 import type { TestEmbeddingResult } from "./rpc-types.ts";
 import { rpcCall } from "./api.ts";
 import QualitySection from "./QualitySection.tsx";
 
-export const PLUGIN_CONFIRM =
-  "该包将在 sidecar 内执行 apply(ctx)，权限与本机用户相同；护栏只约束模型工具调用，不沙箱化插件代码。\n\napply(ctx) runs as the user, not sandboxed.";
-
-export const PLUGIN_APPLY_FAIL = "禁用后装插件并重启";
-
-export type SettingsSection = "model" | "appearance" | "account" | "permissions" | "quality";
+export type SettingsSection = "model" | "appearance" | "account" | "plugins" | "permissions" | "quality";
 
 export type ModelEntry = {
   id: string;
@@ -239,6 +237,11 @@ type Props = {
   keepAwakeUnavailable: boolean;
   /** 质检页保存公用机配置成功后通知 App(自增 agentChangeSignal,智能体页据此重拉)。 */
   onAgentsConfigSaved?: () => void;
+  pluginMarket: {
+    snapshot: PluginMarketSnapshot;
+    controller: PluginMarketController;
+  };
+  onOpenPluginMarket: () => void;
 };
 
 export function ModelChip({
@@ -385,7 +388,6 @@ const ICON_PROPS = {
 function IconModel() {
   return (
     <svg {...ICON_PROPS}>
-      <title>模型</title>
       <rect x="3" y="4" width="10" height="8" rx="1.5" />
       <path d="M6 2.5v1.5M10 2.5v1.5M6 12v1.5M10 12v1.5M2.5 7h1.5M2.5 9h1.5M12 7h1.5M12 9h1.5" />
     </svg>
@@ -395,7 +397,6 @@ function IconModel() {
 function IconAppearance() {
   return (
     <svg {...ICON_PROPS}>
-      <title>外观</title>
       <circle cx="8" cy="8" r="2.4" />
       <path d="M8 2.5v1.6M8 11.9v1.6M2.5 8h1.6M11.9 8h1.6M4.1 4.1l1.1 1.1M10.8 10.8l1.1 1.1M4.1 11.9l1.1-1.1M10.8 5.2l1.1-1.1" />
     </svg>
@@ -405,9 +406,16 @@ function IconAppearance() {
 function IconAccount() {
   return (
     <svg {...ICON_PROPS}>
-      <title>账户</title>
       <circle cx="8" cy="6" r="2.2" />
       <path d="M3.5 13c.6-2.4 2.2-3.6 4.5-3.6s3.9 1.2 4.5 3.6" />
+    </svg>
+  );
+}
+
+function IconPlugins() {
+  return (
+    <svg {...ICON_PROPS}>
+      <path d="M5.5 2.5v3M10.5 2.5v3M4 5.5h8v2.5a4 4 0 0 1-8 0zM8 12v2" />
     </svg>
   );
 }
@@ -415,7 +423,6 @@ function IconAccount() {
 function IconShield() {
   return (
     <svg {...ICON_PROPS}>
-      <title>权限</title>
       <path d="M8 2.5l4.5 1.6v3.4c0 2.9-1.9 4.9-4.5 6-2.6-1.1-4.5-3.1-4.5-6V4.1z" />
       <path d="M6.1 7.9l1.3 1.3 2.5-2.5" />
     </svg>
@@ -425,7 +432,6 @@ function IconShield() {
 function IconQuality() {
   return (
     <svg {...ICON_PROPS}>
-      <title>质检</title>
       <rect x="3.5" y="3" width="9" height="11" rx="1.5" />
       <path d="M6 3V1.8h4V3" />
       <path d="M5.8 8.8l1.5 1.5 2.9-2.9" />
@@ -437,6 +443,7 @@ const NAV: { id: SettingsSection; label: string; icon: ReactNode }[] = [
   { id: "account", label: "账户", icon: <IconAccount /> },
   { id: "appearance", label: "外观", icon: <IconAppearance /> },
   { id: "model", label: "模型", icon: <IconModel /> },
+  { id: "plugins", label: "插件", icon: <IconPlugins /> },
   { id: "quality", label: "质检", icon: <IconQuality /> },
   { id: "permissions", label: "权限", icon: <IconShield /> },
 ];
@@ -469,7 +476,19 @@ export default function Settings({
   onModelsChange,
   keepAwakeUnavailable,
   onAgentsConfigSaved,
+  pluginMarket,
+  onOpenPluginMarket,
 }: Props) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const [sourceConfirming, setSourceConfirming] = useState(false);
+  const sourceLocked =
+    sourceConfirming ||
+    pluginMarket.snapshot.operation?.kind === "source" ||
+    pluginMarket.snapshot.operation?.kind === "restart";
+  const closeSettings = () => {
+    if (!sourceLocked) onClose();
+  };
+  useModalLayer(dialogRef, true, closeSettings);
   const [models, setModels] = useState<ModelEntry[]>([]);
   const [activeId, setActiveId] = useState("");
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -731,11 +750,18 @@ export default function Settings({
     !looksLikeLanUrl(embeddingDraft.base_url);
 
   return (
-    <div className="settings-overlay" role="dialog" aria-label="设置">
+    <div
+      ref={dialogRef}
+      className="settings-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-label="设置"
+      tabIndex={-1}
+    >
       <div className="settings-panel settings-wide">
         <header className="pane-header">
           <h2>设置</h2>
-          <button type="button" onClick={onClose}>
+          <button type="button" disabled={sourceLocked} onClick={closeSettings}>
             关闭
           </button>
         </header>
@@ -747,6 +773,7 @@ export default function Settings({
                 type="button"
                 className={section === item.id ? "on" : ""}
                 aria-current={section === item.id ? "page" : undefined}
+                disabled={sourceLocked}
                 onClick={() => onSectionChange(item.id)}
               >
                 {item.icon}
@@ -1011,11 +1038,28 @@ export default function Settings({
                     ) : null}
                   </div>
                 </div>
-                <h3>插件</h3>
-                <p className="hint">
-                  插件的安装与卸载已移至「插件市场」页的「本地安装」页签（仅本地目录或 .tgz；内网市场宕机时仍可用）。
-                </p>
               </>
+            ) : null}
+            {section === "plugins" ? (
+              <div className="perm-pane">
+                <h3>插件</h3>
+                <p className="hint">管理插件市场的开关与来源</p>
+                <MarketSourcePanel
+                  snapshot={pluginMarket.snapshot}
+                  controller={pluginMarket.controller}
+                  onConfirmingChange={setSourceConfirming}
+                />
+                <div className="row">
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={sourceLocked}
+                    onClick={onOpenPluginMarket}
+                  >
+                    前往插件市场
+                  </button>
+                </div>
+              </div>
             ) : null}
             {section === "appearance" ? (
               <div className="theme-seg" role="tablist" aria-label="外观">

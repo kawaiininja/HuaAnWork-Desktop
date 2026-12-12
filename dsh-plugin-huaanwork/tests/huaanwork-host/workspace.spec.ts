@@ -31,6 +31,7 @@ function makeRouteCtx(): { ctx: RouteContext; requestRestart: ReturnType<typeof 
     ctx: {
       dshHome: profileDir,
       profileDir,
+      pluginInventoryScope: 'fixture-scope',
       workspaceRoot: { current: profileDir },
       emit: (_event: RpcEvent) => {},
       logger: () => {},
