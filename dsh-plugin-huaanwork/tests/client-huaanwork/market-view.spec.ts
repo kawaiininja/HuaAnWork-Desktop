@@ -708,7 +708,11 @@ describe("MarketView async preview, market install, remote polling and error ret
       })),
       installMarket: vi.fn(async () => {
         bundles = ["alpha"];
-        return { bundles: [], restarting: false };
+        return {
+          bundles: [],
+          restarting: false,
+          message: "已取消重启：插件已写入清单，下次启动时生效",
+        };
       }),
     };
 
@@ -734,6 +738,7 @@ describe("MarketView async preview, market install, remote polling and error ret
     expect(document.activeElement).toBe(view.querySelector(".market-list-region"));
     const pending = view.querySelector(".market-pending")!;
     expect(pending.textContent).toContain("已取消重启：插件已写入清单，下次启动时生效");
+    expect(view.textContent?.split("已取消重启：插件已写入清单，下次启动时生效").length).toBe(2);
 
     await act(async () => {
       buttonByText(pending, "立即重启").click();

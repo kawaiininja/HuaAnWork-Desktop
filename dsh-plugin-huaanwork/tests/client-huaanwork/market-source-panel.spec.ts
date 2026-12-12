@@ -640,4 +640,32 @@ describe("MarketSourcePanel confirmation, errors, Escape and persistent restart"
     });
     expect(view.querySelector('[role="dialog"][aria-modal="true"]')).not.toBeNull();
   });
+
+  it("keeps the source switch enabled while its confirm dialog is open and restores focus on cancel", async () => {
+    const api = createFakeApi({
+      settings: vi.fn(async () => settingsView("disabled", "disabled")),
+    });
+    const { view } = await mountSourcePanel(api);
+    const toggle = view.querySelector<HTMLInputElement>('[role="switch"]')!;
+    toggle.focus();
+
+    await act(async () => {
+      toggle.click();
+    });
+    const dialog = view.querySelector('[role="dialog"][aria-modal="true"]') as HTMLElement;
+    expect(dialog).not.toBeNull();
+    expect(toggle.disabled).toBe(false);
+
+    await act(async () => {
+      toggle.click();
+    });
+    expect(view.querySelectorAll('[role="dialog"][aria-modal="true"]')).toHaveLength(1);
+
+    await act(async () => {
+      buttonByText(dialog, "取消").click();
+    });
+    expect(view.querySelector('[role="dialog"][aria-modal="true"]')).toBeNull();
+    expect(document.activeElement).toBe(toggle);
+    expect(api.selectMarket).not.toHaveBeenCalled();
+  });
 });

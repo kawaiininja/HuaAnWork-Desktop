@@ -15,6 +15,7 @@ test("classifyMarketError maps wrapper codes to the three distinguished states",
   assert.equal(classifyMarketError("market-sha256-mismatch"), "sha256");
   assert.equal(classifyMarketError("market-execute-busy"), "busy");
   assert.equal(classifyMarketError("market-install-gate"), "install-gate");
+  assert.equal(classifyMarketError("invalid-package-identity"), "install-gate");
   assert.equal(classifyMarketError("market-artifact-origin"), "install-gate");
   assert.equal(classifyMarketError(undefined), "unknown");
   assert.equal(classifyMarketError("internal"), "unknown");

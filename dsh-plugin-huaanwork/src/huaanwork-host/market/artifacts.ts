@@ -86,7 +86,8 @@ export function ensureMarketArtifactsDir(profileDir: string): string {
  * 制品落盘失败(IO)。message **只带 errno、不带绝对路径** —— 与 install.ts 的
  * `market-artifact-io` 同口径(评审 P1:fs 错误的 message 含 profileDir 绝对路径,
  * 而具名错误会经 routes 原样回渲染进程)。映射成哪个 HTTP 状态由消费方决定:
- * plugins-host 映 500 plugin-error(本地安装落盘失败是**宿主**故障)。
+ * plugins-host 映 500 plugin-stage-failed(本地安装落盘失败是**宿主**故障,且发生在
+ * profile 写入之前,故细分为确定的写前拒绝码,与写后 plugin-error 区分)。
  */
 export class MarketArtifactIoError extends Error {
   readonly errno: string

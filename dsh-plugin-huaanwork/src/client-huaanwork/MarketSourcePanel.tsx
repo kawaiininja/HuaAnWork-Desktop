@@ -85,7 +85,7 @@ export default function MarketSourcePanel({
   });
 
   function openConfirm(target: DesktopMarketProvider) {
-    if (anyBusy) return;
+    if (anyBusy || confirming !== null) return;
     confirmSessionRef.current += 1;
     setReconcilingSource(false);
     controller.clearOperationError("source");
@@ -168,7 +168,9 @@ export default function MarketSourcePanel({
   return (
     <div className="market-sources">
       <h4>市场设置</h4>
-      {snapshot.notice ? (
+      {snapshot.notice && !(
+        snapshot.pending.saved && !snapshot.notice.error && snapshot.notice.text === pendingPluginMessage
+      ) ? (
         <div
           className={snapshot.notice.error ? "banner error" : "banner"}
           role={snapshot.notice.error ? "alert" : "status"}
@@ -217,7 +219,7 @@ export default function MarketSourcePanel({
               role="switch"
               className="market-switch"
               checked={requested === "huaanwork-market"}
-              disabled={anyBusy || confirming !== null}
+              disabled={anyBusy}
               onChange={() =>
                 openConfirm(requested === "huaanwork-market" ? "disabled" : "huaanwork-market")
               }
@@ -243,7 +245,7 @@ export default function MarketSourcePanel({
                 <button
                   type="button"
                   className="btn small"
-                  disabled={anyBusy || confirming !== null}
+                  disabled={anyBusy}
                   onClick={() => openConfirm("disabled")}
                 >
                   停用当前来源

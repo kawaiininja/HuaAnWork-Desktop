@@ -234,8 +234,18 @@ export function createPluginMarketController(api: PluginMarketApi): PluginMarket
     patch({ pending: { ...snapshot.pending, ...next } })
   }
 
-  function isActive(): boolean {
+  function isVisible(): boolean {
     return marketVisible || settingsVisible
+  }
+
+  // 计划 §3.4：离开页面后，只要还有 scope、在飞写、待重启或远端安装观察，
+  // 宿主重连仍要核对清单。轮询和目录刷新继续只在页面可见时进行。
+  function isDomainActivated(): boolean {
+    return snapshot.scope !== null
+      || isVisible()
+      || snapshot.operation !== null
+      || snapshot.pending.saved
+      || snapshot.remoteExecuting
   }
 
   function isConnectionCurrent(generation: number | undefined): boolean {
@@ -268,7 +278,7 @@ export function createPluginMarketController(api: PluginMarketApi): PluginMarket
   }
 
   function startRemotePolling(): void {
-    if (disposed || observing() || !isActive() || !snapshot.remoteExecuting || remoteTimer !== null) return
+    if (disposed || observing() || !isVisible() || !snapshot.remoteExecuting || remoteTimer !== null) return
     if (remotePollStartedAt === 0) remotePollStartedAt = Date.now()
     const generation = ++remotePollGeneration
     remoteTimer = setTimeout(() => {
@@ -288,10 +298,10 @@ export function createPluginMarketController(api: PluginMarketApi): PluginMarket
   }
 
   async function pollRemote(generation: number): Promise<void> {
-    if (disposed || generation !== remotePollGeneration || observing() || !isActive()) return
+    if (disposed || generation !== remotePollGeneration || observing() || !isVisible()) return
     try {
       const view = await api.state()
-      if (disposed || generation !== remotePollGeneration || observing() || !isActive()) return
+      if (disposed || generation !== remotePollGeneration || observing() || !isVisible()) return
       remotePollFailures = 0
       patch({ marketState: { phase: "ready", value: view, error: null } })
       if (view.executing === true) {
@@ -306,7 +316,7 @@ export function createPluginMarketController(api: PluginMarketApi): PluginMarket
       setRemoteExecuting(false)
       await fetchInventoryInternal()
     } catch {
-      if (disposed || generation !== remotePollGeneration || observing() || !isActive()) return
+      if (disposed || generation !== remotePollGeneration || observing() || !isVisible()) return
       remotePollFailures += 1
       if (remotePollFailures >= REMOTE_POLL_FAILURE_BUDGET) {
         giveUpRemoteObservation()
@@ -445,7 +455,7 @@ export function createPluginMarketController(api: PluginMarketApi): PluginMarket
       observingConnection: false,
     })
 
-    if (!isActive()) return
+    if (!isVisible()) return
     settingsFollowUp = "adopt"
     const settingsResult = await refreshSettingsInternal()
     if (disposed || epoch !== operationEpoch || settingsResult.status === "superseded") return
@@ -811,7 +821,7 @@ export function createPluginMarketController(api: PluginMarketApi): PluginMarket
     }
     marketVisible = market
     settingsVisible = pluginSettings
-    if (!isActive()) stopRemotePolling()
+    if (!isVisible()) stopRemotePolling()
     // PM-I2: 切离时预算已清零而 remoteExecuting 仍为真;返回后即使 state() 读取失败
     // 也要恢复同一套轮询预算,耗尽后由 giveUpRemoteObservation 解除锁定。
     else if (snapshot.remoteExecuting) startRemotePolling()
@@ -975,7 +985,7 @@ export function createPluginMarketController(api: PluginMarketApi): PluginMarket
   }
 
   function connectionLost(): void {
-    if (disposed || !isActive()) return
+    if (disposed || !isDomainActivated()) return
     connectionGeneration += 1
     patch({ observingConnection: true })
     stopRemotePolling()
@@ -984,7 +994,7 @@ export function createPluginMarketController(api: PluginMarketApi): PluginMarket
   async function connectionReady(): Promise<void> {
     if (disposed) return
     const generation = ++connectionGeneration
-    if (!isActive()) {
+    if (!isDomainActivated()) {
       patch({ observingConnection: false })
       return
     }

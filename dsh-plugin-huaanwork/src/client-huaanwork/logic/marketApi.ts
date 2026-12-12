@@ -75,7 +75,10 @@ const DEFINITE_PRE_WRITE_MUTATION_CODES = new Set([
   "market-sha256-mismatch",
   "market-invalid-tarball",
   "market-install-gate",
+  "invalid-package-identity",
   "market-execute-busy",
+  "plugin-pack-failed",
+  "plugin-stage-failed",
 ])
 
 interface ErrorEnvelope {
@@ -246,7 +249,10 @@ export function createPluginMarketApi(): PluginMarketApi {
     preview: (name, version) => marketFetch<MarketPreviewView>(ROUTE_PREVIEW, postJson({ name, version })),
     installMarket: async (name, version) => {
       try {
-        return await marketFetch<MarketMutationResult>(ROUTE_EXECUTE, postJson({ name, version }), true)
+        // 同一次 execute 会下载制品、跑 pnpm，并阻塞到用户点完原生重启确认。
+        // 这和 request-restart 一样不能套 30 秒 deadline：弹窗还开着时中止请求，
+        // 会把已经写进清单的安装报成结果不明，并丢掉随后的取消重启应答。
+        return await marketFetch<MarketMutationResult>(ROUTE_EXECUTE, postJson({ name, version }), true, false)
       } catch (error) {
         throw classifyArchiveMutationError(error)
       }

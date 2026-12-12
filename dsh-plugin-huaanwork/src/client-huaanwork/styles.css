@@ -766,6 +766,22 @@ button {
   border-bottom: 1px solid var(--border);
 }
 
+/* 带按钮横幅的 flex + 间距只作用于市场页与设置来源面板:全局 `.banner:has(> button)`
+   特异度(0,1,1)会压过 .kb-banner/.missed-banner(0,1,0),跨特性改变知识库/自动化
+   横幅的 gap 与 >span 布局(规格 §9.1/A26 禁止),故限定作用域。 */
+.market-page .banner:has(> button),
+.market-sources .banner:has(> button) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.market-page .banner:has(> button) > span,
+.market-sources .banner:has(> button) > span {
+  flex: 1;
+  min-width: 0;
+}
+
 .banner.warn {
   background: var(--approval-bg);
   color: var(--approval);

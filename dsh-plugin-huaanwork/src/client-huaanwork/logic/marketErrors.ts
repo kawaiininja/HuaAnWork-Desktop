@@ -132,6 +132,7 @@ export function classifyMarketError(code: string | undefined, status?: number): 
       return "sha256";
     case "market-artifact-origin":
     case "market-install-gate":
+    case "invalid-package-identity":
     case "market-invalid-tarball":
     case "market-artifact-io":
     case "market-artifact-url":

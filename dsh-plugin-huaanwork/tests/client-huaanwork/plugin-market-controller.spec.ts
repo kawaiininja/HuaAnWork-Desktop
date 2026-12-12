@@ -787,6 +787,7 @@ describe("C11-C15 honest mutation outcomes and restart routing", () => {
     "market-invalid-tarball",
     "market-install-gate",
     "market-execute-busy",
+    "plugin-stage-failed",
   ])("C11 definite pre-write code %s remains failed", async (code) => {
     const harness = makeHarness({
       installLocal: vi.fn(async () => { throw transportError(code, 400) }),
@@ -1053,6 +1054,62 @@ describe("C16-C20 restart, reconnection and fine-grained races", () => {
 
     expect(harness.snapshot().scope).toBe("scope-b")
     expect(harness.api.inventory).toHaveBeenCalledTimes(1)
+    expect(harness.snapshot().observingConnection).toBe(false)
+  })
+
+  test("G4-I3 a hidden pending restart adopts the new host scope and drops the old banner", async () => {
+    const harness = makeHarness()
+    await activate(harness)
+    await harness.controller.installLocal("/tmp/demo")
+    expect(harness.snapshot().pending.saved).toBe(true)
+    expect(harness.snapshot().notice).not.toBeNull()
+
+    harness.controller.setVisible(false, false)
+    harness.api.inventory.mockClear()
+    harness.api.catalog.mockClear()
+    harness.api.state.mockClear()
+    harness.api.settings.mockClear()
+
+    harness.controller.connectionLost()
+    expect(harness.snapshot().observingConnection).toBe(true)
+    expect(harness.snapshot().pending.saved).toBe(true)
+    expect(harness.api.inventory).not.toHaveBeenCalled()
+
+    harness.api.inventory.mockResolvedValueOnce(inventory("scope-b", ["base", "demo"]))
+    await harness.controller.connectionReady()
+
+    expect(harness.api.inventory).toHaveBeenCalledTimes(1)
+    expect(harness.api.catalog).not.toHaveBeenCalled()
+    expect(harness.api.state).not.toHaveBeenCalled()
+    expect(harness.api.settings).not.toHaveBeenCalled()
+    expect(harness.snapshot().scope).toBe("scope-b")
+    expect(harness.snapshot().pending.saved).toBe(false)
+    expect(harness.snapshot().notice).toBeNull()
+    expect(harness.snapshot().observingConnection).toBe(false)
+
+    harness.controller.setVisible(false, true)
+    await flush()
+    expect(harness.snapshot().pending.saved).toBe(false)
+  })
+
+  test("G4-I3 a hidden pending restart keeps the banner when the same host reconnects", async () => {
+    const harness = makeHarness()
+    await activate(harness)
+    await harness.controller.installLocal("/tmp/demo")
+    harness.controller.setVisible(false, false)
+    harness.api.inventory.mockClear()
+    harness.api.catalog.mockClear()
+    harness.api.state.mockClear()
+    harness.api.settings.mockClear()
+
+    harness.controller.connectionLost()
+    await harness.controller.connectionReady()
+
+    expect(harness.api.inventory).toHaveBeenCalledTimes(1)
+    expect(harness.api.catalog).not.toHaveBeenCalled()
+    expect(harness.api.state).not.toHaveBeenCalled()
+    expect(harness.snapshot().scope).toBe("scope-a")
+    expect(harness.snapshot().pending.saved).toBe(true)
     expect(harness.snapshot().observingConnection).toBe(false)
   })
 
@@ -1335,6 +1392,24 @@ describe("real PluginMarketApi transport", () => {
     })))
     const definite = await api.installLocal("/tmp/demo").catch((cause: unknown) => cause)
     expect(definite).toMatchObject({ code: "bad-request", status: 400, uncertainOutcome: false })
+
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(500, {
+      error: { code: "plugin-pack-failed", message: "pnpm pack of the plugin source failed (exit 1)" },
+    })))
+    const packed = await api.installLocal("/tmp/demo").catch((cause: unknown) => cause)
+    expect(packed).toMatchObject({ code: "plugin-pack-failed", status: 500, uncertainOutcome: false })
+
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(500, {
+      error: { code: "plugin-stage-failed", message: "plugin add: could not stage the local source into .market-artifacts (ENOTDIR)" },
+    })))
+    const staged = await api.installLocal("/tmp/demo").catch((cause: unknown) => cause)
+    expect(staged).toMatchObject({ code: "plugin-stage-failed", status: 500, uncertainOutcome: false })
+
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(400, {
+      error: { code: "invalid-package-identity", message: "name mismatch" },
+    })))
+    const identity = await api.installMarket("demo", "1.0.0").catch((cause: unknown) => cause)
+    expect(identity).toMatchObject({ code: "invalid-package-identity", status: 400, uncertainOutcome: false })
   })
 
   test("selectMarket uses per-call status and marks a saved 202 parse failure uncertain", async () => {
@@ -1551,27 +1626,56 @@ describe("C21 real transport reconciliation", () => {
       uncertain: false,
     })
   })
+
+  test("G4-I4 invalid-package-identity from market execute is a definite install-gate failure", async () => {
+    const harness = realHarness(async (input) => {
+      const path = String(input)
+      if (path === "/huaanwork/plugin/list") return jsonResponse(200, inventory())
+      if (path === "/api/desktop/settings") return jsonResponse(200, settings())
+      if (path === "/api/huaanwork-market/catalog") return jsonResponse(200, catalog())
+      if (path === "/api/huaanwork-market/state") return jsonResponse(200, state(false))
+      if (path === "/api/huaanwork-market/operations/preview") return jsonResponse(200, preview("@huaanwork/sample", "1.2.3"))
+      if (path === "/api/huaanwork-market/operations/execute") {
+        return jsonResponse(400, { error: { code: "invalid-package-identity", message: "name mismatch" } })
+      }
+      throw new Error(`unexpected path ${path}`)
+    })
+    await activate(harness)
+    await openPreview(harness, card("@huaanwork/sample", "1.2.3"))
+
+    const result = await harness.controller.confirmMarket()
+
+    expect(result.outcome).toBe("failed")
+    expect(harness.snapshot().operationError).toMatchObject({
+      kind: "market-install",
+      outcome: "failed",
+      target: "@huaanwork/sample",
+    })
+    expect(harness.snapshot().operationError?.message).toContain("插件未通过安装预检")
+    expect(harness.snapshot().pending.saved).toBe(false)
+  })
 })
 
 describe("quality review transport deadlines and controller races", () => {
-  test("I-1 market execute settles uncertain when fetch never settles and cleans its timer", async () => {
+  test("G4-I1 market execute does not abort while fetch is still waiting on the host", async () => {
     vi.useFakeTimers()
     const api = createPluginMarketApi()
-    const fetchMock = vi.fn(() => new Promise<Response>(() => {}))
+    const fetchMock = vi.fn((_input: unknown, init?: RequestInit) => {
+      expect(init?.signal).toBeUndefined()
+      return new Promise<Response>(() => {})
+    })
     vi.stubGlobal("fetch", fetchMock)
-    const outcome = api.installMarket("demo", "1.0.0").catch((error: unknown) => error)
     let settled = false
-    void outcome.then(() => { settled = true })
+    void api.installMarket("demo", "1.0.0").then(() => { settled = true }, () => { settled = true })
 
     await vi.advanceTimersByTimeAsync(60_000)
 
-    expect(settled).toBe(true)
-    expect(await outcome).toMatchObject({ code: "market-unreachable", uncertainOutcome: true })
+    expect(settled).toBe(false)
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  test("I-1 market execute settles uncertain when response.json never settles and cleans its timer", async () => {
+  test("G4-I1 market execute does not abort when the response body is still unread", async () => {
     vi.useFakeTimers()
     const api = createPluginMarketApi()
     const fetchMock = vi.fn(async () => ({
@@ -1580,14 +1684,12 @@ describe("quality review transport deadlines and controller races", () => {
       json: () => new Promise<unknown>(() => {}),
     } as unknown as Response))
     vi.stubGlobal("fetch", fetchMock)
-    const outcome = api.installMarket("demo", "1.0.0").catch((error: unknown) => error)
     let settled = false
-    void outcome.then(() => { settled = true })
+    void api.installMarket("demo", "1.0.0").then(() => { settled = true }, () => { settled = true })
 
     await vi.advanceTimersByTimeAsync(60_000)
 
-    expect(settled).toBe(true)
-    expect(await outcome).toMatchObject({ code: "market-unreachable", uncertainOutcome: true })
+    expect(settled).toBe(false)
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(vi.getTimerCount()).toBe(0)
   })

@@ -86,4 +86,14 @@ describe('插件市场响应式网格与开关焦点环', () => {
     expect(css).toMatch(/\.market-switch:focus-visible[\s\S]*?border-color:\s*var\(--accent\);/)
     expect(css).toMatch(/\.market-switch:focus-visible[\s\S]*?box-shadow:\s*0 0 0 3px var\(--accent-soft\);/)
   })
+
+  test('带按钮横幅的 flex 布局限定在市场/设置作用域,不污染知识库/自动化等全局 .banner', () => {
+    const css = readStyles()
+    // 不得存在全局(行首未限定作用域)的 `.banner:has(> button)` 规则:其特异度(0,1,1)
+    // 高于 .kb-banner/.missed-banner(0,1,0),会跨特性覆盖它们的 gap 与 >span flex(A26)。
+    expect(css).not.toMatch(/(^|\n)\s*\.banner:has\(> button\)/)
+    // 市场页与设置来源面板各自作用域内保留带按钮横幅的 flex + gap。
+    expect(css).toMatch(/\.market-page \.banner:has\(> button\)/)
+    expect(css).toMatch(/\.market-sources \.banner:has\(> button\)/)
+  })
 })

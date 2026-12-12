@@ -75,11 +75,15 @@ function writePluginDir(root: string, name = 'demo-plugin', version = '1.0.0'): 
  * 源的身份由包内 package.json 读出(Task 6.2),故不能用假字节。
  */
 function writeLocalTgz(root: string, name: string, version: string): string {
-  const buildRoot = join(root, `${name.replace(/[@/]/gu, '-')}-${version}-source`)
+  return writeLocalTgzBytes(root, name, `${JSON.stringify({ name, version }, undefined, 2)}\n`)
+}
+
+function writeLocalTgzBytes(root: string, name: string, packageJson: string): string {
+  const buildRoot = join(root, `${name.replace(/[@/]/gu, '-')}-source`)
   const pkgDir = join(buildRoot, 'package')
   mkdirSync(pkgDir, { recursive: true })
-  writeFileSync(join(pkgDir, 'package.json'), `${JSON.stringify({ name, version }, undefined, 2)}\n`)
-  const out = join(buildRoot, `${name.replace(/[@/]/gu, '-')}-${version}.tgz`)
+  writeFileSync(join(pkgDir, 'package.json'), packageJson)
+  const out = join(buildRoot, `${name.replace(/[@/]/gu, '-')}.tgz`)
   const tar = spawnSync('tar', ['czf', out, 'package'], { cwd: buildRoot, encoding: 'utf8' })
   if (tar.status !== 0) throw new Error(`plugins-host fixture: tar failed: ${tar.stderr}`)
   return out
@@ -399,6 +403,88 @@ describe('plugin add/remove', () => {
 
     expect(ctx.desktopPnpm.runPlugin).not.toHaveBeenCalled()
     expect(ctx.desktopPnpm.run).not.toHaveBeenCalled()
+    expect(ctx.requestRestart).not.toHaveBeenCalled()
+    expect(readFileSync(join(profileDir, 'package.json'))).toEqual(before)
+  })
+
+  test('add 把写前读不到或解析不了的 package.json 判成确定失败，profile 不改', async () => {
+    const profileDir = makeHome()
+    writeProfile(profileDir, BASE_BUNDLES)
+    const before = readFileSync(join(profileDir, 'package.json'))
+    const ctx = makeCtx(profileDir, () => completedHandle())
+
+    const invalid = join(makeHome(), 'invalid-json')
+    mkdirSync(invalid)
+    writeFileSync(join(invalid, 'package.json'), '{')
+    await expect(addPlugin(ctx, invalid)).rejects.toMatchObject({ status: 400, code: 'bad-request' })
+
+    const nil = join(makeHome(), 'null-json')
+    mkdirSync(nil)
+    writeFileSync(join(nil, 'package.json'), 'null')
+    await expect(addPlugin(ctx, nil)).rejects.toMatchObject({
+      status: 400,
+      code: 'bad-request',
+      message: 'plugin package.json must be a JSON object',
+    })
+
+    const listed = join(makeHome(), 'array-json')
+    mkdirSync(listed)
+    writeFileSync(join(listed, 'package.json'), '[]')
+    await expect(addPlugin(ctx, listed)).rejects.toMatchObject({ status: 400, code: 'bad-request' })
+
+    const unreadable = join(makeHome(), 'unreadable')
+    mkdirSync(unreadable)
+    mkdirSync(join(unreadable, 'package.json'))
+    const readError = await addPlugin(ctx, unreadable).catch((cause: unknown) => cause)
+    expect(readError).toMatchObject({ status: 400, code: 'bad-request' })
+    expect(readError instanceof Error ? readError.message : '').toMatch(/could not be read \((?:EISDIR|EPERM|EACCES)\)/u)
+    expect(readError instanceof Error ? readError.message : '').not.toContain(unreadable)
+
+    const nullTarball = writeLocalTgzBytes(makeHome(), 'null-tarball', 'null\n')
+    await expect(addPlugin(ctx, nullTarball)).rejects.toMatchObject({
+      status: 400,
+      code: 'bad-request',
+      message: 'plugin package.json must be a JSON object',
+    })
+
+    expect(ctx.desktopPnpm.runPlugin).not.toHaveBeenCalled()
+    expect(ctx.desktopPnpm.run).not.toHaveBeenCalled()
+    expect(ctx.requestRestart).not.toHaveBeenCalled()
+    expect(readFileSync(join(profileDir, 'package.json'))).toEqual(before)
+  })
+
+  test('add 在目录 pack 失败时不改 profile，并返回写前确定失败码', async () => {
+    const profileDir = makeHome()
+    writeProfile(profileDir, BASE_BUNDLES)
+    const before = readFileSync(join(profileDir, 'package.json'))
+    const pluginDir = writePluginDir(makeHome())
+    const ctx = makeCtx(profileDir, () => completedHandle())
+    ctx.desktopPnpm.run.mockImplementation(() => completedHandle(1))
+
+    await expect(addPlugin(ctx, pluginDir)).rejects.toMatchObject({
+      status: 500,
+      code: 'plugin-pack-failed',
+      message: 'pnpm pack of the plugin source failed (exit 1)',
+    })
+    expect(ctx.desktopPnpm.runPlugin).not.toHaveBeenCalled()
+    expect(ctx.requestRestart).not.toHaveBeenCalled()
+    expect(readFileSync(join(profileDir, 'package.json'))).toEqual(before)
+  })
+
+  test('add 把本地源制品落盘 IO 失败判成写前确定失败(plugin-stage-failed),不泄 profile 路径', async () => {
+    const profileDir = makeHome()
+    writeProfile(profileDir, BASE_BUNDLES)
+    const before = readFileSync(join(profileDir, 'package.json'))
+    // `.market-artifacts` 占位成普通文件 ⇒ stageMarketArtifact 的 writeFileSync 抛 ENOTDIR(写前,profile 未触碰)。
+    writeFileSync(join(profileDir, '.market-artifacts'), 'not-a-directory')
+    const tarball = writeLocalTgz(makeHome(), 'demo-tarball', '2.0.0')
+    const ctx = makeCtx(profileDir, () => completedHandle())
+
+    const error = await addPlugin(ctx, tarball).catch((cause: unknown) => cause)
+    expect(error).toMatchObject({ status: 500, code: 'plugin-stage-failed' })
+    expect(error instanceof Error ? error.message : '').toMatch(/could not stage/u)
+    expect(error instanceof Error ? error.message : '').not.toContain(profileDir)
+    expect(ctx.desktopPnpm.runPlugin).not.toHaveBeenCalled()
     expect(ctx.requestRestart).not.toHaveBeenCalled()
     expect(readFileSync(join(profileDir, 'package.json'))).toEqual(before)
   })

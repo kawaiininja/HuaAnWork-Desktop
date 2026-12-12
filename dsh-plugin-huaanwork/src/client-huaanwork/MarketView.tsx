@@ -654,7 +654,7 @@ export default function MarketView({
   }
 
   return (
-    <div className="page-view">
+    <div className="page-view market-page">
       <div className="page-head">
         <h1>插件市场</h1>
         <span className="hint-text">浏览企业插件，安装后重启生效</span>
@@ -702,7 +702,9 @@ export default function MarketView({
         </div>
       ) : null}
 
-      {snapshot.notice ? (
+      {snapshot.notice && !(
+        snapshot.pending.saved && !snapshot.notice.error && snapshot.notice.text === pendingMessage
+      ) ? (
         <div className={snapshot.notice.error ? "banner error" : "banner"} role={snapshot.notice.error ? "alert" : "status"}>
           <span>{snapshot.notice.text}</span>
           <button type="button" className="btn small" onClick={() => controller.clearNotice()}>
