@@ -257,17 +257,17 @@ describe("platform and phase labels", () => {
   test("detectDesktopPlatform matches real Electron user agents, not result literals", () => {
     expect(
       detectDesktopPlatform(
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HuaAnWork/0.1.8 Chrome/138.0.0.0 Safari/537.36 Electron/37.2.0",
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HuaAnWork/1.0.2 Chrome/138.0.0.0 Safari/537.36 Electron/37.2.0",
       ),
     ).toBe("darwin");
     expect(
       detectDesktopPlatform(
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HuaAnWork/0.1.8 Chrome/138.0.0.0 Safari/537.36 Electron/37.2.0",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HuaAnWork/1.0.2 Chrome/138.0.0.0 Safari/537.36 Electron/37.2.0",
       ),
     ).toBe("win32");
     expect(
       detectDesktopPlatform(
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HuaAnWork/0.1.8 Chrome/138.0.0.0 Safari/537.36 Electron/37.2.0",
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HuaAnWork/1.0.2 Chrome/138.0.0.0 Safari/537.36 Electron/37.2.0",
       ),
     ).toBe("other");
     expect(detectDesktopPlatform("HuaAnWork darwin arm64")).toBe("other");
