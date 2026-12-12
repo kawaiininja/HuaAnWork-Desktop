@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, createElement, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
@@ -903,4 +905,28 @@ it("wires useModalLayer onto Settings and locks closing/navigation while saving 
     await Promise.resolve();
   });
   expect(buttonByText(view, "关闭").disabled).toBe(false);
+});
+
+it("keeps the settings content pane at one viewport-bounded height when sections change", async () => {
+  rpc.mockImplementation(async (method) => (method === "settings.get" ? { ...BASE_SETTINGS } : {}));
+  const style = document.createElement("style");
+  style.textContent = readFileSync(
+    resolve(import.meta.dirname, "../../src/client-huaanwork/styles.css"),
+    "utf8",
+  );
+  document.head.append(style);
+  try {
+    const view = await mountSettings();
+    const pane = view.querySelector(".settings-pane");
+    expect(pane).not.toBeNull();
+    expect(getComputedStyle(pane!).height).toBe("560px");
+    expect(getComputedStyle(pane!).maxHeight).toBe("70vh");
+    expect(getComputedStyle(pane!).overflow).toBe("auto");
+
+    await rerenderSettings({ section: "permissions" });
+    expect(view.querySelector(".settings-pane")).toBe(pane);
+    expect(getComputedStyle(pane!).height).toBe("560px");
+  } finally {
+    style.remove();
+  }
 });
