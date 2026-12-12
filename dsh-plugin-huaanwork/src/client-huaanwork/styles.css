@@ -2019,7 +2019,8 @@ button {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  max-height: min(70vh, 560px);
+  height: 560px;
+  max-height: 70vh;
   overflow: auto;
 }
 
