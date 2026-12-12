@@ -373,20 +373,31 @@ Windows 桌面、生产 `PINS_AT_RELEASE` 在线安装、macOS `NSOpenPanel` 面
 ### 2. 已修（TDD，RED→GREEN + 变异反证）
 
 - **R3-M1（宿主 staging IO 误报 unknown → 写前确定失败）**：`stageLocalBytes`（`plugins-host.ts:344`）的 `MarketArtifactIoError` 映射由 500 `plugin-error` 改为 500 **`plugin-stage-failed`**（仍 errno-only 不泄路径），`marketApi.ts` `DEFINITE_PRE_WRITE_MUTATION_CODES` 加该码，`artifacts.ts:87` 注释同步。这是 G4-I4/M3 同类「写前拒绝误报 unknown」的遗漏：本地源制品化发生在 profile 写入之前，须为确定的写前拒绝（客户端判 failed、确认框可就地重试，规格 A11），与写后 `plugin-error`→unknown 区分。测试：`plugins-host.spec.ts` 真实 ENOTDIR（`.market-artifacts` 占位成文件 → `stageMarketArtifact` `writeFileSync` 抛错）+ controller 传输层（500 `plugin-stage-failed`→`uncertainOutcome:false`）+ C11 参数化（该码→failed）。变异反证：临时从白名单移除该码，相关测试转红，恢复后回绿。
-- **R3-M6（跨特性横幅漂移）**：全局 `.banner:has(> button)`（特异度 0,1,1）压过 `.kb-banner`/`.missed-banner`（0,1,0），跨特性改变知识库/自动化/App 横幅的 gap 与 `>span` 布局，违反规格 §9.1/A26。修复：规则限定为 `.market-page .banner:has(> button), .market-sources .banner:has(> button)`；`MarketView.tsx:657` 根加 `market-page` 类（对齐既有 `kb-page`/`expert-team-page` 约定）；`styles.generated.ts` 经 `yarn gen:styles` 重新生成。测试：`styles-generated.spec.ts` 断言不存在行首未限定的全局 `.banner:has(> button)`、且市场/设置作用域内保留 flex。**边界诚实**：本项为 CSS 视觉修复，单测仅断言选择器作用域，市场/设置横幅 flex 正常与知识库/自动化横幅恢复原样的**视觉效果未真实浏览器反证（本轮无 GUI）**，合并前宜真机/浏览器核对。
+- **R3-M6（跨特性横幅漂移）**：全局 `.banner:has(> button)`（特异度 0,1,1）压过 `.kb-banner`/`.missed-banner`（0,1,0），跨特性改变知识库/自动化/App 横幅的 gap 与 `>span` 布局，违反规格 §9.1/A26。修复：规则限定为 `.market-page .banner:has(> button), .market-sources .banner:has(> button)`；`MarketView.tsx:657` 根加 `market-page` 类（对齐既有 `kb-page`/`expert-team-page` 约定）；`styles.generated.ts` 经 `yarn gen:styles` 重新生成。测试：`styles-generated.spec.ts` 断言不存在行首未限定的全局 `.banner:has(> button)`、且市场/设置作用域内保留 flex。**视觉已真实 Chromium 反证（见 §十一.6）**。
 
 ### 3. 留后续硬化 wave（本轮不修，成本高于罕见场景收益）
 
 - **R3-M2 / R3-M3**：修复需对 `node:fs` 做文件级 mock（`mkdtempSync`/`rmSync` 注入失败），且 R3-M3 是 Windows-only 锁文件清理、本机 macOS 无法真测 EBUSY；测试成本高于这些罕见边界的收益。保留 §十 记录，留后续硬化 wave 一并处理。
 - 其余 §十 Minor（R3-M4 预算重置、R3-M5 测试补腿、R3-M7 去重误吞、R3-M8/M9/M10）本轮不扩范围，留后续。
 
-### 4. 验证（当前 worktree，非新提交指纹）
+### 4. 验证（已提交，锚定最终提交指纹）
 
-- 受影响 16 套定向回归：`16 passed` / `561 passed`（较 §九 的 558 多 3：R3-M1 宿主 1 + 传输层 1 + C11 参数化 1；R3-M6 的 styles-generated 用例已含在这 16 套内），退出码 `0`。
-- `typecheck`：退出码 `0`。
-- 全量 `corepack yarn check` 本轮未重跑；在最终提交时按计划 §5 锚定门禁收据。
-- Windows 桌面 / 生产 `PINS_AT_RELEASE` 在线正装 / macOS `NSOpenPanel` 面板内点选仍 `BLOCKED`/`PARTIAL`，本轮未补真机；R3-M6 的视觉效果亦未真机反证。
+- **提交**：`654bf98371`（`fix(market): close G4 review findings and R3 staging/banner defects`，源码+测试 15 文件）+ `7b6ee1c121`（`docs(market): record third-round review calibration and fixes`，3 文档）。§九 G4 修复与本节 R3-M1/M6 修复均已落入 `654bf98371`。
+- **全量门禁（提交前 `654bf98371` 状态，控制器亲跑）**：`env -u ELECTRON_RUN_AS_NODE corepack yarn check` `CHECK_EXIT=0`；Desktop `366 passed | 4 skipped (370)` 文件、`5969 passed | 15 skipped (5984)` 用例（较 §九 的 5966 多 3 = 本轮 R3 新增测试）；`dsh-community-market` `13/303`、`market-server` `14/244`、`update-server` `5/88`、`agent-catalog-server` `7/112` 全绿。零受跟踪文件 mutation，`git diff --check` exit `0`。
+- 受影响 16 套定向回归：`16 passed` / `561 passed`；`typecheck` exit `0`。
+- Windows 桌面 / 生产 `PINS_AT_RELEASE` 在线正装 / macOS `NSOpenPanel` 面板内点选仍 `BLOCKED`/`PARTIAL`，本轮未补真机；R3-M6 视觉已真实 Chromium 反证（§十一.6）。
 
 ### 5. 对合并口径的影响
 
-§十 的「1 Important 待裁定」经再校准**撤销**：R3-I1 降为 Minor 记录债，不再是合并前必须裁定的阻断项。当前 worktree 代码为 **0 Critical / 0 Important / 若干 Minor**（多数为继承债/罕见边界/已缓议）。合并仍需：提交在途修复（含本轮 R3-M1/M6）并在最终提交锚定全量门禁、负责人对平台 `BLOCKED` 项显式豁免、R3-M6 视觉真机核对。本节只记录校准与修复，不授予合并或豁免。
+§十 的「1 Important 待裁定」经再校准**撤销**：R3-I1 降为 Minor 记录债，不再是合并前必须裁定的阻断项。当前代码（HEAD `7b6ee1c121`）为 **0 Critical / 0 Important / 若干 Minor**（多数为继承债/罕见边界/已缓议）。修复已全部提交、全量门禁在提交前状态绿、R3-M6 视觉已核对。合并仍需：负责人对平台 `BLOCKED` 项（Windows 桌面全链路、生产 `PINS_AT_RELEASE` 在线正装、macOS `NSOpenPanel` 面板内点选）显式豁免。本节只记录校准与修复，不授予合并或豁免。
+
+### 6. R3-M6 视觉真实浏览器反证（Playwright Chromium，真实 styles.css）
+
+- **方法**：以隔离 HTTP 服务挂载复刻真实 DOM 的页面（市场 `.market-page`、设置 `.market-sources`、知识库 `.kb-banner`、自动化 `.missed-banner`，均含 `> button`），link **提交后的真实 `styles.css`**，用 Playwright Chromium 读计算样式；再以「旧全局规则 CSS」（把 `.market-page/.market-sources .banner:has(> button)` 还原为全局 `.banner:has(> button)`）渲染同一页面做变异对比。
+- **修复后（限定作用域）计算样式**：
+  - `.market-page .banner.market-pending` / `.market-sources .banner.market-pending`：`display:flex`、`column-gap:12px`、`>span flex-grow:1`（市场/设置横幅 flex + 间距正常）。
+  - 知识库 `.kb-banner`（双 span）：`column-gap:10px`、两个 `>span flex-grow:[0,0]`——恢复 `.kb-banner` 自身 10px，双 span **不再被 flex:1 等宽分裂**。
+  - 自动化 `.missed-banner`：`>span flex-grow:0`（`>span flex:1` 未泄漏；其 `gap:12px` 来自 `.missed-banner` 自身定义 `:786`，非全局污染）。
+- **旧全局规则（变异对比）计算样式**：知识库 `.kb-banner` 双 span `flex-grow:[1,1]`、`gap:12px`；`.missed-banner` `>span flex-grow:1`——证实旧全局规则确实跨特性覆盖知识库/自动化横幅，本修复精确消除了该泄漏。
+- **截图证据（随分支提交）**：[11-r3m6-banner-scoped-fixed.png](../../evidence/plugin-market-settings/screenshots/11-r3m6-banner-scoped-fixed.png)（修复后）、[12-r3m6-banner-global-before.png](../../evidence/plugin-market-settings/screenshots/12-r3m6-banner-global-before.png)（旧全局规则对比）。截图内容为本构造的中文示例文案，无真实路径/凭据。
+- **边界**：此为真实 Chromium 渲染真实 CSS 的选择器/计算样式核对（强于单测、直接证伪跨特性泄漏），非真实 Electron 应用窗口走查；真实应用内市场/知识库/自动化横幅的目视回归可在合并前真机验收一并复核。
