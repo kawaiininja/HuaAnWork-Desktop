@@ -401,3 +401,18 @@ Windows 桌面、生产 `PINS_AT_RELEASE` 在线安装、macOS `NSOpenPanel` 面
 - **旧全局规则（变异对比）计算样式**：知识库 `.kb-banner` 双 span `flex-grow:[1,1]`、`gap:12px`；`.missed-banner` `>span flex-grow:1`——证实旧全局规则确实跨特性覆盖知识库/自动化横幅，本修复精确消除了该泄漏。
 - **截图证据（随分支提交）**：[11-r3m6-banner-scoped-fixed.png](../../evidence/plugin-market-settings/screenshots/11-r3m6-banner-scoped-fixed.png)（修复后）、[12-r3m6-banner-global-before.png](../../evidence/plugin-market-settings/screenshots/12-r3m6-banner-global-before.png)（旧全局规则对比）。截图内容为本构造的中文示例文案，无真实路径/凭据。
 - **边界**：此为真实 Chromium 渲染真实 CSS 的选择器/计算样式核对（强于单测、直接证伪跨特性泄漏），非真实 Electron 应用窗口走查；真实应用内市场/知识库/自动化横幅的目视回归可在合并前真机验收一并复核。
+
+---
+
+## 十二、合并判定与负责人裁定（2026-12-12）
+
+- **判定方式**：控制器派发 1 席独立评审复核 `654bf98371` 修复波（三轮评审均未覆盖该提交的代码），并亲跑全量门禁。评审席逐条反证六项声称闭合的修复，不采信「八」–「十一」结论。
+- **独立复核结论**：`G4-I1` / `G4-I2` / `G4-I3` / `G4-I4` / `R3-M1` / `R3-M6` 全部闭合成立。测试走真实响应体 / 真实文件系统错误（仅桩 `fetch`），断言为真行为且抗变异（源码级反证；测试执行由下方门禁覆盖）。信任根、签名、`--offline --ignore-scripts`、`bundles` / `dependencyNames` / `immutable` 分离零触碰；写前白名单对照宿主全部抛出点核对无过度归类，C21a / C21b 写后 `plugin-error` 仍 `unknown`；`R3-I1` 降级依据（`catalog-client.ts` 15s socket 空闲超时）属实。
+- **新发现 Minor（本轮 `R4-M1` / `R4-M2`，记债留后续硬化 wave，不阻断合并）**：
+  - `R4-M1`（控制器）：隐藏态已激活重连若 inventory 读取失败，`observingConnection` 被清除，后续 `openSettingsRefresh` 与 `MarketSourcePanel` 不再重查 scope；跨代待重启横幅会残留到打开市场页或下一次写。触发面窄（需 hidden 重连 + `plugin.list` 持续失败 + 宿主换代），主链路已由 G4-I3 闭合。修复方向：设置页打开且 `inventory.phase === "error"` 时重跑 `fetchInventoryInternal`。
+  - `R4-M2`（测试精度）：jsdom 29.1.1 不对禁用的聚焦元素执行 blur（评审席实测），G4-I2 的焦点断言单独不足以捕获旧缺陷，决定性断言是 `expect(toggle.disabled).toBe(false)`（已存在，闭合结论不变）；与 R3-M9 一并补 Escape 后焦点断言。
+- **门禁收据（控制器亲跑）**：`env -u ELECTRON_RUN_AS_NODE corepack yarn check` 在 `9fa0af2931` 上 `CHECK_EXIT=0`；Desktop `366 passed | 4 skipped (370)` 文件、`5969 passed | 15 skipped (5984)` 用例；`market-server` `14/244`、`update-server` `5/88`、`agent-catalog-server` `7/112` 全绿；跑前后受跟踪文件零改动；区间 `git diff --check` exit `0`。
+- **负责人裁定（2026-12-12）**：
+  1. **平台缺口豁免**：Windows 桌面全链路（`BLOCKED`）、生产 `PINS_AT_RELEASE` 部署签名内网市场在线正装（`BLOCKED`）、macOS `NSOpenPanel` 面板内点选（`PARTIAL`）——按计划 §5 由负责人显式接受，延续知识库 M2-2 `R-7` / M2-3 先例；三项列入发布门禁真机验收时补验。
+  2. **`R4-M1` / `R4-M2` 记债**，随 R3-M2 / M3 / M4 / M5 / M7–M10 留后续硬化 wave。
+- **代码层面判定**：达到可合并质量基准（0 Critical / 0 Important）。合并以 PR CI 与 master CI 全绿为门禁；本文件仍只记录结论与裁定，不执行合并。
