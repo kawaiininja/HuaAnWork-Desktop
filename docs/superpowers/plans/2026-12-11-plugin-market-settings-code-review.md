@@ -167,6 +167,7 @@
   - 实施计划：[2026-12-09-plugin-market-settings.md](./2026-12-09-plugin-market-settings.md)
 - **方法**：只读对照上述文档与 `08a2013803` 全量变更源码、核心测试、`vendor/` 内打包的 `useModalLayer` 实现、5 张实机验收截图（`01`/`03`/`08`/`09`/`10`），并复核 `git diff --check`（零问题）、`styles.generated.ts` 与 `styles.css` 字节一致、`test-port-mapping.ts` 50/50 行号有效、`deepseek-harness/` 与 `package.json` / `yarn.lock` 零变更。本工作区无 `node_modules`，未在本轮重跑 Vitest 或 `corepack yarn check`。
 - **结论**：**No — With fixes**（尚未达到合并质量基准；`Critical 0 / Important 4 / Minor 5`）
+- **校准（同日复核，对照 `08a2013803` 源码）**：见「九」。G4-I1、G4-I2、G4-I3 的因果链成立。G4-I4 的门禁缺口与 `invalid-package-identity`、非法 JSON、不可读 `package.json`、JSON `null` 成立；`[]` 并不会抛 `TypeError`。`openConfirm` 当时只有 `anyBusy` 守卫，没有评审所写的 `confirming !== null`。
 
 ### 1. 已成立的主干
 
@@ -243,3 +244,149 @@
 1. 先修闭 `G4-I1`–`G4-I4` 及其对应回归单测（顺手收口 `G4-M1` / `G4-M4`）。
 2. 在最终代码 `HEAD` 上无 GUI 重跑完整 `corepack yarn check`、16 套件定向回归与 `MARKET_SMOKE_LIVE=1`，回填 [acceptance.md](../../evidence/plugin-market-settings/acceptance.md) 与规格 §12.2 收据。
 3. 门禁锚定后，再由负责人按计划 §5 显式裁定或补验剩余非代码缺陷的平台阻塞项：Windows 桌面全链路（`BLOCKED`）、生产 `PINS_AT_RELEASE` 部署签名内网市场在线正装（`BLOCKED`）、macOS `NSOpenPanel` 面板内点选回填自动化（`PARTIAL`）。
+
+---
+
+## 九、校准与修复（对照 `08a2013803`）
+
+复核只读对照 `08a2013803` 的源码、计划 §3.4 / C18、规格 A11 / A13 / A25 / A27，以及 `useModalLayer` 的焦点捕获。下面按校准后的结论改代码。未改写「八」里 Gemini 的原始段落，只在节首加了指针。
+
+### 成立，并已修
+
+- **G4-I1**：`installMarket` 走默认 30 秒，而 `POST /operations/execute` 在同一次请求里下载制品、执行 `pnpm add`，再阻塞在 `requestConfirmedRestart()`。`restart()` 已经对这条原生确认传 `timeoutMs = false`。30 秒一到，客户端中止并把结果标成 `unknown`，宿主对话框里稍后的取消重启应答到不了客户端，待重启横幅不会留下。这是常见路径，不是只在大文件下载时出现。修复：`installMarket` 同样传 `timeoutMs = false`。代价是宿主接受连接后一直不应答时，这次安装操作会停在进行中；目录拉取在服务端仍有 15 秒上限。本地 `plugin.add` 的 180 秒超时没有改，用户把原生确认放超过 3 分钟仍可能被标成不明，那不在本条范围内。
+- **G4-I2**：设置层是 `role="dialog"` 且 `aria-modal="true"`。确认框打开的同一次提交把当前焦点控件设为 `disabled`，浏览器会立刻把焦点退到 `document.body`，`useModalLayer` 捕获到的就不是开关。关闭时父层对话框还在，`PluginConfirmDialog` 的 `fallbackFocusRef` 被跳过。计划 Task 4 写的是 `disabled={busy}`。校准：`openConfirm` 当时只有 `if (anyBusy) return`，并没有评审写的 `confirming !== null` 守卫。修复：开关和「停用当前来源」只在 `anyBusy` 时禁用，并补上确认框已开时的重入守卫。
+- **G4-I3**：`pluginInventoryScope` 每次宿主装配都是新的 `randomUUID()`。页面不可见时 `connectionLost` / `connectionReady` 直接返回，不读清单；之后只打开「设置 → 插件」又只拉 settings / market state。于是取消重启留下的 `pending.saved` 和提示会跨宿主代留在设置页。修复：连接生命周期改用领域激活（`scope`、可见、在飞写、`pending.saved`、`remoteExecuting` 任一为真）。轮询、目录和设置刷新仍只在页面可见时发生。同 scope 重连保留待重启横幅；换 scope 时清掉上一代横幅，隐藏状态下不发远端目录请求。从未进入插件域时仍然是 0 次请求。
+- **G4-I4 的写前漏点**：非法 JSON、读失败、JSON `null` 会在 `runDesktopPlugin` 之前变成普通异常，再被收成 400 `plugin-error`，客户端当成结果不明。`.tgz` 里 `package.json` 为 JSON `null` 时，`localArchiveIdentity` 解构抛 `TypeError`，同样在写 profile 之前。`invalid-package-identity` 在制品提交和 `pnpm add` 之前抛出，但不在写前白名单里，也不进 `install-gate`。这些已分别收成 `bad-request`，或把 `invalid-package-identity` 列入白名单和 `install-gate`。写后的 `plugin-error`（含 `runPlugin` 非零退出、`requestRestart` 失败）仍是 `unknown`。
+- **G4-M1**：宿主取消重启的安装文案与待重启横幅是同一句，市场页和设置页会各画一行。带按钮的普通 `.banner` 也没有间距。重复句只保留带「立即重启」的待重启横幅；带按钮的 `.banner` 用 flex 和 12px 间距，纯文本横幅不动。
+- **G4-M3**：目录源的 `pnpm pack` 在私有临时目录里、经 `pnpm -C` 执行，此时还没跑 `runDesktopPlugin`。失败却是 500 `plugin-error`。已改成 `plugin-pack-failed` 并列入写前白名单。`runPlugin` 非零退出仍是 `plugin-error`。
+- **G4-M4**：A02 过程句改成工具栏导航为 macOS 实测、卡片「管理」为组件测试。规格 §12.2 不再写「未提交闭环补丁」。评审章节从「五」跳到「七」只是编号空档，没有重排。
+
+### 成立，但这次不改
+
+- **G4-M2**：预览确认框没传 `confirmDisabled`。清单变成 error 或已有别的写操作时，`beginOperation` 返回 `null`，点击「安装」没有反馈。点击本身不会发出第二次安装。留作后续。
+- **G4-M5**：「立即重启」只看 `snapshot.operation`，不看 `remoteExecuting`。原生确认框仍在。把它并进锁定会在远端安装观察期间关掉重启入口，和「远端状态读失败不得锁死本地管理」不是同一件事，这次不扩。
+
+### 不成立的说法
+
+- **`package.json` 为 `[]` 会在 `readManifest` 抛 `TypeError`**：数组没有 `name`，原来就走「缺少 name」的 `bad-request`。JSON `null` 才会在读 `.name` 时抛 `TypeError`。现在两种非对象都明确拒绝为 `bad-request`。
+- **G4-I4 把「未重跑 `yarn check`」写成和写前漏点同级的代码缺陷**：这是 `08a2013803` 当时的过程缺口，不是另一条运行时故障。修复落地后补跑门禁，不把它当成产品逻辑缺陷。
+
+### 验证
+
+定向测试在修复前按预期失败（超时仍会结算、隐藏重连不读清单、`invalid-package-identity` 为 `unknown`、开关在确认框打开时被禁用、重复横幅出现两次、非法 JSON 为 `SyntaxError`、pack 失败为 `plugin-error`）。
+
+这些命令跑在 `2950fc5337` 之上的未提交工作区，不是新的提交指纹。原验收报告 `2026-12-11T05:45:11Z–05:48:47Z` 的 `CHECK_EXIT=0` 和 `548/548` 不覆盖这次改动。
+
+- 16 套定向回归：`16 passed` / `558 passed`，退出码 `0`（`2026-12-11T14:24:21Z` 起，7.79s）。这比 Task 6 记录的 `548` 多 10，差额里同时有已提交的 PM-I1 回归和这一轮新增的用例。
+- `MARKET_SMOKE_LIVE=1`：`1 passed` / `2 passed`，退出码 `0`（`2026-12-11T14:24:07Z` 起，4.31s）。仍是测试密钥和临时 `market-server`，不是生产签名源。
+- `env -u ELECTRON_RUN_AS_NODE corepack yarn check`：`2026-12-11T14:19:52Z–14:23:28Z`，退出码 `0`，历时 216s。Desktop 为 `366 passed | 4 skipped (370)` 文件、`5966 passed | 15 skipped (5981)` 用例。
+
+Windows 桌面、生产 `PINS_AT_RELEASE` 在线安装、macOS `NSOpenPanel` 面板内点选仍是原报告的 `BLOCKED` / `PARTIAL`。这次没有补真机。
+
+---
+
+## 十、三轮独立复核（控制器派发 4 席 + 亲跑门禁，当前 worktree 状态）
+
+- **复核方**：控制器（本会话），派发 4 个只读评审席位按文件面拆分，并亲自重跑全量门禁。
+- **日期**：2026-12-11。
+- **评审对象**：**当前 worktree 状态 = 已提交 HEAD `2950fc5337` + §九 的未提交 G4 校准/修复 wave**。这不是新的提交指纹；已提交 HEAD 的源码仍等于 `08a2013803`，其上的 4 条 G4 Important 在提交层面尚未闭合。
+- **方法**：4 席各自读真实 worktree 源码（含未提交改动），独立反证 G4 修复是否正确闭合、有无新引入缺陷，不采信「八」「九」的结论。席位 2/3 另自跑受影响套件（135 / 146+24 用例全绿）。控制器亲跑 `env -u ELECTRON_RUN_AS_NODE corepack yarn check` 取退出码，并核 `git diff --check` 与受跟踪文件零改动。本轮未启动 Electron、未补真机。
+- **结论**：**代码本身基本达到合并质量基准（0 Critical / 1 Important / 10 Minor），但分支尚未处于「可合并」状态**——修复未提交、1 条 Important 待负责人裁定、平台 `BLOCKED` 项待显式豁免、门禁需锚定最终提交。
+
+### 1. 独立证实已闭合（非采信）
+
+- **G4-I1**：`installMarket` 传 `timeoutMs=false`（`marketApi.ts:254`），`withMarketTimeout` 短路无 signal/无 timer；旧「冻结 30s 中止」测试改写为断言 `signal` undefined、60s 后 `settled===false`、`getTimerCount()===0`，重引超时三条断言皆红（抗变异）。
+- **G4-I2**：`MarketSourcePanel.tsx:222,248` 仅 `disabled={anyBusy}`，`openConfirm:88` 补 `confirming !== null` 重入守卫。席位 3 同时读子模块源码与打包进 `node_modules` 的 `useModalLayer` 副本，逻辑一致：触发控件不再在同提交被禁用，`previous` 捕获到触发器而非 `body`；新测试用真实 hook 断言取消后 `activeElement===toggle`。
+- **G4-I3**：`pluginMarketController.ts:243-249` 领域激活谓词与计划 §3.4/C18 一致；`connectionLost/Ready` 用之，轮询/目录/设置刷新仍只走 `isVisible()`。隐藏已激活重连先读 inventory 核 scope；换 scope 经 `adoptInventory` 清旧代 `pending/operation/remoteExecuting` 且隐藏不发远端请求；同 scope 保留横幅；从未激活 0 请求。generation+epoch 双守卫，迟到预览不复活确认目标。
+- **G4-I4 写前漏点 / PM-I1 / G4-M3**：`readManifest`（`plugins-host.ts:552-573`）捕获读/解析错误并通过 `isJsonObject` 拒非对象，errno-only 不泄路径；`localArchiveIdentity:382-389` 安全拒 `null`/`[]`；`invalid-package-identity` 入 `DEFINITE_PRE_WRITE_MUTATION_CODES`（`marketApi.ts:78`）与 `install-gate`（`marketErrors.ts:135`）；`definitePackFailure:440-451` 把 pack 阶段 `plugin-error`→`plugin-pack-failed`（白名单），写后 `runPlugin` 非零退出 / `requestRestart` 失败仍 `plugin-error`→`unknown`（C21a/C21b 仍断言 unknown）。测试走真实 `addPlugin`/`createPluginMarketApi`+控制器，仅桩 `fetch`，非空转。「`[]` 抛 TypeError」反证成立（`[].name` 为 undefined，原走缺 name 的 bad-request；仅 JSON `null` 抛）。
+- **G4-M1/M4**：`MarketView.tsx:705-707` 去重只抑制与 `pendingMessage` 同文的非错误 notice，待重启横幅恒渲染该句，不隐藏真正不同的 notice；A02 过程句、规格 §12.2、§0 指纹均已诚实区分 `556e11e4c0`（548/5956）与未提交工作区（558/5966）。
+- **安全/反重放边界完好**：单次 `verified()` 取目录（无跨 revision 拼接），`assertManifestFilesShape` 在 `saveMaxRevision` 之前（`catalog-client.ts:420<424`），`bundles`/`dependencyNames`/`immutable` 分离，IMMUTABLE 拒移除，sha256+预检+`--offline --ignore-scripts` 不变，`canBypass=false`，`plugin.list` 真实契约 `{ scope, basis, bundles, immutable, dependencyNames }`。
+- **样式不变量**：`.market-grid` 视口断点置于专家团/知识库窄屏规则之后，diff 未触碰 `.kb-list`/`.expert-team-list`；`styles.generated.ts` 与 `styles.css` 字节一致（席位 3 在内存复刻 `renderStylesModule` 核对）。
+
+### 2. 严重度
+
+| 级别 | 数量 | 编号 |
+| --- | --- | --- |
+| Critical | 0 | — |
+| Important | 1 | `R3-I1` |
+| Minor | 10 | `R3-M1`–`R3-M10` |
+
+#### Important（需负责人裁定）
+
+##### R3-I1：G4-I1 去客户端超时后，市场写两侧均无界，宿主写前卡死会永久锁死本地管理且确认框不可关闭
+
+- **位置**：`marketApi.ts:254`（客户端无超时）；`plugins-host.ts:606-631`（`awaitPnpm` 等 `handle.done`，无 timeout/AbortSignal）、`:637-646`（`runDesktopPlugin`）；`market/install.ts:541-551`（`executeMarketInstall`→`addPlugin`→pnpm add）→ `electron-runtime.ts:926`（`requestConfirmedRestart` 原生弹窗本就无限等）；`MarketView.tsx:162`（`writeLocked = operation || remoteExecuting`）、`PluginConfirmDialog.tsx:33`（`if (!busy) onClose()`）。
+- **因果链（控制器亲自反证成立）**：宿主在原生确认弹窗**之前**卡死（制品下载 TCP 黑洞、或 pnpm 进程挂起 / Windows 文件锁）时，`installMarket` 永不结算 → `operation` 常驻 → 本地安装/移除/重启全被 `writeLocked` 禁用，且 busy 态确认框拒绝 Escape/关闭。`connectionLost` 与同 scope 重连都刻意保留 `operation`，唯一逃逸是重启宿主或退出。§九「operation 停在进行中」低估了它——这是完整的本地管理锁 + 不可关闭模态，不是 spinner。
+- **校准**：触发面窄。pnpm 走 `--offline`，最常见于 Windows 文件锁（Windows 本就 `BLOCKED`）或下载连接黑洞；并非常见路径 bug。G4-I1 修复对常见路径（安装 > 30s、用户读弹窗）是净正向，本条是其残留可靠性权衡。不对称：本地 `plugin.add` 保留 180s，市场路径做更多工作却两侧无界。
+- **裁定选项**：(A) 推荐——在**宿主侧给确认前阶段加时限/AbortSignal**（下载 + pnpm add），保留原生确认无界，既保 G4-I1 意图又消除永久锁；跨面小改 + 回归。(B) 接受并记录该无界写权衡为已知可靠性债，留待宿主硬化 wave。属产品/可靠性裁定，控制器不代决。
+
+#### Minor（不阻断合并；多为继承债 / 罕见边界 / 已缓议）
+
+- **R3-M1（宿主）**：`stageLocalBytes` 写前 IO 失败（`plugins-host.ts:344-348`，`MarketArtifactIoError`→500 `plugin-error`）仍报 `unknown`，与_market 路径 `market-artifact-io` 已白名单不对称；罕见 ENOSPC/EACCES，保守安全。宜给本地 staging IO 独立白名单码。
+- **R3-M2（宿主）**：`mkdtempSync`（`plugins-host.ts:413`）在 pack 守卫 `try` 之外，tmpdir 创建失败逃逸为裸 `ErrnoException`→400 `plugin-error`→`unknown`，绕过 errno-only 脱敏。写前，宜移入守卫区。
+- **R3-M3（宿主）**：`rmSync` finally（`plugins-host.ts:434-436`）`force:true` 仅忽略 ENOENT；Windows EBUSY/EPERM 清理抛出会掩盖在飞的 `plugin-pack-failed`（或成功返回）→`unknown`，在锁文件清理上回归 G4-M3。宜 try/catch 包裹清理（记日志不重抛）。
+- **R3-M4（控制器）**：10 分钟总预算在每次 WS 抖动 / 可见切换时重置（`stopRemotePolling:266-272` 清 `remotePollStartedAt`，`connectionLost:991` 调之，`api.ts:291-296` 每次 socket close 发 exit）。3 次失败逃逸仍在，只弱化上限非死锁。宜仅在 `setRemoteExecuting(false)`/`adoptInventory` 重置。
+- **R3-M5（控制器，测试缺口）**：G4-I3 新测试只走 `pending.saved` 腿（均经 `installLocal` 激活）；缺 `remoteExecuting` 单独、`operation` 单独、纯 `scope !== null` 无 pending 的隐藏激活腿，及隐藏 `remoteExecuting` 重连不起轮询 + 后可见恢复的断言。
+- **R3-M6（UI，跨特性视觉漂移）**：全局 `.banner:has(> button)`（`styles.css:769-778`，特异度 0,1,1）压过 `.kb-banner`（0,1,0）：gap 10→12px，`> span {flex:1}` 使知识库双 span 横幅等宽分裂、按钮换行，并波及 `AutomationsView`/`App.tsx`。纯视觉无裁切，但规格 §9.1/A26 明确「插件市场尺寸变化不得意外改变知识库/专家团」。**宜合并前限定选择器作用域**（如 `.market-sources .banner:has(> button)`）并真实浏览器反证。
+- **R3-M7（UI）**：来源面板去重（`MarketSourcePanel.tsx:171-173`）在 `requested !== effective` 时仍抑制等于 `pendingPluginMessage` 的 notice，误吞「已取消重启」确认句（实质由源变更横幅保留）。宜加 `requested === effective` 条件。
+- **R3-M8（测试，继承）**：`test-port-mapping.ts` 证据语义误指——映射 spec 只查行号在范围内/非空，「50/50 行号有效」仅范围有效；多处指针落错测试（如 `routes.spec.ts:894` 落在 project-domain 测试内，真实覆盖在 1044–1098）。基线 `92233fb9c9` 即误指，本轮重指为机械非语义。覆盖在别处存在，非阻断；宜语义重指 + 收紧 spec 断言所在测试。
+- **R3-M9（测试）**：G4-I2 Escape 焦点未断言——C1 Escape 测试只查框关闭，焦点回触发器仅在取消路径断言。宜补 Escape 后 `activeElement===toggle`。
+- **R3-M10（测试，已登记债）**：`route-contract.spec.ts` 键集自证——`CLIENT_REQUIRED_KEYS`/`SERVER_EXPECTED_KEYS` 同文件手填，双向严格相等比较两份手填表非运行时形状（verb/path 已对真实 `ROUTES`/`ROUTE_TABLE` 校验）。`plugin.list` 已经真实 handler 键断言满足规格 §322/§432；其余方法键集仍手镜像。
+- **已缓议可接受**：G4-M2（预览 `confirmDisabled`，`beginOperation` fail-closed 无二次安装）、G4-M5（`remoteExecuting` 重启锁，原生确认兜底，扩锁与「远端读失败不得锁死本地管理」裁定冲突）。
+
+### 3. 控制器亲跑门禁收据（独立取证，非采信 §九）
+
+- **命令**：`env -u ELECTRON_RUN_AS_NODE -u NODE_OPTIONS corepack yarn check`（worktree，无冲突 GUI/dev/AA 进程，`ELECTRON_RUN_AS_NODE` 未设）。
+- **退出码**：`CHECK_EXIT=0`（日志原值，无 tail/tee 掩盖）。
+- **全腿**：Desktop `366 passed | 4 skipped (370)` 文件、`5966 passed | 15 skipped (5981)` 用例；`market-server` `14/244`、`update-server` `5/88`、`agent-catalog-server` `7/112`；`verify:*` 全过。日志中 `Error:` 行为负路径测试夹具预期 stderr，落在通过套件内。
+- **空白卫生**：worktree 未提交 `git diff --check` 与已提交区间 `92233fb9c9..2950fc5337` 均 exit 0。
+- **零副作用**：跑前/跑后受跟踪 `git diff` sha256 与 `status --porcelain` sha256 完全一致（`c701eaa4…` / `ad790c22…`），build 未改动任何受跟踪文件，§九 未提交工作完好。
+- **范围诚实**：本收据锚定**当前 worktree 状态（含未提交修复）**，非新提交指纹；与 §九 记录的 `5966`/`558` 一致，独立证实实现者门禁记录属实。
+
+### 4. 合并准入路径（在 §八「3」基础上校准）
+
+1. **提交在途修复**：G4 修复目前未提交，已提交 HEAD `2950fc5337` 仍带 4 条 G4 Important。合并须先落提交，并把门禁收据锚定到最终提交指纹（代码不变，本收据结果仍成立）。
+2. **裁定 R3-I1**：负责人选 (A) 宿主写前时限 或 (B) 接受并记录无界写权衡；控制器不代决。
+3. **平台豁免**：Windows 桌面全链路、生产 `PINS_AT_RELEASE` 在线正装、macOS `NSOpenPanel` 面板内点选仍 `BLOCKED`/`PARTIAL`。按计划 §5 与知识库 M2-2 `R-7`/M2-3 先例，全量无头 PASS 不自动授权带 `BLOCKED` 合并，需负责人显式接受/豁免。
+4. **建议合并前顺手收的 cheap Minor**：R3-M6（跨特性横幅漂移，规格明确禁止）、R3-M2/R3-M3（宿主 pack 守卫边界，Windows 相关）。其余 Minor 可留后续硬化 wave。
+
+本节只记录独立复核结论，不修改产品代码，不授予合并或豁免；§八（Gemini 4 原文）、§九（实现者校准/修复）原文未改动。
+
+---
+
+## 十一、三轮复核的再校准与修复（本轮，对照当前 worktree）
+
+- **性质**：负责人要求复核 §十 R3-I1 的推荐处理方式是否合理，再据校准结论修代码。本节先反证 R3-I1 的处方，再按 TDD 修正确认成立且安全的 Minor。原文 §十 各条编号保留，此处标注处置。
+- **方法**：`/receiving-code-review`（对自开处方先反证再落实）+ `/test-driven-development`（先写失败测试、看它失败、最小实现、变异反证）。
+
+### 1. R3-I1 复核：原推荐 (A) 不合理，降级 Minor，按 (B) 记录债，不做代码修复
+
+四条独立反证（均亲读源码）：
+
+1. **「下载 TCP 黑洞无限挂」不成立**：`catalog-client.ts:176-177` `requestStream` 有 `request.setTimeout(MARKET_HTTP_TIMEOUT_MS=15_000, () => request.destroy(...))`——制品下载流有 **15s 空闲超时**，对端停发即 destroy→502 结算。§十 R3-I1 的下载分论点误判。
+2. **掐断 pnpm add 留半成品**：`plugins-host.ts:219-220` 不变量明记「CLI 未结束就被掐会留下半成品」。pnpm 虽支持 `AbortSignal`（`pnpm.ts:51-52`），但 kill 写 profile 的 pnpm add 会产生半成品 profile——(A) 的「加时限掐断」恰是宿主明令禁止的。
+3. **busy 模态不可关是规格 §10 合规**，非缺陷：「写操作执行中不得由下层 Escape/关闭按钮/遮罩间接卸载确认框并表现为已取消」。§十 把它算作缺陷是误判。
+4. **真实无界点只剩 pnpm add 极罕见病理挂起**：`--offline` 本地制品安装，正常要么完成、要么非零退出→`plugin-error`→unknown 结算；无限挂几乎无真实场景。
+
+**校准结论**：R3-I1 从 Important 降为 Minor。任何代码修复要么危险（kill pnpm 留半成品）、要么重引入 G4-I1（客户端超时 abort 致宿主后续应答丢失、pending 丢）、要么为罕见场景过度工程。按 YAGNI 与风险权衡，正确裁定是 **(B) 接受并记录为已知可靠性债**，不做代码修复。若未来有真实用户报告，再评估「不 abort 宿主、仅客户端放弃等待并保留后台监听恢复」的复杂出口。这是对 §十 自开处方的反证修正。
+
+### 2. 已修（TDD，RED→GREEN + 变异反证）
+
+- **R3-M1（宿主 staging IO 误报 unknown → 写前确定失败）**：`stageLocalBytes`（`plugins-host.ts:344`）的 `MarketArtifactIoError` 映射由 500 `plugin-error` 改为 500 **`plugin-stage-failed`**（仍 errno-only 不泄路径），`marketApi.ts` `DEFINITE_PRE_WRITE_MUTATION_CODES` 加该码，`artifacts.ts:87` 注释同步。这是 G4-I4/M3 同类「写前拒绝误报 unknown」的遗漏：本地源制品化发生在 profile 写入之前，须为确定的写前拒绝（客户端判 failed、确认框可就地重试，规格 A11），与写后 `plugin-error`→unknown 区分。测试：`plugins-host.spec.ts` 真实 ENOTDIR（`.market-artifacts` 占位成文件 → `stageMarketArtifact` `writeFileSync` 抛错）+ controller 传输层（500 `plugin-stage-failed`→`uncertainOutcome:false`）+ C11 参数化（该码→failed）。变异反证：临时从白名单移除该码，相关测试转红，恢复后回绿。
+- **R3-M6（跨特性横幅漂移）**：全局 `.banner:has(> button)`（特异度 0,1,1）压过 `.kb-banner`/`.missed-banner`（0,1,0），跨特性改变知识库/自动化/App 横幅的 gap 与 `>span` 布局，违反规格 §9.1/A26。修复：规则限定为 `.market-page .banner:has(> button), .market-sources .banner:has(> button)`；`MarketView.tsx:657` 根加 `market-page` 类（对齐既有 `kb-page`/`expert-team-page` 约定）；`styles.generated.ts` 经 `yarn gen:styles` 重新生成。测试：`styles-generated.spec.ts` 断言不存在行首未限定的全局 `.banner:has(> button)`、且市场/设置作用域内保留 flex。**边界诚实**：本项为 CSS 视觉修复，单测仅断言选择器作用域，市场/设置横幅 flex 正常与知识库/自动化横幅恢复原样的**视觉效果未真实浏览器反证（本轮无 GUI）**，合并前宜真机/浏览器核对。
+
+### 3. 留后续硬化 wave（本轮不修，成本高于罕见场景收益）
+
+- **R3-M2 / R3-M3**：修复需对 `node:fs` 做文件级 mock（`mkdtempSync`/`rmSync` 注入失败），且 R3-M3 是 Windows-only 锁文件清理、本机 macOS 无法真测 EBUSY；测试成本高于这些罕见边界的收益。保留 §十 记录，留后续硬化 wave 一并处理。
+- 其余 §十 Minor（R3-M4 预算重置、R3-M5 测试补腿、R3-M7 去重误吞、R3-M8/M9/M10）本轮不扩范围，留后续。
+
+### 4. 验证（当前 worktree，非新提交指纹）
+
+- 受影响 16 套定向回归：`16 passed` / `561 passed`（较 §九 的 558 多 3：R3-M1 宿主 1 + 传输层 1 + C11 参数化 1；R3-M6 的 styles-generated 用例已含在这 16 套内），退出码 `0`。
+- `typecheck`：退出码 `0`。
+- 全量 `corepack yarn check` 本轮未重跑；在最终提交时按计划 §5 锚定门禁收据。
+- Windows 桌面 / 生产 `PINS_AT_RELEASE` 在线正装 / macOS `NSOpenPanel` 面板内点选仍 `BLOCKED`/`PARTIAL`，本轮未补真机；R3-M6 的视觉效果亦未真机反证。
+
+### 5. 对合并口径的影响
+
+§十 的「1 Important 待裁定」经再校准**撤销**：R3-I1 降为 Minor 记录债，不再是合并前必须裁定的阻断项。当前 worktree 代码为 **0 Critical / 0 Important / 若干 Minor**（多数为继承债/罕见边界/已缓议）。合并仍需：提交在途修复（含本轮 R3-M1/M6）并在最终提交锚定全量门禁、负责人对平台 `BLOCKED` 项显式豁免、R3-M6 视觉真机核对。本节只记录校准与修复，不授予合并或豁免。

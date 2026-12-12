@@ -7,7 +7,7 @@
 | 分支与仓库状态 | `feat/plugin-market-settings`（基线 `92233fb9c954689fb5cb46a3ca6583a4e25eada9`） |
 | 已提交 `HEAD` | `a05a7accaf1d21707cb0016f94fb85eadd39ef8b` (`docs(market): record redesign verification and remaining platform gates`)；本表下方的门禁与真机实测均在 `556e11e4c0` 源码上取得（见下一行） |
 | 实施提交链 | `087247f4cb`（规格/评审/计划）→ `2cc85691d6`（Tasks 1–3）→ `0d7e885635`（Task 4）→ `556e11e4c0`（Task 5）→ `a05a7accaf`（Task 6 证据） |
-| 门禁与真机代码差异指纹 | 实测当时的未提交代码差异仅限 [`test-port-mapping.ts`](../../../dsh-plugin-huaanwork/tests/huaanwork-host/test-port-mapping.ts) 29 处行号重指（39 行替换，`git diff \| shasum -a 256` = `087899dc72e18b4be39e33be4ff528a71a67bda79d07945530023755748ddf33`），该重指与 Task 6 文档、截图均已包含在 `a05a7accaf` 中；`dsh-plugin-huaanwork/src/` 在实测时较 `556e11e4c0` 零改动。此后评审 PM-I1 / PM-I2 的修复是 `a05a7accaf` 之后的新改动，尚未被本报告的门禁与真机实测覆盖。 |
+| 门禁与真机代码差异指纹 | 实测当时的未提交代码差异仅限 [`test-port-mapping.ts`](../../../dsh-plugin-huaanwork/tests/huaanwork-host/test-port-mapping.ts) 29 处行号重指（39 行替换，`git diff \| shasum -a 256` = `087899dc72e18b4be39e33be4ff528a71a67bda79d07945530023755748ddf33`），该重指与 Task 6 文档、截图均已包含在 `a05a7accaf` 中；`dsh-plugin-huaanwork/src/` 在实测时较 `556e11e4c0` 零改动。此后的 PM-I1 / PM-I2 修复，以及二轮评审校准后的修复，都晚于本表的门禁与真机实测，不把下面的数字说成覆盖了这些修复。 |
 | 宿主机环境 | `macOS (darwin/arm64)`、Node `v22.23.2`、Root Yarn `4.18.0`（Corepack）、Electron `44.0.0` |
 | 构建产物时间戳 | `dsh-plugin-huaanwork/lib/main.js` (`2026-12-11T05:49:03.340Z`, `270,799 B`)；`dsh-plugin-huaanwork/lib/client.js` (`2026-12-11T05:49:04.130Z`, `2,332,553 B`)；`fs-ext 2.1.1` Electron ABI 149 (`darwin-arm64`) 已就绪 |
 | 隔离路径（`realpath`） | `/private/tmp/huaanwork-plugin-market-ui.XmvcU3`（验收结束后已完整清理；`DSH_HOME` 与 `--user-data-dir` 均位于其下） |
@@ -114,7 +114,7 @@
 | ID | 自动化证据（`UNIT-ONLY` / `REAL-SERVICE`） | 浏览器 / 真实应用证据（`MOCK-UI` / `REAL` / 缺口） | 当前状态 |
 | --- | --- | --- | --- |
 | A01 | `market-view.spec.ts` / `plugin-market-flow.spec.tsx`（3 标签、默认 all、并列工具栏） | `MOCK-UI` 多视口核对 + `REAL (macOS)` 侧栏进入与工具栏实测（[01](./screenshots/01-market-disabled-all.png)）；Windows 真实窗口未测 | PARTIAL |
-| A02 | `plugin-market-flow.spec.tsx` / `appWiring.spec.ts`（管理插件 vs 卡片管理不同目的地） | `REAL (macOS)` 两入口实际导航 + 「已安装」卡片 `管理` 在 `plugin-market-flow.spec.tsx` 验证；Windows 真实应用未测 | PARTIAL |
+| A02 | `plugin-market-flow.spec.tsx` / `appWiring.spec.ts`（管理插件 vs 卡片管理不同目的地） | `REAL (macOS)` 只覆盖工具栏「管理插件」进入设置。当时市场禁用且内网不可达，没有目录卡片可点「管理」；卡片「管理」由 `plugin-market-flow.spec.tsx` 验证。Windows 真实应用未测 | PARTIAL |
 | A03 | `market-routes.spec.ts` / `market.spec.ts`（单次验签、`revision`、`no-artifact` 多版本关联） | `REAL-SERVICE` 真实 server 两步离线签名目录 + 制品关联通过；**生产 `PINS_AT_RELEASE` 部署签名源 `BLOCKED`**，UI 卡片由 `MOCK-UI` 覆盖 | PARTIAL |
 | A04 | `market.spec.ts` / `market-view.spec.ts`（installed 过滤与成功后条目退场） | `REAL-SERVICE` 装 A/B 过滤语义 + `MOCK-UI` 退场交互通过；真实 Electron 正向远程市场安装因 **部署签名源缺失 `BLOCKED`** | PARTIAL |
 | A05 | `plugins-host.spec.ts` / `market.spec.ts` / `market-view.spec.ts`（统一清单、去重、无内置补卡） | `REAL (macOS)` 已安装展示 `应用内置` + 本地 dir/`.tgz` 统一网格（[02](./screenshots/02-market-installed-builtin.png), [03](./screenshots/03-local-dir-installed-pending.png)）；下架/在架混排远端卡片由 `MOCK-UI` 覆盖，真实远程市场 `BLOCKED` | PARTIAL |
