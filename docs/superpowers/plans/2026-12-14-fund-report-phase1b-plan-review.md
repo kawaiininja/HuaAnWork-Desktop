@@ -9,7 +9,7 @@
   - 文档仓：`HuaAnWork-Desktop` HEAD `46e61c8582e5b9abcb6e68a3cedab3ab8d8205e7`；本轮审的是工作区中的计划全文，不是该 HEAD 里的旧稿
 - **评审方法**：只读对照规格与实现仓。先通读计划，再按规格段落核对任务归属，并用当前源码复核承重锚点（路由、鉴权、任务进度、锁、限流、JSON 字节、重定向算法）。未跑 pytest / Vitest，未改计划、规格或实现。工作区里 4 个既有知识库 PDF 删除未触碰。
 - **首轮判定（2026-12-14）**：**`ITERATE`（未达到可实施质量基准，暂不按 Task 0→10 执行）。** 阻断 **2** 项（`B-1`、`B-2`）/ 同轮应补 **10** 项（`I-1`～`I-10`）/ 不阻断 **3** 项（`N-1`～`N-3`）。**0** 项要求推翻总体方向（非 NO-GO）：13 端点拆分、MCP 与 HTTP 共用服务层、高亮结果改成结构化返回，这三处选择都成立。问题集中在按字面落地会重复建报告或读到跨基金正文，以及同一份计划里游标、字节数和进度规则互相打架。
-- **当前准入**：`ITERATE`（2026-12-14 第三轮复审，见 §9）。§8 的 `GO` 只保留为该轮记录。I-12 尚未写入计划：行锁在信号量之外占用连接，恢复循环同步借满连接池后，已提交报告会停在 `pending`。暂不按 Task 0→10 开工。这只是计划准入结论，不代表实现测试或真机门禁已通过。
+- **当前准入**：`GO`（2026-12-14 第四轮聚焦复审·补审，见 §10；Owner 裁定补审 §9.2）。§8 的 `GO` 与 §9 的 `ITERATE` 保留为各轮历史记录。I-12 出口项经独立聚焦复审核实已全部写入计划正文并与实现一致；Task 10 已配置 `TEST_PG_DATABASE_URL`，PG 锁竞争真跑非 skip，`BLOCKED` 解除。诚实登记：实现先于本轮按控制器自核 GO 完成，本轮为程序补全（见 §10 程序偏差登记）。计划准入结论仍不代表实现测试或真机门禁已通过。
 
 严重度口径（沿用知识库计划评审先例，按本仓库的安全与数据边界改写）：
 
@@ -312,3 +312,27 @@
 | 13 | Phase 1a 延期项对准当前源码，不删历史 JSON 循环 | 通过 | 现码 `:269-272` 是 carry-over，`:315` 才是跳过 persist；计划只改后者 |
 | 14 | 占位语 | 通过 | 全文无 `补充：`、`TBD`、`TODO`、`类似`、`适当处理`。仍有未贴断言的说明句，见 N-6 |
 | 15 | §3.3 #1–#13、§3.5、§6 #2–#4、D11 都有任务 | 通过 | #1–#13 在 Task 1–6；MCP 与工作台在 Task 6–9；绝对 URL 或 `null` 在 L22。空 URL 测试还没贴进步骤，见 N-6 |
+
+## 10. 第四轮聚焦复审（2026-12-14，补审 §9.2，Owner 裁定）
+
+**性质与授权**：本节是**补审**。第三轮判 `ITERATE` 后，控制器自核 §9.4 出口项即裁定 GO 开工，未执行 §9.4-3 要求的独立聚焦复审；实现已先于本轮完成（实现仓 `feat/fund-report-phase1b-integration-workbench` HEAD `3cf5987`，Task 0–10 落地并过整支终审）。Owner 于 2026-12-14 裁定补审本轮，以闭合准入记录。本轮不追溯豁免时序偏差，只在独立核验后给出准入终态。
+
+**范围**：严格按 §9.4-3「聚焦复审只审 §9.2」——只审 I-12 锁连接区，不重开 B-1、I-1～I-11、N-4～N-8（N-8 仅核 I-12 调用链的 patch 归属）。独立评审席只读核验计划正文 + 实现交叉核对；未跑测试套件/真机/浏览器/DB 探针，PG 结论全部引证据回执。控制器另亲核占槽顺序、槽满测试、resume 让出、`scheduled` grep、PG 证据五处承重锚点。
+
+**逐条判据（§9.4-1）**：
+
+| # | 出口项 | 结果 | 证据（计划=workbench.md，实现=数字员工@3cf5987） |
+| --- | --- | --- | --- |
+| 1 | 先占并发槽再 `SessionLocal()`；`audit_only` 同一槽 | 达成 | 计划:1195-1196 `async with _PIPELINE_SLOT_SEMAPHORE:` 后才 `SessionLocal()`；同一槽覆盖 audit_only 计划:1154/:1276，`_execute_claimed_pipeline` 槽内分派:1178-1189。实现 `integration_idempotency.py:87-88/:114-120/:136-137` |
+| 2 | resume 每份报告让出事件循环 | 达成 | 计划:1274；实现 `extraction_pipeline.py:223` 循环体末 `await asyncio.sleep(0)`，:158-187 短批量查询后即 `db.close()`，循环内只调非阻塞入队:205 |
+| 3 | 槽满不借连接，且是会失败的测试 | 达成 | 计划:832-888 参数化（待提取/审核中）:833，槽占满:876 `opened==[]`、:875 `not task.done()`，放槽后:882 `len(opened)==1`、:888 `not sem.locked()`；实现 `test_phase1b_upload_audit.py:323-379` 逐字一致。静态推理：旧「先借连接再占槽」顺序下协程必已执行 tracked_session，`opened==[1]`，:876 必败——真实会失败的测试 |
+| 4 | 不恢复持久化 `scheduled` | 达成 | 计划:1152 `dispatch_state` 仅 pending/done、:1120；实现 grep `"scheduled"` 仅 2 命中（`integration_idempotency.py:140/161`，内存入队返回值），无持久化写入 |
+| 5 | helper async 化后调用点 await/patch 归属正确 | 达成 | 拆为同步非阻塞 `schedule_idempotent_pipeline`（0 DB 连接）+ async `claim_and_run_idempotent_pipeline`。HTTP #2 `routers/integration.py:80/:94`→`integration_service.py:551/:562/:416/:360`；MCP `mcp_tools.py:224/:238/:211-217`；resume:205 同步入队正确；测试 patch 全落 `integration_idempotency` 模块，无跨模块错绑 |
+
+**实现与计划的偏离（均判实质等价）**：①修法「槽位与 `claim_db.close()` 同一 finally」字面 → 实现为外层 `async with` + 内层 `try/finally`（计划:1154 自述等价），任何退出路径先 close 后还槽，含异常/取消，无单边泄漏；②修法「helper 若改 async 则调用点 await」是条件句，计划改采同步入队 + 后台 async 认领拆分，避免 HTTP/lifespan 阻塞等槽，出口判据全满足；③命名 `claim_db`→`lock_db` 纯符号差异，旧符号 `try_schedule_idempotent_pipeline` 计划 grep 0 命中，无残留矛盾句。
+
+**Task 10 条件（§9.4-3）**：`TEST_PG_DATABASE_URL` 已配置（独立库 `phase1b_acceptance`），证据 §1.4（`fund-report-phase1b.md:57-64`）exit 0、`2 passed`（两参数化用例）**未 skip**、日志 `pg-singleflight.txt`；`task-10-report.md:29/:114-116` BLOCKED=None。**锁竞争 `BLOCKED` 解除**。
+
+**本轮判定**：**`GO`。** §9.4-1 全部出口项在计划正文达成，实现交叉核对一致，Task 10 PG 条件满足。准入终态由第三轮 `ITERATE` 更新为 `GO`；§9.5 保留为该轮历史记录。
+
+**程序偏差登记（诚实，不豁免）**：§9.4-3「通过后才按 Task 0→10 开工」的时序未被遵守——开工 GO 为控制器自核自授，缺独立聚焦复审。本轮补审闭合的是「准入记录缺独立核验」这一治理缺口，不改变「实现已先完成」的事实，也不追溯豁免该时序偏差。后续里程碑应把「出口清单落入正文 ≠ 准入 GO」作为固定检查：准入 GO 须由独立聚焦复审（或 Owner 显式追认）给出，而非控制器自核。
