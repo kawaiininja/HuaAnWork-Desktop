@@ -185,7 +185,7 @@ flowchart TB
 | # | 方法与路径 | Scope | 目标耗时 | 核心契约 |
 | --- | --- | --- | --- | --- |
 | 1 | `GET /api/v1/integration/health` | `metrics:read` | 目标 <200ms | 返回 `llm_mode`、UFA 规则数、`ruleset_revision`、禁用词数、`banned_words_enabled`、扫描器运行态 |
-| 2 | `POST /api/v1/integration/reports/upload-and-audit` | `reports:audit` | 目标 <2s | `multipart/form-data`（`file` ≤50MB、可选 `fund_code`/`report_type`/`period_end`/`idempotency_key`）→ 文件名与基金白名单校验 → 异步触发纯规则流水线，秒回 `{report_id, task_id, state, workbench_url}` |
+| 2 | `POST /api/v1/integration/reports/upload-and-audit` | `reports:audit` | 目标 <2s | `multipart/form-data`（`file` ≤50MB、可选 `fund_code`/`report_type`/`period_end`/`idempotency_key`）→ 文件名与基金白名单校验 → 异步触发纯规则流水线，秒回 `{report_id, task_id, state, workbench_url}`。2026-12-14 Owner 裁定：非空 key 以 `integration_upload_idempotency` 表 `(user_id,idempotency_key)` 唯一约束持久化；同 key 同文件哈希重放原 ID，不同哈希 409，无 key 每次新建，Redis 不作为防重复建档的唯一依据 |
 | 3 | `POST /api/v1/integration/reports/{report_id}/audit` | `reports:audit` | 目标 <500ms | 触发重跑纯规则审核（默认 `force_rerun: bool=false` 走安全 Scoped Diff，允许 level ≥ 1 触发——相对旧 `/api/reports/{id}/audit` `reviewer` 门槛为有意放宽；**若传入 `force_rerun=true` 走 `mode="replace"` 会物理删除 `_PIPELINE_OWNED_SOURCES` 下含「已确认」在内的全部自有流水线行，强制要求关联用户 `ROLE_HIERARCHY >= rule_admin`（level ≥ 3，否则返回 `403 FORCE_RERUN_FORBIDDEN`，对齐 `reports.py:577-585`）**）→ 秒回 `{report_id, task_id, state}` |
 | 4 | `GET /api/v1/integration/tasks/{task_id}` | `reports:read` | 目标 <200ms | 返回 `{task_id, report_id, state, current_stage, progress_pct, issues_found, error, poll_hint_sec}` |
 | 5 | `GET /api/v1/integration/reports` | `reports:read` | 目标 <300ms | 按 `fund_code`/`report_type`/`period`/`status`/`issue_level` 分页查询（自动套 `filter_reports_query`） |
@@ -383,9 +383,9 @@ flowchart TB
 
 ### Alembic 迁移与回滚方案
 
-- 本次唯一数据库结构变更为新增 `integration_api_keys` 表（`audit_issue.issue_source` 现有 `String(32)` 足够，无需改列）。
-- `upgrade()`：创建 `integration_api_keys` 表与 `user_id`、`key_prefix`、`key_hash` 索引；
-- `downgrade()`：先删索引再 `op.drop_table("integration_api_keys")`；回滚对既有业务表与历史审核问题零影响。
+- 数据库结构共新增两张表：Phase 1a `integration_api_keys`，以及 2026-12-14 Owner 裁定的 Phase 1b `integration_upload_idempotency`（`audit_issue.issue_source` 现有 `String(32)` 足够，无需改列）。
+- `integration_api_keys` 的 `upgrade()` 创建表与 `user_id`、`key_prefix`、`key_hash` 索引；`downgrade()` 先删索引再 `op.drop_table("integration_api_keys")`。
+- `integration_upload_idempotency` 持久化 `(user_id,idempotency_key)` 唯一约束、文件 SHA-256、`report_id/task_id` 与调度认领状态，不存文件内容或 API Key；其迁移提供完整 `downgrade()`，并在独立 PG 验证 upgrade→downgrade→upgrade。回滚只删除新增表，对既有业务表与历史审核问题零影响。
 
 ---
 
