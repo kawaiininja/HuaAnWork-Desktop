@@ -267,7 +267,7 @@ B 席与 E 席对 residual #1 严重度**直接冲突**。控制器读 `data_res
 
 **代码修订正确、经全量回归证实零新增回归。** 6 条 Important 中 5 条已修并钉测试、FR-I1 合规延后；**唯一未完成项 = FR-I7 源码包须提交纳管**（否则新克隆/CI 仍 ModuleNotFoundError）。修订尚未提交、无证据回执。
 
-**合并就绪度**：待 ① 提交本修复波（fix + 证据回执拆分，沿用项目惯例）② FR-I7 把 `backend/src/fund_extractor/output/` 4 个 .py 纳管提交 ③ Owner 裁定 R-1…R-5（集成方式 / 保留-vs-清除）。三项闭后即可合并。剩余 9 条 Minor 延 Phase 1b 合理。
+**合并就绪度**：待 ① 提交本修复波（fix + 证据回执拆分，沿用项目惯例）② FR-I7 把 `backend/src/fund_extractor/output/` 4 个 .py 纳管提交 ③ Owner 裁定 R-1…R-5（集成方式 / 保留-vs-清除）。三项闭后即可合并。剩余 9 条 Minor 延 Phase 1b 合理。**【后续状态】①②已随 §9.6 三笔提交闭合；③已裁定并执行，见 §9.7。**
 
 **自我勘误确认**：§四把 FR-I6 升 Important 的裁定被 Kimi 修复证实正确——提取路径 JSON 保留测试此前确实缺失，现已补齐；跨期面板静默清空风险经 carry-over 根除。
 
@@ -293,6 +293,17 @@ Owner 裁定：① 提交修复波 ② FR-I7 纳管 ③ 集成方式待定。控
 - **合并前后门禁**：后端全量双排除分别 `1839 passed, 14 skipped, 2 deselected`（268.60s / 268.75s，均 exit 0）；前端 Vitest 均 `38 files / 354 tests passed`。额外 `npm run build` 检出 4 处父分支同源 `Report.auditVerdict` 类型错误，登记 AGENTS.md 债 #8；**前端构建不判绿**。
 - **纳管与卫生**：文档仓规格、规格评审、Phase 1a/1b/2 计划及本评审共 6 份文件同链纳管；实现仓 4 个既有 PDF 删除始终未暂存/未提交，`.env` 未碰，远端零操作。实现仓完整回执见 `docs/evidence/fund-report-phase1a.md` §7.4。
 
+**控制器复核回执（2026-12-14，Qoder 对 §9.7 声称逐项独立核验，非照抄）**：
+
+- **R-4 合并态亲核**：两分支指针均 `88277c1`；`git merge-base --is-ancestor c38bba2 88277c1` 成立（ff 合法）；`git rev-list --count a03563a0..c38bba2` = **15**；reflog 轨迹与声称一致（feature 提交 c38bba2 → 父分支 ff → 证据提交 88277c1 → feature ff 对齐）。远端跟踪引用未动（`origin/feat/recon-attribution-and-robot-triage` 仍 `262da86`）⇒ 远端零操作属实；`.env` 无 diff、4 PDF 仍未暂存。
+- **R-5 亲核**：规格 D1 回写边界与 `324fec0`+`852c77e` 实现一致；`c38bba2`/`88277c1` 均 docs-only，"无新增产品代码"属实。
+- **债 #7 亲核**：Phase 1b Task 0 逐项承接全部 9 项（M6/M7/M17a 首批有步骤，普通组 7 项有关闭判据 + Task 10 门禁条件）；M17a/b 拆分在 AGENTS.md 与计划两处一致。**M17a 事实声称独立证实**：唯一生产调用方 `integration.py:58` 传 `auto_commit=True`（签名默认 False 但无生产调用方用 False）⇒"非 Phase 1a 回归"成立。
+- **债 #8 独立复跑**：`npx vue-tsc -b` **exit 2，恰 4 处**——3× TS2352（`audit.spec.ts:244/289/332`）+ 1× TS2322（`formatExtractLog.spec.ts:11`），全为 `auditVerdict` 必需/可选不齐；`npm run test` **exit 0，38 files / 354 tests**；`git diff a03563a0..HEAD -- frontend/` 为空 ⇒ 既有、非本支回归，"不判构建绿"诚实。
+- **后端回执对账**：Owner 两次 `1839/14/2` 与控制器此前在**同一代码树**的独立回执一致；其后仅 docs-only 提交，产品/测试树未变 ⇒ 控制器回执覆盖当前 HEAD（本轮未重复跑全量）。
+- **文档纳管亲核**：`a28ceb1420` 恰 6 份文件；评审稿 committed==本地；文档仓 master 领先 origin 1、未 push。
+- **结论**：§9.7 全部声称成立，无新增回归、无越权远端操作。两条中性观察（非阻塞）：① 证据提交 `88277c1` 在父分支上做出、feature 随后 ff 对齐，终态正确；② M17a 根因是签名默认 `auto_commit=False`，Task 0 Step 3 的约束修法对症。
+- **版本注**：本复核回执为追加段落，晚于文档仓 `a28ceb1420` 纳管版本（该提交含追加前版本）；本段落落盘时未提交，纳管由 Owner 决定。
+
 ---
 
-*评审执行：Qoder 独立评审（5 席并行 + 控制器复核），2026-12-14；§九 Kimi 修复波复核同日控制器独立复跑（聚焦 241 + 全量双排除 1839 绿）。评审本身只读、未改实现仓代码；§9.6 的三笔提交及 §9.7 的最终裁定/本地集成均由 Owner 显式授权。全程未 push、未建 PR、未发布。*
+*评审执行：Qoder 独立评审（5 席并行 + 控制器复核），2026-12-14；§九 Kimi 修复波复核同日控制器独立复跑（聚焦 241 + 全量双排除 1839 绿）；§9.7 末附控制器对 Owner 最终裁定与本地集成的逐项复核回执（同日，含 vue-tsc/vitest 独立复跑）。评审本身只读、未改实现仓代码；§9.6 的三笔提交及 §9.7 的最终裁定/本地集成均由 Owner 显式授权。全程未 push、未建 PR、未发布。*
