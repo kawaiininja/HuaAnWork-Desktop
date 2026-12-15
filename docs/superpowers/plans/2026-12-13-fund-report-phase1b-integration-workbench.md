@@ -16,7 +16,7 @@
 - 只有 Phase 1a 的全部行为测试、真实迁移往返和全量 pytest 通过后才开始本计划；执行时复用同一 `feat/fund-report-integration` 分支，不另建辅助 worktree。
 - 当前分支既存知识库 PDF 删除不属于本功能，不得还原、暂存或提交；`backend/.env` 只读，不得覆盖。
 - 集成 API 为 `/api/v1/integration/*` 共 13 个端点。Phase 1a 已交付 #3 重跑、#11 回写，以及只返回 `llm_mode` 的 #1 health。本计划新增其余 10 个端点，并扩展已有 health，不重复注册 #1、#3、#11。
-- 2026-12-14 Owner 裁定：上传幂等以新增 `integration_upload_idempotency` 表的数据库唯一约束为真相源，不再以 Redis 记录作为防重复建档的唯一依据；本计划同步修订规格 §3.3 #2 与 §5 的数据库变更说明。
+- 2026-12-14 Owner 裁定：上传幂等以新增 `integration_upload_idempotency` 表的数据库唯一约束为真相源，不再以 Redis 记录作为防重复建档的唯一依据；**重放时以首次建档元数据为准（基金白名单检验先于幂等查询），不同元数据不新增 409**；本计划同步修订规格 §3.3 #2 与 §5 的数据库变更说明。
 - 所有集成端点统一 `{"ok": true, "result": ...}` / `{"ok": false, "code": "...", "error": "中文原因"}`；认证/权限/冲突/限流分别使用 401/403/409/429。
 - HTTP 列表与正文按 `JSONResponse.render(integration_ok(result))` 的**完整响应体**计 UTF-8 字节，必须 ≤24,576；MCP 按实际写入 `content[].text` 的紧凑 JSON UTF-8 字节计数。生产与测试共用同一序列化函数，禁止字符数或另一套默认 `json.dumps` 代替。
 - 生产 `APP_DEBUG=False` 且 `INTEGRATION_WEB_BASE_URL=""` 时，`workbench_url` / `workbench_issue_url` 必须为 `null`；不得输出 `localhost` 或相对 `/audit/...`。
@@ -106,7 +106,7 @@ def cap_paginated_payload(
         kept.pop()
 ```
 
-`cursor_for` 是必填项，删除生产路径的 id-only 回退。报告列表与问题列表分别传 `lambda row: encode_cursor(row["created_at"], row["report_id"])`、`lambda row: encode_cursor(row["created_at"], row["issue_id"])`；查询按 `(created_at, id)` 字典序续页，并在 SQL 比较前把游标与数据库值归一到同一 UTC aware/naive 语义。章节正文只用 `offset/next_offset`，不进入游标 API。
+`cursor_for` 是必填项，删除生产路径的 id-only 回退。报告列表与问题列表分别传 `lambda row: encode_cursor(row["created_at"], row["report_id"])`、`lambda row: encode_cursor(row["created_at"], row["issue_id"])`（按 `(created_at, id)` 字典序并在 SQL 比较前归一到 UTC aware/naive）；**#13 confirmed 记忆导出传 `encode_memory_cursor(it["updated_at"], it["name"])`，按 `(updated_at, name)` 升序复合游标续页**；单条已落库行超预算时 `cap_paginated_payload()` 抛 `ValueError` 并由服务端显式转 HTTP 500 `RESPONSE_TOO_LARGE` / `MEMORY_ITEM_TOO_LARGE`（写路径同步通过 `payload_too_large` 拒单防毒丸行入库）。章节正文只用 `offset/next_offset`，不进入游标 API。
 
 未发生预算截断时保留调用方传入的 `next_cursor`（末页为 `None`）；仅在截断时从 `kept[-1]` 重算，避免跳行。`ValueError` 只在**完整响应仍超预算且 `len(kept) <= 1`** 时抛出；空列表是正常末页，不得报错。单条正文由 sections 专用字符切片处理，不能丢成空响应。
 
@@ -356,7 +356,7 @@ git commit -m "fix: close phase1a deferred review minors batch 1"
 | FR-M12 | Task 4 | 全仓 `rg` 证明 `merge_issues_to_task` 零 Python 调用后删除该死函数及仅它使用的 import；运行现役 `persist_pipeline_issues` 行为回归。删除项不新增 `hasattr()` 之类无意义断言。 |
 | FR-M13 | Task 4 | 同键且双方 `issue_source is None` 的历史行允许原位更新，仍禁止 NULL 行被 diff 消除/replace 删除；非 pipeline-owned 入参显式拒绝，删除静默 `skipped_foreign` 路径。`saved_count` 只累计实际新增/更新，不复用 `len(issues)`；在 `test_persist_pipeline_issues.py` 覆盖 NULL-source 更新、外来来源拒绝和返回值。 |
 | FR-M8 | Task 5 | `memory_service.propose_from_chat` 在获取 `_PROPOSE_IN_FLIGHT` 与打开 `SessionLocal()` 之前调用 `assert_llm_mode_allowed()`；直调负例断言不构造 LLM、不写 pending、不留下 in-flight。 |
-| FR-M17b | Task 6 | 生产代码零引用，按 YAGNI 将 `QUOTE_REJECT_REASONS` 从 `text_quote_gate.py` 移至唯一使用它的 `test_phase1a_quote_gate.py`，不增加无行为价值的生产断言；七种拒绝仍由现有 Quote Gate 行为测试逐一验证。 |
+| FR-M17b | Task 6 | 生产代码零引用，按 YAGNI 将 `QUOTE_REJECT_REASONS` 从 `text_quote_gate.py` 移至唯一使用它的 `test_phase1a_quote_gate.py`，不增加无行为价值的生产断言；七种 Quote Gate 拒绝仍由现有 Quote Gate 行为测试逐一验证（外加 BE-2 `external_issue_writer` 第 8 项 `payload_too_large` 写前拒单）。 |
 
 Task 10 证据逐项引用上述任务的关闭提交；若某项仍未关闭，必须附 Owner 再次延期的显式裁定，不能凭本表销账。**AGENTS.md 债 #8** 的既有前端 `Report.auditVerdict` 构建错误已排入 **Task 7 Step 0** 显式关闭，不能以 Phase 1a 前端零差异为由判构建通过。
 
@@ -513,7 +513,7 @@ git commit -m "feat: add bounded integration task queries"
 
 **Interfaces:**
 - Consumes: `parse_upload_filename()`、`save_upload_file()`、`require_fund_code_access()`、`build_workbench_url()`、`run_extraction_pipeline()`、`run_audit_with_limit()`。
-- Produces: `integration_idempotency.find_idempotent_upload(db, *, user_id: uuid.UUID, key: str, file_sha256: str) -> IntegrationUploadIdempotency | None`（未命中返回 `None`；同 key 同 hash 返回行；同 key 异 hash 抛 `HTTPException(409, detail={"code": "IDEMPOTENCY_CONFLICT", ...})`）、`integration_idempotency.schedule_idempotent_pipeline(report_id: str) -> Literal["scheduled", "busy"]`（非阻塞入队，同进程 `_IN_FLIGHT_IDEMPOTENT_REPORTS` 去重，0 DB 连接）、`integration_idempotency.claim_and_run_idempotent_pipeline(report_id: str) -> Literal["ran", "busy", "done", "not_found"]`（先占 `_PIPELINE_SLOT_SEMAPHORE` 再 `SessionLocal()` + PG `FOR UPDATE NOWAIT` 执行提取或 `audit_only`）、`_resolve_extraction_session(db, report, *, session_id: str | None, operator_id: str | None) -> AuditSession`、`integration_service.upload_and_audit_stream(...)`、`integration_service.upload_and_audit()`、`integration_service.schedule_extraction_pipeline(task_id, report_id, *, session_id=None, operator_id=None) -> asyncio.Task[None]`（仅用于无 key 上传）、端点 #2；FR-M19 与复审 I-11、I-12 关闭。
+- Produces: `integration_idempotency.find_idempotent_upload(db, *, user_id: uuid.UUID, key: str, file_sha256: str) -> IntegrationUploadIdempotency | None`（未命中返回 `None`；同 key 同 hash 返回行，**重放沿用首次建档元数据**；同 key 异 hash 抛 `HTTPException(409, detail={"code": "IDEMPOTENCY_CONFLICT", ...})`）、`integration_idempotency.schedule_idempotent_pipeline(report_id: str) -> Literal["scheduled", "busy"]`（非阻塞入队，同进程 `_IN_FLIGHT_IDEMPOTENT_REPORTS` 去重，0 DB 连接）、`integration_idempotency.claim_and_run_idempotent_pipeline(report_id: str) -> Literal["ran", "busy", "done", "not_found"]`（先占 `_PIPELINE_SLOT_SEMAPHORE` 再 `SessionLocal()` + PG `FOR UPDATE NOWAIT` 执行提取或 `audit_only`）、`_resolve_extraction_session(db, report, *, session_id: str | None, operator_id: str | None) -> AuditSession`、`integration_service.upload_and_audit_stream(...)`、`integration_service.upload_and_audit()`、`integration_service.schedule_extraction_pipeline(task_id, report_id, *, session_id=None, operator_id=None) -> asyncio.Task[None]`（仅用于无 key 上传）、端点 #2；FR-M19 与复审 I-11、I-12 关闭。
 
 - [ ] **Step 1: 写数据库唯一性、重放、冲突、文件边界与秒回红测**
 
@@ -1122,7 +1122,7 @@ class IntegrationUploadIdempotency(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
 ```
 
-迁移包含该唯一约束、两个身份 FK、`user_id` 普通索引与完整 `downgrade()`；Task 10 必须做真实 PG upgrade→downgrade→upgrade 往返。`key = (idempotency_key or "").strip() or None`，非空最长 128。`integration_idempotency.find_idempotent_upload(db, *, user_id, key, file_sha256)` 全部定义在 `integration_idempotency.py`：未命中返回 `None`；同 key 不同 hash 抛 `HTTPException(409, detail={"code": "IDEMPOTENCY_CONFLICT", "message": "相同幂等键对应了不同的文件内容"})`；同 key 同 hash 返回已有记录并由调用方执行 `require_report_access()`，保证白名单收缩即时生效。无 key 完全不查询/写入幂等表，更不以 `"None"` 作为键。
+迁移包含该唯一约束、两个身份 FK、`user_id` 普通索引与完整 `downgrade()`；Task 10 必须做真实 PG upgrade→downgrade→upgrade 往返。`key = (idempotency_key or "").strip() or None`，非空最长 128。`integration_idempotency.find_idempotent_upload(db, *, user_id, key, file_sha256)` 全部定义在 `integration_idempotency.py`：未命中返回 `None`；同 key 不同 hash 抛 `HTTPException(409, detail={"code": "IDEMPOTENCY_CONFLICT", "message": "相同幂等键对应了不同的文件内容"})`；同 key 同 hash 返回已有记录并由调用方执行 `require_report_access()`，保证白名单收缩即时生效（**重放以首次建档的基金/类型/期末元数据为准，基金白名单检验先于幂等查询**）。无 key 完全不查询/写入幂等表，更不以 `"None"` 作为键。
 
 不修改已超 800 行门禁的 `reports.py`。`upload_and_audit_stream(...)` 复用 `report_helpers.parse_upload_filename` 与 `file_safety.save_upload_file`，先做 `.docx/.pdf` 后缀、魔术字节（ZIP local-header `PK\x03\x04` / `%PDF-`）与 1 MiB chunk 流式读/SHA-256；累计 >`50 * 1024 * 1024` 抛 413 `FILE_TOO_LARGE`，再 `seek(0)` 落盘，不得一次性读入 50 MiB。`period_end` 经 `date.fromisoformat()` 转为 `datetime.date`，非法格式返回 422 `INVALID_PERIOD_END`。
 
@@ -1638,7 +1638,7 @@ git commit -m "feat: expose bounded report sections and findings"
 
 **Interfaces:**
 - Consumes: `UFARulesManager.status()`、`get_current_ruleset_revision()`、`assemble_evidence_pack()`、`assemble_recon_only_pack()`、`compute_recent_audit_quality()`。
-- Produces: 端点 #1/#10/#12/#13；`export_confirmed_memories()` 只读 confirmed 文件并返回 `content_sha256`；FR-M8 关闭。
+- Produces: 端点 #1/#10/#12/#13；`export_confirmed_memories()` 只读 confirmed 文件并返回 `content_sha256`，`export_confirmed_memories_page()` 提供 `(updated_at, name)` 游标分页与 24 KiB 包络守卫；FR-M8 关闭。
 
 - [ ] **Step 1: 写证据上限、简报权限与记忆同名红测**
 
@@ -1703,7 +1703,7 @@ Expected: FAIL，健康字段不全，记忆专用导出与简报服务不存在
 
 - [ ] **Step 3: 实现四个端点与 confirmed 专用读取**
 
-`export_confirmed_memories()` 直接计算 `confirmed_dir = (settings.repo_root / _MEMORY_SUBDIR / "confirmed").resolve()`（目录不存在即返回 `[]`；禁止调用会 `mkdir` 的 `_memory_root()`/`_state_dir()`、`._locate()` 或 `read_memory()`），遍历 `confirmed/*.md`（排除 `MEMORY_INDEX.md`）。先用 `path.is_symlink()` 跳过链接，再对 `path.resolve()` 强制 `relative_to(confirmed_dir)`；解析或读取异常 fail-closed 跳过并记 warning，绝不读取目录外内容。每个文件单次 `raw_bytes = path.read_bytes()`，计算 `content_sha256` 并令 **`content = raw_bytes.decode("utf-8")`**（保留完整原始 frontmatter，与测试断言及 Phase 2 `export-kb-corpus.mjs` 直接落盘契约一致；不得调用仅返回正文并剥离 frontmatter 的 `_parse(path)["content"]`），再从同一文本解析 YAML frontmatter 构造 `{name, title, content, metadata, content_sha256, updated_at}`，按 `name` 排序。
+`export_confirmed_memories()` 直接计算 `confirmed_dir = (settings.repo_root / _MEMORY_SUBDIR / "confirmed").resolve()`（目录不存在即返回 `[]`；禁止调用会 `mkdir` 的 `_memory_root()`/`_state_dir()`、`._locate()` 或 `read_memory()`），遍历 `confirmed/*.md`（排除 `MEMORY_INDEX.md`）。先用 `path.is_symlink()` 跳过链接，再对 `path.resolve()` 强制 `relative_to(confirmed_dir)`；解析或读取异常 fail-closed 跳过并记 warning，绝不读取目录外内容。每个文件单次 `raw_bytes = path.read_bytes()`，计算 `content_sha256` 并令 **`content = raw_bytes.decode("utf-8")`**（保留完整原始 frontmatter，与测试断言及 Phase 2 `export-kb-corpus.mjs` 直接落盘契约一致；不得调用仅返回正文并剥离 frontmatter 的 `_parse(path)["content"]`），再从同一文本解析 YAML frontmatter 构造 `{name, title, content, metadata, content_sha256, updated_at}`，按 `(updated_at, name)` 升序全序排序；HTTP #13 与 MCP `export_confirmed_memory` 统一委托 `export_confirmed_memories_page(limit, cursor)` 返回 `{items, total, next_cursor, truncated}` 并由 `cap_paginated_payload()` 保证单次响应 ≤24,576 B（单条超限返回 500 / MCP `MEMORY_ITEM_TOO_LARGE`，不截断原文；Phase 2 `export-kb-corpus.mjs` 须按 `next_cursor` 翻页拉取）。
 
 FR-M8 在 `propose_from_chat` 第一行调用 `assert_llm_mode_allowed()`，先于 `_PROPOSE_LOCK`、`_PROPOSE_IN_FLIGHT` 和 `SessionLocal()`，与兄弟入口保持服务级防线。
 
@@ -1711,7 +1711,7 @@ FR-M8 在 `propose_from_chat` 第一行调用 `assert_llm_mode_allowed()`，先�
 
 披露窗口计算从 `routers/analytics.py` 原 `compute_disclosure_progress` 提取到 `disclosure_service.py`，`routers/analytics.py` 委托并**保留 `compute_disclosure_progress` re-export**，避免破坏 `tests/test_analytics.py`。`compute_recent_audit_quality(db, workdays=3, now=None, user=None)` 参数为 `workdays`（非 `days`），其底层仅查询 `AuditSession` 与 `AuditIssue`（无 `db.query(Report)`）：当 `user is not None` 时，对 `AuditSession` 查询先 `.join(Report, AuditSession.report_id == Report.id)` 再套 `filter_reports_query`，并对 `issue_q` 套 `filter_issues_query(issue_q, user)`；原调用方不传 `user` 保持原行为。
 
-证据包先调用 `require_report_access(db, current_user, report_id)`；`issue_id` 与 `rule_code` 同空返回 422 `INVALID_REQUEST`；`issue_id` 校验 UUID 语法后经 `filter_issues_query` 且过滤 `AuditIssue.report_id == report.id`（防跨报告混查），`rule_code` 走 `assemble_recon_only_pack(db, report_id, [rule_code])`，空结果返回 404 `EVIDENCE_NOT_FOUND`。健康、简报与证据包响应均用 `integration_response_size()` 量完整 HTTP 包络（证据包超 24,576 B 时优先省略/裁剪无界的 `rule_version_snapshot`，再缩减 `field_values`/`recon_results` 并标记 `truncated=True`；简报超限时缩减 Top 列表而非删核心状态字段）。
+证据包先调用 `require_report_access(db, current_user, report_id)`；`issue_id` 与 `rule_code` 同空返回 422 `INVALID_REQUEST`；`issue_id` 校验 UUID 语法后经 `filter_issues_query` 且过滤 `AuditIssue.report_id == report.id`（防跨报告混查），`rule_code` 走 `assemble_recon_only_pack(db, report_id, [rule_code])`，空结果返回 404 `EVIDENCE_NOT_FOUND`。健康、简报与证据包响应均用 `integration_response_size()` 量完整 HTTP 包络（证据包超 24,576 B 时优先省略/裁剪无界的 `rule_version_snapshot`，再缩减 `field_values`/`recon_results`，最后按比例裁剪 `issue` 与 `rule` 无界自由文本并标记 `truncated=True`，仍超限则返回 500 `RESPONSE_TOO_LARGE`；简报超限时缩减 Top 列表而非删核心状态字段）。
 
 - [ ] **Step 4: 跑绿四个端点与记忆回归**
 
@@ -1833,7 +1833,7 @@ def rpc_result(request_id, result):
 
 `TOOL_REGISTRY` 的 inputSchema 使用 JSON Schema object，所有 schema `additionalProperties=false`。`get_sections_toc` 与 `get_sections_text` 都必填 `report_id`，后者可选 `section_ids/offset`；`write_external_issues` 是 **`report_id` + HTTP #11 body 的全部字段**（`issue_source/sync_mode/scanned_section_ids/agent_run_ref/issues`），`trigger_audit` 是 **`report_id` + `force_rerun`**，不得照抄不含路径参数的 HTTP body。schema 校验先于 handler，缺 `report_id` 返回 -32602 `INVALID_PARAMS`。
 
-`upload_and_audit` 的服务端 MCP 入参固定为 `{filename, content_base64, fund_code?, report_type?, period_end?, idempotency_key?}`，先校验 `len(content_base64) <= ((50 * 1024 * 1024 + 2) // 3) * 4` 后调用 `base64.b64decode(..., validate=True)`，再校验解码字节 ≤ 50 MiB 并以 `BytesIO` 委托 Task 2 的 `upload_and_audit_stream()`；它不接受服务端本地路径。桌面 Bridge 的同名工具是另一边界，使用 `file_path` 并在 Phase 2 做工作区 realpath 校验后走 multipart。FR-M17b 将生产零引用的 `QUOTE_REJECT_REASONS` 移入 `test_phase1a_quote_gate.py`，保留七种拒绝原因的行为断言。注册路由必须是：
+`upload_and_audit` 的服务端 MCP 入参固定为 `{filename, content_base64, fund_code?, report_type?, period_end?, idempotency_key?}`，上限与 HTTP 共用单一配置源 `settings.MAX_UPLOAD_SIZE_MB`（413 统一返回 `FILE_TOO_LARGE`），先校验 Base64 字符数与解码后字节数，再以 `BytesIO` 委托 Task 2 的 `upload_and_audit_stream()`；`export_confirmed_memory` 与 HTTP #13 统一返回 `{items, total, next_cursor, truncated}`（接受 `limit`/`cursor`）；它不接受服务端本地路径。桌面 Bridge 的同名工具是另一边界，使用 `file_path` 并在 Phase 2 做工作区 realpath 校验后走 multipart。FR-M17b 将生产零引用的 `QUOTE_REJECT_REASONS` 移入 `test_phase1a_quote_gate.py`，保留七种 Quote Gate 拒绝原因的行为断言（外加写路径第 8 项 `payload_too_large`）。注册路由必须是：
 
 ```python
 app.include_router(mcp_server.router)
@@ -2352,7 +2352,7 @@ probe() {
 | 10 | `probe 10-evidence POST /api/v1/integration/evidence-pack "{\"report_id\":\"$REPORT_ID\",\"issue_id\":\"$ISSUE_ID\"}"` | 200；合成 DOCX 必含确定性「保证」禁用词以确保 issue |
 | 11 | `probe 11-external POST /api/v1/integration/reports/$REPORT_ID/external-issues '{"issue_source":"huaanwork_compliance","sync_mode":"diff","scanned_section_ids":[],"issues":[]}'` | 200 |
 | 12 | `probe 12-brief GET /api/v1/integration/brief/daily` | 200 |
-| 13 | `probe 13-memory GET /api/v1/integration/memory/export` | 200 |
+| 13 | `probe 13-memory GET /api/v1/integration/memory/export` | 200，返回 `{items, total, next_cursor, truncated}` 且 body ≤24,576 B（按 `next_cursor` 翻页遍历） |
 
 在真实 PG 再执行一次独立 key 的并行上传；这里只证明数据库收敛，不把 spy 的调度次数结论伪装成生产日志证据：
 

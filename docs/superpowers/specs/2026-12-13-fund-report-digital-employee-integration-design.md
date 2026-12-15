@@ -185,7 +185,7 @@ flowchart TB
 | # | 方法与路径 | Scope | 目标耗时 | 核心契约 |
 | --- | --- | --- | --- | --- |
 | 1 | `GET /api/v1/integration/health` | `metrics:read` | 目标 <200ms | 返回 `llm_mode`、UFA 规则数、`ruleset_revision`、禁用词数、`banned_words_enabled`、扫描器运行态 |
-| 2 | `POST /api/v1/integration/reports/upload-and-audit` | `reports:audit` | 目标 <2s | `multipart/form-data`（`file` ≤50MB、可选 `fund_code`/`report_type`/`period_end`/`idempotency_key`）→ 文件名与基金白名单校验 → 异步触发纯规则流水线，秒回 `{report_id, task_id, state, workbench_url}`。2026-12-14 Owner 裁定：非空 key 以 `integration_upload_idempotency` 表 `(user_id,idempotency_key)` 唯一约束持久化；同 key 同文件哈希重放原 ID，不同哈希 409，无 key 每次新建，Redis 不作为防重复建档的唯一依据 |
+| 2 | `POST /api/v1/integration/reports/upload-and-audit` | `reports:audit` | 目标 <2s | `multipart/form-data`（`file` 受 `MAX_UPLOAD_SIZE_MB` 默认 50 MiB 单一配置源门禁，超限 413 `FILE_TOO_LARGE`；可选 `fund_code`/`report_type`/`period_end`/`idempotency_key`，`report_type` 落盘前校验 ≤20 字符合法类型）→ 文件名与基金白名单校验 → 异步触发纯规则流水线，秒回 `{report_id, task_id, state, workbench_url}`。2026-12-14 Owner 裁定（含 P1B-M9）：非空 key 以 `integration_upload_idempotency` 表 `(user_id,idempotency_key)` 唯一约束持久化；同 key 同文件哈希重放原 ID（**基金/报告类型/期末等元数据以首次建档为准，不随重放请求更新；基金白名单校验先于幂等查询，不存在跨基金泄露**），不同哈希 409，无 key 每次新建，Redis 不作为防重复建档的唯一依据 |
 | 3 | `POST /api/v1/integration/reports/{report_id}/audit` | `reports:audit` | 目标 <500ms | 触发重跑纯规则审核（默认 `force_rerun: bool=false` 走安全 Scoped Diff，允许 level ≥ 1 触发——相对旧 `/api/reports/{id}/audit` `reviewer` 门槛为有意放宽；**若传入 `force_rerun=true` 走 `mode="replace"` 会物理删除 `_PIPELINE_OWNED_SOURCES` 下含「已确认」在内的全部自有流水线行，强制要求关联用户 `ROLE_HIERARCHY >= rule_admin`（level ≥ 3，否则返回 `403 FORCE_RERUN_FORBIDDEN`，对齐 `reports.py:577-585`）**）→ 秒回 `{report_id, task_id, state}` |
 | 4 | `GET /api/v1/integration/tasks/{task_id}` | `reports:read` | 目标 <200ms | 返回 `{task_id, report_id, state, current_stage, progress_pct, issues_found, error, poll_hint_sec}` |
 | 5 | `GET /api/v1/integration/reports` | `reports:read` | 目标 <300ms | 按 `fund_code`/`report_type`/`period`/`status`/`issue_level` 分页查询（自动套 `filter_reports_query`） |
@@ -196,7 +196,7 @@ flowchart TB
 | 10 | `POST /api/v1/integration/evidence-pack` | `evidence:read` | 目标 <500ms | 纯确定性！入参 `{report_id, issue_id? , rule_code?}` → 委托 `issue_triage_service.py` 的 `assemble_evidence_pack` / `assemble_recon_only_pack` 返回 `rule`、`recon_results`（≤10）、`field_values`（≤20）、`missing` |
 | 11 | **`POST /api/v1/integration/reports/{report_id}/external-issues`** | **`issues:write_external`** | 目标 <500ms | **核心回写端点**（详细契约见 §3.4） |
 | 12 | `GET /api/v1/integration/brief/daily` | `metrics:read` | 目标 <400ms | 披露窗口工作日进度 + 近 3 工作日审核统计 + 高危待处理报告 Top 10 + 扫描器状态 |
-| 13 | `GET /api/v1/integration/memory/export` | `memory:read`（仅 `rule_admin`+） | 目标 <400ms | 只读导出全部 `confirmed` 工作记忆（带内容哈希用于增量同步） |
+| 13 | `GET /api/v1/integration/memory/export` | `memory:read`（仅 `rule_admin`+） | 目标 <400ms | 只读游标分页导出 `confirmed` 工作记忆（支持 `limit` 1..100 与 `cursor`；返回 `{items, total, next_cursor, truncated}`，按 `(updated_at, name)` 升序全序并带完整原文与 `content_sha256`，受 24,576 B 包络守卫；单条超限返回 500 / MCP 业务错误 `MEMORY_ITEM_TOO_LARGE`，绝不截断 `content`） |
 
 ---
 
@@ -239,7 +239,8 @@ flowchart TB
      4. `dropped_quote_mismatch`：规范化后的 `quote` 不是 `normalize_quote_text(section_full_text)` 的连续子串；
      5. `original_missing`：`issue_source == "huaanwork_typo"`（`require_original=True`）时 `original` 为空；
      6. `original_not_in_quote`：提供了 `original` 时，`normalize_quote_text(original)` 不是 `normalize_quote_text(quote)` 的子串；
-     7. `duplicate_in_batch`：同一请求批次内生成了相同的 `dedupe_key`（按先到保留、重复拒绝处理）。
+     7. `duplicate_in_batch`：同一请求批次内生成了相同的 `dedupe_key`（按先到保留、重复拒绝处理）；
+     8. `payload_too_large`（由 `external_issue_writer` 写前探测施加，BE-2 P1B-I3 补齐）：单条新建问题序列化为集成 DTO（含 worst-case `created_at`/`next_cursor`）后超出 24,576 字节上限，写前直接拒单，防止写入“单条即超限”毒丸行导致 #8 列表游标永久堵死。
    - **偏移映射降级策略**：使用 `normalize_with_map(section_full_text)` 反推 `startOffset` / `endOffset`；若遇极端 Unicode 组合字符或映射越界，**优雅降级为仅落库 `quote`（省略 `startOffset`/`endOffset`）**，不拒绝已通过内容校验的合法问题。
 
 #### 并发安全、状态保护与「已消除」行复活规则（C3 决策锁定）
@@ -331,7 +332,7 @@ flowchart TB
 
 1. **专家团（`@team:fund-report-audit`）**：遵循 `docs/superpowers/specs/2026-11-21-expert-team-design.md` 的 `ExpertTeam` 数据结构；先派 `@fund-recon` 完成硬勾稽拿到 `report_id` → 并行派 `@fund-compliance` 与 `@fund-typo` 审校文字章节 → `unified` 统一审查（`maxRevisionRounds: 1`），由 `@fund-reviewer` 核验并回写工作台 → 主会话团长经 `result_present` 交付**保持默认 `markdown` 格式的主 Artifact（严禁覆盖 `artifactFormat` 为 `"html"`**；避免 `ArtifactHtmlView` 的 `<iframe sandbox="allow-scripts">` 阻断外链，**放弃 v2.0 设想的 HTML KPI 视觉卡片为换取外链可点击的有意取舍**）。因 `MarkdownText` 的 `sanitizeUrl`（`render.tsx:53-68, 542-545`）会丢弃相对路径，Artifact 中所有工作台深链接**必须使用服务端返回的绝对 URL `https://.../audit/{reportId}?issueId={issueId}`**（`workbench_url` / `workbench_issue_url`）；若 `INTEGRATION_WEB_BASE_URL` 未配置导致 URL 为 `null`，降级输出纯文本报告/问题编号，**严禁输出相对 `/audit/...`**。
 2. **技能中心（Skills）**：`fund-compliance-spec`、`fund-disclosure-precheck`、`fund-recon-triage-playbook`（独立 `/skill` 复用，不阻塞包启动）。
-3. **知识库（Knowledge Base）**：仅使用具备 `memory:read` 权限的 `admin` / `rule_admin` Key 运行 `export-kb-corpus.mjs`，单向同步 `confirmed` 记忆 + 法规文件至只读知识库目录。
+3. **知识库（Knowledge Base）**：仅使用具备 `memory:read` 权限的 `admin` / `rule_admin` Key 运行 `export-kb-corpus.mjs`，通过 #13 分页接口（`limit` + `next_cursor` 翻页遍历）单向同步 `confirmed` 记忆（完整 `content` + `content_sha256`，并处理单条超限 `MEMORY_ITEM_TOO_LARGE`）+ 法规文件至只读知识库目录。
 4. **自动化任务（Automations，`script` 型）**：基于 `templates/automations.json` 契约提供「披露期每日审核简报」（工作日 `08:30`）与「纯规则引擎健康巡检」（**每小时一次** `hourly`, `minute: 0`）。
 
 #### 4.3.1 脚本自动化运行契约（P2-2 / G4-5 / G4-9 闭环）
@@ -359,7 +360,7 @@ flowchart TB
 | `数字员工/backend/app/models/models.py` + 新 Alembic 迁移 | 新增 `IntegrationApiKey` 表（含完整 `downgrade()` 删除表与索引） |
 | `数字员工/backend/app/core/security.py` + `routers/api_keys.py` + `schemas/api_key.py` | `haw_ak_` 双轨实时鉴权、`api_key.id` 限流、300s 节流 `last_used_at`、`require_scope()`、管理与受限自助路由（含 `fund_accountant` level-1 同权校验，以及 `force_rerun=true` 的 `rule_admin` level ≥ 3 强校验） |
 | `数字员工/backend/app/services/extraction_pipeline.py` & `audit_pipeline.py` & `text_auditor.py` & `result_aggregator.py` | 强制 `SERVER_ZERO_LLM_MODE` 跳过所有 LLM 节点与通道 B（含 `audit_only=True` 残存 `extracted_data`）；补齐 `audit_pipeline.py:614` `"sections"` 落库；抽离 `run_banned_word_scan()` 与独立开关 `audit_channel_banned_words_enabled` 并去重；`persist_pipeline_issues` 实施 **Scoped Diff 消除作用域改造**（按实际执行通道收窄，零 LLM 保留待处理非禁用词 `ai_audit` 与通道 B `data_validator`、仅精确淘汰旧禁用词形态 `ai_audit`），`_PIPELINE_OWNED_SOURCES` 纳管 `banned_word` 隔离 `huaanwork_*` |
-| `数字员工/backend/app/services/text_quote_gate.py` & `text_banned_word_hits.py` & `external_issue_writer.py` | 提升 `normalize_with_map()`；新增 `validate_external_issue_quote()`（7 种拒绝原因枚举 + 偏移降级）；实现 Redis+DB 两级锁、原子条件更新与 `已消除` 原位复活（`reopened` 系统态直写，不经 `validate_status_transition`） |
+| `数字员工/backend/app/services/text_quote_gate.py` & `text_banned_word_hits.py` & `external_issue_writer.py` | 提升 `normalize_with_map()`；新增 `validate_external_issue_quote()`（7 种 Quote Gate 拒绝原因枚举 + `external_issue_writer` 第 8 项写拒绝原因 `payload_too_large` + 偏移降级）；实现 Redis+DB 两级锁、原子条件更新与 `已消除` 原位复活（`reopened` 系统态直写，不经 `validate_status_transition`） |
 | `数字员工/backend/app/services/analytics_classification.py` & `analytics_metrics.py` | 补齐 `banned_word` / `huaanwork_*` 来源分类与雷达映射 |
 | `数字员工/backend/tests/test_phase1a_*.py` + 空跑基线实测 | 覆盖零 LLM 实测耗时基线（`LLM_API_KEY=""` + `SERVER_ZERO_LLM_MODE=true`）、外发 LLM 拦截断言、`audit_channel_banned_words_enabled` 独立启停、Scoped Diff 保留待处理非禁用词 `ai_audit` 与通道 B `data_validator`（及旧禁用词 `ai_audit` 淘汰）、level-1/2 调 `force_rerun=true` 拒 `403 FORCE_RERUN_FORBIDDEN`、API Key 实时吊销/白名单/限流、并发回写 `409`、Quote Gate 全原因枚举、`已消除` 复活与人工状态不覆写 |
 
@@ -396,7 +397,7 @@ flowchart TB
    - **Scoped Diff 留存验证（G4-1）**：在存量报告预置 1 条「待处理」非禁用词 `ai_audit`、1 条「待处理」旧禁用词 `ai_audit`（`title="禁用词：..."` + `description="命中禁用词「..."`）、1 条「待处理」通道 B `data_validator`（并在 `parsed_structure` 保留旧 `extracted_data`），在 `SERVER_ZERO_LLM_MODE=true` 下跑通 `audit_only=True` 与 `audit_only=False` 两条 diff 路径，验证：通道 B 未执行、旧禁用词 `ai_audit` 置「已消除」且生成 `banned_word` 新行、**非禁用词 `ai_audit` 与通道 B `data_validator` 均保持「待处理」未被误消除**；
    - 实测清空 `LLM_API_KEY`、不启动 `channel_l_worker` 跑标准 50 页测试 DOCX，记录通道 U + 禁用词耗时基线；验证 `audit_channel_banned_words_enabled=false` 时跳过禁用词扫描，且标准模式下禁用词与通道 C 互不重复。
 2. **回写 Quote Gate、并发锁、`force_rerun` 门禁与状态机保护**：
-   - 分别提交命中 7 种拒绝原因（`section_not_found`、`quote_too_short`、`dropped_quote_mismatch`、`original_missing`、`original_not_in_quote`、`duplicate_in_batch`、`invalid_field`）的样本，确认均进 `rejected[]` 不入库；Unicode 跨行映射失败样本触发降级只存 `quote` 不拒单；
+   - 分别提交命中 7 种 Quote Gate 拒绝原因（`section_not_found`、`quote_too_short`、`dropped_quote_mismatch`、`original_missing`、`original_not_in_quote`、`duplicate_in_batch`、`invalid_field`）与第 8 项写前体积拒单（`payload_too_large`）的样本，确认均进 `rejected[]` 不入库；Unicode 跨行映射失败样本触发降级只存 `quote` 不拒单；
    - 并发发起同 `(report_id, issue_source)` 回写，确认互斥返回 `409 CONCURRENT_WRITE`；
    - **`force_rerun` 权限与存量保护验证（G4-2）**：① level-1（`auditor`/`fund_accountant`）与 level-2（`reviewer`）调用 `POST /api/v1/integration/reports/{id}/audit` 传入 `force_rerun=true` 均返回 `403 FORCE_RERUN_FORBIDDEN`；② level-1 调集成重跑（`force_rerun=false` Scoped Diff）后，1 条「已确认」的 `data_validator` 与 1 条「已确认」的非禁用词 `ai_audit` 仍保持「已确认」；③ `rule_admin` 调 `force_rerun=true` 后，已确认的 `huaanwork_*` 保持「已确认」，流水线自有行按 `replace` 契约重建；
    - 外部回写 `sync_mode="diff"` 将未命中旧行置为「已消除」后再次回写命中同一问题，确认由回写引擎直接更新状态原位 `reopened` 恢复为「待处理」（不调用用户态 `validate_status_transition`）且无重复行。
