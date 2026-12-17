@@ -4,7 +4,7 @@
 >
 > 本轮发现编号使用 `P1B-I*` / `P1B-M*`，与同目录 Plan Review 的 `I-*` / `N-*` 及 Phase 1a 的 `FR-*` 相互独立。
 >
-> **最新合并判决见 §十四（2026-12-16，代码 HEAD `bea938b`）：可合并（0C/0I/7M），合并方式待 Owner 拍板。** §一是对 `3cf5987` 的初评；§九是严重度校准；§十是修复波收口；§十一是 Grok4.7 修复后再评审；§十二是 §十一复核与当时未提交工作树的修复闭环；§十三是对 `fc0a2c0` 的合并质量评审（With fixes）；§十四是 §13.7 合入条件的逐项独立验证与终审。各节保留原文，后续校准不覆盖历史。§十二对当时工作树的「可以进入合并前复核」不覆盖 `fc0a2c0`；§十三的 With fixes 已被 §十四取代。
+> **最新合并判决见 §十四（2026-12-16，代码 HEAD `bea938b`）：可合并（0C/0I/7M）；Owner 已裁定本地 ff 合并进父分支 `feat/fund-report-integration`，两分支同点 `7ccbbed`，见 §14.7。** §一是对 `3cf5987` 的初评；§九是严重度校准；§十是修复波收口；§十一是 Grok4.7 修复后再评审；§十二是 §十一复核与当时未提交工作树的修复闭环；§十三是对 `fc0a2c0` 的合并质量评审（With fixes）；§十四是 §13.7 合入条件的逐项独立验证与终审。各节保留原文，后续校准不覆盖历史。§十二对当时工作树的「可以进入合并前复核」不覆盖 `fc0a2c0`；§十三的 With fixes 已被 §十四取代。
 
 ## 抬头与评审对象定版
 
@@ -910,3 +910,20 @@ M5/M6 同时闭合 §13.3「I11 删除变异未重做」注记。§13.7 要求�
 | P1B-M16–M18 | 控制器登记不挡合并（§13.5） | 2026-12-16 |
 | P1B-M19–M25（本轮新增） | 不挡合并；建议随 D1 债表回写由 Owner 确认排期 | 2026-12-16 |
 | D1 债表回写 / O1 测试环境依赖治理 | 建议收尾动作，待 Owner 裁定 | 2026-12-16 |
+
+### 14.7 Owner 裁定与合并收口（2026-12-16）
+
+> 不修改 §14.1–§14.6 原文。本节记录 Owner 对终审判决的裁定与执行回执。
+
+**Owner 裁定（2026-12-16）**：① 合并进本地父分支；② 按建议执行 D1 债表回写。
+
+**D1 回写（已关闭）**：实现仓 `AGENTS.md` §13 新增债 **#15–#29**（`P1B-M11`–`P1B-M25` 共 15 行），每行带登记日期、Owner 裁定日期（2026-12-16）与触发条件/排期口径；提交 `7ccbbed`（`docs: write back phase1b deferred minors M11-M25 to debt table (D1)`，仅 AGENTS.md +15 行）。O1（12 条既有环境依赖测试）维持观察项不入债表（非本支义务，治理建议留评审记录）。
+
+**合并回执（控制器执行）**：
+- 父分支判定：`feat/fund-report-integration` @ `88277c1` = Phase 1b 切出点（直接父分支），`git merge-base --is-ancestor` 确认快进可行。
+- `git checkout feat/fund-report-integration && git merge --ff-only feat/fund-report-phase1b-integration-workbench` → **「更新 88277c1..7ccbbed Fast-forward」**，96 文件 +16855/−754，无 merge commit。
+- 合并后**两分支同点 `7ccbbed`**（`git rev-parse` 双取一致）；当前停在父分支（沿用 Phase 1a R-4 先例）；feature 分支保留。
+- 工作树仍只有 4 个既有知识库 PDF 未暂存删除，**未纳入合并**；`backend/.env` 未动。
+- **未 push / 未建 PR / 未动 `main`（`dc91df7`）与 `feat/recon-attribution-and-robot-triage`（`88277c1`）**——超出本次裁定范围。`main` 落后父分支 92+2 个提交，是否继续向上合并待 Owner 另行裁定。
+
+**剩余延期项**：§14.6 清单除 D1 外全部维持（M1/M7/M9、真实 Chromium 重验、独立全量变异反证、auditError 面板、Phase 2 导出适配、M11–M25 排期）。Phase 1b 至此收口。
