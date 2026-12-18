@@ -86,7 +86,7 @@ export const PACKAGE_TOOLS = Object.freeze({
 }
 ```
 
-运行时约束：`apiBaseUrl` 只能 HTTPS，开发回环测试 HTTP 必须由测试注入 transport 而不是新增生产配置分支；`timeoutMs` 默认 30000，允许 1000–45000；`webBaseUrl` 只用于提示，不替代服务端返回的 `workbench_url`。异常统一经过 `safeError()`，移除 `apiKey`、Authorization 和配置完整路径。
+运行时约束：`apiBaseUrl` 只能 HTTPS 且必须是纯 origin（`new URL(apiBaseUrl).pathname === '/'`，无 query/hash，不得带 `/api/v1/integration` 等路径前缀，否则按配置错误 fail-closed）；集成端点前缀固定为 `/api/v1/integration`，Bridge 的 `requestIntegration()` 统一以 `new URL('/api/v1/integration' + routePath, apiBaseUrl)` 构造请求 URL（`routePath` 即 Task 2 `ROUTES` 中的相对路径），自动化脚本的 `getJson(path)` 则要求 `path` 自带 `/api/v1/integration/` 前缀并以 `new URL(path, apiBaseUrl)` 解析——两处共用"origin + 完整路径"这一条约定，禁止任何一方重复拼接前缀。开发回环测试 HTTP 必须由测试注入 transport 而不是新增生产配置分支；`timeoutMs` 默认 30000，允许 1000–45000；`webBaseUrl` 只用于提示，不替代服务端返回的 `workbench_url`。异常统一经过 `safeError()`，移除 `apiKey`、Authorization 和配置完整路径。
 
 ## Task 1: Bridge 锚点、双凭证与抗 DNS 重绑定 HTTP 内核
 
@@ -96,7 +96,7 @@ export const PACKAGE_TOOLS = Object.freeze({
 
 **Interfaces:**
 - Consumes: Node 内置 `fs/path/url/http/https/dns/net/crypto`；宿主 `AGENT_MCP_HOST/AGENT_MCP_PORT`。
-- Produces: `PACKAGE_TOOLS`、`resolveBridgeContext()`、`loadBridgeConfig()`、`isLanAddress()`、`requestIntegration()`、`safeError()`；后续 MCP 与自动化复用这些契约。
+- Produces: `PACKAGE_TOOLS`、`resolveBridgeContext()`、`loadBridgeConfig()`、`isDefaultLanUrl()`、`isLanAddress()`、`requestIntegration()`、`safeError()`；后续 MCP 与自动化复用这些契约。
 
 - [ ] **Step 1: 写锚点、凭证、网络负例红测**
 
@@ -109,7 +109,8 @@ import { pathToFileURL } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 async function loadCore() {
-  return import('../scripts/fund-audit/bridge-core.mjs?test=' + Date.now())
+  // spec 位于 tests/huaanwork-host/，脚本位于 scripts/fund-audit/，须回退两级
+  return import('../../scripts/fund-audit/bridge-core.mjs?test=' + Date.now())
 }
 
 it('derives profile only from an exact agents/<slug>/tools/mcp anchor', async () => {
@@ -157,7 +158,7 @@ const profileDir = path.resolve(dirname, '../../../..')
 
 POSIX 读取配置前先 `stat`，`(mode & 0o077) !== 0` 即 fail-closed；Windows 由安装器 ACL 保证，运行时不声称跨平台 mode 位有效。reviewer 文件名按 slug 选择，其它三包和自动化只用 client。
 
-IP 校验用 `node:net.isIP` 与显式 CIDR 表，覆盖 IPv4 回环/10/8/172.16/12/192.168/16/169.254/16，IPv6 `::1`、`fe80::/10`、`fc00::/7` 和 IPv4-mapped IPv6 还原。`.local` 必须 `hostname.endsWith('.local')`，普通域名只有 `allowLanHostname:true` 才进入自定义 lookup。
+IP 校验用 `node:net.isIP` 与显式 CIDR 表，覆盖 IPv4 回环/10/8/172.16/12/192.168/16/169.254/16，IPv6 `::1`、`fe80::/10`、`fc00::/7` 和 IPv4-mapped IPv6 还原。`.local` 必须 `hostname.endsWith('.local')`，普通域名只有 `allowLanHostname:true` 才进入自定义 lookup。`isDefaultLanUrl(url)` 是上述规则的无 DNS 判定函数，与红测 `:125–134` 五组用例一一对应：`hostname` 为字面 IP（IPv4-mapped 先还原）且落在上述 CIDR 表 → `true`；`hostname.endsWith('.local')` → `true`；其余（含 `localhost`、普通域名如 `fund.internal`、公网字面 IP 如 `8.8.8.8`）→ `false`。`requestIntegration()` 的分支固定为：① `isDefaultLanUrl` 为真且 `hostname` 是字面 IP → 不调 DNS 直连；② `isDefaultLanUrl` 为真且为 `.local`，或 `isDefaultLanUrl` 为假但 `allowLanHostname:true` → 进入下方自定义 `lookup` 钉死；③ 其余 → 以同一中文错误拒绝。`isLanAddress(ip)` 仅供 `lookup` 逐地址校验，不对外单独决定放行。
 
 `requestIntegration()` 统一走 `http.request`/`https.request`：
 
@@ -201,7 +202,7 @@ git commit -m "feat: add secure fund audit bridge core"
 
 - [ ] **Step 1: 写握手、工具裁剪、调用与构建红测**
 
-`serverPath` 使用 Task 1 临时 `{profileDir}/agents/fund-typo/tools/mcp/server.mjs` 锚点夹具，`port` 通过临时 `node:net.Server.listen(0)` 取得后关闭预留；请求 helper 与计时的写法如下：
+`serverPath` 使用 Task 1 临时 `{profileDir}/agents/fund-typo/tools/mcp/server.mjs` 锚点夹具，`port` 通过临时 `node:net.Server.listen(0)` 取得后关闭预留（与宿主 `agent-package/runtime.ts` 的 `findFreeLoopbackPort` 同法）；子进程完成 Node 启动、读取锚点与 `listen` 需要时间，`initialize` 之前必须先用 `node:net.connect` 轮询 TCP 就绪（宿主 `waitForTcp` 同法），不得 spawn 后立即 fetch，否则 `ECONNREFUSED` 近乎必然发生。请求 helper、就绪等待与计时的写法如下：
 
 ```ts
 async function postMcp(port: number, message: Record<string, unknown>) {
@@ -212,6 +213,20 @@ async function postMcp(port: number, message: Record<string, unknown>) {
   return response.json()
 }
 
+async function waitForMcp(port: number, timeoutMs: number) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    const reachable = await new Promise<boolean>(resolve => {
+      const socket = connect({ host: '127.0.0.1', port })
+      socket.once('connect', () => { socket.destroy(); resolve(true) })
+      socket.once('error', () => { socket.destroy(); resolve(false) })
+    })
+    if (reachable) return
+    await new Promise(resolve => setTimeout(resolve, 25))
+  }
+  throw new Error(`MCP 服务在 ${timeoutMs}ms 内未监听端口 ${port}`)
+}
+
 it('serves initialize ping and only the owning package tools', async () => {
   const startedAt = Date.now()
   const child = spawn(process.execPath, [serverPath], {
@@ -219,6 +234,7 @@ it('serves initialize ping and only the owning package tools', async () => {
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   try {
+    await waitForMcp(port, 5_000)
     const initialized = await postMcp(port, { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} })
     expect(initialized.result.protocolVersion).toBe('2024-11-05')
     expect(Date.now() - startedAt).toBeLessThan(1000)
@@ -261,16 +277,16 @@ const ROUTES = {
 }
 ```
 
-实现时给 `list_reports/get_sections_text/query_audit_issues/get_evidence_pack/write_external_issues/trigger_audit` 明确追加 query/body 的函数，禁止把 `report_id` 在 body/query 重复发送。`upload_and_audit` 先 `realpath(file)` 与 `realpath(process.cwd())` 比较，要求 `path.relative(cwd, real)` 非 `..`、非绝对且 realpath 不是符号链接逃逸，后缀 `.docx/.pdf`、大小 ≤50 MiB；用原生 multipart 构造请求，不把文件路径发给服务端。
+实现时给 `list_reports/get_sections_text/query_audit_issues/get_evidence_pack/write_external_issues/trigger_audit` 明确追加 query/body 的函数，禁止把 `report_id` 在 body/query 重复发送。`requestIntegration()` 的请求 URL 按 §1.2 约定固定为 `new URL('/api/v1/integration' + routePath, apiBaseUrl)`（`apiBaseUrl` 为纯 origin），Step 1 测试须用 mock transport 断言 `get_report_summary` 的实际请求 URL 严格等于 `new URL('/api/v1/integration/reports/<report_id>/summary', apiBaseUrl).href`，并同时断言 `apiBaseUrl` 带 `/api/v1/integration` 路径时 `loadBridgeConfig()` 以中文配置错误 fail-closed。`upload_and_audit` 先 `realpath(file)` 与 `realpath(process.cwd())` 比较，要求 `path.relative(cwd, real)` 非 `..`、非绝对且 realpath 不是符号链接逃逸，后缀 `.docx/.pdf`、大小 ≤50 MiB；用原生 multipart 构造请求，不把文件路径发给服务端。
 
 MCP 仅 `POST /mcp`；无 id 通知 202；`initialize/ping/tools/list/tools/call` 与 Phase 1b 协议一致。`tools/call` 检查当前 slug 工具集，越权 -32602；服务端 `{ok:false}` 映射 `isError:true` 并保留 code，不泄露 Key。
 
-构建脚本复制同一核心字节，计算四份 hash，并以动态 import 调用本仓库构建后的 `@huaanwork/agent-package-format` 导出；执行前运行 `corepack yarn workspace @huaanwork/agent-package-format build`，不要从 `deepseek-harness` 引入另一份格式代码。
+构建脚本复制同一核心字节，计算四份 hash，并以动态 import 调用本仓库源码直出的 `@huaanwork/agent-package-format` 导出；该包没有构建步骤（`packages/agent-package-format/package.json` 仅有 `test/typecheck/check` 脚本，`exports` 直接指向 `src/*.ts`），`dsh-plugin-huaanwork` 已声明该 workspace 依赖，因此脚本必须以 `node --experimental-strip-types` 运行并从仓库检出处执行（临时目录只承载输出副本，不复制脚本本身，否则无法解析 workspace 依赖）；不要从 `deepseek-harness` 引入另一份格式代码，也不要执行任何不存在的 `build` 脚本。
 
 - [ ] **Step 4: 跑绿 MCP 与构建测试**
 
-Run: `corepack yarn workspace @huaanwork/agent-package-format build && corepack yarn workspace dsh-plugin-huaanwork vitest run tests/huaanwork-host/fund-audit-bridge.spec.ts`
-Expected: PASS，握手 <1s，四包工具裁剪与 SHA/字节/manifest 校验通过。
+Run: `corepack yarn workspace dsh-plugin-huaanwork vitest run tests/huaanwork-host/fund-audit-bridge.spec.ts`
+Expected: PASS，握手 <1s（自 spawn 起至 `initialize` 成功），四包工具裁剪与 SHA/字节/manifest 校验通过。
 
 - [ ] **Step 5: 提交**
 
@@ -328,14 +344,17 @@ function directoryDigest(root: string): string {
 it('keeps built-in typo-check unchanged and adapts fund-typo safety contracts', () => {
   expect(directoryDigest('agent-packages/typo-check')).toBe('4e2db2301f1daf782808be96b224bae66b934281c787580389fc90dbea7db353')
   const skill = readFileSync('agent-packages/fund-typo/skill/SKILL.md', 'utf8')
-  for (const rule of ['1', '2', '3', '4', '5', '6a', '8']) expect(skill).toContain(rule)
+  for (const rule of ['1', '2', '3', '4', '5', '6a', '8']) expect(skill).toContain(`### 类别 ${rule}：`)
+  expect(skill).toContain('### 类别 5：专名前后不一致')
+  expect(skill).not.toContain('### 类别 7')
+  expect(skill).not.toContain('### 类别 6b')
   expect(skill).toContain('15–40')
   expect(skill).toContain('ask')
   expect(skill).toContain('smart/full')
 })
 ```
 
-摘要常量 `4e2db230…b353` 按基线 `bbe8026c` 的 `agent.json/persona.md/skill/SKILL.md` 逐文件 `相对路径 + NUL + 内容 + NUL` 排序计算；若执行 HEAD 已变化，先核对差异来源再更新基线常量，不得为掩盖本功能改动而重写。另断言 reviewer 文案包含 403 降级原句，team 公开最长名不超过 51。
+摘要常量 `4e2db230…b353` 按基线 `bbe8026c` 的 `agent.json/persona.md/skill/SKILL.md` 逐文件 `相对路径 + NUL + 内容 + NUL` 排序计算；若执行 HEAD 已变化，先核对差异来源再更新基线常量，不得为掩盖本功能改动而重写。规则同步断言必须对准 `### 类别 N：` 标题锚点而非裸数字；负断言只针对标题：源 `typo-check/skill/SKILL.md` 的「明确不报」段正文保留「原类别 7 已移除」「原类别 6b 默认关闭」的说明文字，`fund-typo` 忠实复制后正文同样含这些字样，因此不得写成 `not.toContain('类别 7')`。另断言 reviewer 文案包含 403 降级原句，team 公开最长名不超过 51。
 
 - [ ] **Step 2: 运行并确认包缺失**
 
@@ -396,7 +415,7 @@ Expected: FAIL，四个目录不存在。
 - `fund-reviewer`：核对统计、抽检 quote、去除与 banned_word 重复项；无 reviewer 配置或 403 时保留完整终审 JSON，并输出原文「当前账号未开通工作台回写权限，已跳过回写，请联系管理员为复核账号签发写回 Key」。
 - 四份 persona 均声明不得访问 `{profileDir}`、不得运行安装器、不得读取/打印 `fund-audit-*.json`，生产推荐 ask；提示词不是安全边界，不能据此声称 smart/full 风险消失。
 
-运行 `node dsh-plugin-huaanwork/scripts/build-fund-audit-packages.mjs` 生成四个 server。
+运行 `node --experimental-strip-types dsh-plugin-huaanwork/scripts/build-fund-audit-packages.mjs` 生成四个 server。
 
 - [ ] **Step 4: 跑绿包测试与既有 typo 回归**
 
@@ -456,7 +475,7 @@ it('runs from an unrelated cwd using .profile-root and absolute script path', as
 
 `makeInstalledProfile()` 在本测试中先 `mkdtempSync` 创建已存在目录，再以 Step 3 的完整参数调用安装器；`FUND_AUDIT_API_KEY=haw_ak_test_only` 仅存在于安装器子进程 env，健康 mock 使用本地回环服务。安装器输入使用 `FUND_AUDIT_API_KEY` 和 reviewer 可选 `FUND_AUDIT_REVIEWER_API_KEY`，运行后 unset； Bridge 不读这些变量。断言 auditor 无 reviewer 文件，reviewer 两文件分离且 0600，生成 reviewer Key 的有效期要求由操作者签发时 30 天，安装器不能伪造服务端 expires_at。
 
-自动化健康负例参数化：不可达、llm_mode=standard、ufa_rules_count=0、scanner stale 均首行有状态、末行中文告警、退出 1；正常退出 0；输出 UTF-8 ≤24 KiB；Node ≥18；无 Node `.sh` 只用 bash/curl/awk/sed，`.ps1` 只用 pwsh 原生命令。
+自动化健康负例参数化：不可达、llm_mode=standard、ufa_rules_count=0、`scanner_configured=true` 且 `scanner_running=false`（scanner stale）均首行有状态、末行中文告警、退出 1；`scanner_configured=false` 且 `scanner_running=false`（未启用扫描器的合法环境）与正常用例均退出 0 且不输出告警；输出 UTF-8 ≤24 KiB；Node ≥18；无 Node `.sh` 只用 bash/curl/awk/sed，`.ps1` 只用 pwsh 原生命令。
 
 - [ ] **Step 2: 运行并确认安装器/脚本缺失**
 
@@ -508,7 +527,7 @@ const health = await getJson('/api/v1/integration/health')
 const failures = []
 if (health.llm_mode !== 'zero_llm') failures.push('服务端未处于零 LLM 模式')
 if (health.ufa_rules_count === 0) failures.push('UFA 规则数为 0')
-if (health.scanner_running !== true) failures.push('扫描器未运行或状态停滞')
+if (health.scanner_configured === true && health.scanner_running !== true) failures.push('扫描器未运行或状态停滞')
 if (failures.length) {
   console.error(`基金规则引擎巡检异常：${failures.join('；')}`)
   process.exitCode = 1
@@ -517,7 +536,7 @@ if (failures.length) {
 }
 ```
 
-`scanner_running=false` 是否异常必须与 #1 返回的配置态区分：服务契约应另含 `scanner_configured`，本任务只对 `scanner_configured=true && !scanner_running` 报警，避免未启用扫描器的合法环境每小时误报。每日简报直接渲染 #12 的工作日进度、近 3 日统计和 Top 10，不发明指标。所有请求先打印 `正在请求基金审核服务…`，20s AbortController 超时，最终输出按 UTF-8 尾部安全裁剪 ≤24 KiB。
+`scanner_running=false` 是否异常必须与 #1 返回的配置态区分：服务契约（phase1b 计划 #1 health）已含 `scanner_configured`（综合 `SCAN_WATCH_DIR` 非空或扫描器实例是否存在），未配置不属于停滞；本任务只对 `scanner_configured=true && !scanner_running` 报警，避免未启用扫描器的合法环境每小时误报，上方代码段与 Step 1 参数化用例均按此口径，不得退回只看 `scanner_running` 的写法。每日简报直接渲染 #12 的工作日进度、近 3 日统计和 Top 10，不发明指标。所有请求先打印 `正在请求基金审核服务…`，20s AbortController 超时，最终输出按 UTF-8 尾部安全裁剪 ≤24 KiB。
 
 - [ ] **Step 4: 跑绿安装与自动化回归**
 
@@ -563,7 +582,7 @@ it('keeps the team artifact markdown and uses only absolute workbench links', ()
 })
 ```
 
-测试团队 orchestration instructions 明确 recon 先完成再并行 compliance/typo，reviewer 最后；Skill 经 `parseSkillMarkdown` 且 name 精确；KB 导出只有 `memory:read` admin/rule_admin 配置，写出的每个 memory 文件含 SHA-256 sidecar manifest，法规目录复制只读 `.md/.txt/.pdf`，输出目录不得位于输入目录内，避免递归。
+测试团队 orchestration instructions 明确 recon 先完成再并行 compliance/typo，reviewer 最后；Skill 经 `parseSkillMarkdown` 且 name 精确；KB 导出只有 `memory:read` admin/rule_admin 配置，写出的每个 memory 文件含 SHA-256 sidecar manifest，法规目录复制只读 `.md/.txt/.pdf`，输出目录不得位于输入目录内，避免递归。KB 导出红测用本地 mock #13（`GET /api/v1/integration/memory/export`）覆盖翻页与单条超限：① 第一页返回 `{items:[a], total:3, next_cursor:'c1', truncated:true}`、第二页返回 `{items:[b,c], total:3, next_cursor:null, truncated:false}`，断言导出 3 个文件、`manifest.json` 记录 3 条且 `complete:true`、每条 `content_sha256` 与落盘字节重算值一致，并断言第二次请求携带 `cursor=c1`；② 第二页返回 HTTP 500 且错误码 `MEMORY_ITEM_TOO_LARGE`，断言退出码 1、stderr 含中文告警、`manifest.json` 为 `complete:false` 并记录出错页游标 `c1`，第一页已落盘的文件仍然保留、不得被删除或标记为完整。
 
 - [ ] **Step 2: 运行并确认团队/Skill/KB 缺失**
 
@@ -652,7 +671,7 @@ description: 按五大维度审查基金定期报告文字表述，并产出可�
 
 `fund-disclosure-precheck` 流程为文件后缀/大小/基金代码/期间/报告类型检查 → 上传 → 轮询 → 汇总 UFA 与 banned_word → 输出绝对深链；`fund-recon-triage-playbook` 流程为选择高危/中危 UFA → 拉 evidence → 按五类根因分类 → 标明证据缺失与无法判定，禁止无证据下结论。
 
-KB 导出器参数 `--profile-dir <existing> --regulations-dir <existing-dir> --output-dir <new-or-empty-dir>`，只从 reviewer 以外的管理员 client 配置读 `memory:read` Key（操作者需单独提供管理员配置文件路径 `--admin-config`），调 #13，按 `{name,content}` 写 Markdown，并写 `manifest.json` 记录每文件 SHA-256。绝不把 apiKey 写进 corpus。安装器复制三个 Skill 到 profile 技能目录，团队文件到 `{profileDir}/expert-teams/00000000-0000-4000-8000-000000000210.json`；默认不启用团队，提示用户在四包 catalog 安装完成后再启用，避免 agents-state 来源不一致。
+KB 导出器参数 `--profile-dir <existing> --admin-config <existing-file> --regulations-dir <existing-dir> --output-dir <new-or-empty-dir>`，只从 reviewer 以外的管理员 client 配置读 `memory:read` Key（`--admin-config` 由操作者单独提供，不复用 reviewer 文件），调 #13 时以 `limit=100` 请求并循环携带上一次响应的 `next_cursor` 直至为 `null`（承接 phase1b 债 #13），逐条按 `{name,content}` 写 Markdown——文件字节必须恰为 `content` 的 UTF-8 编码，写后重算 SHA-256 与服务端 `content_sha256` 比对，不一致即失败；`manifest.json` 记录 `{name, file, content_sha256}` 列表与 `complete:true`。当某页返回 HTTP 500 且错误码为 `MEMORY_ITEM_TOO_LARGE` 时，因游标不透明且契约没有跳过语义，导出器不得静默截断或跳过：保留已落盘文件，在 `manifest.json` 写 `complete:false` 与出错页游标，stderr 输出中文告警并退出 1，由操作者在服务端处置该条记忆后重跑。绝不把 apiKey 写进 corpus。安装器复制三个 Skill 到 profile 技能目录，团队文件到 `{profileDir}/expert-teams/00000000-0000-4000-8000-000000000210.json`；默认不启用团队，提示用户在四包 catalog 安装完成后再启用，避免 agents-state 来源不一致。
 
 - [ ] **Step 4: 跑绿团队、Skill 与知识库相关回归**
 
@@ -699,7 +718,7 @@ it('supports dynamic MCP team execution and a markdown primary artifact', async 
 四包各自的 Bridge 工具、Quote Gate 载荷、403 降级、report_id/本地 DOCX 档位边界与 URL null 输出由 Task 1–5 的定向测试覆盖；四包真实编排顺序只能由本 Task Step 3 的隔离 profile 真机运行标记通过，不由上述两执行者 fixture 推断。随后运行：
 
 ```bash
-node dsh-plugin-huaanwork/scripts/build-fund-audit-packages.mjs
+node --experimental-strip-types dsh-plugin-huaanwork/scripts/build-fund-audit-packages.mjs
 corepack yarn workspace @huaanwork/agent-package-format test
 corepack yarn workspace @huaanwork/catalog-signing test
 corepack yarn workspace @huaanwork/policy test
@@ -756,6 +775,25 @@ git commit -m "test: verify fund audit huaanwork integration"
 - [ ] 四份 Bridge SHA-256 一致、单文件 <25 KiB、manifest/文件集/组合 persona/公开工具名全通过，核心运行时和内置 typo-check 零改动。
 - [ ] ask 下 report_id 全链可用；本地 DOCX 档位边界、双盲规则、15–40 字 quote、reviewer 403 降级和凭证分离均验证。
 - [ ] 默认 LAN、自定义 lookup 钉死、禁 3xx、上传 realpath、错误脱敏和 smart/full 残余风险说明均有证据。
-- [ ] 专家团顺序和一轮返修正确定，主 Artifact 为 Markdown，深链绝对或 null 纯文本；三 Skill/KB 导出可用。
+- [ ] 专家团顺序和一轮返修正确定，主 Artifact 为 Markdown，深链绝对或 null 纯文本；三 Skill 可用，KB 导出按 `next_cursor` 翻页且单条超限 `MEMORY_ITEM_TOO_LARGE` 显式失败并有测试证据。
 - [ ] 安装器缺失目录失败，双 Key 0600/ACL，自动化绝对路径/.profile-root/20s/24KiB/退出码/50 条窗口全部验证。
 - [ ] M2 签名与真机全链只有实际执行才标 PASS；所有缺凭据、未批准、Windows/第二台机器或通知权限缺口均如实登记。
+
+---
+
+## 校准记录（三阶段质检第二阶段，基于 HEAD `0f9208ce7a`）
+
+> 本节由复核校准者追加。初评报告 7 条发现经逐条独立读码验证后，正文已就地修订为可机械执行的版本；本节登记每条裁决与变更点以保留评审轨迹。原文中"执行前运行 `agent-package-format build`""`isDefaultLanUrl` 未列入 Produces""健康代码只看 `scanner_running`""ROUTES 相对路径无前缀约定""KB 导出一次性调 #13"等措辞均已被替换，不得据旧版执行。
+
+| 编号 | 初评级别 | 裁决 | 正文修订点 |
+| --- | --- | --- | --- |
+| I-1 | Important | 成立 | Task 2 Step 3 删除不存在的 `@huaanwork/agent-package-format build` 前置步骤，改为 `node --experimental-strip-types` 直接运行并动态 import 源码导出；Task 2 Step 4 Run 命令、Task 3 Step 3 与 Task 6 Step 1 的构建脚本调用同步加该 flag |
+| I-2 | Important | 成立 | Task 4 Step 1 参数化用例增 `scanner_configured=false && scanner_running=false → 退出 0`；Step 3 代码段改为 `scanner_configured === true && scanner_running !== true` 才报警；补充约束改为"契约已含 `scanner_configured`" |
+| I-3 | Important | 成立 | Task 1 Produces 增补 `isDefaultLanUrl()`；Step 3 补与红测五组用例对应的判定表及 `requestIntegration()` 三分支分工 |
+| I-4 | Important | 成立 | §1.2 固定 `apiBaseUrl` 为纯 origin 且 fail-closed 拒绝路径前缀，`requestIntegration()` 统一拼 `/api/v1/integration`，自动化 `getJson(path)` 要求 `path` 自带前缀；Task 2 Step 3 增实际请求 URL 断言与配置负例 |
+| I-5 | Important | 成立 | Task 5 Step 1 增 #13 两页翻页红测与 `MEMORY_ITEM_TOO_LARGE` 显式失败红测；Step 3 导出器按 `next_cursor` 循环、`limit=100`、落盘 SHA-256 与服务端比对、超限时 `complete:false` + 告警 + 退出 1；参数表增 `--admin-config`；完成判据同步 |
+| N-1 | Minor | 成立（修正建议） | Task 3 Step 1 断言改为 `### 类别 N：` 标题锚点并增 `### 类别 5：专名前后不一致`；负断言改为 `not.toContain('### 类别 7'/'### 类别 6b')`——源 SKILL.md 正文含「原类别 7 已移除」字样，初评建议的 `not.toContain('类别 7')` 会误红 |
+| N-2 | Minor | 成立，级别上调 Important | 宿主 `agent-package/runtime.ts` 以 `waitForTcp` 轮询就绪，计划测试缺此步会近乎必然 `ECONNREFUSED`；Task 2 Step 1 增 `waitForMcp` TCP 轮询 helper，`startedAt` 保持在 spawn 之前，Step 4 Expected 明确计时起点 |
+| S-1 | 补充 Important | 成立 | Task 1 Step 1 动态导入路径由 `../scripts/fund-audit/bridge-core.mjs` 修正为 `../../scripts/fund-audit/bridge-core.mjs`（spec 位于 `tests/huaanwork-host/`，既有 spec 均为两级回退），否则 Step 2 红测因路径错误而"假红"、Step 4 永不转绿 |
+
+初评"待执行者确认"项已由需求方确认：phase1b owner rulings 实际位于 `2026-12-14-fund-report-phase1b-code-review.md` §14.6/§14.7，phase1b 计划正文无 rulings；本计划 Task 5 对债 #13 的承接据此校准，无需另行改文。
