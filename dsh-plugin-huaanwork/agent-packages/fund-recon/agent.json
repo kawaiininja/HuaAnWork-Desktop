@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "slug": "fund-recon",
+  "displayName": "定期报告勾稽专员",
+  "description": "上传工作区定期报告，执行确定性硬勾稽并装配根因证据。用 @fund-recon 调用。",
+  "version": "1.0.0",
+  "draftId": "00000000-0000-4000-8000-000000000201",
+  "createdAt": "2026-12-13T00:00:00.000Z",
+  "updatedAt": "2026-12-13T00:00:00.000Z",
+  "persona": "persona.md",
+  "skill": { "entry": "skill/SKILL.md", "summary": "定期报告硬勾稽与证据分诊" },
+  "tools": { "mode": "mcp", "mcp": { "entry": "tools/mcp/server.mjs" } },
+  "allowSkills": []
+}
