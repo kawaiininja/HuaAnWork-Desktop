@@ -9,7 +9,7 @@ description: 独立终审定期报告审计结果、抽检原文引用并回写�
 
 ## 工具
 
-只使用本包已挂载的 MCP 工具：`get_report_summary`、`get_sections_text`、`query_audit_issues`、`get_ufa_summary`、`write_external_issues`。`fund-reviewer` 优先读取 `{profileDir}/fund-audit-reviewer.json` 写回凭证，缺失时回退 `fund-audit-client.json`。
+只使用本包已挂载的 MCP 工具：`get_report_summary`、`get_sections_text`、`query_audit_issues`、`get_ufa_summary`、`write_external_issues`。写回凭证由 MCP 桥接进程在沙箱外读取（reviewer 优先 `{profileDir}/fund-audit-reviewer.json`，缺失回退 `fund-audit-client.json`）；智能体不得访问 `{profileDir}`，不得读取/打印任何 `fund-audit-*.json`。
 
 ## 终审流程
 

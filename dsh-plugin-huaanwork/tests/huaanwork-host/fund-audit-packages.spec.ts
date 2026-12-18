@@ -396,4 +396,17 @@ describe('fund audit agent packages', () => {
     expect(persona).toContain('result_aggregator.py')
     expect(persona).toContain('text_banned_word_hits.py')
   })
+
+  it('attributes reviewer credential loading to the MCP bridge outside the sandbox, not the agent', () => {
+    const skill = skillOf('fund-reviewer')
+    expect(skill).toContain('写回凭证由 MCP 桥接进程在沙箱外读取')
+    expect(skill).toContain('reviewer 优先 `{profileDir}/fund-audit-reviewer.json`')
+    expect(skill).toContain('缺失回退 `fund-audit-client.json`')
+    expect(skill).toContain('智能体不得访问 `{profileDir}`')
+    expect(skill).toContain('不得读取/打印任何 `fund-audit-*.json`')
+    // Regression guard: the composed skill must never instruct the reviewer
+    // agent itself to read credential files from {profileDir}.
+    expect(skill).not.toContain('`fund-reviewer` 优先读取')
+    expect(skill).not.toMatch(/`fund-reviewer`\s*(?:优先)?读取\s*`?\{profileDir\}/)
+  })
 })
