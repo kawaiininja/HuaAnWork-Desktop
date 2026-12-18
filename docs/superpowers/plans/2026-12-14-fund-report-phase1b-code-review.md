@@ -24,7 +24,7 @@
 | 实施方证据 | 实现仓 `docs/evidence/fund-report-phase1b.md`；原始产物 `/tmp/fund-report-phase1b/` |
 | 工作树边界 | 实现仓仅 4 个既有知识库 PDF 删除未暂存，全程未恢复、暂存或纳入本评审；`backend/.env` 未改 |
 
-**路径约定**：除特别说明外，下文代码路径均相对实现仓根目录。  
+**路径约定**：除特别说明外，下文代码路径均相对实现仓根目录。
 **判定约定**：`CONFIRMED` 表示源码路径可确定成立，不等同于每项都做了真实服务复现；`PLAUSIBLE` 表示行为可见，但最终语义需 Owner/接口契约裁定。探针与测试均注明实际执行者，不把阅读源码写成运行复现。
 
 ---
@@ -52,22 +52,22 @@
 
 ## 二、已验证的核心强项
 
-1. **24 KiB 线上字节守卫与复合游标实现精确。**  
+1. **24 KiB 线上字节守卫与复合游标实现精确。**
    `backend/app/services/integration_service.py:90-144` 直接以 `JSONResponse(content=integration_ok(result)).body` 计量完整 HTTP 包络，生产与测试共用同一字节口径；预算截断时从 `kept[-1]` 重算 `(created_at, id)` 游标，未截断末页保留 `None`，没有 id-only 回退。
 
-2. **幂等单飞的槽位与锁连接边界设计自洽。**  
+2. **幂等单飞的槽位与锁连接边界设计自洽。**
    `backend/app/services/integration_idempotency.py:84-137` 先占 `_PIPELINE_SLOT_SEMAPHORE(3)`，再打开 `SessionLocal()` 并执行 `FOR UPDATE NOWAIT`，锁连接峰值受控；`SET LOCAL idle_in_transaction_session_timeout = 0` 防止长事务被空闲超时误杀。既有真实 PG 记录显示 2 项参数化锁测试通过且未 skip。
 
-3. **HTTP/MCP 的 Scope 与基金白名单单源复用。**  
+3. **HTTP/MCP 的 Scope 与基金白名单单源复用。**
    `backend/app/services/api_key_service.py:159-174` 统一计算 `effective_scopes(user, api_key)`；`tools/list` 与 `tools/call` 都实时取角色与 Key 的交集，越权先于 Schema/handler。报告级读取先 `require_report_access`，白名单收缩后详情 403、列表空 200 的语义保持一致。
 
-4. **Task 0 延期 Minor 的多数代码修复真实落地。**  
+4. **Task 0 延期 Minor 的多数代码修复真实落地。**
    Channel L 5 个入口均使用显式 `is True` 零 LLM 守卫；`write_external_issues` 删除 `auto_commit` 并固定锁内 commit；`persist_pipeline_issues` 拒绝外来来源并保留 NULL-source 行；删除报告时在删 `AuditSession` 前清理幂等行。缺口主要是证据索引和少量测试真实性，不是所有修复都停留在文档。
 
-5. **前端高亮与 redirect 的安全基线较好。**  
+5. **前端高亮与 redirect 的安全基线较好。**
    `frontend/src/views/audit-workbench/highlight.ts:268-340` 使用 TreeWalker 建索引、逆序 `splitText` 与 `createElement('mark')`，不拼接 quote HTML；清理时解包并 `normalize()`。`findHighlightTarget` 使用属性字面量比较，避免 CSS 选择器注入。`sanitizeInternalRedirect` 覆盖反斜杠、编码和点段归一化等绕过。
 
-6. **门禁与证据整体可核对。**  
+6. **门禁与证据整体可核对。**
    控制器复跑后端双排除门禁、前端全量测试和构建均通过；独立 reviewer 的 362 条后端、73 条前端定向测试也全部通过。既有真实 HTTP/MCP、PG 迁移/锁和浏览器产物经抽查与证据声明基本一致。
 
 ---
@@ -242,19 +242,19 @@
 
 ## 五、计划 / 证据偏差与文档收尾
 
-1. **延期 Minor 缺逐项关闭提交索引。**  
+1. **延期 Minor 缺逐项关闭提交索引。**
    计划 Task 0 与完成判据要求证据逐项引用 FR-M2/M6/M7/M8/M9/M12/M13/M17a/M17b/M19 的关闭提交。代码修复已见于 `fa01e77`、`9f018cc`、`e12e82e`、`06910a2`、`dc96847`、`0726c3c`，但 `docs/evidence/fund-report-phase1b.md` 没有建立逐项映射，不能仅凭“全量门禁绿”销账。
 
-2. **实现仓债表未同步。**  
+2. **实现仓债表未同步。**
    `AGENTS.md:954-955` 仍将债 #7（9 项 Minor 延 Phase 1b）与债 #8（`auditVerdict` 阻断构建）登记为开放状态；后者与本分支实际构建通过不一致。应在修复轮确认后统一更新，避免下一轮继续按旧状态规划。
 
-3. **#13 是计划自身漏项。**  
+3. **#13 是计划自身漏项。**
    全局 24 KiB 约束与 MCP 序列化覆盖记忆导出，但 Task 5 未设计分页/裁剪。修复不能只改实现而不补接口契约，详见 P1B-I8。
 
-4. **个别验收产物需要补强，但不据此判证据造假。**  
+4. **个别验收产物需要补强，但不据此判证据造假。**
    浏览器步骤 4b 的引用截图中 toast 已自动消失，现有支持证据是 3 秒窗口内捕获的 DOM 文本；建议换一张提示仍可见的截图或明确图注。`pg-singleflight.txt` 显示 `2 passed`，但末尾未像其它日志一样追加 `exit=0` 行。
 
-5. **字面 curl 的适配披露是诚实的，不计偏差。**  
+5. **字面 curl 的适配披露是诚实的，不计偏差。**
    证据明确记录缺少基金字段时返回 422 `FUND_REQUIRED`，随后以最小表单字段补齐完成真实上传；没有把适配后的请求冒充字面命令一次成功。
 
 ---
@@ -353,7 +353,7 @@ npm run build
 - 测试启动的 `audit-postgres` / `audit-redis` 已恢复停止。
 - 本文件为评审后的文档仓新增文件，不属于被审 Head 的产品代码改动。
 
-**最终结论：With fixes。**  
+**最终结论：With fixes。**
 13 端点、MCP、幂等单飞和安全高亮的主体实施质量可用，现有门禁也真实通过；但 P1B-I1/I2/I3 已分别指向错误报告展示、同报告并发写库和合法数据导致接口持续 500，不能作为无关紧要的 follow-up 忽略。完成 Important 修复、补相应负例并经独立复验后，方可把 Phase 1b 判为可合并/已收口。
 
 ---
