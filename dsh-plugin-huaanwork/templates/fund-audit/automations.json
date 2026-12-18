@@ -1,0 +1,18 @@
+[
+  {
+    "name": "披露期每日审核简报",
+    "kind": "script",
+    "projectId": null,
+    "schedule": { "kind": "weekly", "days": [1, 2, 3, 4, 5], "time": "08:30" },
+    "command": "__DAILY_COMMAND__",
+    "enabled": true
+  },
+  {
+    "name": "纯规则引擎健康巡检",
+    "kind": "script",
+    "projectId": null,
+    "schedule": { "kind": "hourly", "minute": 0 },
+    "command": "__HEALTH_COMMAND__",
+    "enabled": true
+  }
+]
