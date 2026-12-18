@@ -17,7 +17,12 @@ import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
+const PLUGIN_ROOT = path.resolve(SCRIPT_DIR, '..', '..')
 const TEMPLATE_PATH = path.resolve(SCRIPT_DIR, '..', '..', 'templates', 'fund-audit', 'automations.json')
+const TEAM_TEMPLATE_ID = '00000000-0000-4000-8000-000000000210'
+const TEAM_TEMPLATE_PATH = path.resolve(PLUGIN_ROOT, 'templates', 'fund-audit', 'fund-report-audit.team.json')
+const SKILLS_ROOT = path.resolve(PLUGIN_ROOT, 'skills')
+const SKILL_NAMES = ['fund-compliance-spec', 'fund-disclosure-precheck', 'fund-recon-triage-playbook']
 const SCRIPT_FILES = [
   'fund-audit-script-common.mjs',
   'fund-audit-daily-brief.mjs',
@@ -334,6 +339,42 @@ function renderReference(commands) {
   return reference
 }
 
+function loadSkillTemplates() {
+  return SKILL_NAMES.map(name => {
+    const sourcePath = path.join(SKILLS_ROOT, name, 'SKILL.md')
+    let data
+    try {
+      data = fs.readFileSync(sourcePath)
+    } catch {
+      throw cliError(`安装器找不到技能模板：skills/${name}/SKILL.md`)
+    }
+    return { name, data }
+  })
+}
+
+function loadTeamTemplate() {
+  let text
+  try {
+    text = fs.readFileSync(TEAM_TEMPLATE_PATH, 'utf8')
+  } catch {
+    throw cliError('安装器找不到专家团模板 templates/fund-audit/fund-report-audit.team.json')
+  }
+  let parsed
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    throw cliError('专家团模板不是有效的 JSON')
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw cliError('专家团模板格式无效')
+  }
+  if (parsed.id !== TEAM_TEMPLATE_ID || parsed.slug !== 'fund-report-audit' || !Array.isArray(parsed.members)) {
+    throw cliError('专家团模板格式无效或与安装文件名不一致')
+  }
+  if (parsed.enabled !== false) throw cliError('专家团模板必须默认不启用（enabled:false）')
+  return { text, parsed }
+}
+
 function main() {
   const options = parseArgs(process.argv.slice(2))
 
@@ -421,6 +462,8 @@ function main() {
 
   const commands = buildCommands(scriptsDir, options.scriptRuntime)
   const reference = renderReference(commands)
+  const skills = loadSkillTemplates()
+  const teamTemplate = loadTeamTemplate()
 
   fs.mkdirSync(scriptsDir, { recursive: true, mode: 0o700 })
   for (const name of SCRIPT_FILES) {
@@ -455,6 +498,28 @@ function main() {
   fs.writeFileSync(referencePath, `${JSON.stringify(reference, null, 2)}\n`)
   try {
     fs.chmodSync(referencePath, 0o644)
+  } catch {
+    // 忽略
+  }
+
+  const skillsDir = path.join(profileDir, 'skills')
+  for (const skill of skills) {
+    const skillDir = path.join(skillsDir, skill.name)
+    fs.mkdirSync(skillDir, { recursive: true })
+    const destPath = path.join(skillDir, 'SKILL.md')
+    fs.writeFileSync(destPath, skill.data)
+    try {
+      fs.chmodSync(destPath, 0o644)
+    } catch {
+      // Windows 忽略
+    }
+  }
+  const expertTeamsDir = path.join(profileDir, 'expert-teams')
+  fs.mkdirSync(expertTeamsDir, { recursive: true })
+  const teamPath = path.join(expertTeamsDir, `${TEAM_TEMPLATE_ID}.json`)
+  fs.writeFileSync(teamPath, teamTemplate.text)
+  try {
+    fs.chmodSync(teamPath, 0o644)
   } catch {
     // 忽略
   }
@@ -494,6 +559,18 @@ function main() {
   lines.push('')
   lines.push(`操作者参考件：${referencePath}`)
   lines.push('参考件仅保留模板形状（不含 id/createdAt/nextRunAt），宿主不会读取；安装器未写入 automations.json。')
+  lines.push('')
+  lines.push(`技能目录：${skillsDir}`)
+  for (const skill of skills) lines.push(`  - ${skill.name}：${path.join(skillsDir, skill.name, 'SKILL.md')}`)
+  lines.push(`专家团模板：${teamPath}（id=${TEAM_TEMPLATE_ID}，默认不启用 enabled:false）`)
+  lines.push('提示：请在四包 catalog 安装完成后再启用 @team:fund-report-audit，避免 agents-state 来源不一致。')
+  lines.push('')
+  lines.push('知识库语料导出与挂载（操作者动作）：')
+  lines.push('1) 仅使用 admin 或 rule_admin 角色的独立 client 配置（memory:read Key，不得复用 fund-audit-reviewer.json）运行：')
+  lines.push(`   node ${quoteCommandPath(path.join(SCRIPT_DIR, 'export-kb-corpus.mjs'))} --profile-dir ${quoteCommandPath(profileDir)} --admin-config <管理员配置路径> --regulations-dir <法规目录> --output-dir <新或空语料目录>`)
+  lines.push('2) 导出器只写 confirmed 记忆与 .md/.txt/.pdf 法规（只读复制）到 --output-dir；绝不把 apiKey 写入语料。')
+  lines.push('3) 把 --output-dir 语料目录挂载为 HuaAnWork 知识库是操作者动作：请使用既有知识库功能导入该目录；安装器与导出器不会自动挂载或改写知识库状态。')
+  lines.push('4) 未挂载法规库时，fund-compliance 会退化为「未挂载法规库，仅按通用规范判断」提示，不得冒充已结合知识库审校；验收项「语料已挂载且 fund-compliance 能 kb_search 命中法规条文」在未挂载时标 PENDING。')
   process.stdout.write(`${lines.join('\n')}\n`)
 }
 

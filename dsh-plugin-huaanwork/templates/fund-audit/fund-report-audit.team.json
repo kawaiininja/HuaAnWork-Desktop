@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "id": "00000000-0000-4000-8000-000000000210",
+  "slug": "fund-report-audit",
+  "name": "定期报告联合审校",
+  "description": "确定性勾稽、文字合规、双盲错别字与独立终审回写。",
+  "enabled": false,
+  "members": [
+    {
+      "memberId": "recon",
+      "agentRef": { "source": "catalog", "slug": "fund-recon" },
+      "role": "executor",
+      "responsibility": "先上传并轮询硬勾稽，返回 report_id、UFA 摘要与证据分诊。"
+    },
+    {
+      "memberId": "compliance",
+      "agentRef": { "source": "catalog", "slug": "fund-compliance" },
+      "role": "executor",
+      "responsibility": "基于同一 report_id 审查五维文字合规，输出连续 quote。"
+    },
+    {
+      "memberId": "typo",
+      "agentRef": { "source": "catalog", "slug": "fund-typo" },
+      "role": "executor",
+      "responsibility": "基于同一 report_id 双盲检测七类错别字，输出 original 与 15–40 字 quote。"
+    },
+    {
+      "memberId": "reviewer",
+      "agentRef": { "source": "catalog", "slug": "fund-reviewer" },
+      "role": "reviewer",
+      "responsibility": "独立抽检三路产出，去重并回写；无权限仍交付完整终审。",
+      "outputInstructions": "只渲染服务端 workbench_url/workbench_issue_url 绝对 HTTP(S) URL；null 写报告 ID 与问题 ID；禁止相对 /audit/ 链接和 HTML KPI；回写 403 仍交付完整终审。"
+    }
+  ],
+  "orchestration": {
+    "assignmentMode": "by-responsibility",
+    "executionOrder": "dynamic",
+    "maxParallel": 2,
+    "instructions": "先由 fund-recon 上传并完成硬勾稽，取得 report_id；随后并行派 fund-compliance 与 fund-typo 审查同一 report_id；最后由 fund-reviewer 独立核验并回写。禁止提前虚构 report_id。"
+  },
+  "review": {
+    "mode": "unified",
+    "criteria": "核对统计、抽检 quote、剔除 banned_word 重复，最多返修一轮。",
+    "maxRevisionRounds": 1
+  },
+  "summary": {
+    "delivery": "artifact",
+    "artifactFormat": "markdown",
+    "mode": "integrated",
+    "instructions": "使用绝对工作台深链接；未配置基准 URL 时仅输出报告与问题编号。"
+  },
+  "createdAt": "2026-12-13T00:00:00.000Z",
+  "updatedAt": "2026-12-13T00:00:00.000Z"
+}
