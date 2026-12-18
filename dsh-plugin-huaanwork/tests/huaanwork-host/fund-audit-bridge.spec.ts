@@ -1199,6 +1199,8 @@ describe('Task 2: MCP static schema, tool routes, and single-core build', () => 
       expect(listed.result.tools.map((tool: { name: string }) => tool.name)).toEqual([
         'get_sections_toc', 'get_sections_text',
       ])
+      const listedSections = listed.result.tools.find((tool: { name: string }) => tool.name === 'get_sections_text')
+      expect(listedSections.inputSchema.properties.section_ids.items).toMatchObject({ type: 'string', minLength: 1 })
       const ping = await postMcp(port, { jsonrpc: '2.0', id: 3, method: 'ping', params: {} })
       expect(ping.result).toEqual({})
       const forbidden = await postMcp(port, {
@@ -1370,6 +1372,22 @@ describe('Task 2: MCP static schema, tool routes, and single-core build', () => 
     expect(direct.rpc).toBe(-32602)
     expect(direct.code).toBe('INVALID_PARAMS')
     expect(calls).toHaveLength(before)
+
+    for (const blank of [[''], ['   '], ['sec_1', ''], ['sec_1', '\t ']]) {
+      const rejected = await rpcCall(core, { context, transport }, 'get_sections_text', {
+        report_id: 'R-1',
+        section_ids: blank,
+      })
+      expect(rejected.error.code).toBe(-32602)
+      expect(rejected.error.data.code).toBe('INVALID_PARAMS')
+      const thrown = await core
+        .callTool('get_sections_text', { report_id: 'R-1', section_ids: blank }, { context, transport })
+        .then(() => null, (caught: any) => caught)
+      expect(thrown).toBeTruthy()
+      expect(thrown.rpc).toBe(-32602)
+      expect(thrown.code).toBe('INVALID_PARAMS')
+      expect(calls).toHaveLength(before)
+    }
   })
 
   it('submits write_external_issues envelope and passes through eliminated and rejected', async () => {
@@ -1490,6 +1508,9 @@ describe('Task 2: MCP static schema, tool routes, and single-core build', () => 
     expect(definitions.get_sections_toc.inputSchema.required).toContain('report_id')
     expect(Object.hasOwn(definitions.get_sections_toc.inputSchema.properties, 'section_ids')).toBe(false)
     expect(definitions.get_sections_text.inputSchema.properties.section_ids.minItems).toBe(1)
+    expect(definitions.get_sections_text.inputSchema.properties.section_ids.items).toMatchObject({
+      type: 'string', minLength: 1,
+    })
     expect(definitions.get_sections_text.inputSchema.properties.offset.minimum).toBe(0)
     expect(definitions.get_sections_text.inputSchema.required).toContain('report_id')
     expect(definitions.get_sections_text.outputSchema.properties.offset_encoding).toBeTruthy()
@@ -1505,14 +1526,113 @@ describe('Task 2: MCP static schema, tool routes, and single-core build', () => 
     expect(definitions.write_external_issues.inputSchema.properties.agent_run_ref.maxLength).toBe(128)
     expect(definitions.write_external_issues.inputSchema.properties.issues.maxItems).toBe(500)
     expect(definitions.write_external_issues.inputSchema.properties.scanned_section_ids.maxItems).toBe(500)
+    const issueItem = definitions.write_external_issues.inputSchema.properties.issues.items
+    expect(issueItem.type).toBe('object')
+    expect(issueItem.additionalProperties).toBe(false)
+    expect(Object.keys(issueItem.properties).sort()).toEqual([
+      'category', 'confidence', 'description', 'external_key', 'original',
+      'quote', 'section_id', 'severity', 'suggestion', 'title',
+    ])
+    expect(issueItem.required).toEqual(['section_id', 'severity', 'category', 'title', 'quote', 'description'])
+    expect(issueItem.properties.external_key).toMatchObject({ type: 'string', maxLength: 128 })
+    expect(issueItem.properties.section_id).toMatchObject({ type: 'string', minLength: 1, maxLength: 100 })
+    expect(issueItem.properties.severity).toMatchObject({ type: 'string', enum: ['danger', 'warning', 'info'] })
+    expect(issueItem.properties.category).toMatchObject({ type: 'string', maxLength: 50 })
+    expect(issueItem.properties.title).toMatchObject({ type: 'string', minLength: 1, maxLength: 500 })
+    expect(issueItem.properties.quote).toMatchObject({ type: 'string', maxLength: 5000 })
+    expect(issueItem.properties.original).toMatchObject({ type: 'string', maxLength: 2000 })
+    expect(issueItem.properties.suggestion).toMatchObject({ type: 'string', maxLength: 5000 })
+    expect(issueItem.properties.description).toMatchObject({ type: 'string', maxLength: 10000 })
+    expect(issueItem.properties.confidence).toMatchObject({ type: 'number', minimum: 0, maximum: 1 })
     expect(definitions.write_external_issues.outputSchema.properties.rejected).toBeTruthy()
     expect(definitions.write_external_issues.outputSchema.properties.eliminated).toBeTruthy()
     expect(definitions.get_ufa_summary.outputSchema.properties.available).toBeTruthy()
     expect(definitions.get_ufa_summary.outputSchema.properties.truncated).toBeTruthy()
     expect(definitions.get_ufa_summary.outputSchema.properties.chapter_distribution).toBeTruthy()
     expect(definitions.get_evidence_pack.inputSchema.required).toContain('report_id')
+    expect(definitions.get_evidence_pack.inputSchema.anyOf).toEqual([
+      { required: ['issue_id'] },
+      { required: ['rule_code'] },
+    ])
+    expect(definitions.get_evidence_pack.description).toContain('issue_id')
+    expect(definitions.get_evidence_pack.description).toContain('rule_code')
     expect(definitions.get_evidence_pack.outputSchema.properties.recon_results).toBeTruthy()
     expect(definitions.get_evidence_pack.outputSchema.properties.field_values).toBeTruthy()
+  })
+
+  it('exposes the issue item schema and evidence anyOf through tools/list', async () => {
+    const core = await loadCore()
+    const reviewer = await core.rpc(
+      { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} },
+      { context: { slug: 'fund-reviewer' } },
+    )
+    const writeTool = reviewer.result.tools.find((tool: { name: string }) => tool.name === 'write_external_issues')
+    expect(writeTool).toBeTruthy()
+    const issuesSchema = writeTool.inputSchema.properties.issues
+    expect(issuesSchema.maxItems).toBe(500)
+    expect(issuesSchema.items.additionalProperties).toBe(false)
+    expect(issuesSchema.items.required).toContain('description')
+    expect(issuesSchema.items.properties.severity.enum).toEqual(['danger', 'warning', 'info'])
+    expect(issuesSchema.items.properties.section_id).toMatchObject({ minLength: 1, maxLength: 100 })
+    expect(issuesSchema.items.properties.title).toMatchObject({ minLength: 1, maxLength: 500 })
+    expect(issuesSchema.items.properties.quote.maxLength).toBe(5000)
+    expect(issuesSchema.items.properties.description.maxLength).toBe(10000)
+    expect(issuesSchema.items.properties.confidence).toMatchObject({ minimum: 0, maximum: 1 })
+
+    const recon = await core.rpc(
+      { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} },
+      { context: { slug: 'fund-recon' } },
+    )
+    const evidenceTool = recon.result.tools.find((tool: { name: string }) => tool.name === 'get_evidence_pack')
+    expect(evidenceTool).toBeTruthy()
+    expect(evidenceTool.inputSchema.anyOf).toEqual([
+      { required: ['issue_id'] },
+      { required: ['rule_code'] },
+    ])
+    expect(evidenceTool.description).toMatch(/issue_id.*rule_code/)
+  })
+
+  it('requires issue_id or rule_code for get_evidence_pack and forwards the body unchanged', async () => {
+    const core = await loadCore()
+    const { context } = await t2Profile(core, 'fund-recon')
+    const calls: Array<{ url: URL; init: Record<string, any> }> = []
+    const transport = async (url: URL, init: Record<string, any>) => {
+      calls.push({ url, init })
+      return okBody({ rule: null, recon_results: [], field_values: [], missing: [] })
+    }
+    const empty = await rpcCall(core, { context, transport }, 'get_evidence_pack', { report_id: 'R-1' })
+    expect(empty.error.code).toBe(-32602)
+    expect(empty.error.data.code).toBe('INVALID_PARAMS')
+    const direct = await core
+      .callTool('get_evidence_pack', { report_id: 'R-1' }, { context, transport })
+      .then(() => null, (caught: any) => caught)
+    expect(direct).toBeTruthy()
+    expect(direct.rpc).toBe(-32602)
+    expect(direct.code).toBe('INVALID_PARAMS')
+    expect(calls).toHaveLength(0)
+
+    const byIssue = await rpcCall(core, { context, transport }, 'get_evidence_pack', {
+      report_id: 'R-1',
+      issue_id: '11111111-1111-4111-8111-111111111111',
+    })
+    expect(byIssue.error).toBeUndefined()
+    expect(textResult(byIssue)).toStrictEqual({ rule: null, recon_results: [], field_values: [], missing: [] })
+    expect(calls).toHaveLength(1)
+    expect(calls[0]!.url.pathname).toBe('/api/v1/integration/evidence-pack')
+    expect(calls[0]!.init.method).toBe('POST')
+    expect(JSON.parse(String(calls[0]!.init.body))).toStrictEqual({
+      report_id: 'R-1',
+      issue_id: '11111111-1111-4111-8111-111111111111',
+    })
+
+    const byRule = await rpcCall(core, { context, transport }, 'get_evidence_pack', {
+      report_id: 'R-2',
+      rule_code: 'R-001',
+    })
+    expect(byRule.error).toBeUndefined()
+    expect(textResult(byRule)).toStrictEqual({ rule: null, recon_results: [], field_values: [], missing: [] })
+    expect(calls).toHaveLength(2)
+    expect(JSON.parse(String(calls[1]!.init.body))).toStrictEqual({ report_id: 'R-2', rule_code: 'R-001' })
   })
 
   it('rejects get_sections_toc section_ids and missing report_id locally with -32602', async () => {
