@@ -14,7 +14,7 @@
 | --- | --- |
 | Step 1 新增 e2e 规格（`fund-audit-e2e.spec.ts`） | PASS（headless，1/1） |
 | Step 1 构建脚本 + 三个工作区测试 | PASS（全部退出码 0） |
-| Step 1 `corepack yarn check` | **FAIL（退出码 1，既有失败）**：首条 `check:whitespace` 被分支既有提交 `0f9208ce7a` 引入的 `docs/superpowers/plans/2026-12-14-fund-report-phase1b-code-review.md` 行尾空格阻断，与 Task 6 改动无关；剩余门禁链逐条补跑：其余 9 个工作区检查全部退出码 0，`dsh-plugin-huaanwork check` 在 vitest 因 `tests/huaanwork-guardrails/skills.spec.ts` 2 项既有失败（Task 5 提交新增 3 个内置技能目录，固定 26 项清单不匹配）中止，其 `verify:*` 逐条补跑全部退出码 0。详见 §1.2 |
+| Step 1 `corepack yarn check` | **PASS（退出码 0，全链绿）**：首次运行时暴露的两处分支既有门禁失败已由后续提交修复——`734f077357 docs: trim trailing whitespace in phase1b review`（仅裁剪 `docs/superpowers/plans/2026-12-14-fund-report-phase1b-code-review.md` 的行尾空格）与 `8c0309451d test: include fund audit bundled skills in guard count`（`tests/huaanwork-guardrails/skills.spec.ts` 固定清单 26→29，精确追加 `fund-compliance-spec` / `fund-disclosure-precheck` / `fund-recon-triage-playbook`，计数 29，非放宽断言）。控制器在两次修复后复跑完整 `corepack yarn check` **退出码 0**：`dsh-plugin-huaanwork` vitest 372 passed files / 4 skipped（376）、6162 passed / 15 skipped tests（6177），其余工作区检查全部通过，无剩余失败。详见 §1.2 |
 | Step 2 M2 离线签名 / 审批 / 安装 | **BLOCKED**：未获当次操作者批准，无离线测试私钥与隔离 catalog/consumer profile |
 | Step 3 真机合成报告全链与负例 | **BLOCKED / PENDING**：未获批准，无隔离 profile、真实 GUI 自动化与测试模型；KB 挂载为 `PENDING` |
 | Phase 2 完成判据 | 逐条见 §4（headless 部分 PASS，真机 / M2 部分 BLOCKED / PENDING） |
@@ -45,52 +45,33 @@ Task 1–5 定向测试（历史执行记录，均绿）：`fund-audit-bridge.sp
 
 四包各自的 Bridge 工具、Quote Gate 载荷、403 降级、`report_id`/本地 DOCX 档位边界与 URL null 输出由 Task 1–5 定向测试覆盖；不以上述两执行者 fixture 推断四包真实编排。
 
-### 1.2 `corepack yarn check` 与剩余门禁链
+### 1.2 `corepack yarn check`（最终全链绿）
+
+Task 6 首次运行 `corepack yarn check` 时曾退出码 1，暴露两处分支既有门禁失败（均非 Task 6 文件引入，且未为变绿改动根门禁、`package.json`、`workspaces` 或 `src/`），随后由两个修复提交解决：
+
+- `734f077357 docs: trim trailing whitespace in phase1b review`：仅裁剪 `docs/superpowers/plans/2026-12-14-fund-report-phase1b-code-review.md` 的行尾空格，解决 `check:whitespace` 失败（原由早于 Task 1 的 `0f9208ce7a` 引入）。
+- `8c0309451d test: include fund audit bundled skills in guard count`：`tests/huaanwork-guardrails/skills.spec.ts` 的固定内置技能清单 26→29，精确追加 `fund-compliance-spec`、`fund-disclosure-precheck`、`fund-recon-triage-playbook` 三项并更新计数为 29（精确清单更新，不是放宽断言），解决 Task 5 新增三个内置技能目录导致的 2 项 vitest 失败。
+
+控制器在两次修复落地后复跑完整根链：
 
 ```bash
 corepack yarn check
 ```
 
-结果：**`EXIT=1`**（既有失败，非 Task 6 引入）。根 `check` 链首条 `check:whitespace` 失败并中止整条 `&&` 链：
+结果：**退出码 0（全链通过，无剩余失败）**。复跑摘要：
 
-- `scripts/check-whitespace.test.mjs`：7 项中 2 项失败（`runWhitespaceCheck passes on current repository master branch`、`scripts/check-whitespace.mjs CLI execution exits 0 on clean tree and 1 on error`），5 项通过。
-- 根因：`check-whitespace.mjs` 对 `git diff --check <merge-base origin/master HEAD> HEAD` 执行检查；提交 `0f9208ce7a docs: record phase1b owner ruling and ff-merge closure (§14.7)` 加入的 `docs/superpowers/plans/2026-12-14-fund-report-phase1b-code-review.md` 含多处行尾空格（行 27/55/58/61/64/67/70/245/248/251/254/257/356）。该提交早于 Task 1，属于分支既有状态。
-- 工作树 `git diff --check` 退出码 0（Task 6 新增文件无行尾空格）。
-- 未改动根门禁、`package.json`、`workspaces` 或 `src/` 以使门禁变绿。
-
-因根链在首条中止，按根 `check` 脚本剩余命令逐条补跑（顺序执行，未并发含 `verify:aa` 的门禁）：
-
-| 命令 | 退出码 | 结果/备注 |
-| --- | --- | --- |
-| `corepack yarn check:layout` | 0 | 通过 |
-| `corepack yarn test:aa-connector` | 0 | 3 pass / 0 fail |
-| `corepack yarn workspace dsh-community-fabric check` | 0 | 通过（verify-docs） |
-| `corepack yarn workspace dsh-community-market check` | 0 | 通过（13 files / 303 tests passed；构建 + 导出/loader 校验） |
-| `corepack yarn workspace market-server check` | 0 | 通过（14 files / 244 tests passed + typecheck） |
-| `corepack yarn workspace update-server check` | 0 | 通过（5 files / 88 tests passed + typecheck） |
-| `corepack yarn workspace dsh-plugin-huaanwork check` | 1 | **FAIL（2 项失败，Task 5 提交引入，非 Task 6 改动）**：`build` 与 `typecheck` 通过；`vitest run` 为 `1 failed / 371 passed / 4 skipped`（文件），`2 failed / 6160 passed / 15 skipped`（用例）；失败均在 `tests/huaanwork-guardrails/skills.spec.ts`：`scanBundledSkillEntries covers flat and directory forms, exactly 26 names` 与 `listBundledSkills covers directory-form skills`（实际 29 ≠ 26），因为 Task 5 提交 `b762586b96` 在 `dsh-plugin-huaanwork/skills/` 新增了 `fund-compliance-spec` / `fund-disclosure-precheck` / `fund-recon-triage-playbook` 三个内置技能目录，而既有守卫规格固定 26 个内置技能清单；后续 `verify:*` 因 `&&` 链中止未执行（逐条补跑见下） |
-| `corepack yarn workspace @huaanwork/catalog-signing check` | 0 | 通过（13 pass / 0 fail + typecheck） |
-| `corepack yarn workspace @huaanwork/agent-package-format check` | 0 | 通过（35 pass / 0 fail + typecheck） |
-| `corepack yarn workspace @huaanwork/skill-format check` | 0 | 通过（50 pass / 0 fail + typecheck） |
-| `corepack yarn workspace agent-catalog-server check` | 0 | 通过（7 files / 112 tests passed + typecheck） |
-| `corepack yarn workspace agent-catalog-admin check` | 0 | 通过（15 pass / 0 fail + typecheck） |
-
-`dsh-plugin-huaanwork check` 在 `yarn run test` 因上述 2 项既有失败中止后，其后续 `verify:*` 门禁按插件 `check` 脚本顺序逐条补跑，全部退出码 0：
-
-| 命令 | 退出码 |
+| 检查 | 结果 |
 | --- | --- |
-| `corepack yarn workspace dsh-plugin-huaanwork verify:closure` | 0 |
-| `corepack yarn workspace dsh-plugin-huaanwork verify:bundled` | 0 |
-| `corepack yarn workspace dsh-plugin-huaanwork verify:cli` | 0 |
-| `corepack yarn workspace dsh-plugin-huaanwork verify:loader` | 0 |
-| `corepack yarn workspace dsh-plugin-huaanwork verify:profile` | 0 |
-| `corepack yarn workspace dsh-plugin-huaanwork verify:host` | 0 |
-| `corepack yarn workspace dsh-plugin-huaanwork verify:expert-team` | 0 |
-| `corepack yarn workspace dsh-plugin-huaanwork verify:aa` | 0 |
-| `corepack yarn workspace dsh-plugin-huaanwork verify:licenses` | 0 |
-| `corepack yarn workspace dsh-plugin-huaanwork verify:operations` | 0 |
+| `dsh-plugin-huaanwork` vitest | `372 passed / 4 skipped`（文件，共 376）；`6162 passed / 15 skipped`（用例，共 6177） |
+| `market-server check` | 14 files / 244 tests 通过 |
+| `update-server check` | 5 files / 88 tests 通过 |
+| `@huaanwork/skill-format check` | 50 通过 |
+| `@huaanwork/agent-package-format check` | 35 通过 |
+| `@huaanwork/catalog-signing check` | 13 通过 |
+| `agent-catalog-server check` | 7 files / 112 tests 通过 |
+| `agent-catalog-admin check` | 15 通过 |
 
-即：除根 `check:whitespace`（分支既有提交行尾空格）与插件全量 vitest 中 `tests/huaanwork-guardrails/skills.spec.ts` 2 项失败（Task 5 提交新增三个内置技能目录致固定 26 项清单不匹配）外，根链条其余工作区检查与插件 `verify:*` 门禁均为退出码 0；上述两项失败均非 Task 6 文件引入，且未为变绿修改根门禁、`package.json`、`workspaces` 或 `src/`。
+根链其余工作区检查（`check:whitespace`、`check:layout`、`test:aa-connector`、`dsh-community-fabric check`、`dsh-community-market check`、`dsh-plugin-huaanwork check` 含其全部 `verify:*` 门禁）均在本次全链执行中通过；无任何剩余失败。
 
 ## 2. Step 2：本地 M2 离线签名上架
 
@@ -144,7 +125,7 @@ M2 digest 记录：无（未执行签名上架）。残余风险和未完成项�
 | 4 | 包络解包契约有定向证据：`requestIntegration()`/`getJson()` 成功只返回 `result`，`ok:false`/非 2xx 抛带 `code` 的脱敏错误；健康脚本在 `zero_llm` 包络下退出 0、在 `standard` 包络下退出 1，未配置扫描器的合法环境实测退出 0 | **PASS（headless 实测，loopback HTTPS mock）** | `fund-audit-bridge.spec.ts` 覆盖 `requestIntegration` 解包一次、`ok:false`/403 的 `code` 与脱敏；`fund-audit-automations.spec.ts` 覆盖 `getJson` 契约与健康脚本子进程实测：`zero_llm` 退出 0、`standard` 退出 1、未配置扫描器的合法环境退出 0 且无告警；Task 4/5 执行全绿 |
 | 5 | 正文翻页与消除语义有证据：三个消费正文的包都按 `next_offset` 读到 `null`；`section_ids` 空数组被本地拒绝而非发空串；`scanned_section_ids` 只含已读完整章节，「只读第一页就回写」的数据丢失负例已实测并被 persona 前置拦住 | **PARTIAL**：契约断言 PASS / 数据丢失负例实测 BLOCKED | headless：三个消费正文包的 persona/skill 翻页硬约束（`next_offset === null`、`unicode_codepoint`、24,576 字节）逐字断言；`section_ids` 空数组（`[]`/`['']`/`['   ']` 等）本地 `-32602 INVALID_PARAMS` 拒绝且不触达传输层；`fund-reviewer` persona/skill 断言 `scanned_section_ids` 只含读到 `next_offset === null` 的章节与「已消除」语义。**未实测**：服务端真实多页翻页与「只读第一页就回写 → 既有待处理被置为已消除」数据丢失负例（Step 3 第 8 项 `BLOCKED`） |
 | 6 | 回写契约完整：`issue_source`/`sync_mode`/`scanned_section_ids`/`agent_run_ref`/`issues[]` 与逐条字段上限均按服务端 Schema 构造，`rejected[]` 与 `eliminated` 明细被透传并复核；`force_rerun` 的 403 `FORCE_RERUN_FORBIDDEN` 原样透传 | **PASS（headless 契约）/ 真机 BLOCKED** | `fund-audit-bridge.spec.ts` 断言 `write_external_issues` 两种 `issue_source`、`sync_mode:"diff"`、`report_id` 仅入 URL、body 不含 `report_id`、完整 `issues[]` 逐字段上限 schema（`external_key` ≤128、`title` ≤500、`quote` ≤5000、`original` ≤2000、`suggestion` ≤5000、`description` ≤10000、`confidence` 0..1、`maxItems:500`、`additionalProperties:false`）、`rejected[]`/`eliminated` 透传、`FORCE_RERUN_FORBIDDEN` 原样 `isError` 透传；`scanned_section_ids`/`agent_run_ref` 由 `fund-reviewer`/`fund-typo` persona/skill 断言。真实服务端往返与逐条回执复核：Step 3 第 2 项 `BLOCKED` |
-| 7 | 专家团顺序和一轮返修正确定，主 Artifact 为 Markdown，深链绝对或 null 纯文本；三 Skill 可用，KB 导出按 `next_cursor` 翻页、落盘文件名逐字用 `name`、单条超限 `MEMORY_ITEM_TOO_LARGE` 与 `RESPONSE_TOO_LARGE` 显式失败并有测试证据，告警交叉引用服务端 `P1B-M13`；语料挂载与 `kb_search` 命中为独立验收项，未挂载标 `PENDING` | **PASS（headless）＋ KB 挂载 PENDING；附既有守卫失败** | 专家团：Task 5 `fund-report-audit.team.json`（recon → 并行 compliance/typo → reviewer、`maxRevisionRounds:1`）经 `validateExpertTeam` 与 `createExpertTeamStore` 校验及顺序断言；本 Task `fund-audit-e2e.spec.ts` 以真实组合宿主（两执行者 fixture）验证动态派工与 Markdown 主 Artifact（仅引擎能力，不代表四包真实编排）。深链绝对或 null 纯文本：模板/skill 断言。三 Skill：模板解析 + 安装器落盘 `{profileDir}/skills/<name>/SKILL.md` 有 headless 测试（真实 GUI 加载 `BLOCKED`）；全量门禁发现三个技能目录位于内置技能根下，`tests/huaanwork-guardrails/skills.spec.ts` 固定 26 个内置技能名清单未更新而失败 2 项（见 §1.2，Task 5 提交引入，归属/清单待后续裁决）。KB 导出（Task 5，19 例）：`limit=100` + `next_cursor` 翻页至 `null`、文件名逐字用服务端 `name`、`MEMORY_ITEM_TOO_LARGE`/`RESPONSE_TOO_LARGE` 显式失败（保留已写文件、`complete:false`、触发游标、中文告警含「服务端存在已登记的单条超限阻塞（P1B-M13）」原句）、SHA-256 复核、越界拒绝。KB 挂载与 `kb_search` 命中：**PENDING**（操作者动作；未挂载回退「未挂载法规库，仅按通用规范判断」已断言） |
+| 7 | 专家团顺序和一轮返修正确定，主 Artifact 为 Markdown，深链绝对或 null 纯文本；三 Skill 可用，KB 导出按 `next_cursor` 翻页、落盘文件名逐字用 `name`、单条超限 `MEMORY_ITEM_TOO_LARGE` 与 `RESPONSE_TOO_LARGE` 显式失败并有测试证据，告警交叉引用服务端 `P1B-M13`；语料挂载与 `kb_search` 命中为独立验收项，未挂载标 `PENDING` | **PASS（headless）＋ KB 挂载 PENDING** | 专家团：Task 5 `fund-report-audit.team.json`（recon → 并行 compliance/typo → reviewer、`maxRevisionRounds:1`）经 `validateExpertTeam` 与 `createExpertTeamStore` 校验及顺序断言；本 Task `fund-audit-e2e.spec.ts` 以真实组合宿主（两执行者 fixture）验证动态派工与 Markdown 主 Artifact（仅引擎能力，不代表四包真实编排）。深链绝对或 null 纯文本：模板/skill 断言。三 Skill：模板解析 + 安装器落盘 `{profileDir}/skills/<name>/SKILL.md` 有 headless 测试（真实 GUI 加载 `BLOCKED`）；三个内置技能目录已由提交 `8c0309451d` 精确纳入 `tests/huaanwork-guardrails/skills.spec.ts` 固定清单（26→29，追加 `fund-compliance-spec` / `fund-disclosure-precheck` / `fund-recon-triage-playbook`，计数 29，非放宽断言），全量 vitest 通过（见 §1.2）。KB 导出（Task 5，19 例）：`limit=100` + `next_cursor` 翻页至 `null`、文件名逐字用服务端 `name`、`MEMORY_ITEM_TOO_LARGE`/`RESPONSE_TOO_LARGE` 显式失败（保留已写文件、`complete:false`、触发游标、中文告警含「服务端存在已登记的单条超限阻塞（P1B-M13）」原句）、SHA-256 复核、越界拒绝。KB 挂载与 `kb_search` 命中：**PENDING**（操作者动作；未挂载回退「未挂载法规库，仅按通用规范判断」已断言） |
 | 8 | 安装器缺失目录失败，双 Key 0600/ACL，`--role` 与 scope 对应关系已提示（reviewer 不能导出 KB、auditor 不能回写），自动化绝对路径/.profile-root/20s/24KiB/退出码全部验证；两条任务已由操作者在 GUI 注册进 `{profileDir}/automations.json` 且宿主写入了 `id`/`createdAt`/`nextRunAt`，50 条运行窗口与 `trigger=schedule` 真实触发均有证据；安装器只写 `.reference.json`、未触碰宿主注册表 | **PARTIAL**：headless PASS / GUI 注册与调度 BLOCKED | headless：`fund-audit-installer.spec.ts`（26 例）与 `fund-audit-automations.spec.ts`（32 例）覆盖缺失 profile 拒绝且不创建、双 Key 0600（POSIX 模式断言）、`--role` 与 scope 能力表提示（reviewer 不能导出 KB、auditor 不能回写）、绝对路径 command、`.profile-root`、20s 超时、24,576 字节守卫、退出码 0/1 与 `zero_llm`/`standard`/未配置扫描器语义、只写 `fund-audit-automations.reference.json` 且不写/不改宿主 `automations.json`。未验证：Windows ACL（`whoami`/`icacls`）与 `.ps1` 真跑（macOS 仅静态断言）。**BLOCKED/PENDING**：两条任务 GUI 注册、宿主写入 `id`/`createdAt`/`nextRunAt`、`automation.list` 可见、50 条运行窗口、`trigger=schedule` 真实触发（Step 3 前置与第 6/7 项） |
 | 9 | M2 签名与真机全链只有实际执行才标 PASS；所有缺凭据、未批准、Windows/第二台机器或通知权限缺口均如实登记 | **已遵守 / 缺口如实登记** | M2 离线签名 = `BLOCKED`（无当次批准、无私钥、无隔离 catalog/consumer profile）；真机全链 = `BLOCKED`；KB 挂载 = `PENDING`；Windows ACL / `.ps1` / Windows 实机 / 第二台机器 = 未验证（沿用 M2 既有豁免口径，不声称跨机通过）；系统通知权限（`notifyRunFailed()`）= 未验证 |
 
