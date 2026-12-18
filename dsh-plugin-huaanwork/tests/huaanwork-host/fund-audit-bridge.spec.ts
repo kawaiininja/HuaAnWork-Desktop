@@ -5,7 +5,10 @@
  * `bridge-core.mjs` is an untyped ESM script, so `loadCore()` dynamically
  * imports it with a query string for a fresh module instance per test.
  */
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { connect, Server as NetServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -14,6 +17,8 @@ import dns from 'node:dns'
 import https from 'node:https'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createServer } from 'node:https'
+import { parseAgentPackageManifest, readUnsignedPackageFiles } from '@huaanwork/agent-package-format'
+import { validateAgentPackageFiles } from '@huaanwork/agent-package-format/digest'
 import { generate } from 'selfsigned'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
@@ -1015,5 +1020,620 @@ describe('network policy on the real socket layer', () => {
     } finally {
       await fixture.close()
     }
+  })
+})
+
+async function postMcp(port: number, message: Record<string, unknown>) {
+  const response = await fetch(`http://127.0.0.1:${port}/mcp`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(message),
+  })
+  expect(response.status).toBe(200)
+  return response.json()
+}
+
+async function waitForMcp(port: number, timeoutMs: number, hasExited: () => boolean) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (hasExited()) throw new Error('MCP 子进程在监听端口前已退出，检查锚点与凭证配置')
+    const reachable = await new Promise<boolean>(resolve => {
+      const socket = connect({ host: '127.0.0.1', port })
+      socket.setTimeout(250, () => { socket.destroy(); resolve(false) })
+      socket.once('connect', () => { socket.destroy(); resolve(true) })
+      socket.once('error', () => { socket.destroy(); resolve(false) })
+    })
+    if (reachable) return
+    await new Promise(resolve => setTimeout(resolve, 25))
+  }
+  throw new Error(`MCP 服务在 ${timeoutMs}ms 内未监听端口 ${port}`)
+}
+
+describe('Task 2: MCP static schema, tool routes, and single-core build', () => {
+  const CORE_PATH = fileURLToPath(new URL('../../scripts/fund-audit/bridge-core.mjs', import.meta.url))
+  const PLUGIN_ROOT = fileURLToPath(new URL('../../', import.meta.url))
+  const BUILD_SCRIPT = join(PLUGIN_ROOT, 'scripts', 'build-fund-audit-packages.mjs')
+  const PACKAGES = ['fund-recon', 'fund-compliance', 'fund-typo', 'fund-reviewer']
+  const t2Roots: string[] = []
+
+  afterEach(() => {
+    for (const dir of t2Roots.splice(0)) rmSync(dir, { recursive: true, force: true })
+  })
+
+  function t2Temp(prefix: string) {
+    const dir = mkdtempSync(join(tmpdir(), prefix))
+    t2Roots.push(dir)
+    return dir
+  }
+
+  function t2Config(overrides: Record<string, unknown> = {}) {
+    return {
+      apiBaseUrl: 'https://192.168.1.20:8443',
+      webBaseUrl: 'https://192.168.1.20:5173',
+      apiKey: 'haw_ak_task2_client_secret',
+      timeoutMs: 30000,
+      allowSelfSignedTls: false,
+      allowLanHostname: false,
+      ...overrides,
+    }
+  }
+
+  async function t2Profile(core: Record<string, any>, slug = 'fund-typo', overrides: Record<string, unknown> = {}) {
+    const root = t2Temp('fund-t2-')
+    const mcp = join(root, 'agents', slug, 'tools', 'mcp')
+    mkdirSync(mcp, { recursive: true })
+    const serverPath = join(mcp, 'server.mjs')
+    writeFileSync(serverPath, '// fixture')
+    writeFileSync(join(root, 'agents', slug, 'agent.json'), JSON.stringify({ slug }))
+    const configPath = join(root, 'fund-audit-client.json')
+    writeFileSync(configPath, JSON.stringify(t2Config(overrides), null, 2))
+    chmodSync(configPath, 0o600)
+    const context = await core.resolveBridgeContext(pathToFileURL(serverPath).href)
+    return { root, context, configPath, serverPath }
+  }
+
+  function okBody(result: unknown) {
+    return { status: 200, body: JSON.stringify({ ok: true, result }) }
+  }
+
+  async function rpcCall(
+    core: Record<string, any>,
+    options: Record<string, any>,
+    name: string,
+    args: Record<string, unknown>,
+    id = 1,
+  ) {
+    return core.rpc(
+      { jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } },
+      options,
+    )
+  }
+
+  function textResult(response: Record<string, any>) {
+    return JSON.parse(response.result.content[0].text)
+  }
+
+  function findFreeLoopbackPort() {
+    return new Promise<number>((resolve, reject) => {
+      const server = new NetServer()
+      server.unref()
+      server.once('error', reject)
+      server.listen(0, '127.0.0.1', () => {
+        const address = server.address()
+        if (address === null || typeof address === 'string') {
+          server.close()
+          reject(new Error('无法分配回环端口'))
+          return
+        }
+        const { port } = address
+        server.close(() => resolve(port))
+      })
+    })
+  }
+
+  function runBuildScript(args: string[]) {
+    return new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+      const child = spawn(process.execPath, ['--experimental-strip-types', BUILD_SCRIPT, ...args], {
+        cwd: join(PLUGIN_ROOT, '..'),
+        env: process.env,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      let stdout = ''
+      let stderr = ''
+      child.stdout?.setEncoding('utf8')
+      child.stderr?.setEncoding('utf8')
+      child.stdout?.on('data', chunk => { stdout += chunk })
+      child.stderr?.on('data', chunk => { stderr += chunk })
+      child.once('error', reject)
+      child.once('close', code => resolve({ code, stdout, stderr }))
+    })
+  }
+
+  function writeFixturePackages(root: string, mutate?: (slug: string, manifest: Record<string, unknown>) => Record<string, unknown>) {
+    for (const slug of PACKAGES) {
+      const pkgDir = join(root, slug)
+      mkdirSync(join(pkgDir, 'tools', 'mcp'), { recursive: true })
+      mkdirSync(join(pkgDir, 'skill'), { recursive: true })
+      let manifest: Record<string, unknown> = {
+        schemaVersion: 1,
+        slug,
+        displayName: `测试包 ${slug}`,
+        description: `临时测试包 ${slug}`,
+        version: '1.0.0',
+        draftId: `test-draft-${slug}`,
+        createdAt: '2026-12-13T00:00:00.000Z',
+        updatedAt: '2026-12-13T00:00:00.000Z',
+        persona: 'persona.md',
+        skill: { entry: 'skill/SKILL.md', summary: '测试技能摘要' },
+        tools: { mode: 'mcp', mcp: { entry: 'tools/mcp/server.mjs' } },
+        allowSkills: [],
+      }
+      if (mutate) manifest = mutate(slug, manifest)
+      writeFileSync(join(pkgDir, 'agent.json'), JSON.stringify(manifest, null, 2))
+      writeFileSync(join(pkgDir, 'persona.md'), `# ${slug} persona\n`)
+      writeFileSync(join(pkgDir, 'skill', 'SKILL.md'), `# ${slug} skill\n`)
+      writeFileSync(join(pkgDir, 'tools', 'mcp', 'server.mjs'), '// fixture placeholder\n')
+    }
+  }
+
+  it('serves initialize ping and only the owning package tools', async () => {
+    const profileDir = t2Temp('fund-mcp-')
+    const mcpDir = join(profileDir, 'agents', 'fund-typo', 'tools', 'mcp')
+    mkdirSync(mcpDir, { recursive: true })
+    const serverPath = join(mcpDir, 'server.mjs')
+    copyFileSync(CORE_PATH, serverPath)
+    writeFileSync(join(profileDir, 'agents', 'fund-typo', 'agent.json'), JSON.stringify({ slug: 'fund-typo' }))
+    const configPath = join(profileDir, 'fund-audit-client.json')
+    writeFileSync(configPath, JSON.stringify(t2Config({ apiBaseUrl: 'https://127.0.0.1:8443' })))
+    chmodSync(configPath, 0o600)
+    const port = await findFreeLoopbackPort()
+    const startedAt = Date.now()
+    const child = spawn(process.execPath, [serverPath], {
+      env: { PATH: process.env.PATH, AGENT_MCP_HOST: '127.0.0.1', AGENT_MCP_PORT: String(port) },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    try {
+      await waitForMcp(port, 5_000, () => child.exitCode !== null)
+      const initialized = await postMcp(port, { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} })
+      expect(initialized.result.protocolVersion).toBe('2024-11-05')
+      expect(Date.now() - startedAt).toBeLessThan(1000)
+      const listed = await postMcp(port, { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} })
+      expect(listed.result.tools.map((tool: { name: string }) => tool.name)).toEqual([
+        'get_sections_toc', 'get_sections_text',
+      ])
+      const ping = await postMcp(port, { jsonrpc: '2.0', id: 3, method: 'ping', params: {} })
+      expect(ping.result).toEqual({})
+      const forbidden = await postMcp(port, {
+        jsonrpc: '2.0', id: 4, method: 'tools/call',
+        params: { name: 'get_report_summary', arguments: { report_id: 'R-1' } },
+      })
+      expect(forbidden.error.code).toBe(-32602)
+      const emptySections = await postMcp(port, {
+        jsonrpc: '2.0', id: 5, method: 'tools/call',
+        params: { name: 'get_sections_text', arguments: { report_id: 'R-1', section_ids: [] } },
+      })
+      expect(emptySections.error.code).toBe(-32602)
+      expect(emptySections.error.data.code).toBe('INVALID_PARAMS')
+      const notification = await fetch(`http://127.0.0.1:${port}/mcp`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+      })
+      expect(notification.status).toBe(202)
+      const wrongPath = await fetch(`http://127.0.0.1:${port}/api/mcp`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+      })
+      expect(wrongPath.status).toBe(404)
+    } finally {
+      child.kill('SIGTERM')
+      await new Promise<void>(resolve => {
+        if (child.exitCode !== null) resolve()
+        else child.once('exit', () => resolve())
+      })
+    }
+  })
+
+  it('builds get_report_summary URL from origin + /api/v1/integration and fails closed on path/query/hash apiBaseUrl', async () => {
+    const core = await loadCore()
+    const { context } = await t2Profile(core, 'fund-recon', { apiBaseUrl: 'https://192.168.1.20:8443' })
+    const calls: Array<{ url: URL; init: Record<string, any> }> = []
+    const transport = async (url: URL, init: Record<string, any>) => {
+      calls.push({ url, init })
+      return okBody({ report_id: 'R-1', llm_mode: 'zero_llm' })
+    }
+    const response = await rpcCall(core, { context, transport }, 'get_report_summary', { report_id: 'R-1' })
+    expect(textResult(response)).toStrictEqual({ report_id: 'R-1', llm_mode: 'zero_llm' })
+    expect(calls).toHaveLength(1)
+    expect(calls[0]!.init.method).toBe('GET')
+    expect(calls[0]!.url.href).toBe(
+      new URL('/api/v1/integration/reports/R-1/summary', 'https://192.168.1.20:8443').href,
+    )
+
+    for (const apiBaseUrl of [
+      'https://192.168.1.20:8443/api/v1/integration',
+      'https://192.168.1.20:8443/?x=1',
+      'https://192.168.1.20:8443/#frag',
+    ]) {
+      const bad = await t2Profile(core, 'fund-recon', { apiBaseUrl, apiKey: 'haw_ak_path_prefix_secret' })
+      const error = await core.loadBridgeConfig(bad.context).then(() => null, (caught: unknown) => caught)
+      expect(error).toBeTruthy()
+      expect(String(error)).toMatch(/[\u4e00-\u9fff]/)
+      expect(String(error)).not.toContain('haw_ak_path_prefix_secret')
+    }
+  })
+
+  it('unwraps ok:true result once and maps ok:false / HTTP 403 to sanitized coded errors', async () => {
+    const core = await loadCore()
+    const { context } = await t2Profile(core, 'fund-recon', { apiKey: 'haw_ak_task2_envelope_secret' })
+    const transport = async () => okBody({ llm_mode: 'zero_llm' })
+    const result = await core.requestIntegration('/reports/R-1/summary', undefined, { context, transport })
+    expect(result).toStrictEqual({ llm_mode: 'zero_llm' })
+    expect(result.result).toBeUndefined()
+
+    const rpc = await rpcCall(core, { context, transport }, 'get_report_summary', { report_id: 'R-1' })
+    expect(textResult(rpc)).toStrictEqual({ llm_mode: 'zero_llm' })
+
+    const failure = {
+      status: 500,
+      body: JSON.stringify({
+        ok: false,
+        code: 'MEMORY_ITEM_TOO_LARGE',
+        error: '单条 confirmed 记忆超出 24576 字节上限：a.md',
+      }),
+    }
+    const error = await core
+      .requestIntegration('/reports/R-1/summary', undefined, { context, transport: async () => failure })
+      .then(() => null, (caught: any) => caught)
+    expect(error).toBeTruthy()
+    expect(error.code).toBe('MEMORY_ITEM_TOO_LARGE')
+    expect(error.message).toContain('单条 confirmed 记忆超出 24576 字节上限：a.md')
+    expect(String(error)).not.toContain('haw_ak_task2_envelope_secret')
+
+    const rpcFailure = await rpcCall(core, { context, transport: async () => failure }, 'get_report_summary', { report_id: 'R-1' })
+    expect(rpcFailure.error).toBeUndefined()
+    expect(rpcFailure.result.isError).toBe(true)
+    const payload = textResult(rpcFailure)
+    expect(payload.ok).toBe(false)
+    expect(payload.code).toBe('MEMORY_ITEM_TOO_LARGE')
+    expect(payload.error).toContain('单条 confirmed 记忆超出 24576 字节上限：a.md')
+    expect(JSON.stringify(rpcFailure)).not.toContain('haw_ak_')
+
+    const forbidden = await core
+      .requestIntegration('/reports/R-1/summary', undefined, {
+        context,
+        transport: async () => ({ status: 403, body: 'Forbidden' }),
+      })
+      .then(() => null, (caught: any) => caught)
+    expect(forbidden).toBeTruthy()
+    expect(forbidden.code).toBe('HTTP_403')
+    expect(String(forbidden)).not.toContain('haw_ak_')
+    const rpcForbidden = await rpcCall(
+      core,
+      { context, transport: async () => ({ status: 403, body: 'Forbidden' }) },
+      'get_report_summary',
+      { report_id: 'R-1' },
+    )
+    expect(rpcForbidden.result.isError).toBe(true)
+    expect(textResult(rpcForbidden).code).toBe('HTTP_403')
+  })
+
+  it('passes through content pagination and rejects empty section_ids locally with -32602', async () => {
+    const core = await loadCore()
+    const { context } = await t2Profile(core, 'fund-typo')
+    const calls: Array<{ url: URL; init: Record<string, any> }> = []
+    const page = {
+      mode: 'content',
+      offset_encoding: 'unicode_codepoint',
+      items: [{ section_id: 'sec_1', title: '一、', offset: 0, text: '…' }],
+      next_offset: 1200,
+      truncated: true,
+    }
+    const transport = async (url: URL, init: Record<string, any>) => {
+      calls.push({ url, init })
+      return okBody(page)
+    }
+    const response = await rpcCall(core, { context, transport }, 'get_sections_text', {
+      report_id: 'R-1',
+      section_ids: ['sec_1', 'sec_2'],
+      offset: 1200,
+    })
+    expect(textResult(response)).toStrictEqual(page)
+    expect(textResult(response).next_offset).toBe(1200)
+    expect(textResult(response).truncated).toBe(true)
+    expect(textResult(response).offset_encoding).toBe('unicode_codepoint')
+    expect(calls).toHaveLength(1)
+    const actual = new URL(calls[0]!.url.href)
+    expect(actual.pathname).toBe('/api/v1/integration/reports/R-1/sections')
+    expect(actual.searchParams.get('mode')).toBe('content')
+    expect(actual.searchParams.get('offset')).toBe('1200')
+    expect(actual.searchParams.get('section_ids')).toBe('sec_1,sec_2')
+
+    const lastPage = { ...page, items: [], next_offset: null, truncated: false }
+    const final = await rpcCall(
+      core,
+      { context, transport: async () => okBody(lastPage) },
+      'get_sections_text',
+      { report_id: 'R-1', offset: 1200 },
+    )
+    expect(textResult(final).next_offset).toBeNull()
+    expect(textResult(final).truncated).toBe(false)
+
+    const before = calls.length
+    const empty = await rpcCall(core, { context, transport }, 'get_sections_text', {
+      report_id: 'R-1',
+      section_ids: [],
+    })
+    expect(empty.error.code).toBe(-32602)
+    expect(empty.error.data.code).toBe('INVALID_PARAMS')
+    expect(calls).toHaveLength(before)
+    const direct = await core
+      .callTool('get_sections_text', { report_id: 'R-1', section_ids: [] }, { context, transport })
+      .then(() => null, (caught: any) => caught)
+    expect(direct).toBeTruthy()
+    expect(direct.rpc).toBe(-32602)
+    expect(direct.code).toBe('INVALID_PARAMS')
+    expect(calls).toHaveLength(before)
+  })
+
+  it('submits write_external_issues envelope and passes through eliminated and rejected', async () => {
+    const core = await loadCore()
+    const { context } = await t2Profile(core, 'fund-reviewer', { apiKey: 'haw_ak_task2_write_secret' })
+    const serverResult = {
+      created: 1,
+      updated: 0,
+      reopened: 0,
+      preserved_handled: 0,
+      eliminated: 2,
+      issues: [{ issue_id: 'I-1', status: '待处理' }],
+      rejected: [{ index: 1, reason: 'quote_too_short' }],
+      truncated: false,
+    }
+    const issues = [{
+      section_id: 'sec_1',
+      severity: 'danger',
+      category: '表述合规',
+      title: '标题',
+      quote: '这是一个足够长的引用句段',
+      description: '判定依据',
+      confidence: 0.92,
+    }]
+    for (const issue_source of ['huaanwork_compliance', 'huaanwork_typo'] as const) {
+      const calls: Array<{ url: URL; init: Record<string, any> }> = []
+      const transport = async (url: URL, init: Record<string, any>) => {
+        calls.push({ url, init })
+        return okBody(serverResult)
+      }
+      const response = await rpcCall(core, { context, transport }, 'write_external_issues', {
+        report_id: 'R-URL-ONLY-7',
+        issue_source,
+        sync_mode: 'diff',
+        scanned_section_ids: ['sec_1', 'sec_3'],
+        agent_run_ref: 'teamRunId-123',
+        issues,
+      })
+      expect(calls).toHaveLength(1)
+      const url = new URL(calls[0]!.url.href)
+      expect(url.pathname).toBe('/api/v1/integration/reports/R-URL-ONLY-7/external-issues')
+      expect(calls[0]!.init.method).toBe('POST')
+      const rawBody = String(calls[0]!.init.body)
+      const body = JSON.parse(rawBody)
+      expect(body.issue_source).toBe(issue_source)
+      expect(body.sync_mode).toBe('diff')
+      expect(body.scanned_section_ids).toEqual(['sec_1', 'sec_3'])
+      expect(body.agent_run_ref).toBe('teamRunId-123')
+      expect(body.issues).toStrictEqual(issues)
+      expect(Object.hasOwn(body, 'report_id')).toBe(false)
+      expect(rawBody).not.toContain('R-URL-ONLY-7')
+      expect(textResult(response)).toStrictEqual(serverResult)
+      expect(textResult(response).eliminated).toBe(2)
+      expect(textResult(response).rejected).toStrictEqual([{ index: 1, reason: 'quote_too_short' }])
+    }
+
+    const calls: Array<{ url: URL }> = []
+    const missing = await rpcCall(
+      core,
+      { context, transport: async (url: URL) => { calls.push({ url }); return okBody(serverResult) } },
+      'write_external_issues',
+      { report_id: 'R-1', scanned_section_ids: [], agent_run_ref: 'a', issues: [] },
+    )
+    expect(missing.error.code).toBe(-32602)
+    expect(missing.error.data.code).toBe('INVALID_PARAMS')
+    expect(calls).toHaveLength(0)
+  })
+
+  it('passes trigger_audit force_rerun=true through without retry or downgrade and maps FORCE_RERUN_FORBIDDEN to isError', async () => {
+    const core = await loadCore()
+    const { context } = await t2Profile(core, 'fund-recon')
+    const calls: Array<{ url: URL; init: Record<string, any> }> = []
+    const transport = async (url: URL, init: Record<string, any>) => {
+      calls.push({ url, init })
+      return {
+        status: 403,
+        body: JSON.stringify({ ok: false, code: 'FORCE_RERUN_FORBIDDEN', error: '强制重跑需要 rule_admin 以上角色' }),
+      }
+    }
+    const response = await rpcCall(core, { context, transport }, 'trigger_audit', {
+      report_id: 'R-9',
+      force_rerun: true,
+    })
+    expect(calls).toHaveLength(1)
+    expect(calls[0]!.url.pathname).toBe('/api/v1/integration/reports/R-9/audit')
+    expect(JSON.parse(String(calls[0]!.init.body))).toStrictEqual({ force_rerun: true })
+    expect(response.result.isError).toBe(true)
+    expect(textResult(response).code).toBe('FORCE_RERUN_FORBIDDEN')
+
+    calls.length = 0
+    const ok = await rpcCall(
+      core,
+      { context, transport: async (url: URL, init: Record<string, any>) => { calls.push({ url, init }); return okBody({ report_id: 'R-9', task_id: 'T-1', status: 'queued' }) } },
+      'trigger_audit',
+      { report_id: 'R-9' },
+    )
+    expect(JSON.parse(String(calls[0]!.init.body))).toStrictEqual({ force_rerun: false })
+    expect(textResult(ok)).toStrictEqual({ report_id: 'R-9', task_id: 'T-1', status: 'queued' })
+  })
+
+  it('constructs static TOOL_DEFINITIONS with per-tool input and output schemas', async () => {
+    const core = await loadCore()
+    const definitions = core.TOOL_DEFINITIONS
+    expect(definitions).toBeTruthy()
+    const expectedNames = [...new Set<string>(Object.values(core.PACKAGE_TOOLS).flat() as string[])].sort()
+    expect(Object.keys(definitions).sort()).toEqual(expectedNames)
+    expect(Object.isFrozen(definitions)).toBe(true)
+    for (const name of expectedNames) {
+      const def = definitions[name]
+      expect(def.name).toBe(name)
+      expect(typeof def.description).toBe('string')
+      expect(def.description.length).toBeGreaterThan(0)
+      expect(def.inputSchema.type).toBe('object')
+      expect(def.inputSchema.additionalProperties).toBe(false)
+      expect(def.outputSchema.type).toBe('object')
+    }
+    expect(definitions.get_sections_toc.inputSchema.properties.report_id.type).toBe('string')
+    expect(definitions.get_sections_toc.inputSchema.required).toContain('report_id')
+    expect(Object.hasOwn(definitions.get_sections_toc.inputSchema.properties, 'section_ids')).toBe(false)
+    expect(definitions.get_sections_text.inputSchema.properties.section_ids.minItems).toBe(1)
+    expect(definitions.get_sections_text.inputSchema.properties.offset.minimum).toBe(0)
+    expect(definitions.get_sections_text.inputSchema.required).toContain('report_id')
+    expect(definitions.get_sections_text.outputSchema.properties.offset_encoding).toBeTruthy()
+    expect(definitions.get_sections_text.outputSchema.properties.next_offset).toBeTruthy()
+    expect(definitions.get_sections_text.outputSchema.properties.truncated).toBeTruthy()
+    expect(definitions.list_reports.inputSchema.properties.limit.minimum).toBe(1)
+    expect(definitions.list_reports.inputSchema.properties.limit.maximum).toBe(100)
+    expect(definitions.list_reports.inputSchema.properties.limit.default).toBe(20)
+    expect(definitions.write_external_issues.inputSchema.properties.issue_source.enum).toEqual([
+      'huaanwork_compliance', 'huaanwork_typo',
+    ])
+    expect(definitions.write_external_issues.inputSchema.properties.sync_mode.enum).toEqual(['diff'])
+    expect(definitions.write_external_issues.inputSchema.properties.agent_run_ref.maxLength).toBe(128)
+    expect(definitions.write_external_issues.inputSchema.properties.issues.maxItems).toBe(500)
+    expect(definitions.write_external_issues.inputSchema.properties.scanned_section_ids.maxItems).toBe(500)
+    expect(definitions.write_external_issues.outputSchema.properties.rejected).toBeTruthy()
+    expect(definitions.write_external_issues.outputSchema.properties.eliminated).toBeTruthy()
+    expect(definitions.get_ufa_summary.outputSchema.properties.available).toBeTruthy()
+    expect(definitions.get_ufa_summary.outputSchema.properties.truncated).toBeTruthy()
+    expect(definitions.get_ufa_summary.outputSchema.properties.chapter_distribution).toBeTruthy()
+    expect(definitions.get_evidence_pack.inputSchema.required).toContain('report_id')
+    expect(definitions.get_evidence_pack.outputSchema.properties.recon_results).toBeTruthy()
+    expect(definitions.get_evidence_pack.outputSchema.properties.field_values).toBeTruthy()
+  })
+
+  it('rejects get_sections_toc section_ids and missing report_id locally with -32602', async () => {
+    const core = await loadCore()
+    const { context } = await t2Profile(core, 'fund-typo')
+    let calls = 0
+    const transport = async () => {
+      calls += 1
+      return okBody({})
+    }
+    const tocWithIds = await rpcCall(core, { context, transport }, 'get_sections_toc', {
+      report_id: 'R-1',
+      section_ids: ['sec_1'],
+    })
+    expect(tocWithIds.error.code).toBe(-32602)
+    expect(tocWithIds.error.data.code).toBe('INVALID_PARAMS')
+    const missing = await rpcCall(core, { context, transport }, 'get_sections_toc', {})
+    expect(missing.error.code).toBe(-32602)
+    expect(missing.error.data.code).toBe('INVALID_PARAMS')
+    expect(calls).toBe(0)
+  })
+
+  it('uploads workspace .docx files as multipart field file without leaking the path, and rejects escapes/extensions', async () => {
+    const core = await loadCore()
+    const { context } = await t2Profile(core, 'fund-recon')
+    const workspace = mkdtempSync(join(process.cwd(), '.fund-upload-'))
+    try {
+      const filePath = join(workspace, 'sample.docx')
+      const content = Buffer.from('PK\u0003\u0004 synthetic docx bytes')
+      writeFileSync(filePath, content)
+      const calls: Array<{ url: URL; init: Record<string, any> }> = []
+      const transport = async (url: URL, init: Record<string, any>) => {
+        calls.push({ url, init })
+        return okBody({ report_id: 'R-UP-1', task_id: 'T-UP-1', status: 'queued' })
+      }
+      const response = await rpcCall(core, { context, transport }, 'upload_and_audit', {
+        file_path: filePath,
+        idempotency_key: 'idem-1',
+        fund_code: 'F001',
+        report_type: 'annual',
+        period_end: '2025-12-31',
+      })
+      expect(textResult(response)).toStrictEqual({ report_id: 'R-UP-1', task_id: 'T-UP-1', status: 'queued' })
+      expect(calls).toHaveLength(1)
+      expect(calls[0]!.url.pathname).toBe('/api/v1/integration/reports/upload-and-audit')
+      expect(calls[0]!.init.method).toBe('POST')
+      const contentType = String(calls[0]!.init.headers['Content-Type'])
+      expect(contentType).toMatch(/^multipart\/form-data; boundary=/)
+      const rawBody = calls[0]!.init.body
+      const body = Buffer.isBuffer(rawBody) ? rawBody : Buffer.from(String(rawBody))
+      const text = body.toString('utf8')
+      expect(text).toContain('name="file"; filename="sample.docx"')
+      expect(text).toContain('synthetic docx bytes')
+      expect(text).toContain('name="idempotency_key"')
+      expect(text).toContain('idem-1')
+      expect(text).toContain('name="fund_code"')
+      expect(text).toContain('name="period_end"')
+      expect(text).not.toContain('file_path')
+      expect(text).not.toContain(workspace)
+      expect(text).not.toContain(process.cwd())
+
+      const outsideWorkspace = t2Temp('fund-outside-')
+      const outsideFile = join(outsideWorkspace, 'outside.docx')
+      writeFileSync(outsideFile, content)
+      const before = calls.length
+      const outside = await rpcCall(core, { context, transport }, 'upload_and_audit', { file_path: outsideFile })
+      expect(outside.error.code).toBe(-32602)
+      expect(outside.error.data.code).toBe('INVALID_PARAMS')
+      const wrongExt = join(workspace, 'sample.txt')
+      writeFileSync(wrongExt, content)
+      const ext = await rpcCall(core, { context, transport }, 'upload_and_audit', { file_path: wrongExt })
+      expect(ext.error.code).toBe(-32602)
+      if (process.platform !== 'win32') {
+        const link = join(workspace, 'link.docx')
+        symlinkSync(outsideFile, link)
+        const escaped = await rpcCall(core, { context, transport }, 'upload_and_audit', { file_path: link })
+        expect(escaped.error.code).toBe(-32602)
+      }
+      expect(calls).toHaveLength(before)
+    } finally {
+      rmSync(workspace, { recursive: true, force: true })
+    }
+  })
+
+  it('builds four identical server.mjs bundles and fails when one server is tampered', async () => {
+    const packagesRoot = t2Temp('fund-build-')
+    writeFixturePackages(packagesRoot)
+    const first = await runBuildScript([packagesRoot])
+    if (first.code !== 0) throw new Error(`build failed: ${first.stderr}`)
+    const coreBytes = readFileSync(CORE_PATH)
+    const hashes: string[] = []
+    for (const slug of PACKAGES) {
+      const server = readFileSync(join(packagesRoot, slug, 'tools', 'mcp', 'server.mjs'))
+      hashes.push(createHash('sha256').update(server).digest('hex'))
+      expect(server.byteLength).toBeLessThan(25 * 1024)
+      expect(server.equals(coreBytes)).toBe(true)
+      const agentRaw = JSON.parse(readFileSync(join(packagesRoot, slug, 'agent.json'), 'utf8'))
+      const parsed = parseAgentPackageManifest(agentRaw)
+      expect(parsed.ok).toBe(true)
+      const files = readUnsignedPackageFiles(join(packagesRoot, slug))
+      expect(typeof validateAgentPackageFiles).toBe('function')
+      const validated = validateAgentPackageFiles(files)
+      expect(validated.slug).toBe(slug)
+    }
+    expect(new Set(hashes).size).toBe(1)
+    expect(hashes[0]).toBe(createHash('sha256').update(coreBytes).digest('hex'))
+
+    const check = await runBuildScript([packagesRoot, '--check'])
+    if (check.code !== 0) throw new Error(`check failed: ${check.stderr}`)
+
+    const tamperedPath = join(packagesRoot, 'fund-typo', 'tools', 'mcp', 'server.mjs')
+    writeFileSync(tamperedPath, Buffer.concat([readFileSync(tamperedPath), Buffer.from('\n// tampered')]))
+    const tampered = await runBuildScript([packagesRoot])
+    expect(tampered.code).not.toBe(0)
+    const tamperedCheck = await runBuildScript([packagesRoot, '--check'])
+    expect(tamperedCheck.code).not.toBe(0)
+
+    const invalidRoot = t2Temp('fund-build-bad-')
+    writeFixturePackages(invalidRoot, (slug, manifest) =>
+      slug === 'fund-typo' ? { ...manifest, unexpectedField: true } : manifest)
+    const invalid = await runBuildScript([invalidRoot])
+    expect(invalid.code).not.toBe(0)
   })
 })
