@@ -1260,3 +1260,258 @@ cmd: docker ps --format '{{.Names}}|{{.Status}}' | grep audit
   该脚本比较 `git diff --check <merge-base origin/master HEAD>..HEAD`，**只覆盖已提交内容**，
   故其 EXIT 记于**提交之后**（见下方补记与 task-6-report.md 修复轮 1 节），不在此预写。
   补记（提交后实跑，18:30:19+0800，覆盖提交 758d0cfc4b）: **WHITESPACE_EXIT=0**
+
+================================================================================
+W2a — 波 2a：第 5 项（握手计时 + 字面 IPv6 ULA）与第 9 项（双盲深度）
+================================================================================
+取证时刻: 2026-12-19 18:38–18:48:06+0800（本波全部为**新取**证据，非沿用 1a/1b；
+  第 5 项首测 18:41、定版复跑 18:46:38–18:47:14；第 9 项只读日志重算 18:43:55 与 18:48:06）
+范围: 只做执行计划 Step 6（规格第 5 项）与 Step 7（规格第 9 项）。
+  第 1/2/3/4 项已完成，本波未重跑；**第 8 项（翻页/数据丢失负例）属后续波，本波未跑=PENDING**。
+留活: 未停/未重启应用、后端、容器；未改产品 src/、submodule、包源码树、后端源码、.env。
+环境: Electron pid 81584（CDP 9333=200）、后端 pid 97060（https://127.0.0.1:8443）、
+  DSH_HOME=/tmp/fa-home-KLMPKM、WORKSPACE=/tmp/fa-ws-lqq7DI、DB=phase2_acceptance。
+构建 HEAD（本波起点）: 3b83354a47
+
+W2a-0 被测件来源与同一性（承重）
+  真实安装件（隔离 profile 内已安装启用的包）:
+    $DSH_HOME/profiles/desktop/agents/fund-typo/tools/mcp/server.mjs
+    sha256[:24]=7988aca6736541cf56731232
+  仓库源件: dsh-plugin-huaanwork/scripts/fund-audit/bridge-core.mjs
+    sha256[:24]=7988aca6736541cf56731232
+  ⇒ **安装件与仓库源件逐字节同一**（sha256 前 24 位相等；本波所有腿均在安装件上跑）。
+  配置: $DSH_HOME/profiles/desktop/fund-audit-client.json（0600，只读）
+    apiBaseUrl=https://127.0.0.1:8443 timeoutMs=30000 allowSelfSignedTls=true
+    allowLanHostname=false role=reviewer（**role 字段来自安装器 flag，不用于推断权限**）
+  本波**未修改**该配置；ULA/负例腿用 /tmp 临时 profile 骨架（见 W2a-6），
+    骨架内 server.mjs 由安装件 copyFileSync 而来，脚本自报 sameBytes=true。
+
+W2a-1 第 5 项 · Bridge 握手 < 1s —— PASS（真机，真实安装件）
+  判据来源: 规格 …-integration-design.md:415「Bridge `POST /mcp` 握手 < 1s」。
+  计时口径: t0=spawn 前 → TCP 可连 → POST /mcp initialize 返回 protocolVersion。
+  实测（5 次，均 EXIT=0；18:41:31 ×3、18:44:01 ×1、18:46:38 ×1）:
+    #  tcpMs  initializeMs  handshakeTotalMs  under1s  protocolVersion  tools
+    1     88        5              93          true    2024-11-05      2
+    2     90        5              95          true    2024-11-05      2
+    3     88        5              93          true    2024-11-05      2
+    4     86        6              92          true    2024-11-05      2
+    5     86        5              91          true    2024-11-05      2
+  serverInfo={name:fund-audit-bridge, version:1.0.0}；tools/list=
+    ['get_sections_toc','get_sections_text']（与 bridge-core.mjs:12 白名单一致）。
+  最大值 95ms < 1000ms，余量 > 10×。**这是真机安装件测量，不是单测结果**
+    （headless 对照件 fund-audit-bridge.spec.ts:1177-1197 用的是 fixture 拷贝，本波未跑单测）。
+  另: 其余 4 腿的 handshakeTotalMs 亦为 92/95/95/93ms（18:46 定版复跑），全部 < 1s。
+
+W2a-2 第 5 项 · 字面 IPv6 —— 放行已证 / 完整建连 BLOCKED / IPv4-mapped 真机 PASS
+  腿                  apiBaseUrl                          结果
+  ULA-fd00-literal    https://[fd00::1]:8443              isError=true code=**ECONNRESET**
+                      callMs=5017；**不是 UNTRUSTED_TARGET**
+  NEG-public-ipv6     https://[2409:8a1e:7ee6:4ac0::1]:8443  isError=true
+                      code=**UNTRUSTED_TARGET** callMs=2（负例对照）
+  IPv4-mapped-real    https://[::ffff:127.0.0.1]:8443     **ok=true** mode=toc
+                      total=50 itemCount=50 respBytes=6993 callMs=31（真实后端、真实数据）
+  ULA-real-socket     https://[fdfe:dcba:9876::1]:59701   isError=true
+                      code=**REQUEST_TIMEOUT** callMs=30011（本地夹具监听器）
+
+  [A] **字面 ULA 放行 = PASS（机制已证，真机安装件路径）**
+    证据对: 同一安装件、同一 tools/call、同一 profile 骨架，仅 apiBaseUrl 字面不同 ⇒
+      `fc00::/7` 内的 `[fd00::1]` **穿过 URL 闸门进入 socket 层**（ECONNRESET，5017ms），
+      公网 IPv6 字面 `[2409:…]` **在 2ms 内被闸门拒绝**（UNTRUSTED_TARGET）。
+    ⇒ 括号剥离真实生效（`hostnameOf` bridge-core.mjs:31-36 剥 `[…]`；
+      `isLanAddress` :46-55 查 BlockList；`fc00::/7` 于 :29 注册；
+      闸门判定 :308-322，`literalIp` 命中且 `lanDefault` 为真才放行）。
+    **不是**「闸门一律放行」——负例对照 2ms 拒绝已排除该解释。
+  [B] **完整 TLS-over-ULA 建连 = BLOCKED（本机无法绑定/自达 ULA）**
+    真实原因（两条，均已实测）:
+      1. `sudo -n true` → `sudo: a password is required` ⇒ **无 root，无法
+         `ifconfig lo0 alias fd00::1`**，故 `[fd00::1]` 无本地监听者。
+      2. 本机唯一已配置 ULA = `fdfe:dcba:9876::1`（`utun1024`，POINTOPOINT，prefixlen 126）。
+         在其上绑定 HTTPS 夹具监听器**成功**（family=6，port=59701），
+         但 bridge 连接 30s 超时；**去掉 bridge 的对照实验**（同进程直接
+         https.get 自身地址，不经 bridge）同样 **ETIMEDOUT，5005ms**，18:42:35 EXIT=0。
+         ⇒ 超时是**本机该 ULA 地址不可自达（隧道路由）**，**不是 bridge 缺陷**。
+    故本项只主张「闸门放行 + 括号剥离生效」，**不主张 ULA 上的完整 TLS 往返**。
+  [C] **IPv4-mapped IPv6 = PASS（真机完整机制，非单测）**
+    `https://[::ffff:127.0.0.1]:8443` 经安装件 → 真实后端 8443 → 真实 TOC
+    total=50 / items=50（与真实季报 50 节目录一致），31ms，6993 字节。
+    ⇒ 括号剥离 + `mappedIpv4` 归一（bridge-core.mjs:37-45, :309-310）+ 真实 TLS 建连
+      + 真实 HTTP 往返 **全链在真机成立**。响应正文未收录（只记计数与字节数）。
+  未重证: LAN 表 / 3xx 拒绝 / 符号链接逃逸 / DNS pinning / 真实 TLS socket 单测
+    （headless 已覆盖，本波按 brief 未跑）。
+
+W2a-3 第 9 项 · 组合后 subagent.maxDepth 有效值
+  静态输入（只读实测，18:38 前后）:
+    $DSH_HOME/profiles/desktop/cordis.yml        内容 = `[]`（1 行）
+    $DSH_HOME/profiles/desktop/cordis.patch.yml  内容 = `[]`（4 行，含 3 行注释）
+    ⇒ **不存在用户/机器级 subagent 覆盖**，字段级产品默认注入条件成立
+      （profile.ts:1712-1719：`hooks.profilePatches === undefined` 且
+       `subagentConfig.maxDepth === undefined` 时补 `DESKTOP_SUBAGENT_MAX_DEPTH`）。
+    产品默认常量 = 2（profile.ts:114 注释 + :1576 `{ id:'subagent', config:{ maxDepth: DESKTOP_SUBAGENT_MAX_DEPTH } }`）。
+  运行时观测（承重）:
+    42 个会话日志的 delegationDepth 直方图 = {0:7, 1:20, 2:15}
+    parent=f63fd34e 的 **10 个子会话全部 delegationDepth=2**，创建成功
+    全库 `SubagentDepthError` / `depth exceeded` 字面命中 = **0**
+  ⇒ **派发当时有效上限 ≥ 2，未出现有效值 1 的降级**。
+  口径边界（诚实标注）: 本波**没有直接读到组合后那个数字**——日志内 `maxDepth` 字面
+    仅出现在 `user/message`(1) 与 `assistant/message`(3) 等**提示词/模型文本**记录里，
+    **不是系统配置记录**；profile 未持久化组合结果。故「有效值=2」是
+    **静态无覆盖 + 运行时 depth-2 成立 + 零深度错误** 三路合证，
+    **不是**对组合产物的一次直接读数。编辑器清空→立即派发的瞬态 1 场景本波**未构造=PENDING**。
+
+W2a-4 第 9 项 · 10 lane 逐条与 NO_ACTION 根因 —— 双盲未成立
+  父会话: f63fd34e（delegationDepth=1，parentSession=huaanwork-bd0ef12989b0bc20-9ed66782，
+    origin=subagent）；首条 request/header 工具数=26，其中 bridge 工具为
+    `mcp__fund-typo__f63fd34e__get_sections_text` 与 `…__get_sections_toc`；
+    含 `subagent` 工具；`subagent/catalog` 记录=**10**（= lane 数，非成员数）。
+  lane 表（+0800；bridge_calls = 名字含 section 的 tool/call 数；
+    mcp_in_header = 该 lane 全部 request/header 里 `mcp__*` 工具条目数）:
+    lane8    | depth | label                        | created      | lines | finish        | bridge_calls | mcp_in_header | host_tool_calls
+    b91fe731 |   2   | Lane A typo review           | 17:19:47.272 |  208  | error/NO_ACTION |      0       |       0       |  38
+    c8c3095a |   2   | Lane B typo review           | 17:19:47.272 |   31  | error/NO_ACTION |      0       |       0       |   2
+    439383d3 |   2   | Lane B typo review retry     | 17:20:01.860 |   21  | error/NO_ACTION |      0       |       0       |   0
+    7831ea89 |   2   | Lane B inline review         | 17:20:38.309 |   21  | **stop**        |      0       |       0       |   0
+    0e90c276 |   2   | Lane A inline review         | 17:21:21.964 |   21  | error/NO_ACTION |      0       |       0       |   0
+    eae92b5c |   2   | Lane A full read             | 17:21:53.154 |  106  | error/NO_ACTION |      0       |       0       |  16
+    a4dd6e8c |   2   | Lane A final review          | 17:23:03.314 |   21  | error/NO_ACTION |      0       |       0       |   0
+    5198aa81 |   2   | Independent verification lane| 17:23:34.430 |   21  | error/NO_ACTION |      0       |       0       |   0
+    8fbf8415 |   2   | Independent file review      | 17:24:16.364 |   29  | error/NO_ACTION |      0       |       0       |   1
+    5b872f3a |   2   | Second blind proofread       | 17:24:35.487 |   34  | error/NO_ACTION |      0       |       0       |   2
+    合计: lanes_ending_NO_ACTION=**9** lanes_not_NO_ACTION=**1**
+  ⇒ 与 wave 1a 携带结论一致：团队卡「派工 4 / 失败 0」是**成员级计数**；
+    真实 lane 数 10，9 个以 NO_ACTION 结束。**派发本身 10/10 成功**（无深度错误）。
+
+  根因链（逐环有取证落点，全部只读）:
+  (1) **lane 的模型工具面里没有 bridge 工具**：10 个 lane 的 request/header
+      `mcp__*` 条目数**全部为 0**；439383d3/7831ea89 的 header 工具数=22，
+      名单=[bash, call_host_tool, create_goal, edit, exit_plan_mode, get_goal,
+      git_branch, git_checkout, git_commit, git_diff, git_push, git_status,
+      glob, grep, propose_plan, read, request_input, screenshot, todo_write,
+      update_goal, web_fetch, write]——**无 get_sections_*、无 mcp__***。
+      对照父会话 f63fd34e header 工具数=26，**含**两个 `mcp__fund-typo__f63fd34e__*`。
+  (2) **lane 试图绕 `call_host_tool` 取 bridge，被血缘白名单拒绝**：
+      c8c3095a 两次 `call_host_tool`（目标 `fund-compliance__1bc00ea8` /
+      `fund-typo__f63fd34e`，action=list_tools）、eae92b5c 一次
+      `call_host_tool`（目标 `get_sections_text`）——三次 tool/result 均
+      `isError=true`，文本为 `huaanwork-policy: 智能体包链路会话不允许使用工具 call_host_tool`。
+      判定落点: dsh-plugin-huaanwork/src/huaanwork-guardrails/policy.ts:146-148
+      （`lineageAllow` 不含该名即 deny；:177-179 guard 层同形）。
+  (3) **白名单为何不含它**：`composeAgentPackageToolAllowList`
+      （src/huaanwork-host/agent-package/runtime.ts:168-188）只放入
+      read/read_file/glob/grep/bash(win:pwsh)/subagent + 条件性
+      agent_skill_run/agent_http + **本包 mcpNames**；注释逐字写明
+      「`call_host_tool` is never included.」。host.ts:1143-1147 把它赋给 `turnAllow`。
+  (4) **孙代不继承 MCP 附件（v1 设计）**：src/huaanwork-guardrails/skills.ts:1156-1185
+      的血缘分支（C4）注释逐字「不挂包运行时附件(v1);allow ∩ schemas 自然滤掉未挂载的运行时工具名」，
+      代码 `const allow = inherited.filter((name) => existing.includes(name))`。
+      lane 自身 schemas 无 `mcp__*` ⇒ 交集滤掉；`call_host_tool` 在 schemas 里但
+      不在 inherited 里 ⇒ 也被排除。**lane 因此没有任何经 bridge 取正文的能力**。
+  (5) **模型只产思考 → 判 NO_ACTION**：src/huaanwork-guardrails/model.ts:316-341
+      两次 attempt 后仍无工具调用与实质正文即
+      `finish.reason={kind:'error',failure:{code:'NO_ACTION'}}`。
+      439383d3 的 `assistant/attempt` stream 7 个 chunk 中仅 reasoning 块，
+      末尾 chunk 即该 error/NO_ACTION（模型响应原文未收录）。
+  (6) **唯一「完成」的 lane 也不是真扫描**：7831ea89（Lane B inline review）
+      finish=`stop`，`bridge_calls=0`、`host_tool_calls=0`，正文是一个
+      **单键 JSON 对象、键为 findings、值为空数组**（长度 **15** 字节；
+      原文未收录，此处只记结构与长度）——**纯提示词内联作答**，
+      未经 bridge 取过任何章节正文。
+  ⇒ **第 9 项判定：深度足够（有效上限 ≥2、10 lane 真实 depth-2 派发），
+    但「双盲」未成立**：两条 lane 都没有经 bridge 独立取证扫描；
+    9 个 NO_ACTION、1 个空 findings 内联作答。
+    **不得以 depth-2 子会话存在推断双盲成功**（wave 1a 携带结论在此被证实并定因）。
+  附带观测（交控制器，非本波判据）: b91fe731/eae92b5c 等 lane 用
+    read/grep/bash 读了工作区内**已存在的本地纯文本衍生物**（`report_2026Q1_text.txt` 等）
+    并做本地比对——`bash/read/grep/glob` **在继承白名单内**，
+    故 lane 层可绕开 bridge 走本地文本。这与第 3 项 ask 档位边界的口径有关，
+    本波按 brief 未重证第 3 项，仅登记事实。
+
+W2a-5 逐项判定（结果层 vs 机制层，显式区分）
+  第 5 项 · 握手 < 1s          **PASS（真机结果层 + 机制层：安装件 spawn→TCP→initialize 实测 92–95ms）**
+  第 5 项 · 字面 ULA 放行      **PASS（机制已证：闸门放行 + 括号剥离生效，负例对照排除一律放行）**
+  第 5 项 · ULA 完整 TLS 往返  **BLOCKED**（无 root 不能绑 fd00::1；唯一本机 ULA 隧道路由不可自达，已用无 bridge 对照实验定因）
+  第 5 项 · IPv4-mapped IPv6   **PASS（真机完整机制：真实后端真实 TOC 50/50）**
+  第 9 项 · 有效 maxDepth      **≥2 成立（三路合证）／组合产物直接读数 PENDING／编辑器清空瞬态 1 场景 PENDING**
+  第 9 项 · 双 lane 真实派发   **PASS（10 lane depth=2，零深度错误）**
+  第 9 项 · 双盲实质           **FAIL —「双盲未成立」**（0 次 bridge 取证；9 NO_ACTION + 1 空 findings）
+  第 8 项（后续波）            **PENDING**（本波未跑，按 brief 属后续波）
+
+W2a-6 可复跑提取件（已入仓，非仅 prose）
+  目录: docs/evidence/receipts/phase2-fullchain-2026-12-19/
+  (a) w2a-bridge-probe.mjs   99 行  sha256[:24]=6e7769dd78279dcd06169332
+      用法（每次 Bash 先 `source /tmp/fa-env.sh`）:
+        node docs/evidence/receipts/phase2-fullchain-2026-12-19/w2a-bridge-probe.mjs handshake
+        … fd00 | publicv6
+        PROBE_REPORT_ID=<真实 report_id> … mapped
+        ULA_ADDR=fdfe:dcba:9876::1 PROBE_KEY=<pem> PROBE_CERT=<pem> … ulareal
+      凭据一律从 env 读（CLIENT_KEY），**脚本内无任何明文 Key**；
+      ULA/负例腿用**低熵虚构占位串** `probe-placeholder-not-a-credential`
+      （**不带 `haw_ak_` 前缀、非 Key 形状**，避免密钥扫描误报；
+       `normalizeConfig` 只要求 apiKey 非空无空白，见 bridge-core.mjs:146，故占位串合法）。
+      输出仅 JSON 行：计时、端口、sha16、错误码、计数、字节数——
+      **不打印正文/quote/模型响应**。
+      夹具私钥/证书由 `openssl req -x509 -newkey rsa:2048 -nodes -days 1
+        -subj "/CN=fa-ula-probe" -addext "subjectAltName=IP:fdfe:dcba:9876::1"`
+        生成于 /tmp/fa-w2a-tls/（OPENSSL_EXIT=0，18:41），**未入仓**。
+  (b) w2a-lane-scan.py     75 行  sha256[:24]=411ad6e22d754147041be3c5
+      用法: DSH_HOME=… python3 …/w2a-lane-scan.py f63fd34e
+      只读 `zstd -dcq` 解压会话日志，打印 depth 直方图、lane 表、finish 原因、
+      bridge_calls/mcp_in_header 计数、父会话 bridge 工具名、深度错误命中。
+      **不打印正文/quote/模型响应**。
+  实跑与退出码（全部直接取 `$?`，zsh 不用 PIPESTATUS）:
+    18:41:19 handshake（/tmp 原件，首跑因裸 socket 解析 chunked 失败，改 node:http 后重跑）EXIT=0
+    18:41:31 handshake ×3                                    EXIT=0 / 0 / 0
+    18:41:36 fd00 / publicv6                                 EXIT=0 / 0
+    18:41:51 mapped                                          EXIT=0
+    18:41:56 ulareal                                         EXIT=0
+    18:42:35 无 bridge 自连对照（inline node --input-type=module）EXIT=0
+    18:43:55 python3 …/w2a-lane-scan.py f63fd34e（**已入仓件**）EXIT=0
+    18:44:01–18:44:37 五腿全部从**已入仓** w2a-bridge-probe.mjs 复跑
+             handshake/fd00/mapped/publicv6/ulareal          EXIT=0 ×5
+    18:44:43 shasum -a 256（4 件）                            EXIT=0
+    18:46:38–18:47:14 **定版复跑**：占位串改低熵虚构值 + 两件补末行换行后，
+             五腿再从已入仓件复跑，结论逐字同前（ECONNRESET 5018ms /
+             UNTRUSTED_TARGET 2ms / toc 50-50 6993B 27ms / REQUEST_TIMEOUT 30012ms）
+             handshake/fd00/mapped/publicv6/ulareal          EXIT=0 ×5
+    18:47:14 shasum -a 256（2 件定版件）                       EXIT=0
+  定版说明: W2a-1/W2a-2 表中数值取**首测**（18:41）；定版复跑（18:46）逐项同结论，
+    仅毫秒级抖动（握手 91–95ms、mapped callMs 27–37ms、fd00 callMs 5017–5018ms）。
+    两件套的 sha256 以**定版件**为准（上方 (a)/(b)）。
+  说明: 18:42:35 的自连对照命令行**未落盘为文件**，其形式已逐字记于 W2a-2[B]2
+    描述（同进程 https.get 自身 ULA 地址、rejectUnauthorized=false、timeout=5000）；
+    该行属**形式重建**，非逐字原件。其余命令均已落盘为 (a)/(b) 两件套。
+  DB 只读复核（18:41:44 EXIT=0）:
+    docker exec audit-postgres psql -U audit -d phase2_acceptance -Atc
+      "select id, status from report order by created_at"
+    → 3 行（20000000-…-0001|审核完成、20000000-…-0002|待审核、4b1a6a90-…|待复核）
+    本波**只读**，未写 DB；mapped 腿只调 get_sections_toc（只读端点）。
+
+W2a-7 裁定与边界声明（沿用控制器口径）
+  R1: **隔离 profile PASS ≠ 生产上架验收**。本波全部在 /tmp 隔离 profile 的临时构建上取，
+      未打包、未替换 /Applications、未做生产上架验收。
+  R3: 外部模型 + 真实季报是 **Owner 对规格第 31 行的显式 override**；
+      本波 mapped 腿访问真实后端真实季报目录（只读，正文未收录）。
+  R5: **无 Windows 机器、未做跨机验证**。本波全部 macOS arm64。
+  R7: 本波**未做任何人工 GUI 操作**，也**未声称 CDP 同源等价路径**——
+      第 5 项走**真实子进程 + 真实 loopback/ULA socket**，第 9 项走**只读会话日志 + 源码**，
+      两者都不是 GUI 通道，故不涉及 R7 的等价路径申辩。CDP 仅用于存活探测（9333=200）。
+
+W2a-8 自检
+  留活复核（18:44:43）: ps -o pid= -p 81584 → 81584 EXIT=0；
+    ps -o pid= -p 97060 → 97060 EXIT=0；
+    curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:9333/json/list → 200；
+    docker ps → audit-postgres|Up 2 hours、audit-redis|Up 2 hours。
+  未 stage/commit 既有 `M docs/superpowers/plans/2026-12-19-fund-report-phase2-code-review.md`
+    与 `?? docs/superpowers/plans/2026-12-19-fund-report-phase2-acceptance-execution.md`。
+  脱敏: 本节无 Key/token/私钥/JWT 值、无真实报告正文、无 quote 原文、无模型响应原文；
+    模型输出只以**长度/结构/错误码**记（唯一「完成」lane 的正文只记「单键 findings、
+    值空数组、长度 15」，不录原文）。
+  实测安全扫描（18:48:06 EXIT=0，全文口径）:
+    lines=1508 bytes=121372 ANSI=0 trailing_ws_lines=0 CR=0 single_final_newline=True
+    CLIENT_KEY 明文命中=**0** REVIEWER_KEY 明文命中=**0** DATABASE_URL 口令命中=**0**
+    Key 形状 `haw_ak_[A-Za-z0-9_-]{8,}` 命中=**0**；`Bearer <token>` 形状=**0**；`eyJ…` JWT 形状=**0**
+    `haw_ak_` **字面**命中=**7**（均为 wave 1b 自检脚本/口径描述与本节口径描述，非凭据）
+    `-----BEGIN` **字面**命中=**1**，落点 R:1245 = **wave 1b 自检脚本自身的计数表达式**；
+      **私钥块形状 `-----BEGIN … PRIVATE KEY-----` 命中=0** ⇒ 无 PEM 私钥入仓。
+    两件套脚本: trailing_ws=0 ANSI=0 末行换行=恰好 1 个 Key 形状命中=0。
+  空白门禁: cmd `FORCE_COLOR=0 NO_COLOR=1 node scripts/check-whitespace.mjs`
+    该脚本只覆盖已提交内容，故 EXIT 记于**提交之后**（见下方补记）。
