@@ -346,8 +346,8 @@ function isO(v){return v!==null&&typeof v==='object'&&!Array.isArray(v)}
 function ok(c,v){
 const t=c.type
 if(t&&!(t==='object'?isO(v):t==='array'?Array.isArray(v):t==='integer'?Number.isInteger(v):typeof v===t))return 0
-if(c.enum?!c.enum.includes(v):typeof v==='number'?c.minimum>v||c.maximum<v:typeof v==='string'?c.minLength&&!v.trim():0)return 0
-if(Array.isArray(v))return c.minItems>v.length||!v.every(x=>ok(c.items,x))?0:1
+if(c.enum?!c.enum.includes(v):typeof v==='number'?c.minimum>v||c.maximum<v:typeof v==='string'?(c.minLength&&!v.trim())||c.maxLength<[...v].length:0)return 0
+if(Array.isArray(v))return c.minItems>v.length||c.maxItems<v.length||!v.every(x=>ok(c.items,x))?0:1
 if(!isO(v))return 1
 for(const k of c.required||[])if(v[k]===undefined)return 0
 if(c.anyOf&&!c.anyOf.some(x=>ok(x,v)))return 0

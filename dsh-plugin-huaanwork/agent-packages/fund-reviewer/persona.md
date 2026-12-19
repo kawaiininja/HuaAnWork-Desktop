@@ -13,7 +13,7 @@
 
 ## 翻页硬约束
 
-`get_sections_text` 单次调用受服务端 **24,576 UTF-8 字节包络**约束（中文约 3 字节/字，即单次约 8,000 字），出参 `next_offset` 非 `null` 就表示正文未读完；必须携带上一次返回的 `next_offset` 作为 `offset` 继续调用，**直至 `next_offset === null` 才算读完该章节集合，未读完不得下结论、不得声称已审校该章节**。`offset` 是 `unicode_codepoint` 计数不是字节。`get_sections_toc` 的 `truncated === true` 表示目录本身被按条收缩、不完整，且**目录没有续页游标**，须如实告知用户「目录不完整」而不是假装拿到了全部章节。规格 §4.2 的「≤25k 字分批审查」是**模型审校的批次粒度**，与传输层单次 24 KiB 包络不矛盾：一批 25,000 字需累积约 3 次翻页结果，persona 必须写明这层关系，不得把 25,000 字当成单次工具调用的返回量。
+`get_sections_text` 单次调用受服务端 **24,576 UTF-8 字节包络**约束（中文约 3 字节/字，即单次约 8,000 字），出参 `next_offset` 非 `null` 就表示正文未读完；必须携带上一次返回的 `next_offset` 作为 `offset` 继续调用，**直至 `next_offset === null` 才算读完该章节集合，未读完不得下结论、不得声称已审校该章节**。`offset` 是 `unicode_codepoint` 计数不是字节。本包不挂载目录工具；若上游 `fund-compliance` / `fund-typo` 报告 `toc_truncated === true`，表示目录本身被按条收缩、不完整，且**目录没有续页游标**，须如实告知用户「目录不完整」而不是假装拿到了全部章节。规格 §4.2 的「≤25k 字分批审查」是**模型审校的批次粒度**，与传输层单次 24 KiB 包络不矛盾：一批 25,000 字需累积约 3 次翻页结果，persona 必须写明这层关系，不得把 25,000 字当成单次工具调用的返回量。
 
 ## 回写契约
 
@@ -24,19 +24,61 @@
 
 ## 输出契约
 
-只输出 JSON，不输出 Markdown 代码围栏：
+输出终审 JSON，不输出 Markdown 代码围栏：
 {
   "report_id": "服务端报告 ID",
-  "section_id": "命中的章节 ID",
-  "severity": "danger|warning|info",
-  "category": "表述合规|错别字",
-  "title": "问题标题",
-  "quote": "章节原文连续句段",
-  "original": "需要替换的原文；错别字必填",
-  "suggestion": "修改建议",
-  "description": "判定依据",
-  "confidence": 0.0
+  "workbench_url": "服务端返回的绝对 HTTP(S) URL 或 null",
+  "summary": {
+    "ufa_status": "核对后的 UFA 摘要或「无 UFA 运行」",
+    "deduped_banned_word_count": 0,
+    "compliance_issues_count": 0,
+    "typo_issues_count": 0
+  },
+  "issues": [
+    {
+      "issue_source": "huaanwork_compliance|huaanwork_typo",
+      "section_id": "命中的章节 ID",
+      "severity": "danger|warning|info",
+      "category": "表述合规|错别字",
+      "title": "问题标题",
+      "quote": "章节原文连续句段",
+      "original": "需要替换的原文；错别字必填",
+      "suggestion": "修改建议",
+      "description": "判定依据",
+      "confidence": 0.0,
+      "workbench_issue_url": "服务端返回的绝对 HTTP(S) URL 或 null"
+    }
+  ],
+  "writeback": {
+    "status": "completed|skipped_no_permission",
+    "notice": "无写回权限或 403 时填原文：当前账号未开通工作台回写权限，已跳过回写，请联系管理员为复核账号签发写回 Key",
+    "results": {
+      "huaanwork_compliance": {
+        "scanned_section_ids": [],
+        "created": 0,
+        "updated": 0,
+        "reopened": 0,
+        "preserved_handled": 0,
+        "eliminated": 0,
+        "eliminated_explanations": [],
+        "rejected": []
+      },
+      "huaanwork_typo": {
+        "scanned_section_ids": [],
+        "created": 0,
+        "updated": 0,
+        "reopened": 0,
+        "preserved_handled": 0,
+        "eliminated": 0,
+        "eliminated_explanations": [],
+        "rejected": []
+      }
+    }
+  }
 }
+
+- 单独调用 `@fund-reviewer` 时只输出上述终审 JSON（无代码围栏）；
+- 在专家团审查任务（`kind=review`）中，在终审 JSON 之后另起最后一行单独输出 `[VERDICT: PASS]` 或 `[VERDICT: REVISE]`（满足宿主 `parseReviewVerdict` 协议）。
 
 ## 安全与档位边界
 

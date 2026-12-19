@@ -5,7 +5,9 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import dns from 'node:dns'
 import https from 'node:https'
+import { BlockList, isIP } from 'node:net'
 import { fileURLToPath } from 'node:url'
 
 export const AUTOMATION_TIMEOUT_MS = 20000
@@ -19,7 +21,56 @@ const TRUNCATION_SUFFIX = '\n…（输出已截断）'
 const REINIT = '请重新运行 init-fund-audit-client.mjs 初始化'
 const MSG_REDIRECT = '服务端返回重定向响应，已拒绝跟随'
 const MSG_TOO_LARGE = '响应体超过 24576 字节上限，请使用分页或缩小请求范围'
+const UNTRUSTED_MESSAGE = '目标域名未解析到受信内网地址'
 const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url))
+
+const LAN = new BlockList()
+for (const [net, bits] of [['127.0.0.0', 8], ['10.0.0.0', 8], ['172.16.0.0', 12], ['192.168.0.0', 16], ['169.254.0.0', 16]]) {
+  LAN.addSubnet(net, bits, 'ipv4')
+}
+for (const [net, bits] of [['fe80::', 10], ['fc00::', 7]]) {
+  LAN.addSubnet(net, bits, 'ipv6')
+}
+LAN.addAddress('::1', 'ipv6')
+
+function hostnameOf(value) {
+  const url = value instanceof URL ? value : new URL(String(value))
+  const host = url.hostname.toLowerCase()
+  return host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host
+}
+
+function mappedIpv4(host) {
+  const dotted = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(host)
+  if (dotted) return dotted[1]
+  const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(host)
+  if (!hex) return null
+  const hi = parseInt(hex[1], 16)
+  const lo = parseInt(hex[2], 16)
+  return [hi >> 8, hi & 255, lo >> 8, lo & 255].join('.')
+}
+
+export function isLanAddress(address) {
+  if (typeof address !== 'string') return false
+  let ip = address.trim().toLowerCase()
+  if (ip.startsWith('[') && ip.endsWith(']')) ip = ip.slice(1, -1)
+  const zone = ip.indexOf('%')
+  if (zone !== -1) ip = ip.slice(0, zone)
+  ip = mappedIpv4(ip) ?? ip
+  const family = isIP(ip)
+  return family === 4 ? LAN.check(ip, 'ipv4') : family === 6 ? LAN.check(ip, 'ipv6') : false
+}
+
+export function isDefaultLanUrl(url) {
+  let parsed
+  try {
+    parsed = url instanceof URL ? url : new URL(String(url))
+  } catch {
+    return false
+  }
+  const host = hostnameOf(parsed)
+  if (!host) return false
+  return (host.length > 6 && host.endsWith('.local')) || isLanAddress(host)
+}
 
 const secrets = new Set()
 const profileDirs = new Set()
@@ -75,6 +126,43 @@ function scriptError(code, message) {
 }
 
 const configError = message => scriptError('CONFIG_INVALID', safeError(message))
+const untrustedError = () => scriptError('UNTRUSTED_TARGET', UNTRUSTED_MESSAGE)
+
+function pinnedLookup(hostname, options, callback) {
+  dns.lookup(hostname, { all: true, verbatim: true }, (error, addresses) => {
+    if (error) return callback(error)
+    if (!addresses || !addresses.length || addresses.some(item => !isLanAddress(item.address))) {
+      return callback(untrustedError())
+    }
+    const selected = addresses[0]
+    if (options && options.all) {
+      return callback(null, [{ address: selected.address, family: selected.family }])
+    }
+    return callback(null, selected.address, selected.family)
+  })
+}
+
+export function assertAllowedTargetUrl(url, allowLanHostname = false) {
+  let parsed
+  try {
+    parsed = url instanceof URL ? url : new URL(String(url))
+  } catch {
+    throw configError('apiBaseUrl 不是有效的 URL')
+  }
+  const hostname = hostnameOf(parsed)
+  if (!hostname) throw untrustedError()
+  const mapped = mappedIpv4(hostname)
+  const literalIp = isIP(mapped ?? hostname) !== 0 ? (mapped ?? hostname) : null
+  const lanDefault = isDefaultLanUrl(parsed)
+  if (literalIp) {
+    if (!lanDefault) throw untrustedError()
+    return { connectHost: literalIp, servername: undefined, lookup: undefined }
+  }
+  if ((lanDefault && hostname.endsWith('.local')) || (!lanDefault && allowLanHostname === true)) {
+    return { connectHost: hostname, servername: hostname, lookup: pinnedLookup }
+  }
+  throw untrustedError()
+}
 
 function sanitizeThrown(error) {
   const code = error && typeof error === 'object' && typeof error.code === 'string' && error.code
@@ -200,13 +288,16 @@ function decodeEnvelope(rawBody, status) {
 
 function wrapRequestError(error) {
   const code = error && typeof error === 'object' && typeof error.code === 'string' && error.code ? error.code : 'REQUEST_FAILED'
+  if (code === 'UNTRUSTED_TARGET' || (error && error.message === UNTRUSTED_MESSAGE)) {
+    return scriptError('UNTRUSTED_TARGET', UNTRUSTED_MESSAGE)
+  }
   if (code === 'REQUEST_TIMEOUT' || code === 'REDIRECT_REJECTED' || code === 'RESPONSE_TOO_LARGE') {
     return scriptError(code, safeError(error))
   }
   return scriptError(code, `无法连接基金审核服务：${safeError(error)}`)
 }
 
-function performRequest(url, config) {
+function performRequest(url, config, target) {
   return new Promise((resolve, reject) => {
     const controller = new AbortController()
     let settled = false
@@ -228,13 +319,21 @@ function performRequest(url, config) {
       Authorization: `Bearer ${config.apiKey}`,
       Host: url.host,
     }
+    const requestOptions = {
+      protocol: url.protocol,
+      hostname: target.connectHost,
+      port: url.port ? Number(url.port) : 443,
+      path: url.pathname + url.search,
+      method: 'GET',
+      headers,
+      signal: controller.signal,
+      rejectUnauthorized: !config.allowSelfSignedTls,
+      autoSelectFamily: false,
+    }
+    if (target.servername) requestOptions.servername = target.servername
+    if (target.lookup) requestOptions.lookup = target.lookup
     try {
-      request = https.request(url, {
-        method: 'GET',
-        headers,
-        signal: controller.signal,
-        rejectUnauthorized: !config.allowSelfSignedTls,
-      }, response => {
+      request = https.request(requestOptions, response => {
         const status = typeof response.statusCode === 'number' ? response.statusCode : 0
         if (status >= 300 && status < 400) {
           response.resume()
@@ -292,7 +391,8 @@ export async function getJson(routePath, options = {}) {
     if (url.origin !== base.origin || !url.pathname.startsWith(INTEGRATION_PREFIX)) {
       throw scriptError('INVALID_ROUTE', '集成请求路径无效')
     }
-    return await performRequest(url, config)
+    const target = assertAllowedTargetUrl(url, config.allowLanHostname)
+    return await performRequest(url, config, target)
   } catch (error) {
     throw sanitizeThrown(error)
   }

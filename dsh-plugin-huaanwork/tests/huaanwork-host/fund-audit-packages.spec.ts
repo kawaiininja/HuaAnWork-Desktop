@@ -52,24 +52,51 @@ const SHARED_PAGINATION_CONTRACT = [
   '必须携带上一次返回的 `next_offset` 作为 `offset` 继续调用',
   '**直至 `next_offset === null` 才算读完该章节集合，未读完不得下结论、不得声称已审校该章节**',
   '`offset` 是 `unicode_codepoint` 计数不是字节',
-  '`get_sections_toc` 的 `truncated === true` 表示目录本身被按条收缩、不完整，且**目录没有续页游标**',
   '须如实告知用户「目录不完整」',
   '一批 25,000 字需累积约 3 次翻页结果',
   '不得把 25,000 字当成单次工具调用的返回量',
 ]
 
-const OUTPUT_CONTRACT = [
-  '只输出 JSON，不输出 Markdown 代码围栏：',
+const TOC_CONSUMERS = ['fund-compliance', 'fund-typo'] as const
+
+const MULTI_ISSUE_OUTPUT_CONTRACT = [
+  '只输出 JSON，不输出 Markdown 代码围栏',
   '"report_id": "服务端报告 ID"',
+  '"scanned_section_ids": ["已读到 next_offset === null 的章节 ID"]',
+  '"toc_truncated": false',
+  '"issues": [',
   '"section_id": "命中的章节 ID"',
   '"severity": "danger|warning|info"',
-  '"category": "表述合规|错别字"',
   '"title": "问题标题"',
   '"quote": "章节原文连续句段"',
-  '"original": "需要替换的原文；错别字必填"',
+  '"original": "需要替换的原文',
   '"suggestion": "修改建议"',
   '"description": "判定依据"',
   '"confidence": 0.0',
+  '"notes":',
+]
+
+const REVIEWER_OUTPUT_CONTRACT = [
+  '输出终审 JSON，不输出 Markdown 代码围栏：',
+  '"report_id": "服务端报告 ID"',
+  '"workbench_url": "服务端返回的绝对 HTTP(S) URL 或 null"',
+  '"summary": {',
+  '"ufa_status":',
+  '"deduped_banned_word_count": 0',
+  '"issues": [',
+  '"issue_source": "huaanwork_compliance|huaanwork_typo"',
+  '"workbench_issue_url": "服务端返回的绝对 HTTP(S) URL 或 null"',
+  '"writeback": {',
+  '"status": "completed|skipped_no_permission"',
+  '"notice":',
+  '"results": {',
+  '"huaanwork_compliance": {',
+  '"huaanwork_typo": {',
+  '"eliminated_explanations": []',
+  '"rejected": []',
+  '[VERDICT: PASS]',
+  '[VERDICT: REVISE]',
+  'parseReviewVerdict',
 ]
 
 const RECON_STANDALONE_JSON =
@@ -235,27 +262,43 @@ describe('fund audit agent packages', () => {
       expect(persona).toContain('next_offset')
       expect(persona).toContain('24,576')
     }
+    for (const slug of TOC_CONSUMERS) {
+      expect(personaOf(slug)).toContain('`get_sections_toc` 的 `truncated === true` 表示目录本身被按条收缩、不完整，且**目录没有续页游标**')
+    }
     expect(personaOf('fund-typo')).toContain('maxDepth')
     expect(personaOf('fund-compliance')).toContain('kb_search')
     const reviewer = personaOf('fund-reviewer')
     expect(reviewer).toContain('scanned_section_ids')
     expect(reviewer).toContain('已消除')
+    expect(reviewer).toContain('toc_truncated === true')
+    expect(reviewer).not.toContain('get_sections_toc')
   })
 
-  it('repeats the pagination contract in the three content-consuming skills', () => {
+  it('repeats the pagination contract in the three content-consuming skills and keeps get_sections_toc off fund-reviewer', () => {
     for (const slug of CONTENT_CONSUMERS) {
       const skill = skillOf(slug)
-      for (const literal of ['get_sections_toc', 'get_sections_text', 'next_offset', '24,576', 'unicode_codepoint', '目录不完整']) {
+      for (const literal of ['get_sections_text', 'next_offset', '24,576', 'unicode_codepoint', '目录不完整']) {
         expect(skill).toContain(literal)
       }
     }
+    for (const slug of TOC_CONSUMERS) {
+      expect(skillOf(slug)).toContain('get_sections_toc')
+    }
+    expect(skillOf('fund-reviewer')).toContain('toc_truncated === true')
+    expect(skillOf('fund-reviewer')).not.toContain('get_sections_toc')
   })
 
-  it('embeds the executable JSON issue contract in the three text-audit prompts', () => {
-    for (const slug of CONTENT_CONSUMERS) {
+  it('embeds multi-issue and final-review JSON envelope contracts in the three text-audit prompts', () => {
+    for (const slug of TOC_CONSUMERS) {
+      const expectedCategory = slug === 'fund-compliance' ? '"category": "表述合规"' : '"category": "错别字"'
       for (const text of [personaOf(slug), skillOf(slug)]) {
-        for (const literal of OUTPUT_CONTRACT) expect(text).toContain(literal)
+        for (const literal of MULTI_ISSUE_OUTPUT_CONTRACT) expect(text).toContain(literal)
+        expect(text).toContain(expectedCategory)
+        expect(text).toContain('"issues": []')
       }
+    }
+    for (const text of [personaOf('fund-reviewer'), skillOf('fund-reviewer')]) {
+      for (const literal of REVIEWER_OUTPUT_CONTRACT) expect(text).toContain(literal)
     }
   })
 

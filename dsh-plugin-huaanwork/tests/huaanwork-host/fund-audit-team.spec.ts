@@ -994,6 +994,36 @@ describe('fund audit KB corpus exporter', () => {
       /HTTPS/,
     ],
     [
+      'literal public IP apiBaseUrl',
+      (env) => {
+        const raw = JSON.parse(readFileSync(env.adminConfigPath, 'utf8')) as Record<string, unknown>
+        writeFileSync(env.adminConfigPath, JSON.stringify({ ...raw, apiBaseUrl: 'https://8.8.8.8:8443', allowLanHostname: false }))
+        chmodSync(env.adminConfigPath, 0o600)
+        return env.args
+      },
+      /受信内网地址/,
+    ],
+    [
+      'literal public IP apiBaseUrl even with allowLanHostname',
+      (env) => {
+        const raw = JSON.parse(readFileSync(env.adminConfigPath, 'utf8')) as Record<string, unknown>
+        writeFileSync(env.adminConfigPath, JSON.stringify({ ...raw, apiBaseUrl: 'https://8.8.8.8:8443', allowLanHostname: true }))
+        chmodSync(env.adminConfigPath, 0o600)
+        return env.args
+      },
+      /受信内网地址/,
+    ],
+    [
+      'ordinary hostname without allowLanHostname',
+      (env) => {
+        const raw = JSON.parse(readFileSync(env.adminConfigPath, 'utf8')) as Record<string, unknown>
+        writeFileSync(env.adminConfigPath, JSON.stringify({ ...raw, apiBaseUrl: 'https://fund.internal:8443', allowLanHostname: false }))
+        chmodSync(env.adminConfigPath, 0o600)
+        return env.args
+      },
+      /受信内网地址/,
+    ],
+    [
       'unknown flag',
       (env) => [...env.args, '--bogus'],
       /未知参数/,

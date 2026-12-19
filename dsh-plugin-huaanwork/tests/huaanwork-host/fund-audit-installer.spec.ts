@@ -328,9 +328,9 @@ describe('fund audit installer', () => {
     expect(builtIn.map(item => item.name)).toEqual(['每日投研早报', '周报草稿', '目录整理', '数据巡检', 'CI 状态汇总', '下载归档'])
   })
 
-  it('installs separate reviewer and client credentials with 0600 and reviewer guidance', () => {
-    const profile = makeTempProfile('fund-reviewer-')
-    const result = runInstaller(baseArgs(profile, 'https://192.168.1.20:8443', 'reviewer'), {
+  it.each(['reviewer', 'rule_admin', 'admin'])('installs separate reviewer and client credentials with 0600 for %s', role => {
+    const profile = makeTempProfile(`fund-${role}-dual-`)
+    const result = runInstaller(baseArgs(profile, 'https://192.168.1.20:8443', role), {
       FUND_AUDIT_API_KEY: 'haw_ak_client_key',
       FUND_AUDIT_REVIEWER_API_KEY: 'haw_ak_reviewer_key',
     })
@@ -348,24 +348,26 @@ describe('fund audit installer', () => {
     expect(client.apiKey).toBe('haw_ak_client_key')
     expect(reviewer.apiKey).toBe('haw_ak_reviewer_key')
     expect(client.apiKey).not.toBe(reviewer.apiKey)
-    expect(client.role).toBe('reviewer')
-    expect(reviewer.role).toBe('reviewer')
+    expect(client.role).toBe(role)
+    expect(reviewer.role).toBe(role)
     for (const config of [client, reviewer]) {
       expect(config.expires_at).toBeUndefined()
       expect(config.expiresAt).toBeUndefined()
     }
     expect(result.stdout).toContain('write_external_issues')
-    expect(result.stdout).toContain('不能导出 KB')
-    expect(result.stdout).toContain('memory:read 需 ≥3')
     expect(result.stdout).toContain('30 天')
+    if (role === 'reviewer') {
+      expect(result.stdout).toContain('不能导出 KB')
+      expect(result.stdout).toContain('memory:read 需 ≥3')
+    }
     expect(result.stdout).not.toContain('haw_ak_client_key')
     expect(result.stdout).not.toContain('haw_ak_reviewer_key')
     expect(result.stderr).not.toContain('haw_ak_')
   })
 
-  it('warns but still installs the client config when the reviewer key is absent', () => {
-    const profile = makeTempProfile('fund-reviewer-fallback-')
-    const result = runInstaller(baseArgs(profile, 'https://192.168.1.20:8443', 'reviewer'), {
+  it.each(['reviewer', 'rule_admin', 'admin'])('warns but still installs the client config when the reviewer key is absent for %s', role => {
+    const profile = makeTempProfile(`fund-${role}-fallback-`)
+    const result = runInstaller(baseArgs(profile, 'https://192.168.1.20:8443', role), {
       FUND_AUDIT_API_KEY: 'haw_ak_client_key',
     })
     expect(result.status).toBe(0)
@@ -377,9 +379,9 @@ describe('fund audit installer', () => {
     expect(combined).not.toContain('haw_ak_client_key')
   })
 
-  it('never writes a reviewer credential file for non-reviewer roles', () => {
-    const profile = makeTempProfile('fund-auditor-only-')
-    const result = runInstaller(baseArgs(profile, 'https://192.168.1.20:8443', 'auditor'), {
+  it.each(['auditor', 'fund_accountant'])('never writes a reviewer credential file for level-1 role %s', role => {
+    const profile = makeTempProfile(`fund-${role}-only-`)
+    const result = runInstaller(baseArgs(profile, 'https://192.168.1.20:8443', role), {
       FUND_AUDIT_API_KEY: 'haw_ak_client_key',
       FUND_AUDIT_REVIEWER_API_KEY: 'haw_ak_reviewer_key',
     })
@@ -388,6 +390,38 @@ describe('fund audit installer', () => {
     expect(existsSync(join(profile, 'fund-audit-reviewer.json'))).toBe(false)
     const client = JSON.parse(readFileSync(join(profile, 'fund-audit-client.json'), 'utf8')) as Record<string, unknown>
     expect(client.apiKey).toBe('haw_ak_client_key')
+  })
+
+  it.each<[string, string[]]>([
+    ['literal public IP', ['--api-base-url', 'https://8.8.8.8:8443']],
+    ['literal public IP even with --allow-lan-hostname', ['--api-base-url', 'https://8.8.8.8:8443', '--allow-lan-hostname']],
+    ['IPv4-mapped public IP', ['--api-base-url', 'https://[::ffff:8.8.8.8]:8443', '--allow-lan-hostname']],
+    ['ordinary hostname without --allow-lan-hostname', ['--api-base-url', 'https://fund.internal:8443']],
+    ['localhost without --allow-lan-hostname', ['--api-base-url', 'https://localhost:8443']],
+  ])('rejects untrusted apiBaseUrl before writing any files: %s', (_name, urlArgs) => {
+    const profile = makeTempProfile('fund-untrusted-url-')
+    const result = runInstaller(['--profile-dir', profile, '--role', 'auditor', ...urlArgs], {
+      FUND_AUDIT_API_KEY: 'haw_ak_test_only',
+    })
+    expect(result.status).not.toBe(0)
+    expect(result.stderr).toContain('目标域名未解析到受信内网地址')
+    expect(result.stderr).not.toContain('haw_ak_')
+    expect(existsSync(join(profile, 'fund-audit-client.json'))).toBe(false)
+    expect(existsSync(join(profile, 'scripts'))).toBe(false)
+  })
+
+  it.each<[string, string[], boolean]>([
+    ['ordinary hostname with --allow-lan-hostname', ['--api-base-url', 'https://fund.internal:8443', '--allow-lan-hostname'], true],
+    ['.local hostname by default', ['--api-base-url', 'https://fund.local:8443'], false],
+    ['IPv6 ULA literal by default', ['--api-base-url', 'https://[fd00::1]:8443'], false],
+  ])('accepts LAN-policy-compliant apiBaseUrl: %s', (_name, urlArgs, expectedAllowLan) => {
+    const profile = makeTempProfile('fund-lan-url-')
+    const result = runInstaller(['--profile-dir', profile, '--role', 'auditor', ...urlArgs], {
+      FUND_AUDIT_API_KEY: 'haw_ak_test_only',
+    })
+    expect(result.status).toBe(0)
+    const config = JSON.parse(readFileSync(join(profile, 'fund-audit-client.json'), 'utf8')) as Record<string, unknown>
+    expect(config.allowLanHostname).toBe(expectedAllowLan)
   })
 
   it.each<[string, string[]]>([

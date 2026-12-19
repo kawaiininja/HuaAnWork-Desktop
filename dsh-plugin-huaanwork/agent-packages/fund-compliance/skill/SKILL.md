@@ -18,18 +18,25 @@ description: 按五大维度审校基金定期报告文字表述，输出带连�
 3. **分批五维审校**：按合规性、严谨性、一致性、完整性、明确性五维度逐批审校，每批 ≤25,000 字——这是模型审校的批次粒度，一批 25,000 字需累积约 3 次翻页结果，不得把 25,000 字当成单次工具调用的返回量。可用 `get_report_summary` 与 `query_audit_issues` 补充上下文与既有问题，避免重复。
 4. **Quote 纪律**：每项问题必须给出 `section_id` 与 `quote`，`quote` 是该章节原文中连续且不少于 8 字（≥8 字）的逐字句段；无法逐字引用时不报。
 5. **法规依据**：需要法规依据时，先用 `kb_search` 检索本回合已挂载的 HuaAnWork 法规知识库（`KB_QUERY_TOOLS` 之一，只读），再据命中内容作答；未挂载知识库时如实说明「未挂载法规库，仅按通用规范判断」，不得虚构法规条文。法规语料需由操作者挂载为知识库后才可检索。
-6. **输出**：只输出 JSON，不输出 Markdown 代码围栏：
+6. **输出**：只输出 JSON，不输出 Markdown 代码围栏（零发现时返回 `"issues": []`）：
 {
   "report_id": "服务端报告 ID",
-  "section_id": "命中的章节 ID",
-  "severity": "danger|warning|info",
-  "category": "表述合规|错别字",
-  "title": "问题标题",
-  "quote": "章节原文连续句段",
-  "original": "需要替换的原文；错别字必填",
-  "suggestion": "修改建议",
-  "description": "判定依据",
-  "confidence": 0.0
+  "scanned_section_ids": ["已读到 next_offset === null 的章节 ID"],
+  "toc_truncated": false,
+  "issues": [
+    {
+      "section_id": "命中的章节 ID",
+      "severity": "danger|warning|info",
+      "category": "表述合规",
+      "title": "问题标题",
+      "quote": "章节原文连续句段",
+      "original": "需要替换的原文；可选",
+      "suggestion": "修改建议",
+      "description": "判定依据",
+      "confidence": 0.0
+    }
+  ],
+  "notes": "可选说明（如未挂载法规库提示或目录不完整提示）"
 }
 
 ## 安全与档位边界

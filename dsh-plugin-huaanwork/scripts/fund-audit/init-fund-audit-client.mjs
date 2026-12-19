@@ -15,6 +15,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { assertAllowedTargetUrl } from './fund-audit-script-common.mjs'
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
 const PLUGIN_ROOT = path.resolve(SCRIPT_DIR, '..', '..')
@@ -143,7 +144,7 @@ function defaultProfileDir() {
   return path.join(os.homedir(), '.huaanwork', 'profiles', 'desktop')
 }
 
-function validateApiBaseUrl(value) {
+function validateApiBaseUrl(value, allowLanHostname = false) {
   if (typeof value !== 'string' || !value.trim()) throw cliError('缺少 --api-base-url 参数')
   const text = value.trim()
   let url
@@ -155,6 +156,17 @@ function validateApiBaseUrl(value) {
   if (url.protocol !== 'https:') throw cliError('apiBaseUrl 必须使用 HTTPS 协议')
   if (url.username || url.password) throw cliError('apiBaseUrl 不得包含凭据')
   if (url.pathname !== '/' || url.search || url.hash || /[?#]/.test(text)) throw cliError('apiBaseUrl 必须为纯 origin')
+  try {
+    assertAllowedTargetUrl(url, allowLanHostname)
+  } catch (error) {
+    if (error && error.code === 'UNTRUSTED_TARGET') {
+      const hint = allowLanHostname
+        ? '字面公网 IP 一律拒绝，即使已开启 --allow-lan-hostname'
+        : '默认仅放行字面内网 IP 与 .local 域名；如确需使用企业内网域名，请显式传入 --allow-lan-hostname'
+      throw cliError(`目标域名未解析到受信内网地址（${hint}）`)
+    }
+    throw error
+  }
   return url.origin
 }
 
@@ -385,7 +397,7 @@ function main() {
   if (!['node', 'shell', 'pwsh'].includes(options.scriptRuntime)) {
     throw cliError('--script-runtime 必须为 node、shell 或 pwsh 之一')
   }
-  const apiBaseUrl = validateApiBaseUrl(options.apiBaseUrl)
+  const apiBaseUrl = validateApiBaseUrl(options.apiBaseUrl, options.allowLanHostname)
   const webBaseUrl = validateWebBaseUrl(options.webBaseUrl)
 
   const profileDir = path.resolve(options.profileDir ?? defaultProfileDir())
@@ -409,15 +421,16 @@ function main() {
     knownSecrets.add(rawReviewerKey)
     knownSecrets.add(rawReviewerKey.trim())
   }
+  const roleInfo = ROLE_INFO[options.role]
+  const canWriteBack = roleInfo.level >= 2
   const apiKey = typeof rawClientKey === 'string' ? rawClientKey.trim() : ''
   if (!apiKey) throw cliError('缺少环境变量 FUND_AUDIT_API_KEY，请先由操作者在服务端签发 Key 并通过环境变量传入')
   if (/\s/.test(apiKey)) throw cliError('FUND_AUDIT_API_KEY 不得包含空白字符')
   let reviewerKey = null
-  if (options.role === 'reviewer' && typeof rawReviewerKey === 'string' && rawReviewerKey.trim()) {
+  if (canWriteBack && typeof rawReviewerKey === 'string' && rawReviewerKey.trim()) {
     reviewerKey = rawReviewerKey.trim()
     if (/\s/.test(reviewerKey)) throw cliError('FUND_AUDIT_REVIEWER_API_KEY 不得包含空白字符')
   }
-  const roleInfo = ROLE_INFO[options.role]
   const warnings = []
   if (!apiKey.startsWith('haw_ak_')) {
     warnings.push('警告：FUND_AUDIT_API_KEY 不是以服务端约定的密钥前缀开头，请确认这是服务端签发的集成 API Key；若 Key 无效或 scope 与角色不符，服务端将按 401/403 拒绝（权限由服务端裁决）。')
@@ -436,11 +449,11 @@ function main() {
     display: CLIENT_FILE,
     config: buildConfig(options.role, apiKey, apiBaseUrl, webBaseUrl, options.allowSelfSignedTls, options.allowLanHostname),
   }]
-  if (options.role === 'reviewer' && reviewerKey) {
+  if (canWriteBack && reviewerKey) {
     configTargets.push({
       filePath: reviewerPath,
       display: REVIEWER_FILE,
-      config: buildConfig('reviewer', reviewerKey, apiBaseUrl, webBaseUrl, options.allowSelfSignedTls, options.allowLanHostname),
+      config: buildConfig(options.role, reviewerKey, apiBaseUrl, webBaseUrl, options.allowSelfSignedTls, options.allowLanHostname),
     })
   }
 
@@ -535,10 +548,10 @@ function main() {
   lines.push(`角色：${options.role}（层级 ${roleInfo.level}）`)
   lines.push(`角色能力：可用：${roleInfo.can}；不可用：${roleInfo.cannot}`)
   lines.push('说明：--role 仅用于安装记录与签发 Key 时的 scope 预检提示，不是签发权限，也不会改变服务端 Key 的实际 scope。')
-  if (options.role === 'reviewer' && reviewerKey) {
+  if (canWriteBack && reviewerKey) {
     lines.push('提示：请在服务端签发 Reviewer Key 时将其有效期设为 30 天；安装器不能也不得伪造服务端 expires_at。')
   }
-  if (options.role === 'reviewer' && !reviewerKey) {
+  if (canWriteBack && !reviewerKey) {
     lines.push('警告：未提供 FUND_AUDIT_REVIEWER_API_KEY，fund-reviewer 将回退使用 client Key；若 client Key 缺少 issues:write_external scope（需角色等级 ≥2），回写会被服务端 403 拒绝。')
     if (fs.existsSync(reviewerPath)) {
       lines.push('警告：已有 fund-audit-reviewer.json 仍然保留，fund-reviewer 会优先读取该旧文件；如需更新请传入 FUND_AUDIT_REVIEWER_API_KEY 并加 --force。')

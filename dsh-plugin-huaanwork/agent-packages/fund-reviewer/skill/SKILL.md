@@ -14,24 +14,66 @@ description: 独立终审定期报告审计结果、抽检原文引用并回写�
 ## 终审流程
 
 1. **核对统计**：用 `get_report_summary`、`get_ufa_summary`、`query_audit_issues` 核对 `fund-recon`/`fund-compliance`/`fund-typo` 的统计与问题总数；`get_ufa_summary` 的 `available:false` 须如实写「无 UFA 运行」，不得渲染成「通过 0 / 失败 0」。
-2. **抽检 quote（翻页读完整正文）**：用 `get_sections_text` 读正文时，同受 **24,576 UTF-8 字节包络**约束；出参 `next_offset` 非 `null` 表示未读完，必须携带上一次的 `next_offset` 作为 `offset` 继续调用，直至 `next_offset === null` 才算读完该章节集合。抽检同样要按翻页读完整正文，不能只读第一页就断言 quote 不存在；`offset` 是 `unicode_codepoint` 计数不是字节。`get_sections_toc` 的 `truncated === true` 时如实告知「目录不完整」。
+2. **抽检 quote（翻页读完整正文）**：用 `get_sections_text` 读正文时，同受 **24,576 UTF-8 字节包络**约束；出参 `next_offset` 非 `null` 表示未读完，必须携带上一次的 `next_offset` 作为 `offset` 继续调用，直至 `next_offset === null` 才算读完该章节集合。抽检同样要按翻页读完整正文，不能只读第一页就断言 quote 不存在；`offset` 是 `unicode_codepoint` 计数不是字节。本包不挂载目录工具；若上游报告 `toc_truncated === true`，须如实告知「目录不完整」。
 3. **去除与 banned_word 重复项**：去重键是服务端 `title` 以 **`禁用词：`** 开头（`result_aggregator.py`/`text_banned_word_hits.py` 的 `title=f"禁用词：{word.name}"`）；命中该前缀的条目直接去除，不得自造匹配规则。
 4. **回写前完整性前置**：`write_external_issues` 分 `huaanwork_compliance`、`huaanwork_typo` 两次提交（`issue_source` 分别取值，`sync_mode: "diff"`，`report_id` 用于定位，另带 `scanned_section_ids`、`agent_run_ref`、`issues[]`）。**`scanned_section_ids` 只允许列入已按 `next_offset` 读到 `null` 的章节**；未读完的章节一律不列入，否则服务端 diff 会把该章节既有「待处理」问题置为「已消除」，造成数据丢失。
 5. **回报与复核**：回写后必须回报 `created`/`updated`/`reopened`/`preserved_handled`/`eliminated` 与 `rejected[]` 明细；`eliminated` 非 0 时逐条说明被消除的问题为何本批未命中。
 6. **无权限降级**：无 reviewer 配置或服务端返回 403 时，保留完整终审 JSON，并输出原文「当前账号未开通工作台回写权限，已跳过回写，请联系管理员为复核账号签发写回 Key」。
-7. **输出**：只输出 JSON，不输出 Markdown 代码围栏：
+7. **输出**：输出终审 JSON，不输出 Markdown 代码围栏：
 {
   "report_id": "服务端报告 ID",
-  "section_id": "命中的章节 ID",
-  "severity": "danger|warning|info",
-  "category": "表述合规|错别字",
-  "title": "问题标题",
-  "quote": "章节原文连续句段",
-  "original": "需要替换的原文；错别字必填",
-  "suggestion": "修改建议",
-  "description": "判定依据",
-  "confidence": 0.0
+  "workbench_url": "服务端返回的绝对 HTTP(S) URL 或 null",
+  "summary": {
+    "ufa_status": "核对后的 UFA 摘要或「无 UFA 运行」",
+    "deduped_banned_word_count": 0,
+    "compliance_issues_count": 0,
+    "typo_issues_count": 0
+  },
+  "issues": [
+    {
+      "issue_source": "huaanwork_compliance|huaanwork_typo",
+      "section_id": "命中的章节 ID",
+      "severity": "danger|warning|info",
+      "category": "表述合规|错别字",
+      "title": "问题标题",
+      "quote": "章节原文连续句段",
+      "original": "需要替换的原文；错别字必填",
+      "suggestion": "修改建议",
+      "description": "判定依据",
+      "confidence": 0.0,
+      "workbench_issue_url": "服务端返回的绝对 HTTP(S) URL 或 null"
+    }
+  ],
+  "writeback": {
+    "status": "completed|skipped_no_permission",
+    "notice": "无写回权限或 403 时填原文：当前账号未开通工作台回写权限，已跳过回写，请联系管理员为复核账号签发写回 Key",
+    "results": {
+      "huaanwork_compliance": {
+        "scanned_section_ids": [],
+        "created": 0,
+        "updated": 0,
+        "reopened": 0,
+        "preserved_handled": 0,
+        "eliminated": 0,
+        "eliminated_explanations": [],
+        "rejected": []
+      },
+      "huaanwork_typo": {
+        "scanned_section_ids": [],
+        "created": 0,
+        "updated": 0,
+        "reopened": 0,
+        "preserved_handled": 0,
+        "eliminated": 0,
+        "eliminated_explanations": [],
+        "rejected": []
+      }
+    }
+  }
 }
+
+- 单独调用 `@fund-reviewer` 时只输出上述终审 JSON（无代码围栏）；
+- 在专家团审查任务（`kind=review`）中，在终审 JSON 之后另起最后一行单独输出 `[VERDICT: PASS]` 或 `[VERDICT: REVISE]`（满足宿主 `parseReviewVerdict` 协议）。
 
 ## 安全与档位边界
 

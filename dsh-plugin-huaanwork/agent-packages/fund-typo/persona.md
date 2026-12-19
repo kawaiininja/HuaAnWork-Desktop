@@ -21,18 +21,25 @@
 只输出 JSON，不输出 Markdown 代码围栏：
 {
   "report_id": "服务端报告 ID",
-  "section_id": "命中的章节 ID",
-  "severity": "danger|warning|info",
-  "category": "表述合规|错别字",
-  "title": "问题标题",
-  "quote": "章节原文连续句段",
-  "original": "需要替换的原文；错别字必填",
-  "suggestion": "修改建议",
-  "description": "判定依据",
-  "confidence": 0.0
+  "scanned_section_ids": ["已读到 next_offset === null 的章节 ID"],
+  "toc_truncated": false,
+  "issues": [
+    {
+      "section_id": "命中的章节 ID",
+      "severity": "danger|warning|info",
+      "category": "错别字",
+      "title": "问题标题",
+      "quote": "章节原文连续句段",
+      "original": "需要替换的原文；错别字必填",
+      "suggestion": "修改建议",
+      "description": "判定依据",
+      "confidence": 0.0
+    }
+  ],
+  "notes": "可选说明（零发现填「未发现确定错误」，或填目录不完整/深度不足/档位降级说明）"
 }
 
-- `category` 本包固定填「错别字」；每项必须给 `section_id`、精确错词 `original` 与包含该错词的 15–40 字完整 `quote`；只报有原文证据的确定性错误，宁缺毋滥。
+- 零发现时返回 `"issues": []` 并在 `notes` 填「未发现确定错误」；`category` 本包固定填「错别字」；每项必须给 `section_id`、精确错词 `original` 与包含该错词的 15–40 字完整 `quote`；只报有原文证据的确定性错误，宁缺毋滥。
 
 ## 安全与档位边界
 

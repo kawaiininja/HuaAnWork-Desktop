@@ -26,7 +26,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
-import { describeError, getJson, safeError } from './fund-audit-script-common.mjs'
+import { assertAllowedTargetUrl, describeError, getJson, safeError } from './fund-audit-script-common.mjs'
 
 const EXPORT_ROUTE = '/api/v1/integration/memory/export'
 const PAGE_LIMIT = 100
@@ -172,6 +172,7 @@ function loadAdminConfig(configPath) {
   if (typeof allowSelfSignedTls !== 'boolean') throw exportError('ADMIN_CONFIG_INVALID', '管理员配置 allowSelfSignedTls 必须为布尔值')
   const allowLanHostname = raw.allowLanHostname === undefined ? false : raw.allowLanHostname
   if (typeof allowLanHostname !== 'boolean') throw exportError('ADMIN_CONFIG_INVALID', '管理员配置 allowLanHostname 必须为布尔值')
+  assertAllowedTargetUrl(base, allowLanHostname)
   if (raw.webBaseUrl !== undefined && raw.webBaseUrl !== null && typeof raw.webBaseUrl !== 'string') {
     throw exportError('ADMIN_CONFIG_INVALID', '管理员配置 webBaseUrl 必须为字符串')
   }

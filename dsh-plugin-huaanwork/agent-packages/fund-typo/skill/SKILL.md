@@ -28,7 +28,7 @@ description: 定期报告错别字七类规则双盲检测与仲裁
    - 双路一致 ⇒ 高置信收录（置信度=双路一致）。
    - 单路报告 ⇒ 回读原文上下文裁决：成立则收录并标「仲裁」；不成立则丢弃。
    - 两路冲突（同位置不同建议）⇒ 回读原文给出裁定。
-6. **输出**：按章节输出问题 JSON（见下方「主会话输出契约」）：每项必须给 `section_id`、精确错词 `original` 与包含该错词的 15–40 字完整 `quote`（章节原文中连续的完整句段，长度 15–40 字）。零发现时如实输出「未发现确定错误」。对话输出为主；仅当用户明确要求落盘报告文件时，按系统使用**单条简单命令**（不用 `&&`、管道）写入工作区内目标路径（仅 `smart/full` 档可执行；`ask` 档被拒时回退对话输出并如实告知原因）；不引入 python 等外部依赖。
+6. **输出**：按章节汇总问题并输出 JSON（见下方「主会话输出契约」）：每项必须给 `section_id`、精确错词 `original` 与包含该错词的 15–40 字完整 `quote`（章节原文中连续的完整句段，长度 15–40 字）。零发现时返回 `"issues": []` 并在 `notes` 填「未发现确定错误」。对话输出为主；仅当用户明确要求落盘报告文件时，按系统使用**单条简单命令**（不用 `&&`、管道）写入工作区内目标路径（仅 `smart/full` 档可执行；`ask` 档被拒时回退对话输出并如实告知原因）；不引入 python 等外部依赖。
 
 ## 本地 DOCX 回退（仅 `smart/full` 档；未提供 `report_id` 时）
 
@@ -139,18 +139,25 @@ $text = [System.Net.WebUtility]::HtmlDecode($text)
 主会话仲裁后只输出 JSON，不输出 Markdown 代码围栏：
 {
   "report_id": "服务端报告 ID",
-  "section_id": "命中的章节 ID",
-  "severity": "danger|warning|info",
-  "category": "表述合规|错别字",
-  "title": "问题标题",
-  "quote": "章节原文连续句段",
-  "original": "需要替换的原文；错别字必填",
-  "suggestion": "修改建议",
-  "description": "判定依据",
-  "confidence": 0.0
+  "scanned_section_ids": ["已读到 next_offset === null 的章节 ID"],
+  "toc_truncated": false,
+  "issues": [
+    {
+      "section_id": "命中的章节 ID",
+      "severity": "danger|warning|info",
+      "category": "错别字",
+      "title": "问题标题",
+      "quote": "章节原文连续句段",
+      "original": "需要替换的原文；错别字必填",
+      "suggestion": "修改建议",
+      "description": "判定依据",
+      "confidence": 0.0
+    }
+  ],
+  "notes": "可选说明（零发现填「未发现确定错误」，或填目录不完整/深度不足/档位降级说明）"
 }
 
-- `category` 固定填「错别字」；`original` 必填；`quote` 必须是包含 `original` 的 15–40 字章节原文连续完整句段；`section_id` 必须来自 `get_sections_toc`/`get_sections_text` 的真实章节。
+- 零发现时返回 `"issues": []` 并在 `notes` 填「未发现确定错误」；`category` 固定填「错别字」；`original` 必填；`quote` 必须是包含 `original` 的 15–40 字章节原文连续完整句段；`section_id` 必须来自 `get_sections_toc`/`get_sections_text` 的真实章节。
 
 ## 安全与档位边界
 

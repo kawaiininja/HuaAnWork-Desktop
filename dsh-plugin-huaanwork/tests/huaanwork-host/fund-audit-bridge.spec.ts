@@ -1655,6 +1655,77 @@ describe('Task 2: MCP static schema, tool routes, and single-core build', () => 
     expect(calls).toBe(0)
   })
 
+  it('enforces maxLength and maxItems on write_external_issues locally with -32602', async () => {
+    const core = await loadCore()
+    const { context } = await t2Profile(core, 'fund-reviewer')
+    let calls = 0
+    const transport = async () => {
+      calls += 1
+      return okBody({
+        created: 1, updated: 0, reopened: 0, preserved_handled: 0, eliminated: 0, issues: [], rejected: [], truncated: false,
+      })
+    }
+    const baseIssue = {
+      section_id: 'sec_1',
+      severity: 'warning',
+      category: '表述合规',
+      title: '标题',
+      quote: '本基金力争实现稳健收益目标',
+      description: '判定依据',
+    }
+    const tooManyIssues = await rpcCall(core, { context, transport }, 'write_external_issues', {
+      report_id: 'R-1',
+      issue_source: 'huaanwork_compliance',
+      scanned_section_ids: ['sec_1'],
+      agent_run_ref: 'run-1',
+      issues: Array.from({ length: 501 }, () => baseIssue),
+    })
+    expect(tooManyIssues.error.code).toBe(-32602)
+    expect(tooManyIssues.error.data.code).toBe('INVALID_PARAMS')
+
+    const tooManySections = await rpcCall(core, { context, transport }, 'write_external_issues', {
+      report_id: 'R-1',
+      issue_source: 'huaanwork_compliance',
+      scanned_section_ids: Array.from({ length: 501 }, (_, idx) => `sec_${idx}`),
+      agent_run_ref: 'run-1',
+      issues: [baseIssue],
+    })
+    expect(tooManySections.error.code).toBe(-32602)
+    expect(tooManySections.error.data.code).toBe('INVALID_PARAMS')
+
+    const longQuote = await rpcCall(core, { context, transport }, 'write_external_issues', {
+      report_id: 'R-1',
+      issue_source: 'huaanwork_compliance',
+      scanned_section_ids: ['sec_1'],
+      agent_run_ref: 'run-1',
+      issues: [{ ...baseIssue, quote: '汉'.repeat(5001) }],
+    })
+    expect(longQuote.error.code).toBe(-32602)
+    expect(longQuote.error.data.code).toBe('INVALID_PARAMS')
+
+    const longRunRef = await rpcCall(core, { context, transport }, 'write_external_issues', {
+      report_id: 'R-1',
+      issue_source: 'huaanwork_compliance',
+      scanned_section_ids: ['sec_1'],
+      agent_run_ref: 'r'.repeat(129),
+      issues: [baseIssue],
+    })
+    expect(longRunRef.error.code).toBe(-32602)
+    expect(longRunRef.error.data.code).toBe('INVALID_PARAMS')
+    expect(calls).toBe(0)
+
+    const atLimit = await rpcCall(core, { context, transport }, 'write_external_issues', {
+      report_id: 'R-1',
+      issue_source: 'huaanwork_compliance',
+      scanned_section_ids: ['sec_1'],
+      agent_run_ref: 'r'.repeat(128),
+      issues: [{ ...baseIssue, quote: '汉'.repeat(5000) }],
+    })
+    expect(atLimit.error).toBeUndefined()
+    expect(textResult(atLimit).created).toBe(1)
+    expect(calls).toBe(1)
+  })
+
   it('uploads workspace .docx files as multipart field file without leaking the path, and rejects escapes/extensions', async () => {
     const core = await loadCore()
     const { context } = await t2Profile(core, 'fund-recon')

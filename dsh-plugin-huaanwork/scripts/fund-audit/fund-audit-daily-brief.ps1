@@ -1,4 +1,4 @@
-# Fund audit daily brief fallback for PowerShell 7 (native commands only).
+﻿# Fund audit daily brief fallback for PowerShell 7 (native commands only).
 # Request timeout: 20s (TimeoutSec 20).
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -34,6 +34,26 @@ function Sanitize-Text([string]$Text) {
   return $out
 }
 
+function Test-LanAddress([System.Net.IPAddress]$Address) {
+  $ip = if ($Address.IsIPv4MappedToIPv6) { $Address.MapToIPv4() } else { $Address }
+  $bytes = $ip.GetAddressBytes()
+  if ($ip.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork) {
+    if ($bytes[0] -eq 127) { return $true }
+    if ($bytes[0] -eq 10) { return $true }
+    if ($bytes[0] -eq 172 -and $bytes[1] -ge 16 -and $bytes[1] -le 31) { return $true }
+    if ($bytes[0] -eq 192 -and $bytes[1] -eq 168) { return $true }
+    if ($bytes[0] -eq 169 -and $bytes[1] -eq 254) { return $true }
+    return $false
+  }
+  if ($ip.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetworkV6) {
+    if ([System.Net.IPAddress]::IsLoopback($ip)) { return $true }
+    if (($bytes[0] -band 0xFE) -eq 0xFC) { return $true }
+    if ($bytes[0] -eq 0xFE -and ($bytes[1] -band 0xC0) -eq 0x80) { return $true }
+    return $false
+  }
+  return $false
+}
+
 function Write-ClippedOutput([string]$Text, [int]$MaxBytes) {
   $bytes = [System.Text.Encoding]::UTF8.GetBytes($Text)
   if ($bytes.Length -le $MaxBytes) {
@@ -64,35 +84,80 @@ Write-Output $StatusLine
 $configPath = Resolve-ConfigPath
 if ([string]::IsNullOrWhiteSpace($configPath)) { Fail-Brief '脚本目录定位文件为空，请重新运行 init-fund-audit-client.mjs 初始化' }
 if (-not (Test-Path -LiteralPath $configPath -PathType Leaf)) { Fail-Brief '未找到基金审核凭证配置，请先在沙箱外运行 init-fund-audit-client.mjs 完成初始化' }
+# Windows 依赖安装器设置的 NTFS ACL（icacls），运行时不重查 POSIX mode bits；
+# 非 Windows 平台运行 pwsh 时仍校验 POSIX 0600。
+if (-not $IsWindows) {
+  $unixMode = [int][System.IO.File]::GetUnixFileMode($configPath)
+  if (($unixMode -band 0x3F) -ne 0) { Fail-Brief '凭证配置权限过宽（须为 0600）' }
+}
 try {
   $config = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
 } catch {
   Fail-Brief '凭证配置不是有效的 JSON，请重新运行 init-fund-audit-client.mjs 初始化'
 }
-$apiBaseUrl = [string]$config.apiBaseUrl
-$apiKey = [string]$config.apiKey
+$apiBaseUrl = if ($null -ne $config.apiBaseUrl) { ([string]$config.apiBaseUrl).Trim() } else { '' }
+$apiKey = if ($null -ne $config.apiKey) { ([string]$config.apiKey).Trim() } else { '' }
 if ([string]::IsNullOrWhiteSpace($apiBaseUrl) -or [string]::IsNullOrWhiteSpace($apiKey)) { Fail-Brief '凭证配置缺少有效的 apiBaseUrl 或 apiKey' }
-if (-not $apiBaseUrl.StartsWith('https://')) { Fail-Brief 'apiBaseUrl 必须使用 HTTPS 协议' }
+if ($apiKey -match '\s') { Fail-Brief '凭证配置缺少有效的 apiKey' }
+[System.Uri]$baseUri = $null
+if (-not [System.Uri]::TryCreate($apiBaseUrl, [System.UriKind]::Absolute, [ref]$baseUri)) { Fail-Brief 'apiBaseUrl 不是有效的 URL' }
+if ($baseUri.Scheme -ne 'https') { Fail-Brief 'apiBaseUrl 必须使用 HTTPS 协议' }
+if (-not [string]::IsNullOrEmpty($baseUri.UserInfo)) { Fail-Brief 'apiBaseUrl 不得包含凭据' }
+if ($baseUri.AbsolutePath -ne '/' -or -not [string]::IsNullOrEmpty($baseUri.Query) -or -not [string]::IsNullOrEmpty($baseUri.Fragment) -or $apiBaseUrl -match '[?#]') {
+  Fail-Brief 'apiBaseUrl 必须为纯 origin'
+}
+$hostName = $baseUri.IdnHost.Trim('[', ']').ToLowerInvariant()
+[System.Net.IPAddress]$parsedIp = $null
+if ([System.Net.IPAddress]::TryParse($hostName, [ref]$parsedIp)) {
+  if (-not (Test-LanAddress $parsedIp)) { Fail-Brief '目标域名未解析到受信内网地址' }
+} else {
+  $isLocalHost = $hostName.Length -gt 6 -and $hostName.EndsWith('.local')
+  if (-not $isLocalHost -and $config.allowLanHostname -ne $true) {
+    Fail-Brief '目标域名未解析到受信内网地址'
+  }
+  try {
+    $resolvedAddresses = [System.Net.Dns]::GetHostAddresses($hostName)
+  } catch {
+    Fail-Brief '目标域名未解析到受信内网地址'
+  }
+  if ($null -eq $resolvedAddresses -or $resolvedAddresses.Count -eq 0) {
+    Fail-Brief '目标域名未解析到受信内网地址'
+  }
+  foreach ($addr in $resolvedAddresses) {
+    if (-not (Test-LanAddress $addr)) { Fail-Brief '目标域名未解析到受信内网地址' }
+  }
+}
 
-$uri = $apiBaseUrl.TrimEnd('/') + '/api/v1/integration/brief/daily'
+$uri = $baseUri.GetLeftPart([System.UriPartial]::Authority) + '/api/v1/integration/brief/daily'
 $requestParams = @{
   Uri = $uri
   Method = 'Get'
   Headers = @{ Accept = 'application/json'; Authorization = "Bearer $apiKey" }
   TimeoutSec = 20
+  MaximumRedirection = 0
   SkipHttpErrorCheck = $true
 }
 if ($config.allowSelfSignedTls -eq $true) { $requestParams['SkipCertificateCheck'] = $true }
 try {
   $response = Invoke-WebRequest @requestParams
 } catch {
+  $redirectResponse = $_.Exception.Response
+  if ($null -ne $redirectResponse) {
+    $redirectStatus = [int]$redirectResponse.StatusCode
+    if ($redirectStatus -ge 300 -and $redirectStatus -lt 400) {
+      Fail-Brief '服务端返回重定向响应，已拒绝跟随'
+    }
+  }
   $detail = Sanitize-Text ([string]$_.Exception.Message)
+  if ($detail -match '(?i)redirection') {
+    Fail-Brief '服务端返回重定向响应，已拒绝跟随'
+  }
   Fail-Brief "无法连接基金审核服务：$detail"
 }
 $status = [int]$response.StatusCode
+if ($status -ge 300 -and $status -lt 400) { Fail-Brief '服务端返回重定向响应，已拒绝跟随' }
 $bodyText = [string]$response.Content
 if ([System.Text.Encoding]::UTF8.GetByteCount($bodyText) -gt 24576) { Fail-Brief '响应体超过 24576 字节上限，请使用分页或缩小请求范围' }
-if ($status -ge 300 -and $status -lt 400) { Fail-Brief '服务端返回重定向响应，已拒绝跟随' }
 $parsed = $null
 try {
   $parsed = $bodyText | ConvertFrom-Json

@@ -20,18 +20,25 @@
 只输出 JSON，不输出 Markdown 代码围栏：
 {
   "report_id": "服务端报告 ID",
-  "section_id": "命中的章节 ID",
-  "severity": "danger|warning|info",
-  "category": "表述合规|错别字",
-  "title": "问题标题",
-  "quote": "章节原文连续句段",
-  "original": "需要替换的原文；错别字必填",
-  "suggestion": "修改建议",
-  "description": "判定依据",
-  "confidence": 0.0
+  "scanned_section_ids": ["已读到 next_offset === null 的章节 ID"],
+  "toc_truncated": false,
+  "issues": [
+    {
+      "section_id": "命中的章节 ID",
+      "severity": "danger|warning|info",
+      "category": "表述合规",
+      "title": "问题标题",
+      "quote": "章节原文连续句段",
+      "original": "需要替换的原文；可选",
+      "suggestion": "修改建议",
+      "description": "判定依据",
+      "confidence": 0.0
+    }
+  ],
+  "notes": "可选说明（如未挂载法规库提示或目录不完整提示）"
 }
 
-- `category` 本包固定填「表述合规」；`quote` 必须是章节原文中 ≥8 字的连续句段；`confidence` 在 0–1 之间；宁缺毋滥，没有原文证据不报。
+- 零发现时返回 `"issues": []`；`category` 本包固定填「表述合规」；`quote` 必须是章节原文中 ≥8 字的连续句段；`confidence` 在 0–1 之间；宁缺毋滥，没有原文证据不报。
 
 ## 安全与档位边界
 

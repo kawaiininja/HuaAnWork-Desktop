@@ -8,6 +8,7 @@
  * and await `close`; `spawnSync` is only used for the installer (offline).
  */
 import { spawn, spawnSync } from 'node:child_process'
+import dns from 'node:dns'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createServer, type Server } from 'node:https'
@@ -19,6 +20,49 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
 const INSTALLER = fileURLToPath(new URL('../../scripts/fund-audit/init-fund-audit-client.mjs', import.meta.url))
 const STATUS_LINE = '正在请求基金审核服务…'
+const HAS_PWSH = spawnSync('pwsh', ['-NoLogo', '-Command', 'exit 0'], { stdio: 'ignore' }).status === 0
+
+interface LookupRecord {
+  readonly address: string
+  readonly family: 4 | 6
+}
+
+function patchDns(records: Record<string, LookupRecord[]>, calls: string[] = []) {
+  const original = dns.lookup
+  ;(dns as unknown as { lookup: unknown }).lookup = (hostname: string, options: unknown, callback: unknown) => {
+    calls.push(hostname)
+    const cb = (typeof options === 'function' ? options : callback) as (...args: unknown[]) => void
+    const opts = (typeof options === 'function' ? {} : options) as { all?: boolean } | undefined
+    const list = records[hostname]
+    process.nextTick(() => {
+      if (!list) {
+        const error = Object.assign(new Error(`getaddrinfo ENOTFOUND ${hostname}`), { code: 'ENOTFOUND' })
+        cb(error)
+        return
+      }
+      if (opts?.all === true) cb(null, list)
+      else cb(null, list[0]!.address, list[0]!.family)
+    })
+  }
+  return () => {
+    ;(dns as unknown as { lookup: unknown }).lookup = original
+  }
+}
+
+function runPwsh(script: string, cwd?: string, extraEnv: Record<string, string> = {}): Promise<CommandResult> {
+  return new Promise(resolvePromise => {
+    const child = spawn('pwsh', ['-NoLogo', '-NoProfile', '-File', script], {
+      cwd: cwd ?? makeUnrelatedDirectory(),
+      env: { PATH: process.env.PATH ?? '', ...extraEnv },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    let stdout = ''
+    let stderr = ''
+    child.stdout.on('data', (chunk: Buffer | string) => { stdout += chunk.toString() })
+    child.stderr.on('data', (chunk: Buffer | string) => { stderr += chunk.toString() })
+    child.once('close', status => resolvePromise({ status, stdout, stderr }))
+  })
+}
 
 const tempDirs: string[] = []
 
@@ -114,7 +158,13 @@ beforeAll(async () => {
       { name: 'basicConstraints', cA: false, critical: true },
       { name: 'keyUsage', digitalSignature: true, keyEncipherment: true, critical: true },
       { name: 'extKeyUsage', serverAuth: true, critical: true },
-      { name: 'subjectAltName', altNames: [{ type: 7, ip: '127.0.0.1' }] },
+      {
+        name: 'subjectAltName',
+        altNames: [
+          { type: 7, ip: '127.0.0.1' },
+          { type: 2, value: 'fund.internal' },
+        ],
+      },
     ],
   })
   leafCert = leaf.cert
@@ -722,6 +772,76 @@ describe('fund audit automation scripts', () => {
       await expectRejectCode(common.getJson('/api/v1/integration/health\r\nX: y'), 'INVALID_ROUTE')
     })
 
+    it('rejects untrusted target URLs before DNS lookup or socket connection', async () => {
+      const common = await loadCommon()
+      const dnsCalls: string[] = []
+      const restoreDns = patchDns({}, dnsCalls)
+      try {
+        for (const config of [
+          { apiBaseUrl: 'https://8.8.8.8:8443', allowLanHostname: false },
+          { apiBaseUrl: 'https://8.8.8.8:8443', allowLanHostname: true },
+          { apiBaseUrl: 'https://fund.internal:8443', allowLanHostname: false },
+          { apiBaseUrl: 'https://localhost:8443', allowLanHostname: false },
+        ]) {
+          const configPath = writeScriptConfig({
+            ...config, webBaseUrl: null, apiKey: 'haw_ak_lan_secret', timeoutMs: 30000, allowSelfSignedTls: false,
+          })
+          await withConfigEnv(configPath, async () => {
+            const error = await expectRejectCode(common.getJson('/api/v1/integration/health'), 'UNTRUSTED_TARGET')
+            expect(error.message).toContain('目标域名未解析到受信内网地址')
+            expect(error.message).not.toContain('haw_ak_lan_secret')
+          })
+        }
+        expect(dnsCalls).toEqual([])
+      } finally {
+        restoreDns()
+      }
+    })
+
+    it('enforces pinnedLookup LAN validation when allowLanHostname is true', async () => {
+      const common = await loadCommon()
+      const mock = await startMock(healthyHandler)
+      try {
+        const configPath = writeScriptConfig({
+          apiBaseUrl: `https://fund.internal:${mock.port}`,
+          webBaseUrl: null,
+          apiKey: 'haw_ak_pin_secret',
+          timeoutMs: 30000,
+          allowSelfSignedTls: true,
+          allowLanHostname: true,
+        })
+        for (const answers of [
+          [{ address: '8.8.8.8', family: 4 as const }],
+          [{ address: '127.0.0.1', family: 4 as const }, { address: '8.8.8.8', family: 4 as const }],
+        ]) {
+          const restoreDns = patchDns({ 'fund.internal': answers })
+          try {
+            await withConfigEnv(configPath, async () => {
+              const error = await expectRejectCode(common.getJson('/api/v1/integration/health'), 'UNTRUSTED_TARGET')
+              expect(error.message).toContain('目标域名未解析到受信内网地址')
+              expect(error.message).not.toContain('haw_ak_pin_secret')
+            })
+          } finally {
+            restoreDns()
+          }
+        }
+        expect(mock.requests).toHaveLength(0)
+
+        const restoreLan = patchDns({ 'fund.internal': [{ address: '127.0.0.1', family: 4 }] })
+        try {
+          await withConfigEnv(configPath, async () => {
+            const result = await common.getJson('/api/v1/integration/health')
+            expect(result).toEqual(HEALTHY_RESULT)
+          })
+        } finally {
+          restoreLan()
+        }
+        expect(mock.requests).toHaveLength(1)
+      } finally {
+        await mock.close()
+      }
+    })
+
     it('redacts secrets and clips output tail-safely without splitting UTF-8', async () => {
       const common = await loadCommon()
       const scrubbed = common.safeError(new Error('boom haw_ak_secret Authorization: Bearer token123'))
@@ -775,18 +895,56 @@ describe('fund audit automation scripts', () => {
       }
     })
 
-    it('ships native-only PowerShell scripts using $PSScriptRoot', () => {
+    it('ships native-only PowerShell scripts using $PSScriptRoot with redirect, origin, LAN, and permission guards', () => {
       for (const name of ['fund-audit-daily-brief.ps1', 'fund-audit-health-check.ps1']) {
         const source = readFileSync(join('scripts', 'fund-audit', name), 'utf8')
         expect(source).toContain('$PSScriptRoot')
         expect(source).toContain('Invoke-WebRequest')
         expect(source).toContain('ConvertFrom-Json')
         expect(source).toMatch(/TimeoutSec\s*=\s*20/)
+        expect(source).toMatch(/MaximumRedirection\s*=\s*0/)
+        expect(source).toContain('AbsolutePath')
+        expect(source).toContain('UserInfo')
+        expect(source).toContain('Query')
+        expect(source).toContain('Fragment')
+        expect(source).toContain('Test-LanAddress')
+        expect(source).toContain('allowLanHostname')
+        expect(source).toContain('GetHostAddresses')
+        expect(source).toContain('GetUnixFileMode')
+        expect(source).toContain('NTFS ACL')
+        const redirectIdx = source.indexOf('if ($status -ge 300 -and $status -lt 400)')
+        expect(redirectIdx).toBeGreaterThan(-1)
+        expect(redirectIdx).toBeLessThan(source.indexOf('GetByteCount($bodyText)'))
+        expect(redirectIdx).toBeLessThan(source.indexOf('ConvertFrom-Json', redirectIdx))
         expect(source).toContain(STATUS_LINE)
         expect(source).not.toMatch(/\bnode\b/i)
         expect(source).not.toMatch(/\bpython3?\b/i)
         expect(source).not.toMatch(/\bjq\b/i)
         expect(source).not.toMatch(/curl\.exe/i)
+      }
+    })
+
+    it.runIf(HAS_PWSH)('rejects 302 redirects without following and passes healthy envelopes in PowerShell', async () => {
+      const mock = await startMock((req, res) => {
+        if (req.url === '/api/v1/integration/health') {
+          res.writeHead(302, { location: '/redirect-target' })
+          res.end()
+          return
+        }
+        sendEnvelope(res, 200, { ok: true, result: HEALTHY_RESULT })
+      })
+      try {
+        const profile = makeTempProfile('fund-pwsh-')
+        const install = runInstaller([...baseArgs(profile, `https://127.0.0.1:${mock.port}`), '--allow-self-signed-tls', '--script-runtime', 'pwsh'], {
+          FUND_AUDIT_API_KEY: 'haw_ak_test_only',
+        })
+        expect(install.status).toBe(0)
+        const result = await runPwsh(join(profile, 'scripts', 'fund-audit', 'fund-audit-health-check.ps1'))
+        expect(result.status).toBe(1)
+        expect(result.stderr).toContain('重定向')
+        expect(mock.requests.map(r => r.url)).toEqual(['/api/v1/integration/health'])
+      } finally {
+        await mock.close()
       }
     })
 
@@ -883,6 +1041,113 @@ describe('fund audit automation scripts', () => {
         expect(Buffer.byteLength(result.stdout, 'utf8')).toBeLessThanOrEqual(24576)
       } finally {
         await truncated.close()
+      }
+    })
+
+    it('fails closed in shell scripts when credential permissions are wider than 0600', async () => {
+      if (process.platform === 'win32') return
+      const { profile, mock, close } = await makeInstalledProfile(healthyHandler)
+      try {
+        chmodSync(join(profile, 'fund-audit-client.json'), 0o644)
+        for (const name of ['fund-audit-health-check.sh', 'fund-audit-daily-brief.sh']) {
+          const result = await runBash(join(profile, 'scripts', 'fund-audit', name), makeUnrelatedDirectory())
+          expect(result.status).toBe(1)
+          expect(lastLine(result.stderr)).toContain('0600')
+        }
+        expect(mock.requests).toHaveLength(0)
+      } finally {
+        await close()
+      }
+    })
+
+    it('rejects untrusted hosts and non-origin apiBaseUrl in shell scripts before any request', async () => {
+      if (process.platform === 'win32') return
+      const { profile, port, mock, close } = await makeInstalledProfile(healthyHandler)
+      try {
+        const cases: Array<[Record<string, unknown>, RegExp]> = [
+          [{ apiBaseUrl: 'https://8.8.8.8:8443', allowLanHostname: false }, /受信内网地址/],
+          [{ apiBaseUrl: 'https://8.8.8.8:8443', allowLanHostname: true }, /受信内网地址/],
+          [{ apiBaseUrl: 'https://[::ffff:8.8.8.8]:8443', allowLanHostname: true }, /受信内网地址/],
+          [{ apiBaseUrl: 'https://fund.internal:8443', allowLanHostname: false }, /受信内网地址/],
+          [{ apiBaseUrl: `https://127.0.0.1:${port}/api/v1/integration`, allowLanHostname: false }, /纯 origin/],
+          [{ apiBaseUrl: `https://127.0.0.1:${port}?x=1`, allowLanHostname: false }, /纯 origin/],
+          [{ apiBaseUrl: `https://127.0.0.1:${port}#frag`, allowLanHostname: false }, /纯 origin/],
+          [{ apiBaseUrl: `https://user:pass@127.0.0.1:${port}`, allowLanHostname: false }, /凭据/],
+        ]
+        for (const [override, pattern] of cases) {
+          const configPath = writeScriptConfig({
+            webBaseUrl: null, apiKey: 'haw_ak_test_only', timeoutMs: 30000, allowSelfSignedTls: true, ...override,
+          })
+          const result = await runBash(
+            join(profile, 'scripts', 'fund-audit', 'fund-audit-health-check.sh'),
+            makeUnrelatedDirectory(),
+            { FUND_AUDIT_CLIENT_CONFIG: configPath },
+          )
+          expect(result.status).toBe(1)
+          expect(lastLine(result.stderr)).toMatch(pattern)
+        }
+        expect(mock.requests).toHaveLength(0)
+      } finally {
+        await close()
+      }
+    })
+
+    it('unwraps only top-level result in shell scripts and rejects 302 redirects without following', async () => {
+      if (process.platform === 'win32') return
+      const missingResult = await makeInstalledProfile((_req, res) => {
+        sendEnvelope(res, 200, { ok: true })
+      })
+      try {
+        for (const name of ['fund-audit-health-check.sh', 'fund-audit-daily-brief.sh']) {
+          const result = await runBash(join(missingResult.profile, 'scripts', 'fund-audit', name), makeUnrelatedDirectory())
+          expect(result.status).toBe(1)
+          expect(lastLine(result.stderr)).toContain('包络')
+        }
+      } finally {
+        await missingResult.close()
+      }
+
+      const outerShadow = await makeInstalledProfile((_req, res) => {
+        sendEnvelope(res, 200, {
+          ok: true,
+          llm_mode: 'zero_llm',
+          result: { ...HEALTHY_RESULT, llm_mode: 'standard' },
+        })
+      })
+      try {
+        const result = await runBash(join(outerShadow.profile, 'scripts', 'fund-audit', 'fund-audit-health-check.sh'), makeUnrelatedDirectory())
+        expect(result.status).toBe(1)
+        expect(lastLine(result.stderr)).toContain('服务端未处于零 LLM 模式')
+      } finally {
+        await outerShadow.close()
+      }
+
+      const innerOkFalse = await makeInstalledProfile((_req, res) => {
+        sendEnvelope(res, 200, { ok: true, result: { ...HEALTHY_RESULT, ok: false } })
+      })
+      try {
+        const result = await runBash(join(innerOkFalse.profile, 'scripts', 'fund-audit', 'fund-audit-health-check.sh'), makeUnrelatedDirectory())
+        expect(result.status).toBe(0)
+        expect(lastLine(result.stdout)).toBe('基金规则引擎巡检正常')
+      } finally {
+        await innerOkFalse.close()
+      }
+
+      const redirect = await makeInstalledProfile((req, res) => {
+        if (req.url === '/api/v1/integration/health') {
+          res.writeHead(302, { location: '/redirect-target' })
+          res.end()
+          return
+        }
+        sendEnvelope(res, 200, { ok: true, result: HEALTHY_RESULT })
+      })
+      try {
+        const result = await runBash(join(redirect.profile, 'scripts', 'fund-audit', 'fund-audit-health-check.sh'), makeUnrelatedDirectory())
+        expect(result.status).toBe(1)
+        expect(lastLine(result.stderr)).toContain('重定向')
+        expect(redirect.mock.requests.map(r => r.url)).toEqual(['/api/v1/integration/health'])
+      } finally {
+        await redirect.close()
       }
     })
 
