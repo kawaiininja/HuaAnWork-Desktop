@@ -116,6 +116,13 @@ if ($config.allowSelfSignedTls -eq $true) { $requestParams['SkipCertificateCheck
 try {
   $response = Invoke-WebRequest @requestParams
 } catch {
+  # $ErrorActionPreference='Stop' 把 -MaximumRedirection 0 的非终止错误提升为终止异常：
+  # 此时 Exception.Response 为 null、Exception.Message 不含 redirection，且非终止错误的
+  # 原始消息随 pwsh 语言本地化（中文 Windows 为「已超过最大重定向计数」），
+  # 故以 FullyQualifiedErrorId 作为唯一不依赖本地化的锚点。
+  if ($_.FullyQualifiedErrorId -match '^MaximumRedirectExceeded,') {
+    Fail-Health '服务端返回重定向响应，已拒绝跟随'
+  }
   $redirectResponse = $_.Exception.Response
   if ($null -ne $redirectResponse) {
     $redirectStatus = [int]$redirectResponse.StatusCode

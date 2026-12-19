@@ -945,6 +945,27 @@ describe('fund audit automation scripts', () => {
       }
     })
 
+    it.runIf(HAS_PWSH)('rejects 302 redirects without following in PowerShell daily brief', async () => {
+      const mock = await startMock((_req, res) => {
+        res.writeHead(302, { location: '/redirect-target' })
+        res.end()
+      })
+      try {
+        const profile = makeTempProfile('fund-pwsh-brief-302-')
+        const install = runInstaller([...baseArgs(profile, `https://127.0.0.1:${mock.port}`), '--allow-self-signed-tls', '--script-runtime', 'pwsh'], {
+          FUND_AUDIT_API_KEY: 'haw_ak_test_only',
+        })
+        expect(install.status).toBe(0)
+        const result = await runPwsh(join(profile, 'scripts', 'fund-audit', 'fund-audit-daily-brief.ps1'))
+        expect(result.status).toBe(1)
+        expect(result.stderr).toContain('重定向')
+        expect(result.stderr).not.toContain('haw_ak_test_only')
+        expect(mock.requests.map(r => r.url)).toEqual(['/api/v1/integration/brief/daily'])
+      } finally {
+        await mock.close()
+      }
+    })
+
     it.runIf(HAS_PWSH)('passes healthy envelopes and rejects unhealthy envelopes in PowerShell', async () => {
       const healthy = await makeInstalledProfile(healthyHandler)
       try {
