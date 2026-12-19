@@ -164,3 +164,319 @@ M2 digest 记录：无（未执行签名上架）。残余风险和未完成项�
 | `corepack yarn check`（完整根门禁） | 0 | 重跑全链通过（3m32s）：`dsh-plugin-huaanwork` vitest `372 passed / 4 skipped (376)` 文件、`6192 passed / 18 skipped (6210)` 用例；`market-server` `14/244`、`update-server` `5/88`、`@huaanwork/skill-format` `50`、`@huaanwork/agent-package-format` `35`、`@huaanwork/catalog-signing` `13`、`agent-catalog-server` `7/112`、`agent-catalog-admin` `15` 及全部 `verify:*` / 卫生 / 布局门禁通过。首次运行曾因无关用例 `tests/huaanwork-host/knowledge-hybrid-search.spec.ts:518` 偶发竞态（期望 `0.4` 实得 `0.64`）退出 1，未改源码重跑后退出 0 |
 
 **未验证 / 仍阻塞项（维持原口径）**：M2 离线签名、隔离 profile 真机全链、真实多页正文回写负例、GUI 两条自动化任务注册与 `trigger=schedule`、KB 语料挂载与 `kb_search` 命中、Windows ACL 与 `.ps1` 真跑（本机无 `pwsh`，3 条 PowerShell 行为用例跳过）、第二台机器及系统通知权限仍为 `BLOCKED` / `PENDING` / 未验证。
+
+## 7. Phase 2 验收执行收口（2026-12-19，Task 1–9）
+
+> **本节为纯追加。§0–§6 是历史执行记录，原文冻结、一字未改。** §0–§6 中大量 `BLOCKED` / `PENDING` 是 Task 6 当时「未获批准、无凭据」状态下的诚实记录；本节记录其后获 Owner 批准并真实执行的 Task 1–9 结果，并**取代**那些状态成为最新判决基线。凡本节未明确改判的条目，原口径继续有效。判决基线另见 `docs/superpowers/plans/2026-12-19-fund-report-phase2-code-review.md` §十二。
+
+### 7.0 基线、环境与总口径
+
+- 计划：`docs/superpowers/plans/2026-12-19-fund-report-phase2-acceptance-execution.md`；ledger：`.superpowers/sdd/2026-12-19-fund-report-phase2-acceptance-execution/progress.md`（BASE `e2736737f4`）。
+- 分支 `feat/fund-report-phase2`；Task 9 起始 HEAD `0bacde5e07df2a4ae0ec7a43e0b0e6a20f4ab3ed`。
+- 环境（T9 实测）：macOS 产品版本 `27.0.1`（`sw_vers -productVersion`）、Darwin 内核 `27.0.0`（`uname -r`，两者口径不同，勿混标）、arm64、Node `v22.23.2`（`/opt/homebrew/bin/node`）、Corepack Yarn `4.18.0`、PowerShell `7.7.1`（`pwsh --version` EXIT=0）。
+- 真机底座：隔离 profile `DSH_HOME=/tmp/fa-home-KLMPKM`（**易失**）；后端 `https://127.0.0.1:8443` 自签 TLS、`llm_mode=zero_llm`、验收库 `phase2_acceptance`（全程未连 dev `auditdb`）；Electron pid 81584、CDP `127.0.0.1:9333`。
+- **诚实口径（全节强制）**：结果层 PASS ≠ 机制已证 ≠ 结构上不可能；估算 ≠ 观测；诱导检索 ≠ 自主行为；fixture 缺口 ≠ 产品缺陷；探针预设状态 ≠ 产品自然结果；in-process 切片证明 ≠ agent 真跑；CDP 同源等价路径 ≠ 人类 GUI 验收。所有 `NOT MET` / `PENDING` / `BLOCKED` 按建立时的原样保留，不因本节收口而升格。
+- 退出码一律 `$?` 直取（zsh 下 `PIPESTATUS` 为空）。**本节所有退出码均来自本轮或各 Task 回执中真实执行过的命令；无任何补写的 exit 行。**
+
+### 7.1 Owner 裁定 R1–R7（全部日期 2026-12-19，逐条登记）
+
+| 裁定 | 内容 | 强制口径 |
+| --- | --- | --- |
+| **R1** | 批准本机**隔离** M2 签名（不碰生产凭据）；允许改 m2-acceptance 探针注入 holder + 新增四包播种/提交脚本 | **「隔离 PASS ≠ 生产上架验收」**。生产私钥 / 生产 keyring / 生产 `entriesDir` 同名 `kind:"tool"` 退役核对 / 跨机验收**仍未验**；slug 预检作用域为 `isolated-entries-only`、`productionEntriesInspected:false`，`conflicts:[]` **不构成生产无冲突的保证** |
+| **R2** | 批准 `brew install powershell`（已装 **7.7.1**） | 环境副作用须披露：`zstd 1.5.7_1 → 1.6.0`、`dotnet 11.0.101`（见 §7.5） |
+| **R3** | **显式 override 规格第 31 行**「不得把真实报告发送到外部服务」：用既有外部模型（deepseek/kimi，`allow_network=true`）+ `test folder/` 真实季报，Owner 知情承担 | **登记为 override，不是合规**。触发条件：**生产上架前必须复核**该 override 是否仍被接受 |
+| **R4** | 50 条运行窗口**真等 51 分钟**拿真 `schedule`（已履行：控制器后台计时，起点 19:43:14 +0800，目标 +52 分钟） | 不得以模拟/手跑冒充真调度 |
+| **R5** | **无 Windows 机器**，沿用 M2 既有豁免口径 | Windows ACL、`$IsWindows` 真分支、**X1 CRLF**、跨机验收一律**维持未验证**；**不得声称跨机通过** |
+| **R6** | KB 语料用 `memory/confirmed` 现有 **2 条（非法规）**，`--regulations-dir` 为空、0 法规文件 | **「命中法规条文」判据不成立 / 空转（VACUOUS，NOT MET）**；已验的是**链路本身**，从未写成该判据 PASS |
+| **R7** | GUI 步骤走 **CDP 同源等价路径**（同源 fetch 调产品自己的 route，或 CDP 触发真实 DOM 点击） | 判据字面「由操作者在 GUI 注册」**未满足** ⇒ 登记为**显式偏离**；**不得写成人点 GUI 通过** |
+
+### 7.2 逐场景判决（Task 1–8，均已提交；T9 未重跑任何真机验收项）
+
+#### 7.2.1 `.ps1` 与 PowerShell 行为（Task 1 / 1b）
+
+- **3 条 PowerShell 行为用例本机真跑**（健康包络、每日简报包络、302 重定向），`fund-audit-automations.spec.ts` 现为 **42 passed / 0 skipped，EXIT=0**（原 38 passed + 3 skipped）。
+- **实跑暴露一个真实产品缺陷并已修**：302 重定向时两份 `.ps1` 的诊断文案误报「无法连接基金审核服务」而非「重定向已拒绝」。根因是脚本第 3 行 `$ErrorActionPreference = 'Stop'` 把非终止错误提升为终止异常；控制器 2×2 对照实验（http/https × Stop/Continue）证明**决定变量是 `$ErrorActionPreference`，与传输无关**（Stop 下两种传输都抛 `MaximumRedirectExceeded`，Continue 下都返回 302）。修复锚点用 locale-independent 的 `FullyQualifiedErrorId -match '^MaximumRedirectExceeded,'`（health:123 / daily-brief:148），**不用本地化消息文本**。
+- **安全发现（实测）**：异常 `TargetObject` 含完整请求头，内有明文 `Authorization: Bearer <apiKey>`；原 `Sanitize-Text` 只覆盖 `Exception.Message`。修复严禁输出 `TargetObject`，测试加 `not.toContain('haw_ak_test_only')` 守卫；两脚本零 `TargetObject` 引用。
+- TDD 四态齐全：RED `2 failed / 13 passed / 27 skipped` EXIT=1 → GREEN `42 passed` EXIT=0 → 变异 `2 failed / 40 skipped` EXIT=1（恰两条 PowerShell 302）→ 字节级还原 SHA-256 匹配后 `42 passed` EXIT=0。
+- **X1（CRLF）**：本机 LF 已实测 `0A`（T9 复核两份 `.ps1`：`fund-audit-health-check.ps1` 8,749 字节 / CR=0 / LF=174，`fund-audit-daily-brief.ps1` 10,975 字节 / CR=0 / LF=231，两者均无 `CRLF`）；**Windows CRLF 行为维持未验证（R5）**。`$IsWindows` 真分支、Windows ACL 同样未验证。中文 locale Windows 行为亦未验证（锚点按构造 locale-independent，但 macOS 绿不覆盖 Windows）。
+- 回执：`docs/evidence/receipts/phase2-pwsh-2026-12-19.txt`（含原始 ANSI，忠实保留）、`phase2-pwsh-redirect-fix-2026-12-19.txt`、`phase2-pwsh-redirect-fix-recheck-2026-12-19.txt`。
+- **T1b 曾引入一个真回归并已修**：其回执含 44 处纯空格行尾填充，使根门禁第一步 `check:whitespace` EXIT=1。修法**只剥离行尾不可见空格**（`git diff --ignore-all-space` 零行证明语义未动），**未放宽门禁、未给 receipts 加豁免**；提交 `02f9ab1f5a`。
+
+#### 7.2.2 M2 参照探针 holder 注入（Task 2）
+
+- 探针**两处** dispatch site 均缺 `huaanworkSubagentRuns` / `huaanworkPackageChildAllow`（brief 只点了第一处，属计划缺陷，已采纳偏离）：现注入于 `huaanwork-agent-package-m2-acceptance.mjs:536-537` 与 `:1177-1178`（**当前 HEAD 行号**；T2 落地时为 `:560-561` / `:1201-1202`，其后共享 kit 抽取使行号上移）。第二处是 stale revoked detail 负例。
+- RED EXIT=1（4/10，holder 抛错）→ GREEN **EXIT=0，10/10，`verdict:PASS`，`residualProcesses=0`**。提交 `faa7d9b51e`（1 file +9/−0），`src/` 与子模块零差异。
+- **T9 已在当前 HEAD 重跑并落耐久回执**，见 §7.8。
+
+#### 7.2.3 四包隔离签名上架（Task 3）
+
+- 新增探针 `dsh-plugin-huaanwork/scripts/fund-audit/m2-sign-fund-audit-packages.mjs` + `tests/huaanwork-host/fund-audit-m2-signing.spec.ts`。真实 in-process catalog + 8 个真实 admin CLI 子进程 + 真实 Ed25519 验签，**无 mock**。
+- **四组独立 `submissionId`**、四包 `digestSha256 == installedDigestSha256`、`keyId` 匹配、`productionTouched:false`、`digestMatch`/`sourceDigestMatch` 全真：
+
+| slug | submissionId | digestSha256（＝安装目录重算＝源树重算） |
+| --- | --- | --- |
+| `fund-recon` | `09b9167f-d16c-4902-95c7-13a99f152684` | `6f55166ad3ac12bf1ae5b2615e702f2efb8c39b7d7f2921585a9f96652640dae` |
+| `fund-compliance` | `527e1a70-664a-4343-8efd-3021d2608469` | `dcb461fbff169519f2a0bc9226e2078abbb9072de379c96cea18b8af0f0383ab` |
+| `fund-typo` | `ffa089c7-9255-4df9-9ac7-51d59fe18981` | `752f9aca145e2aac4af317c3ed710a26e6365fc26d952b6f3d305d9a27bdc41c` |
+| `fund-reviewer` | `edc28d8e-7c5a-4c67-b9d0-eabb3a15ab3d` | `a1fa683760da17006ed352a2e1323c2080dbab80ecb3a5557bff75e3e4b6e336` |
+
+  四包共用 `keyId=514480c5d323450857513579ede684cd1020363e8d8d3a953378d19f378a792d`；逐包 `digestMatch` / `sourceDigestMatch` 均 `true`，`productionTouched:false`。上表四值由 T9 从已提交回执 `docs/evidence/receipts/phase2-m2-signing-2026-12-19.txt` 的 report JSON 直接解析读出（非手抄）。
+- **口径：隔离 PASS ≠ 生产上架验收（R1）**。生产私钥 / 生产 keyring / 生产 `entriesDir` 退役核对 / 跨机**仍未验**。三 token 未持久化（`tokensPersisted=false`）。
+- 共享 kit 抽取后**参照探针仍 10/10 `verdict:PASS` `residualProcesses=0` EXIT=0**（承重断言，T9 再次确认，见 §7.8）。
+- 回执：`phase2-m2-signing-2026-12-19.txt`；保留根 `/tmp/fund-m2-state-2026-12-19-fix1`（**易失**，四包已由 T4 复制进隔离 profile）。
+
+#### 7.2.4 真机环境底座（Task 4）
+
+- 后端 TLS `8443`、`llm_mode=zero_llm`、`ufa_rules_count=2149`、`ruleset_revision=0`、`banned_words_count=2`（`保证`/`稳赚`）、`banned_words_enabled=true`、`scanner_configured=false` + `scanner_running=false`（**正是「未配置扫描器」的合法环境**）。
+- 两把 scoped Key（`CLIENT_KEY` auditor 等级 1 / `REVIEWER_KEY` reviewer 等级 2）认证健康端点均 **HTTP 200**；隔离 profile 内双 config 与 keyring 均 **0600**；四包与 T3 consumer 逐字节相同（`diff -r` 空）。
+- 安装器 **EXIT=0**，只写 `fund-audit-automations.reference.json`，**`automations.json` 未被安装器创建/触碰**（T4 结束时该文件不存在）。
+- **`FUND_REQUIRED` 422 是正确的授权行为，不是缺陷**（见 §7.5 fixture 改动）。
+- **不得从 config 的 `role` 字段推断权限**：两份 `fund-audit-*.json` 都因 `--role reviewer` 带 `role:reviewer`，权威是服务端 scope + 403 控制。
+- 回执：`phase2-backend-setup-2026-12-19.txt`。
+
+#### 7.2.5 合成多页 fixture（Task 5）
+
+- 生成器 `dsh-plugin-huaanwork/scripts/fund-audit/make-multipage-fixture.mjs`；产物 `合成多页年报.docx`（**未提交**，只在 `$WORKSPACE`）。
+- 后端自己的解析/分页函数只读验证 **14/14 断言**：body **59,181 字节**（>24,576）、**7 个 `XBRLTitle1`** 章节、**末节 `sec7` 纯正文零表格**、3 页（`0 → 8774 → 17705 → null`，最大包络 24,575）、7/7 章节全覆盖；两个真实种子禁用词各植一次 32 字子句于 **sec6/sec7**，**第一页命中 0/0**（负例前提成立）。
+- **承重诚实边界**：该分页证明是**服务端切片函数 in-process，不是 agent 真跑**；persona 纯文本白名单路径亦 3 页（`0 → 8365 → 16791 → null`），尾哨 `SYNTHETIC-TAIL-9F3A` 只在第 3 页。整文件 sha256 因 ZIP 时间戳不可复现，entry-content hash 可复现。
+- 回执：`phase2-multipage-2026-12-19.txt`。
+
+#### 7.2.6 真机全链（Task 6，四波 1a/1b/2a/2b）
+
+| 项 | 判决 | 关键证据与边界 |
+| --- | --- | --- |
+| 1 主链编排 | **PASS（真机）** | 真实 2026Q1 季报（先复制进 `$WORKSPACE`，原件只读）；recon → **并行** compliance+typo → reviewer → `format="markdown"` artifact `88201df7`；4/4 成员派工 0 失败。**并行性为结构性证明**：assistant 消息 `222b1de0` 同一 block 含两个 `expert_team_dispatch` tool-call（秒级同刻不足以证同块） |
+| 2 回写逐条回执 | **PASS（真机）** | 四份回执 A `created3` / B 全零（空载荷）/ C `updated1 reopened1 preserved_handled1` / D `eliminated1`，`rejected[]` 每次均空，各数字与载荷 + DB 状态对齐；绝对深链由 **Safari 真实 GET** 精确 `?issueId=` URL 证明。**C/D 是操作者导向探针**（DB 预设状态 + 因 `expert_team_dispatch` 仅首轮可用而走普通 `@fund-reviewer`），**不是团队自然跑出的结果** |
+| 2 附：F1 断言**已证伪** | **撤回原断言** | 日志解码成功：分页确实收敛（D `offset 0`×7、`next_offset=null`×7），但**只取到 36 节正文却声明 scanned 50 节**。真实 TOC＝`sec_front_matter + sec1..sec49`；C/D 声明 `sec1..sec50` ⇒ 14 个 id 从未读、漏 `sec_front_matter`、含**不存在的 `sec50`**。DB 旁证：report `4b1a6a90` `sections=50 / with_text=37 / empty=13`，`sec50 present=False`。**D 的 `eliminated=1` 不构成反证** |
+| 3 档位边界 | **PASS（结果层）/ 机制未证** | `report_id` 在 ask 成功（toc 50 items、sec16 读到 null、declared scanned 1 = read 1）；新会话本地 DOCX 被拒并给出上传/切 smart 提示、`issues=[]`。**但 `bridge-core.mjs:12` 的 fund-typo 白名单只有 `get_sections_toc`/`get_sections_text`，无本地抽取/上传工具 ⇒ 不存在可证的工具级 DOCX 门控**；观测到的拒绝是宿主对 bash 的自动拒绝（`approval/policy=never(delegation)`）。规格 :883 的「本地 DOCX 在 ask 被拒」在本产品只能是 **persona 级拒绝**，本次未独立证明 ⇒ **PENDING**。**smart 档本地回退未获批准，未跑（PENDING）** |
+| 4 403 降级 | **PASS（规格口径）** | reviewer config 移开后 `write_external_issues` 返 `FORBIDDEN_SCOPE`、`force_rerun` 透传 `FORCE_RERUN_FORBIDDEN`，curl 证实两者均 **HTTP 403**；完整终审仍交付、11 个 issue key 齐全、3 issues、persona 提示与 `skipped_no_permission`；DB + `audit_logs` 证零写入零重跑。**走独立 reviewer JSON + 聊天交付，非团队 Markdown Artifact**（规格 :884 只要求「完整终审仍交付」，计划 :688 的 Artifact 加码已撤销）⇒ **团队级 403 Artifact 行为 PENDING** |
+| 4 附：空 base 降级 | **PASS** | 一次批准受控重启（`APP_DEBUG=false` + `JWT_SECRET` 覆盖）→ 全部 `workbench_url` null、产品路径输出纯文本「报告 ID/问题 ID」、DOM `a[href]=0`；还原后三次健康 HTTP 200 且载荷逐字节相同。归因：`integration_urls.py:21` 使 `""` 与未设不可区分 ⇒ 应读作**生产态无 base 降级** |
+| 5 Bridge 握手 / URL 门 | **PASS（握手）/ 完整 TLS-over-ULA 往返 BLOCKED** | 已安装包握手 **91–95 ms，5/5 <1s**（**范围**：探针用系统 Node + 裸 env spawn，界定 bridge 自身启动，**不是 in-app 握手**）；字面 `[fd00::1]` **过 URL 门**（socket 层 ECONNRESET），公网 IPv6 字面 2ms 被拒作负对照；`[::ffff:127.0.0.1]` 打到真实后端（TOC 50/50）。**完整往返 BLOCKED**：无 root 绑 `fd00::1`，宿主唯一 ULA 在 POINTOPOINT utun 上不自达（已用绑定 listener + `::1` 正对照证明） |
+| 9 双盲深度 | **深度 ≥2 PASS / 双盲 NOT ESTABLISHED（结构性产品缺口）** | 两层 profile patch 均 `[]`、10 条 lane 均 `delegationDepth=2`、零 `SubagentDepthError`；但**10 条 lane 的模型头里 0 个 `mcp__*` 工具、0 次 bridge 调用**，9 条 `NO_ACTION`、第 10 条内联空作答（findings `array(0)`，15 字节）。`call_host_tool` 逃逸被 `policy.ts:146-148` 拒（`runtime.ts:161`「call_host_tool is never included.」），`skills.ts:1156-1185` C4「不挂包运行时附件(v1)」把 MCP 名从孙代 allow 滤掉 ⇒ **刻意设计，非装配回归**。**有效 `maxDepth` 无直接组合值读取（PENDING，三方推断 ≥2）**；编辑器清空致瞬时 1 的场景未构造 |
+| 8 正文翻页（正例） | **PASS（机制已证）** | 真实 `@fund-compliance` 与 `@fund-reviewer` 各发 3 次 `get_sections_text`，`0 → 8774 → 17705 → null`，第 3 页含 sec7 + 尾哨，第一页禁用词命中 0/0；`issue_section_id_counts`（A sec7=2、B sec7=1）与 `sentinel_in_final_text=True`（A/B）。**结论层覆盖范围收窄**：C 轮 `issues_len=0`/False ⇒「retrieved+declared 已证／结论覆盖未取证」，原三轮哨兵句已撤回 |
+| 8 数据丢失负例 | **CONFIRMED（实测确认）** | 只读第一页却声明 sec7 的回写**两次给出 `eliminated=1`**（另有一次 `reopened=1` 循环），DB 待处理→已消除，两次 `rejected[]` 均空，bridge stderr 干净 ⇒ **服务端 diff 语义，非 bridge/产品缺陷**。**规模口径：n=1 实证 + 代码级集合语义**（`external_issue_writer.py:557-577`/`:574-577` 集合式 UPDATE），**非多行实测**。唯一伪造元素就是声明集（compliance 物理上无法发该载荷，driver 跑真实已安装 reviewer bridge over loopback，种子基于 sec7 真实读全） |
+| 8 附：过度声明加强 | 已记录 | **sec4 也被过度声明**（只读 3392/5209 ≈ **65.12%**）；逐节读取路径 `offset` 从不前进（第三条合法读全路径，**不得当翻页证明**） |
+
+- 回执：`phase2-fullchain-2026-12-19.txt`（1262+ 行，四波追加）；已提交可复跑助手 `docs/evidence/receipts/phase2-fullchain-2026-12-19/`（`w2a-bridge-probe.mjs`、`w2a-lane-scan.py`、`w2b-pages.py`、`w2b-neg.mjs`、`w2b-final-body.py`、`w2b-extracts.txt`、`w2b-ula-listener.mjs`、`w2b-ula-selfconnect.mjs`）。
+- **产品无 in-app MCP bridge stderr sink** ⇒ 正例回合 stderr 无法取证（**PENDING**，需 Owner 裁定是否补）。
+
+#### 7.2.7 GUI 注册与调度（Task 7，两波 a/b）
+
+- **两条自动化均经 CDP 同源产品路由注册（HTTP 200）**，宿主自写 `id`/`createdAt`/`nextRunAt`（创建时均未来）：巡检 `c13a757b-7d5b-4186-b821-776c8fe9a3d0`、每日 `4ce2f925-679f-45bc-bacc-8ea8b4812601`（`weekly days:[1,2,3,4,5] time:"08:30"`）。**R7 显式偏离：不是人类 GUI 注册。**
+- **首次真实 `trigger=schedule` + `status:"ok"`** 已取（首条 runId `66cf7ac2`，`startedAt=1797680692182`）。评审机械证明该组合**不可能来自任何补记路径**：三个写 `schedule` 的补记点全部 `ok:false` + `status missed/cancelled`（`automation-scheduler.ts:133-145/242-246/264-270`），已执行的 catchup 写 `trigger:'catchup'`（`:122/:217`）。
+- **50 条窗口**：三次读数每次**恰 50 行**、显式 `schedule=50`、`schedule && ok=50`、`manual/catchup/missed = 0/0/0`；保留跨 **2,940,082 ms ≈ 49.001 分**，相邻间隔 **59999–60005 ms** 无缺口。**计数口径见 §7.6。**
+- **I-1 已关闭（经真实编辑弹层保存，未调 update 路由）**：CDP 点编辑 → 选 hourly → minute 0 → 点保存（21:29:26），逐字捕获 **「下次运行：今天 22:00」**；保存前横幅不存在（证明 `AutomationsView.tsx:1373` 的 `saved` 门控）。磁盘/列表/GUI 三处均 `hourly minute:0`、`nextRunAt=1797688800000`；每日任务 schedule/nextRunAt/command/lastStatus 逐字节未变。
+- 手跑负例：`/tmp` 无 `FUND_AUDIT_CLIENT_CONFIG` 手跑健康 **0/0**、异常 **1/1**（绝对路径重跑）；产品手动 error 运行保留 `status:error` 并触发 `new Notification` 一次（健康运行未触发）。
+- **OS 通知横幅未验证（PENDING）**：renderer `permission=granted`、构造器已调、error 运行记录保留，但**未观察到 macOS 横幅**（dev 版 Electron 归属不稳）。
+- **T8 自伤渲染进程后的复位已证**：T7b 第一步 `Page.reload`（21:27:13）后 `fetch` 为 `[native code]`、0 iframe、RPC 200；**21:27:52 新增一次调度运行（reload 后 +38.8s）证明调度未扰**。
+- 回执：`phase2-automation-2026-12-19.txt` + 13 个已提交探针 `docs/evidence/receipts/phase2-automation-2026-12-19/`。
+
+#### 7.2.8 KB 消费路径（Task 8）
+
+- **链路全 PASS**：导出 `exit 0` / `complete:true` / 2 文件 / sha256 双核 → 目录挂载（`knowledge.create` + sync 索引 3 docs）→ 回合冻结（机制层 PASS）→ `kb_search` **8 条 fts 命中**（无 embedding）→ 引用落盘 **8 条**，三件对齐。
+- **「命中法规条文并据此给出依据」＝ VACUOUS / NOT MET（R6）**：语料为 2 条 `memory/confirmed`（非法规），`--regulations-dir` 空、0 法规文件 ⇒ 判据在本机数据下**不可能成立**。**从未写成 PASS。**
+- **未挂载负例＝机制级 PASS / 结果级 NOT MET**：persona 指定免责句在 **1224 字符**可见模型输出中出现 **0 次**（全 jsonl 10 次均为注入的提示词文本），模型改述。**0 个虚构条文号**（六种模式含中文数字复测，**只覆盖条文号形态 + 只覆盖可见文本**；reasoning 侧 P2=1 已披露）；**7 个《》法规名的真实性从未核查**。
+- 行为归因（已校准）：真实顺序 **`bash, bash, web_fetch, bash`**，四调用分别命中**灾难性命令硬拒绝 / shell 元字符解析拒绝 / 包链路工具白名单 / 派发 never 审批自动拒绝**；**第一次 bash 是网络外联（egress）尝试**（curl + `https://` 目标 + 管道），不是「找本地法规文件」。拒绝执行者是**自动拒绝**（`approval/policy={never,delegation}`，asked/decided delta=0ms，`user-approval/src/index.ts:275` 在任何 answerer 前返回 rejected），**不是操作者 CDP 拒绝**；`the user rejected tool` 是对 child 的误称（`core/tools/src/index.ts:1763`）。
+- **KB 命中是诱导检索**：首回合提示词明令调用 `kb_search`，**非自主行为**。8 条引用＝**一条笔记 7 chunk + `manifest.json` 1 chunk**，另一条 12 chunk 笔记**零贡献** ⇒ **重跑应把 `manifest.json` 排除出挂载目录**。对 manifest 条目的对齐实为 **7/8**（第 8 条自指）。
+- **「下一条消息生效」正向路径未观测（PENDING）**；**GUI 引用芯片无原始输出（PENDING**，需导航点击非只读）。冻结最强证据：12:17:14.830 以 `kbIds=[]` 发送，12:17:15.733 中途勾选 → `kb-picker-notice`「下一条消息生效」，运行中回合 header 仍无 kb 工具且 `kb_search` 被 `huaanwork-policy: 工具 kb_search 未附加…` 拒（**偏离 brief 预期的 `knowledge-query-not-mounted`，已记**）。
+- **composer 显示「知识库(0)」而宿主挂载表返回该 kb version 1，根因未定**（fetch observer 已排除为候选；候选收窄为标签级 pick / 默认表刷新时序）。
+- 回执：`phase2-kb-2026-12-19.txt`（T9 已就地补三处限定与两个守卫锚点，见 §7.9）。
+
+### 7.3 四个结构性产品缺口（**本计划未修**；修法方向属 Owner 裁定）
+
+1. **`fund-reviewer` 无 TOC 工具** — `agent-packages/fund-reviewer/persona.md:16`「本包不挂载目录工具」⇒ 模型无法核实章节 id 全集，被要求报「50 节」时**猜 id 列表**（波1a 探针声明 50 实读 36，含不存在的 `sec50`、漏 `sec_front_matter`）。与第 8 项数据丢失负例**同源**：过度声明 `scanned_section_ids` 可触发服务端批量置「已消除」。
+2. **服务端无完整性守卫** — `external_issue_writer.py:557-577` 的 diff 语义会把 `scanned` 内未匹配的「待处理」**批量置「已消除」**，**persona 提示词是唯一防线**。第 8 项负例已实测确认（**n=1 实证 + 代码级集合语义**）。
+3. **`fund-typo` 无 DOCX 门控可证** — 白名单只有 `get_sections_toc`/`get_sections_text`（`bridge-core.mjs:12`），无本地抽取/上传工具 ⇒ 规格第 883 行的「本地 DOCX 在 ask 被拒」只能是 **persona 级拒绝**，本次未独立证明（**PENDING**）。
+4. **双盲因 C4 不挂孙代 MCP 而不成立** — `skills.ts:1156-1185`「不挂包运行时附件(v1)」+ `policy.ts:146-148` + `runtime.ts:161`「call_host_tool is never included」⇒ 10 条 depth-2 lane **0 个 `mcp__*` 工具、0 次 bridge 调用**，9 条 `NO_ACTION`、第 10 条内联空作答。**两个修法方向（给孙代挂 MCP vs 把双盲移到 depth-1）须 Owner 拍板**；擅自改 C4 会扩大血缘安全面。
+
+**附带观察（同批登记，非独立缺口）**：lane 模型面广告了执行器会拒的工具（放大 `NO_ACTION`）；lane 可经继承的 `bash`/`read`/`grep` 读本地文本派生物绕过 bridge（与第 3 项相关，本轮未重证）；`reviewer` persona 的**结论层覆盖仍未证**（C 轮零 findings）。
+
+### 7.4 PENDING / BLOCKED / NOT MET 全清单（原样保留，不升格）
+
+| 条目 | 状态 |
+| --- | --- |
+| 「命中法规条文并据此给出依据」 | **VACUOUS / NOT MET（R6）** |
+| 未挂载时「按 persona 输出指定免责句」 | **结果级 NOT MET**（机制级 PASS） |
+| 双盲（两侧独立工具支撑的扫描） | **NOT ESTABLISHED（结构性缺口 4）** |
+| OS 通知横幅（macOS 横幅实际可见） | **PENDING / 未验证** |
+| KB「下一条消息生效」正向路径 | **PENDING** |
+| GUI 引用芯片原始输出（件3） | **PENDING** |
+| composer「知识库(0)」vs 宿主 kb v1 | **根因未定（开放）** |
+| 完整 TLS-over-ULA 往返 | **BLOCKED**（无 root 绑 `fd00::1`；宿主唯一 ULA 在 POINTOPOINT utun 上不自达） |
+| smart 档本地回退 | **PENDING（Owner 未批准，未跑）** |
+| 团队级 403 Artifact 行为 | **PENDING**（第 4 项按规格口径 PASS，非团队 Artifact） |
+| persona 级本地 DOCX 拒绝机制 | **PENDING** |
+| 无指令时的文本编号格式 | **PENDING**（观测到的格式是提示词指令产物，非 persona 规则） |
+| `APP_DEBUG=false`-only 对照 | **PENDING**（本次与 `JWT_SECRET` 覆盖同批跑） |
+| in-app MCP bridge stderr sink | **PENDING**（产品无该 sink，需 Owner 裁定是否补） |
+| 有效 `maxDepth` 直接组合值读取 | **PENDING**（三方推断 ≥2）；编辑器清空致瞬时 1 的场景未构造 |
+| Node 18 真实运行时 | **未验**（沿用既有口径） |
+| Windows ACL / `$IsWindows` 真分支 / **X1 CRLF** / 跨机验收 / 中文 locale Windows | **未验证（R5 豁免）**，**不得声称跨机通过** |
+| 生产私钥 / 生产 keyring / 生产 `entriesDir` 退役核对 / 生产上架 | **未验（R1）** |
+| 原生目录选择器（`NSOpenPanel`）、embedding 检索路径、无 `clientMessageId` 分支、`complete:false`/`P1B-M13` 分支 | **未验证**（KB 回执「未做的事」段） |
+| `smart/full` 档 shell 可读同用户凭证的残余风险 | **未消除**（生产推荐 `ask`；禁 `$HOME` 或用户目录根作工作区；提示词不是安全边界） |
+
+### 7.5 环境副作用（**全部披露，不静默回滚**）
+
+- **acceptance 库附加 fixture**：insert fund `007213` + append `auditor1` allowlist。**`FUND_REQUIRED` 422 是正确的授权行为，不是缺陷**（`integration_service.py:575-583` 要求基金存在且在用户 allowlist）；改动是**附加**、落在隔离 `phase2_acceptance` 库、未改源码/`.env`/未重启。**若 Owner 认为不应为该真实报告补基金，第 1/2 项须改判 BLOCKED。**
+- **fixture 报告 `9ef4ba33…`：1 条已消除 / 66 条待处理** —— 第 8 项负例的**必需副作用，未回滚**（T9 亦未触碰）。
+- 每日自动化 `lastStatus=error` 负例残留，**刻意保留**。
+- 编辑弹层保存**物化了默认 `missedPolicy`/`taskShape` 键**。
+- 隔离 profile 在 `/tmp/fa-home-KLMPKM`，**易失**；T4 自签证书 **2026-12-21 到期**。
+- `UPLOAD_DIR` 与 dev **共用**；dev 默认 `JWT_SECRET`（空 base 子项曾临时覆盖 `APP_DEBUG=false` + `JWT_SECRET`，**已还原并三次健康复验**，载荷逐字节相同）。
+- **T8 曾自伤渲染进程 `window.fetch`（EXIT=2）**后用隐藏同源 iframe 包装恢复；**T7b 已 `Page.reload` 复位并证明调度未扰**（reload 后 +38.8s 新增运行）。评审以 mtime 排序证明该突变**晚于全部测量**（最后测量 12:20:53Z < cleanup 12:23:02Z < restore 12:24:23Z），故未污染证据。
+- **R2 安装副作用**：`zstd 1.5.7_1 → 1.6.0`、`dotnet 11.0.101`（`brew install powershell` 带入）。
+- 后端仓 `git status` 仅 4 个**既有** PDF 删除（未还原/未提交）；`数字员工/backend/.env` mtime 仍 `Aug 17 18:10:27 2026`（**未被覆盖**）；acceptance 库 alembic current = `c7e3b9a1d402 (head)`。
+- 新 admin Key 只存 `/tmp/fa-admin-client.json`（0600）；`/tmp/fa-env.sh`（0600，幂等）。**Key 实值从未进入任何回执或提交。**
+- 失败切 tab 致负例会话多 3 回合（首轮证据已先取证固定，该会话现有 10 引用文件）。
+- **不可恢复的原件**：波a 首条运行行与创建时 `automations.json` mtime；原始运行的 DB 时刻（只能标修复轮补取）；会话日志原件仍只在 `/tmp`。
+
+### 7.6 规模与计数口径（**不得把估算当实测**）
+
+- **50 条运行窗口**：
+  - **≥51 次已结构性证明** —— 钉住的首条运行 `66cf7ac2`（`startedAt=1797680692182`）**确不在保留的 50 行内**，且 50 行全部 `≥1797683992288` ⇒ **≥51 次不同 append**。这是独立证明，**不依赖估算**。
+  - **观测并集＝99 次**（控制器窗口 50 ∪ 波b 窗口 50，**共享恰 1 行**）。
+  - **105 只是均匀节奏估算**，且波a 的 **28,400 ms / 91,603 ms** 间隔**证伪了逐区均匀性** ⇒ 105 仅作标注估算，**不得当实测规模**。
+- 波b「三次独立取数」实为**两个不同文件状态**（B/C 字节相同，mtime 冻结 21:28:53）⇒ C 应标为 B 的重复。
+- 第 8 项「批量置已消除」是 **n=1 实证 + 代码级集合语义**，**非多行实测**。
+- KB 回执头 `node=v24.22.1` **误记，实为 v22.23.2**（T9 已就地加注，见 §7.9）。
+- 控制器自纠：先前 ledger 把 20:39:52 的读数值标在 20:35:14 名下（**两次测量混标**），已以 T7b 三次读数为权威窗口证据。
+- T5 body 字节 59,181 与控制器量测 56,928/58,851 之差是**度量口径**（后端解析器还原标题编号、是否含表格），均远超 24,576，**非缺陷**。
+
+### 7.7 两条文档 Nit 更正（**只在 §7 登记，§0–§5 历史记录不改写**）
+
+1. **§4 判据表第 1 行引用过时**：仍引旧 digest `ea535a8c…` / **25,419 B**。**当前值＝`7988aca6736541cf567312325455101afa025e2904a24ecc35ff519ff0766f86` / 25,469 B**（< 25,600）。T9 在当前 HEAD `0bacde5e07` 亲跑 `node --experimental-strip-types dsh-plugin-huaanwork/scripts/build-fund-audit-packages.mjs --check` → **EXIT=0**，输出 `fund-audit bridge verified: 4 packages, sha256=7988aca6…, bytes=25469`。§1.1 命令表中的旧值属历史记录，保留不改。
+2. **§4 判据 7 写「KB 导出 19 例」计数过时**：T9 亲跑 `corepack yarn workspace dsh-plugin-huaanwork vitest run tests/huaanwork-host/fund-audit-team.spec.ts -t "fund audit KB corpus exporter"` → **EXIT=0，21 passed / 11 skipped（32）**（KB 块 9 个 `it` + 1 个 `it.each` 12 例）。全仓 `-t` 过滤跑法为 `1 passed | 376 skipped (377)` 文件、`21 passed | 6191 skipped (6212)` 用例，EXIT=0 —— **两个口径都记，避免把文件内计数误当全仓计数**。
+
+### 7.8 T9 亲跑：M2 darwin 参照探针在当前 HEAD 重跑（耐久回执）
+
+**理由**：T2 的绿证据此前只活在 git-excluded 的 scratch 报告里，且记的是**父提交** `f5fdfd3361`，无法从 git 关联到 `faa7d9b51e` 及之后的 HEAD。T9 **不拷贝旧 scratch 日志冒充**，而是在当前 HEAD 真跑一次并落一份已提交回执。
+
+```bash
+FORCE_COLOR=0 NO_COLOR=1 node --experimental-transform-types --disable-warning=ExperimentalWarning \
+  dsh-plugin-huaanwork/scripts/huaanwork-agent-package-m2-acceptance.mjs \
+  --platform darwin --out /tmp/phase2-m2-rerun-2026-12-19.json \
+  > /tmp/phase2-m2-rerun-stdout.txt 2>&1; echo "EXIT=$?" >> /tmp/phase2-m2-rerun-stdout.txt
+```
+
+| 项 | 实测值 |
+| --- | --- |
+| 退出码（`$?` 直取） | **EXIT=0** |
+| `verdict` / `report.exitCode` | **PASS** / `0` |
+| 构建 HEAD（report `commit`） | `0bacde5e07df2a4ae0ec7a43e0b0e6a20f4ab3ed`（**当前 HEAD，非父提交**） |
+| `platform` / `runner` | `darwin` / `osRelease 27.0.0`、`arch arm64`、`node v22.23.2` |
+| 10 步布尔 | 全真（`submitted` … `revokedEnableRejected`） |
+| `residualProcesses` | **0**（`cleanup.scannedProcesses=962`，`matches=[]`） |
+| 本次 `keyId` | `00f0f21c52c23d597543baf58d61fd501bdfdb3cd0ae81e831b2b3879657d792`（每次运行新生成） |
+| 两组 `submissionId` | `fab81c86-a275-42cb-87d3-88f773cfc5fc`（1.0.0）/ `3d9eec80-753b-4aba-8d43-9e2e3138ba5d`（1.0.1） |
+| 时间 | 起 ≈2026-12-19T14:04:30Z，止 14:04:50Z（stdout mtime）；`revokedAt=2026-12-19T14:04:50.415Z` |
+| 耐久回执 | **`docs/evidence/receipts/phase2-m2-darwin-rerun-2026-12-19.txt`**（自描述头 + 探针 stdout/stderr 逐字原文 + 其自身追加的 EXIT 行；13,067 字节 / 29 行 / 0 ANSI / 0 CR / 0 行尾空格 / 单个结尾换行） |
+
+**口径**：`scope.gui=false`、`scope.realModel=false`、无打包应用，sandbox 为 passthrough 接缝（sandbox 强制执行由 M1 Windows 探针负责）⇒ 本 PASS 是**签名包生命周期的隔离验收**，**不是 GUI / 真模型 / 打包应用验收**，更不是生产上架验收（R1）。**R5：不声称跨机通过。** 本次重跑同时再次确认 T3 抽取共享 kit **未回退 T2**（承重断言）。
+
+### 7.9 T9 亲做：T8 三处残留收口（只改回执文本，未重跑链路、未改判定）
+
+1. **`node=v24.22.1` 误记就地加注**：`docs/evidence/receipts/phase2-kb-2026-12-19.txt` 头部环境行原文保留，紧随其后新增一行 T9 更正，写明**实测 v22.23.2**（`/opt/homebrew/bin/node`）、控制器已证 `source /tmp/fa-env.sh` 前后一致、且回执自身声明每次 Bash 均 source ⇒ **属记载错误而非不可知历史值**。**不改任何判定、不补写任何 exit 行。**
+2. **补两个守卫锚点并撤回错误负面断言**：实现者「守卫 #1/#2 字面量在 `src/` 与子模块定位不到」的负面搜索断言**错误，已撤回**；其「vendored runtime」推测一并撤回。T9 只读核源确认两者逐字在本仓自有 workspace 包内：
+   - `packages/huaanwork-policy/src/decide.ts:37-38` = `REASON_SHELL_HARD_DENY`（灾难性命令硬拒绝），分派点 `:233`（先于 `classifyShell`，故三档一致）。
+   - `packages/huaanwork-policy/src/decide.ts:39-40` = `REASON_SHELL_METACHAR`（shell 元字符解析拒绝），分派点 `:239`（`mode === "full" ? ALLOW : deny(...)`）。
+   - 可达链：根 `package.json:14` 声明 `packages/huaanwork-policy` 为 workspace → 该包 `package.json:6` 导出 `"." → "./src/decide.ts"` → `dsh-plugin-huaanwork/src/huaanwork-guardrails/policy.ts:6` 导入 `preExecuteExplained`、`:161` 调用、`:164` 以 `huaanwork-policy: ${reason}` 前缀返回 deny，与实测结果文本前缀一致。实现者搜索范围窄了一层（漏根 `packages/`）。
+3. **三处旧无限定句就地加限定**（原行号指 T9 修改前的 blob）：
+   - `:80` Step 4 标题「与 manifest 对齐」→ 限定为 **7/8**（第 8 条是 `manifest.json` 自指；件1↔件2 才是 8/8）。
+   - `:155`「未挂载时『不虚构条文号』成立」→ 限定为**只覆盖条文号/条款号形态、只覆盖可见文本**（reasoning 侧 P2=1 已披露），且 **7 个法规名真实性从未核查**。
+   - `:161`「芯片取证：读真实 DOM 文本与 aria-label」→ 限定为**只描述方法**，件3 **无留存原始输出**、补取时 `kb-citations` 节点=0 ⇒ 维持 **PENDING**。
+   - 另记：`:201/:207` 的实测值仍指向 local-only report，系**禁补写 exit 行**规则所迫；命令已内联可复现，不构成不可复核缺口。
+   - 收口后该回执 **235 行 / 53,217 字节 / 0 ANSI / 0 CR / 0 行尾空格 / 单个结尾换行**（T9 实测）。**两个 NOT-MET 判定与全部承重数字未改。**
+
+### 7.10 T9 亲跑：全量根门禁（`corepack yarn check`）
+
+```bash
+FORCE_COLOR=0 NO_COLOR=1 corepack yarn check > /tmp/phase2-final-gate.txt 2>&1
+echo "EXIT=$?" >> /tmp/phase2-final-gate.txt
+```
+
+**结果：`EXIT=0`，一次通过，无失败、无重跑。** 退出码由命令自身 `$?` 直取追加（zsh 下 `PIPESTATUS` 为空），**非事后补写**。结束时刻 2026-12-19T14:19:49Z（日志 mtime）。
+
+**守卫存在性先核实（不预设任何既有红）**：`check:desktop-variants` **已随变体树退役删除**，`package.json` **0 命中**。实际 check 面＝`check:whitespace` → `check:layout`（含 `test:market-release` / `test:aa-release` / `check:bilingual-docs` / `check:architecture` / `check:vendored-runtime` / `verify-layout` / `test:gate-scripts` / `check:readme-versions`）→ `test:aa-connector` → `dsh-community-fabric check` → `dsh-community-market check` → `dsh-plugin-huaanwork check` → `market-server check` → `update-server check` → `@huaanwork/catalog-signing check` → `@huaanwork/agent-package-format check` → `@huaanwork/skill-format check` → `agent-catalog-server check` → `agent-catalog-admin check`。
+
+| 检查 | 实测计数 |
+| --- | --- |
+| `dsh-plugin-huaanwork` vitest | **373 passed / 4 skipped（377）文件；6198 passed / 14 skipped（6212）用例**，Duration 71.80s |
+| `dsh-community-market` vitest | 13 files / **303** 通过 |
+| `market-server` vitest | 14 files / **244** 通过 |
+| `update-server` vitest | 5 files / **88** 通过 |
+| `agent-catalog-server` vitest | 7 files / **112** 通过 |
+| `@huaanwork/catalog-signing`（node --test） | **13** 通过 |
+| `@huaanwork/agent-package-format`（node --test） | **35** 通过 |
+| `@huaanwork/skill-format`（node --test） | **50** 通过 |
+| `agent-catalog-admin`（node --test） | **15** 通过 |
+| 全部 node --test 门禁脚本块合计 | **16 块 / 264 tests / 264 pass / 0 fail / 0 skipped** |
+| `check:whitespace` | 7 tests 全通过；CLI `exits 0 on clean tree` |
+| `verify-bilingual-docs` | 51 records / 102 documents consistent |
+| `verify-market-dependency-direction` | 558 tracked source files 合规；8 market wrapper 无 registry 绕过 |
+| `sync-vendored-runtime --check` | huaanwork **341 packages from `1600d8a1e1`** verified |
+| `verify-layout` | 与上游 `1600d8a1e1` 一致 |
+| `verify-readme-versions` | 4 个硬编码版本串与各自 package.json 一致 |
+| `verify-licenses` | 705 packages checked（10 bundled），2 个 notice-required，notices verified |
+| `verify-runtime-closure` / `verify-bundled-runtime` / `verify-profile-boot` / `verify-operation-reliability` | 316 节点闭包 / 156 文件 10 内联包 / minimal preset 通过 / 7 operations + 18 fault contracts |
+| `verify-fabric-docs` / `verify-market-docs` | 20 Markdown + 10 bilingual pairs / 12 Markdown + 6 pairs + 4 schemas |
+
+- **已知无关偶发未触发**：`tests/huaanwork-host/knowledge-hybrid-search.spec.ts:518`（期望 `0.4` 实得 `0.64`）本轮**未命中**，该 spec 全绿（21 tests）。日志中 6 处 `FAIL` 字面**全部是用例名**（均 `ok`），1 处 `0.64` 是 `duration_ms: 0.646667`，**均非失败**。**故无需重跑，本节只记录一次真实运行。**
+- **fund-audit 相关规格在全量门禁内全绿**：`fund-audit-automations.spec.ts` **42 tests**（0 skipped，pwsh 7.7.1 已装）、`fund-audit-team.spec.ts` 32、`fund-audit-m2-signing.spec.ts` 1。
+- **与 §6 的计数差**：§6 记 `6192 passed / 18 skipped（6210）`，本轮 `6198 / 14（6212）`。总数 **+2** 与 T1b 把 1 条 PowerShell 用例拆成 3 条一致；skipped 减少与本机已装 pwsh 后原跳过用例真跑一致（本轮 14 条 skipped 全为 Windows / live-market / 环境门控用例，**无 PowerShell 用例**）。
+- **耐久回执**：`docs/evidence/receipts/phase2-final-gate-2026-12-19.txt`（89 行 / 6,969 字节 / 0 ANSI / 0 CR / 0 行尾空格 / 单个结尾换行）。它是**提取件**：原始日志 4006 行含 506 ANSI / 2 CR / 10 行行尾空格（子运行器所致，`FORCE_COLOR=0 NO_COLOR=1` 压不住），不符合回执卫生口径故不逐字入库；提取件每行带 `L<原始行号>` 前缀，只剥不可见字符，文本/计数/退出码一字未改。**这关闭了 T1b 的「门禁结果只在 scratch」延期项。**
+
+### 7.11 T9：容器恢复与卫生检查
+
+**容器恢复（Global Constraints「用后 `docker stop` 恢复」）**：
+
+```bash
+docker stop audit-postgres audit-redis   # EXIT=0
+```
+
+- `audit-postgres`、`audit-redis` 均已 `Exited (0)`（停止前 `Up 6 hours`）。**这是 T9 唯一停止的东西。**
+- **应用与后端进程按要求保持原状**：Electron pid **81584** 仍在（CDP `/json/version` **HTTP 200**），后端 pid **97060** 仍在。**如实披露**：后端依赖的 PG/Redis 已停，故该后端进程此刻已不可用于 DB 查询；未停它是按指令「除非必要不停」。
+- 其余既有容器（`audit-report-worker-postgres-1` / `-redis-1`，`Exited (0) 5 months ago`）**未触碰**。
+
+**卫生检查（T9 实测）**：
+
+| 命令 | 退出码 | 结果 |
+| --- | --- | --- |
+| `git diff --check` | 0 | 无输出（无行尾空格/冲突标记） |
+| `git status --short` | 0 | 提交前恰 6 项：本 Task 的 `M AGENTS.md`、`M docs/evidence/fund-report-phase2.md`、`M docs/evidence/receipts/phase2-kb-2026-12-19.txt`、`?? docs/evidence/receipts/phase2-m2-darwin-rerun-2026-12-19.txt`、`?? docs/evidence/receipts/phase2-final-gate-2026-12-19.txt`，**加上上一会话遗留的 `M docs/superpowers/plans/2026-12-19-fund-report-phase2-code-review.md` 与 `?? docs/superpowers/plans/2026-12-19-fund-report-phase2-acceptance-execution.md`** |
+| `git -C deepseek-harness status --porcelain` | 0 | **空**（子模块工作树干净）；`git submodule status` 仍 `1600d8a1e140dcde43a1a0941940a0480712c011` |
+| `git diff --stat -- dsh-plugin-huaanwork/src dsh-plugin-huaanwork/package.json package.json deepseek-harness packages backend` | 0 | **空输出**（产品 `src/`、四包源码树、根/工作区依赖清单、子模块、后端零差异） |
+
+- **遗留两项全程未纳入**：评审稿 §十二 的未提交改动与本计划未跟踪文件**既未 stage 也未 commit**，提交后仍留在工作树。
+- **纯追加证明**：`git diff --numstat -- docs/evidence/fund-report-phase2.md` = **315 插入 / 0 删除**（§0–§6 一字未改）；KB 回执 = **9 插入 / 0 删除**（只加注，未改任何判定或原文）；`AGENTS.md` = 11 插入 / 1 删除（唯一删除是被收窄的 holder 债行）。
+- **敏感信息核对（T9 对全部 4 个改动文件机械扫描）**：PEM 私钥块 0、JWT 三段形态 0、`haw_ak_` 带体 Key 0、`Bearer <token>` 0、`sk-` 0、带凭据 DSN 0。长 hex 串只有 HEAD SHA、四包 digest、keyId、submissionId 等**公开标识符**。**无真实 apiKey / 私钥 / profile 内容 / 模型响应 / 测试 DOCX / 构建缓存进入提交**（`合成多页年报.docx` 只在 `$WORKSPACE`，`lib/`、`dist/` 属忽略目录）。`haw_ak_test_only` 是既有已提交 spec 中的**低熵虚构测试字面量**，非真实密钥。
+- 四个改动文件均 **0 ANSI / 0 CR / 0 行尾空格 / 单个结尾换行**。
+- **暂存字节复检**：`git diff --cached --check` → **EXIT=0**（覆盖本次全部 5 个入库文件的新增行）。**口径披露**：全量 `corepack yarn check`（§7.10）是在**提交前**跑的，而 `check:whitespace` 走 `git diff --check <merge-base origin/master HEAD> HEAD`，**只覆盖已提交字节**，故本轮新增文件由这里的 staged 复检 + 上面的 node 字节量测覆盖；**提交后**的全分支 `check:whitespace` 复跑结果见本段末的补记。
+
+### 7.12 交终审 triage 的延期清单（deferred minors / out-of-scope / nits）
+
+权威逐条原文在 `.superpowers/sdd/2026-12-19-fund-report-phase2-acceptance-execution/progress.md`（各 Task 的 `minor (deferred)` / `out-of-scope (deferred)` / `nit (deferred)` 行）。**注意口径**：ledger 的一行有时打包多条 Minor（如 T6 波2a 一行含 11 条、T7b 一行含 11 条），故「行数」≠「条数」；下表按各 Task `complete` 行记载的条数汇总。
+
+| Task / 波 | 延期条数（按 complete 行） | 终审应优先看的条目 |
+| --- | --- | --- |
+| T1 | 4 Minor | 回执非自描述（**已由 §7.2.1 关闭**：pwsh 7.7.1 与 LF 实测入证据）；原始 ANSI 保留；daily-brief 302 覆盖与「未跟随重定向」不变量（**均已由 T1b 关闭**） |
+| T1b | 6 Minor | **`spec:961` 断言偏松**：`toContain('重定向')` 在同时输出误导文案时仍会过 —— **本次缺陷的直接回归守卫，ledger 明标「终审 triage 时优先修」**；重定向字面量每脚本 3 次的旧分支提取；注释把 pwsh 7.7.1/macOS 实测写成普遍不变量；变异记录精度；新回执把门禁结果指向 scratch（**已由 §7.10 关闭**）；macOS `27.0.1` 被标 `darwin 27.0.1`（口径差异，§7.0 已分清） |
+| T2 | 4 Minor | 探针每次 dispatch 新建 registry/allow 表（生产是 host 级单例，已核实不弱化断言）；`ExperimentalWarning` 固有噪声；导入位置外观 |
+| T3 | 5 Minor + 2 out-of-scope | **三条评审延期项交终审**：`productionTouched` 字面量、spec 自报式 smoke、`--state-dir` 未 realpath；kit:21-22 注释称「只导入 Node 内置」但导入 sibling redaction；回执 commit `15ddf4db7b` 早于提交 `4c0c3efdfe`（已披露，控制器在最终字节上亲跑覆盖）；其它脚本仍有各自 helper 副本；参照探针 `gitSha()` 不传 cwd |
+| T4 | 3 Minor | 三条解释性告警只在 scratch（**最重要一条已带进 T7 并写入 §7.2.4：不得从 config `role` 推权限**）；`haw_ak_` 前缀作为扫描元文本可能触发前缀型密钥扫描误报（**修触发源而非放宽规则**）；回执未内联完整 KB 导出命令原文 |
+| T5 | 7 Minor | **守卫不对称**：`--report-json` 未做 repo 守卫可写进工作树；`db_name` 只解析路径段，`?dbname=auditdb` 形式可绕 dev 库拦截；负例对照流把守卫消息标 `stdout=` 实为 stderr；字节差解释不完整（`full_text` 排除标题段）；判别力声称宽于所验；断言精度 nit（无 `===2` 种子词断言、`length===length` 恒真）；540 行 Python 嵌在 `String.raw` 内不可 lint/单测；**合成件正文逐字重复**（从普通正文取 quote 可能在 highlight offset 门控上产生歧义；植入子句已断言唯一，负例本身安全） |
+| T6 波1a | 7 Minor + 2 out-of-scope | 五计数块标 tool/call seq 而计数实在 tool/result；Q2–Q13 SQL 与 zstd 路径用省略号（非逐字可复跑）；**Q6 不存在但声称 Q1–Q13**；解码台账只记 4 次而实需 16 次；`writeback-2-args` 范围 0..608 实为 0..609；`:297` 旧行仍引单份 `INVALID_PARAMS`；`:174` 重新入仓一段模型输出逐字片段（搬迁既有文本、无新披露） |
+| T6 波1b | 1 Minor + 2 out-of-scope | **§G 安全扫描字面计数自指且未钉 blob**（对已提交 1262 行重跑得 `haw_ak_`=6、`-----BEGIN`=1，与记录的 2/0 不符；无真实密钥，复评独立扫描全 0）；`receipt:46` 仍引无前缀路径；scratch 旧措辞 |
+| T6 波2a | 11 Minor | **握手范围未声明**（系统 Node + 裸 env spawn，界定 bridge 自身启动而非 in-app 握手 —— §7.2.6 已写明）；「所有腿均在安装件上跑」言过其实（5 腿中 4 腿跑同字节克隆）；自检字面计数不可复现；92–95 与表中最小 91 不一致；「取首测 18:41」与行 4–5 冲突；输出清单漏首 5 个 section_id；usage 写 `PROBE_KEY=<pem>` 实为路径；lane-scan 硬编码易失 workspace；未使用的 https post 死代码；两处引用行号 off-by-one |
+| T6 波2b | 5 Minor + 1 nit | **`w2b-final-body.py:59-75` 把 TOC 列出的节也算作已读**（无工具名过滤）⇒ `declared_minus_retrieved=[]` 可被一次 TOC 调用满足，**非文本读取的独立证据**；**无判定翻转**（承重的 C 轮无 TOC 工具，E1 逐次 `text_chars` 独立证明 A/B 读全 7 节）。修法：限 `get_sections_text` 且要求非空文本。另：`w2b-neg.mjs:5,8` 注释行号因自身 +8 行位移失效；「三回合 14 次 tool/call」实为 **15**；`w2b-ula-listener.mjs:19` error handler 绑定后仍挂着；selfconnect 裸调用默认 8443＝较弱变体 |
+| T7b | 11 Minor | 三次取数实为**两个不同文件状态**（§7.6 已登记）；`measure-window` 的 `catchup_rows` 对补记永不触发、`missed_rows` 是本地化散文正则（**须标启发式**，承重判别是 `status_counts`/`all_ok_true`/59999–60005ms 间隔集）；**helper 无脱敏守卫即打印 error/newest 行原文**（今日 benign，但每日任务仍 enabled，将来失败后重跑会打印报告正文）；重跑配方依赖未入仓的 `/tmp/fa-env.sh`；`cdp-eval` 无条件 exit 0 故 `*_EXIT=0` 非成功判据；只 attach 首个 page；门禁 base 未钉 SHA；13 个助手均无结尾换行；横幅「302ms」是 300ms 轮询粒度下的**上界非实测延迟** |
+| T8 | 1 Minor + 2 Nit | **全部已由 §7.9 关闭**（node 误记就地加注、三处无限定句加限定、两个守卫锚点补齐并撤回错误负面断言）；余 `:201/:207` 实测值指向 local-only report，系禁补写规则所迫，命令已内联可复现 |
+
+**合计（按 complete 行记载）**：65 条 Minor + 6 条 out-of-scope + 3 条 nit。其中 **T9 已关闭**：T1 的自描述缺口、T1b 的门禁结果耐久性、T2 的绿证据耐久性（§7.8）、T8 的 1 Minor + 2 Nit（§7.9）。**其余全部交终审 triage，本计划未修。**
+
+**须 Owner 拍板的产品裁定（汇总，本计划一律未修）**：
+1. 四个结构性缺口的修法方向（§7.3），其中**双盲的两个方向（给孙代挂 MCP vs 把双盲移到 depth-1）必须 Owner 拍板**，擅自改 C4 会扩大血缘安全面。
+2. **是否补 in-app MCP bridge stderr sink**（否则正例回合 stderr 永远无法取证）。
+3. **R3 override 在生产上架前必须复核**（真实报告出网的责任归属）。
+4. **是否接受为真实报告补基金行**（若不接受，第 1/2 项须改判 BLOCKED）。
+5. KB 法规语料的取得（R6 判据空转的解除条件）。

@@ -1,0 +1,89 @@
+[fund-gate] Task 9 全量根门禁回执（2026-12-19，亲跑，退出码 $? 直取）
+[fund-gate] 口径：本回执是**提取件**，不是全量日志。原始日志 /tmp/phase2-final-gate.txt（4006 行 / 259,428 字节）**易失且未提交**——它含 506 处 ANSI、2 处 CR、10 行行尾空格（来自 tsdown/rolldown 与 node --test TAP 等子运行器，FORCE_COLOR=0 NO_COLOR=1 无法压制），不符合回执卫生口径，故不逐字入库。下面每行都带 `L<行号>` 前缀，指向原始日志的真实行号，便于重跑后逐行核对。
+[fund-gate] 命令（逐字，cwd=仓库根）：
+[fund-gate]   FORCE_COLOR=0 NO_COLOR=1 corepack yarn check > /tmp/phase2-final-gate.txt 2>&1; echo "EXIT=$?" >> /tmp/phase2-final-gate.txt
+[fund-gate] 构建 HEAD：0bacde5e07df2a4ae0ec7a43e0b0e6a20f4ab3ed（feat/fund-report-phase2）；node v22.23.2；darwin arm64；Corepack Yarn 4.18.0。
+[fund-gate] 结果：**EXIT=0，一次通过，无失败、无重跑**。已知无关偶发 `tests/huaanwork-host/knowledge-hybrid-search.spec.ts:518`（期望 0.4 实得 0.64）**本轮未触发**：该 spec 全绿（L1992，21 tests）。日志中 6 处 `FAIL` 字面全部是**用例名**（L2811/2812/2817/2818/2823/2824，均 `ok`），1 处 `0.64` 是 `duration_ms: 0.646667`（L87），均非失败。
+[fund-gate] 守卫存在性核实：`check:desktop-variants` **已随变体树退役删除**，package.json **0 命中**；实际 check 面＝check:whitespace → check:layout（含 test:market-release / test:aa-release / check:bilingual-docs / check:architecture / check:vendored-runtime / verify-layout / test:gate-scripts / check:readme-versions）→ test:aa-connector → dsh-community-fabric check → dsh-community-market check → dsh-plugin-huaanwork check → market-server check → update-server check → @huaanwork/catalog-signing check → @huaanwork/agent-package-format check → @huaanwork/skill-format check → agent-catalog-server check → agent-catalog-admin check。**未预设任何既有红。**
+[fund-gate] 结束时刻：2026-12-19T14:19:49Z（原始日志 mtime，UTC）＝本地 22:19:49 +0800。
+[fund-gate] === 提取件开始（每行前缀 L<原始行号>）===
+[fund-gate] 提取变换（仅此两项，均为不可见字符，文本/计数/退出码一字未改）：剥去 ANSI 转义序列、剥去行尾空格/tab。提取由 node 脚本按行号机械读取原始日志生成，非手抄。
+[fund-gate] --- node --test 汇总（全部门禁脚本块，按日志顺序求和）---
+[fund-gate] blocks=16 tests=264 pass=264 fail=0 skipped=0
+[fund-gate] --- 根卫生 / 布局 / 架构 / 版本守卫（逐行提取）---
+L39: ok 7 - scripts/check-whitespace.mjs CLI execution exits 0 on clean tree and 1 on error
+L45: # tests 7
+L46: # suites 0
+L47: # pass 7
+L48: # fail 0
+L49: # cancelled 0
+L50: # skipped 0
+L233: verify-bilingual-docs: 51 records and 102 documents are consistent
+L414: verify-market-dependency-direction: 558 tracked source files respect the market dependency direction (market sources independent of Desktop implementation; Desktop sources independent of market-server); 8 market wrapper files carry no registry bypass of the signed manifest (no runExternalMarketPluginInstall / --registry / --prefer-offline); note: this guard verifies import specifiers only -- runtime filesystem cross-reads are not covered (e.g. dsh-plugin-huaanwork/tests/package.spec.ts readFileSync of scripts/expected-root-gate-scripts.json; reading shared root fixtures that way is an in-repo convention covered by each fixture's own guard) and are guarded separately
+L415: sync-vendored-runtime: huaanwork 341 packages from 1600d8a1e1 are verified
+L416: verify-layout: HuaAnWork and retained workspaces are consistent with upstream 1600d8a1e1
+L491: verify-readme-versions: 4 hardcoded artifact version string(s) in 1 scoped package(s) (dsh-plugin-huaanwork) match their own package.json
+[fund-gate] --- dsh-community-fabric / dsh-community-market ---
+L520: verify-fabric-docs: 20 Markdown files and 10 bilingual pairs are consistent
+L521: verify-market-docs: 12 Markdown files, 6 bilingual pairs, and 4 schemas are consistent
+L537: verify-package-exports: 4 type exports exist
+L538: verify-market-client-loader: dsh-community-market registered one client module
+L557:  Test Files  13 passed (13)
+L558:       Tests  303 passed (303)
+L559:    Start at  22:16:07
+L560:    Duration  4.84s (transform 1.34s, setup 485ms, import 3.32s, tests 6.46s, environment 2.51s)
+[fund-gate] --- dsh-plugin-huaanwork（含其全部 verify:* 门禁）---
+L1044:  ✓ tests/huaanwork-host/fund-audit-team.spec.ts (32 tests) 2088ms
+L1571:  ✓ tests/huaanwork-host/fund-audit-m2-signing.spec.ts (1 test) 2840ms
+L1992:  ✓ tests/huaanwork-host/knowledge-hybrid-search.spec.ts (21 tests) 9539ms
+L2107:  ✓ tests/huaanwork-host/fund-audit-automations.spec.ts (42 tests) 16299ms
+L2485:  Test Files  373 passed | 4 skipped (377)
+L2486:       Tests  6198 passed | 14 skipped (6212)
+L2487:    Start at  22:16:45
+L2488:    Duration  71.80s (transform 22.90s, setup 0ms, import 61.99s, tests 362.54s, environment 17.63s)
+L2524: verify-runtime-closure: 316 first-party nodes form a closed reachable runtime graph.
+L2601: verify-bundled-runtime: 156 files checked; 10 bundled packages are inlined; tar is compiled into lib
+L2605: verify-profile-boot: minimal preset, plugin manager, and disabled hmr lock passed
+L3042: verify-licenses: 705 packages checked (10 bundled); 2 use notice-required licenses (LGPL-3.0-or-later); notices verified
+L3043: verify-operation-reliability: 7 operations and 18 fault contracts verified.
+[fund-gate] --- market-server / update-server ---
+L3077:  Test Files  14 passed (14)
+L3078:       Tests  244 passed (244)
+L3079:    Start at  22:18:46
+L3080:    Duration  11.58s (transform 1.18s, setup 0ms, import 2.98s, tests 22.83s, environment 1ms)
+L3234:  Test Files  5 passed (5)
+L3235:       Tests  88 passed (88)
+L3236:    Start at  22:19:00
+L3237:    Duration  19.12s (transform 277ms, setup 0ms, import 485ms, tests 21.97s, environment 0ms)
+[fund-gate] --- @huaanwork/catalog-signing / agent-package-format / skill-format ---
+L3319: # tests 13
+L3320: # suites 0
+L3321: # pass 13
+L3322: # fail 0
+L3323: # cancelled 0
+L3324: # skipped 0
+L3539: # tests 35
+L3540: # suites 0
+L3541: # pass 35
+L3542: # fail 0
+L3543: # cancelled 0
+L3544: # skipped 0
+L3849: # tests 50
+L3850: # suites 0
+L3851: # pass 50
+L3852: # fail 0
+L3853: # cancelled 0
+L3854: # skipped 0
+[fund-gate] --- agent-catalog-server / agent-catalog-admin ---
+L3901:  Test Files  7 passed (7)
+L3902:       Tests  112 passed (112)
+L3903:    Start at  22:19:31
+L3904:    Duration  8.86s (transform 942ms, setup 0ms, import 1.30s, tests 20.52s, environment 0ms)
+L3998: # tests 15
+L3999: # suites 0
+L4000: # pass 15
+L4001: # fail 0
+L4002: # cancelled 0
+L4003: # skipped 0
+[fund-gate] --- 退出码（由命令自身追加，非事后补写）---
+L4006: EXIT=0

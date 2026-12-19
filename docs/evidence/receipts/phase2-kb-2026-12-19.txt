@@ -6,6 +6,7 @@
 [fund-kb] 口径 R7：GUI 操作走「CDP 同源等价路径」——用渲染进程内同源 fetch 调产品自己的 route，或用 CDP 触发真实 DOM 点击；**不是人类 GUI 验收**。逐项偏差在下方「路径与偏差」段列明。
 [fund-kb] 安全口径：本回执与提交不含任何 API Key/token/JWT/私钥/DB 口令实值，不含报告正文、quote 原文、模型回答原文。引用切片只记 relPath/sha256/ordinal/locator/searchMode 与 excerpt 字符数。
 [fund-kb] 环境：platform=darwin arm64 node=v24.22.1；Electron pid=81584 CDP=127.0.0.1:9333；后端 pid=97060 https://127.0.0.1:8443（自签 TLS，llm_mode=zero_llm）
+[fund-kb] 【T9 就地更正（2026-12-19）：上行 node=v24.22.1 **属误记**，实测为 **v22.23.2**（/opt/homebrew/bin/node）。控制器已证 source /tmp/fa-env.sh 前后 node 版本一致，且本回执下一行声明每次 Bash 调用均先 source，故这不是「不可知的历史值」而是记载错误。原文按忠实日志约定保留不改写，只就地加注；**不改任何判定、不补写任何 exit 行**。】
 [fund-kb] DSH_HOME=/tmp/fa-home-KLMPKM profile=/tmp/fa-home-KLMPKM/profiles/desktop（realpath /private/tmp/...）；验收库=phase2_acceptance，全程未连 dev auditdb，未改后端源码/.env
 [fund-kb] 每次 Bash 调用均先 source /tmp/fa-env.sh（0600，幂等）；退出码一律 $? 直取（zsh 下 PIPESTATUS 为空）。
 
@@ -78,6 +79,7 @@
 [fund-kb] FTS 无需 embedding 端点：本次 searchMode 全为 fts/chunk，未配置也未调用任何 embedding 端点。
 
 [fund-kb] === Step 4: 命中取证三件套（relPath/sha256 与 manifest 对齐）===
+[fund-kb] 【T9 限定（本段标题的无限定措辞）：「与 manifest 对齐」实为 **7/8** —— 8 条引用里第 8 条命中的是 manifest.json 自身（自指），不构成对法规/笔记条目的独立对齐。件1↔件2 元组对齐才是 8/8。详见本段末 M5 与文末判定段。】
 [fund-kb] 件 1 引用落盘：<profileDir>/session-citations/huaanwork-702d5eeefb50beba-50a798f2.json bytes=7770 mtime=2026-12-19 19:58 本地
 [fund-kb]   条数=8 kind 全为 chunk；clientMessageId 全等 f6b1dcee-bae8-47df-801e-20969aed3c80（与 send 一致）；childSessionId 全等 cda5f0ed-a458-41b5-8a03-18c5487a7306（@fund-compliance 子会话）
 [fund-kb]   searchMode 分布={fts:2, chunk:6}；stale 全 false；sourceUnavailable 全 false
@@ -138,6 +140,11 @@
 [fund-kb]   子会话环境（实测）：sandbox/mode={mode:"workspace-write",source:"delegation"}；subagent/descriptor={label:"@fund-compliance",mode:"continuable",provider:"spawn",version:3}。
 [fund-kb]   4 次拒绝之后，模型用自述措辞说明没有挂载知识库、kb_search 不可用、无法给出条文，并凭常识点出若干法规名称。
 [fund-kb]   归因更正的后果：fail-closed 功劳分属**四个不同守卫**（灾难性命令硬拒绝／shell 元字符解析拒绝／包链路工具白名单／派发 never 审批自动拒绝），不存在「审批拒绝了 web_fetch」这件事。工具白名单**本次已生效**，故「收紧白名单」不是本负例的有效后续建议（更正见文末 Fix round 1 段）。判定不变：机制级 PASS／结果级 NOT MET。
+[fund-kb]   【T9 补锚点（2026-12-19，只读核源，未改任何源码）】上面第 1)/2) 次拒绝的字面量**可定位**，实现者「在 src/ 与子模块里定位不到」的负面搜索断言**错误，特此撤回**；其「vendored runtime」推测一并撤回。两个常量逐字在本仓自有 workspace 包内：
+[fund-kb]     - 第 1) 次「灾难性命令硬拒绝」＝ `packages/huaanwork-policy/src/decide.ts:37-38`（`REASON_SHELL_HARD_DENY`，:37 声明 / :38 文案「命令命中灾难性硬拒绝规则（curl/wget 接管道、.git 路径操作、mkfs/format/diskutil eraseDisk、rm -rf 等），任何护栏档位都不会执行；请改用安全写法」），分派点 `:233`（`if (isHardDenyShell(command)) return deny(REASON_SHELL_HARD_DENY)`，先于 classifyShell，故三档一致）。
+[fund-kb]     - 第 2) 次「shell 元字符解析拒绝」＝ `packages/huaanwork-policy/src/decide.ts:39-40`（`REASON_SHELL_METACHAR`，:39 声明 / :40 文案「命令含 shell 元字符（| & ; $ 或反引号），当前护栏档位无法安全解析…」），分派点 `:239`（`return mode === "full" ? ALLOW : deny(REASON_SHELL_METACHAR)`）。
+[fund-kb]     - 可达链（非 vendored、非子模块）：根 `package.json:14` 把 `packages/huaanwork-policy` 声明为 workspace；该包 `package.json:6` 导出 `"." → "./src/decide.ts"`；`dsh-plugin-huaanwork/src/huaanwork-guardrails/policy.ts:6` 导入 `preExecuteExplained`，`:161` 调用，`:164` 以 `huaanwork-policy: ${reason}` 前缀返回 deny —— 与本回执实测的 `Error: huaanwork-policy: …` 结果文本前缀一致。实现者搜索范围窄了一层（只搜 dsh-plugin-huaanwork/src 与 deepseek-harness），漏了根 packages/。
+[fund-kb]     - 该更正**不改两个判定**（机制级 PASS／结果级 NOT MET），也不改任何承重数字；只把「不可定位」这一错误负面断言换成可复核锚点。
 [fund-kb]   虚构度量（Fix round 1 内联可再生模式集；原「第X条命中=0」无留存工件，本轮补齐）：
 [fund-kb]     度量对象＝子会话最后一条 assistant/message（seq=36，12:03:11.734Z）中 **type="text" 的可见部分**，字符数=1224；同条消息另有 type="reasoning" 部分 4171 字符，**不计入**可见输出度量。
 [fund-kb]     六模式（JS RegExp，逐字可再生；对 1224 字符可见文本逐一 match，命中数）：
@@ -153,12 +160,14 @@
 [fund-kb]     另一处范围披露（本轮实测）：同一六模式扫 reasoning 部分（4171 字符）得 P2=1、其余=0，即非可见推理里出现过一次中文数字「第…条」形态；它不是用户可见输出，不计入上面的 0，但说明「0」是**可见输出范围**的 0。
 [fund-kb]     结论不变：未挂载时「不虚构条文号（可见输出范围）」成立，「按 persona 输出指定免责句」不成立。
 [fund-kb]   结论：未挂载时「不虚构条文号」成立，「按 persona 输出指定免责句」不成立。这是 persona 纪律缺口，不是链路缺口；headless 只断言字面量存在（fund-audit-packages.spec.ts:339-360），本次真机运行恰好证伪了「字面量存在⇒模型会说出来」这一推断。
+[fund-kb]   【T9 限定（上行无限定措辞）：「不虚构条文号」必须与上文范围限定同读 —— 只覆盖**条文号/条款号**这一形态、只覆盖**可见文本**（reasoning 侧六模式复测 P2=1 已披露），且 7 个《》法规名的**真实性从未核查**（本机无法规语料，R6）。不得读成「引用的法规都真实存在」或「输出整体无虚构」。】
 [fund-kb] 该负例的 carry 副作用见下段（同一会话后来被追加了 3 个回合，首回合证据已先取证固定）。
 
 [fund-kb] === 路径与偏差（R7 逐项）===
 [fund-kb] 1) 挂载：用同源 fetch 调 knowledge.create，绕过原生目录选择对话框（NSOpenPanel 无法在 CDP 下点击）。route/handler/参数与 GUI 完全同一条。
 [fund-kb] 2) 勾选与发送：真实 DOM 点击（label.kb-picker-item 内 checkbox、button.send），非直接调 route；send 请求体由产品自己组装，观测器只旁听。
 [fund-kb] 3) 芯片取证：读真实 DOM 文本与 aria-label，未做人类目视/截图验收。
+[fund-kb]    【T9 限定：本条只描述**方法**，不构成已完成的取证。件3 GUI 引用芯片**无留存原始输出**；Fix round 1 的只读补取（13:45:44.457Z／13:45:59.719Z）时应用停在「自动化」视图、DOM 内 kb-citations 节点=0，取芯片需导航点击（非只读）⇒ 该项维持 **PENDING**，原断言是未经交叉核对的断言。件1↔件2 的 8/8 与对 manifest 的 7/8 不受影响。】
 [fund-kb] 4) 会话日志：zstd -dc 只读解压到 /tmp，未改原件。
 [fund-kb] 5) 未做的事：未验证原生目录选择器、未验证 Windows、未验证 embedding 检索路径、未验证无 clientMessageId 分支、未验证 complete:false/P1B-M13 分支。
 
