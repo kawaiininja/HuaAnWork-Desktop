@@ -160,7 +160,9 @@
 
 ## 七、全部控制器裁定（88 条，逐字自 ledger 抽取）
 
-> 下列每条按作出顺序排列，格式为 `裁定内容 — 若错：代价`。原文逐字取自 `.superpowers/sdd/2026-12-19-fund-report-phase2-acceptance-execution/progress.md`，未改写。编号为本文件所加。1. 直接在 feat/fund-report-phase2 上执行，不另建 worktree — 该分支已是本工作专属功能分支（非 main/master）；真机验收需要已装依赖、已初始化子模块、可启动 GUI 与本机后端，worktree 需重装依赖且无法承载真机链路 — 若错：改动落在共享功能分支上，回退靠 git revert；代价可控。
+> 下列每条按作出顺序排列，格式为 `裁定内容 — 若错：代价`。原文逐字取自 `.superpowers/sdd/2026-12-19-fund-report-phase2-acceptance-execution/progress.md`，未改写。编号为本文件所加。
+
+1. 直接在 feat/fund-report-phase2 上执行，不另建 worktree — 该分支已是本工作专属功能分支（非 main/master）；真机验收需要已装依赖、已初始化子模块、可启动 GUI 与本机后端，worktree 需重装依赖且无法承载真机链路 — 若错：改动落在共享功能分支上，回退靠 git revert；代价可控。
 2. 顺序派发，绝不并行实现者 — 计划各 Task 共享同一隔离 profile/后端/GUI 实例，并行会互相踩 — 若错：无。
 3. 遗留未提交改动 docs/superpowers/plans/2026-12-19-fund-report-phase2-code-review.md（§十二，+63/−1，上一会话产物）全程不纳入本计划任何提交，只显式暂存本计划产物 — 若错：无（保留原状）。
 4. 无 TodoWrite/TaskCreate 工具暴露，本 ledger 即 todo 追踪载体 — 若错：无。
