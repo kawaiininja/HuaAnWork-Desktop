@@ -21,28 +21,64 @@ R5：无 Windows 机器、未做跨机验证。
 两次 create 的 HTTP 状态均为 200。
 
 == §2 宿主写入三字段（读自磁盘 automations.json，非 API 投影）==
+[M-1 修正 / wave b] 本节磁盘读取 epoch=1797680907812（2026-12-19 19:48:27 +0800，= wave a 回执生成时刻），
+  晚于 §4 的 19:43:14 周期切换 ⇒ 巡检条目是**切换后当前快照**，不是注册时快照。两者以下分别标注。
 id=4ce2f925-679f-45bc-bacc-8ea8b4812601
   name=披露期每日审核简报  kind=script  enabled=true
   createdAt=1797680572201  (2026-12-19 19:42:52 +0800)  typeof=number
   nextRunAt=1797813000000  (2026-12-21 08:30:00 +0800)  typeof=number
-  schedule={"kind":"weekly","days":[1,2,3,4,5],"time":"08:30"}
+    [注册时值 = 19:48:27 当前值：该任务自注册起从未改期]
+  schedule={"kind":"weekly","days":[1,2,3,4,5],"time":"08:30"}  [注册时值 = 当前值]
   command=node "/tmp/fa-home-KLMPKM/profiles/desktop/scripts/fund-audit/fund-audit-daily-brief.mjs"
 id=c13a757b-7d5b-4186-b821-776c8fe9a3d0
   name=纯规则引擎健康巡检  kind=script  enabled=true
   createdAt=1797680572205  (2026-12-19 19:42:52 +0800)  typeof=number
   nextRunAt=1797680880000  (2026-12-19 19:48:00 +0800)  typeof=number
+    [M-1: **当前快照（切换后）**，读取 epoch=1797680907812；非注册时值]
   schedule={"kind":"cron","expr":"* * * * *"}
+    [M-1: **当前快照（切换后）**；注册时 schedule={"kind":"hourly","minute":0}]
   command=node "/tmp/fa-home-KLMPKM/profiles/desktop/scripts/fund-audit/fund-audit-health-check.mjs"
 注册当时的未来性判定（now=1797680581254，2026-12-19 19:43:01 +0800）：
-  4ce2f925-679f-45bc-bacc-8ea8b4812601  nextRunAt=1797813000000  future=true  deltaSec=132419（注册时 hourly→weekly 的下一工作日 08:30）
+  4ce2f925-679f-45bc-bacc-8ea8b4812601  nextRunAt=1797813000000  future=true  deltaSec=132419
+    [M-2 修正：该任务**注册即 weekly**（days:[1,2,3,4,5] time:"08:30"），从未切换；
+     1797813000000 是注册时算出的下一工作日 08:30。原措辞「注册时 hourly→weekly」有误，已撤回。
+     本任务唯一的 hourly→cron 切换发生在**巡检**任务上（§4）。]
   c13a757b-7d5b-4186-b821-776c8fe9a3d0  nextRunAt=1797681600000  future=true  deltaSec=1019（注册时 hourly minute:0）
 注册当时磁盘 nextRunAt 逐字：daily=1797813000000（2026-12-21 08:30:00 +0800）、health=1797681600000（2026-12-19 20:00:00 +0800）
+  ⇒ 巡检注册时真相：schedule=hourly minute:0，nextRunAt=1797681600000（20:00:00），不是上面那份 cron 快照。
 
 == §3 安装器未触碰 automations.json ==
 注册前基线（本波首次 ls，早于注册请求 1797680572195）：profile 下 automations.json 不存在；automations/ 目录不存在。
 安装器只写 fund-audit-automations.reference.json：mtime=2026-12-19 16:19:28 +0800（注册后未变），
   内容为模板数组，逐条不含 id / createdAt / nextRunAt（jq 校验：两条均只有 name/kind/projectId/schedule/command/enabled）。
 automations.json mtime=2026-12-19 19:42:52 +0800 = 宿主 create 路由写入时刻，晚于安装器 16:19:28。
+[M-7 修正 / wave b 复取原始行（读取 epoch=1797687094704 与 1797687105730，2026-12-19 21:31:34 / 21:31:45 +0800）]
+  cmd `ls -la "$P/automations.json" "$P/automations/"`  LS_EXIT=0，原始 stdout 逐字：
+-rw-r--r--@ 1 amonmiao  wheel  1251 Dec 19 21:29 /tmp/fa-home-KLMPKM/profiles/desktop/automations.json
+/tmp/fa-home-KLMPKM/profiles/desktop/automations/:
+total 32
+drwxr-xr-x@  4 amonmiao  wheel    128 Dec 19 19:44 .
+drwxr-xr-x@ 35 amonmiao  wheel   1120 Dec 19 21:29 ..
+-rw-r--r--@  1 amonmiao  wheel   2322 Dec 19 19:45 4ce2f925-679f-45bc-bacc-8ea8b4812601.runs.jsonl
+-rw-r--r--@  1 amonmiao  wheel  12004 Dec 19 21:28 c13a757b-7d5b-4186-b821-776c8fe9a3d0.runs.jsonl
+  cmd `stat -f '%N | size=%z | mtime=%Sm | mtime_epoch=%m | birth=%SB | birth_epoch=%B' -t '%Y-%m-%d %H:%M:%S %z' <三个文件>`  STAT_EXIT=0，原始 stdout 逐字：
+/tmp/fa-home-KLMPKM/profiles/desktop/automations.json | size=1251 | mtime=2026-12-19 21:29:26 +0800 | mtime_epoch=1797686966 | birth=2026-12-19 21:29:26 +0800 | birth_epoch=1797686966
+/tmp/fa-home-KLMPKM/profiles/desktop/automations/c13a757b-7d5b-4186-b821-776c8fe9a3d0.runs.jsonl | size=12004 | mtime=2026-12-19 21:28:53 +0800 | mtime_epoch=1797686933 | birth=2026-12-19 19:44:53 +0800 | birth_epoch=1797680693
+/tmp/fa-home-KLMPKM/profiles/desktop/automations/4ce2f925-679f-45bc-bacc-8ea8b4812601.runs.jsonl | size=2322 | mtime=2026-12-19 19:45:20 +0800 | mtime_epoch=1797680720 | birth=2026-12-19 19:44:56 +0800 | birth_epoch=1797680696
+  cmd `stat -f '<同上>' "$P/fund-audit-automations.reference.json"`  STAT_REF_EXIT=0，原始 stdout 逐字：
+/tmp/fa-home-KLMPKM/profiles/desktop/fund-audit-automations.reference.json | size=675 | mtime=2026-12-19 16:19:28 +0800 | mtime_epoch=1797668368 | birth=2026-12-19 16:19:28 +0800 | birth_epoch=1797668368
+  cmd `ls -la "$P/fund-audit-automations.reference.json"`  LS_REF_EXIT=0，原始 stdout 逐字：
+-rw-r--r--@ 1 amonmiao  wheel  675 Dec 19 16:19 /tmp/fa-home-KLMPKM/profiles/desktop/fund-audit-automations.reference.json
+  可机检的模板键校验（读 reference.json，REF_ENTRY_COUNT=2）：
+REF_KEYS[0]=name,kind,projectId,schedule,command,enabled has_id=false has_createdAt=false has_nextRunAt=false
+REF_KEYS[1]=name,kind,projectId,schedule,command,enabled has_id=false has_createdAt=false has_nextRunAt=false
+  ⇒ 安装器产物 mtime **与 birth 均为 1797668368（16:19:28）**，注册与两次改期后逐字未变；
+    巡检 runs.jsonl 的 **birth=1797680693（19:44:53）= 首次真调度运行落盘时刻**，晚于安装器 3h25m，
+    独立佐证「安装器未创建 automations.json / automations/」。
+  诚实边界：wave a 那句「automations.json mtime=19:42:52」当时**未留原始 ls/stat 行**；
+    且 wave b 的编辑弹窗保存在 21:29:26 整文件重写了 automations.json（新 inode，birth=mtime=1797686966）
+    ⇒ 19:42:52 这个 mtime 现已**不可复取**（UNRECOVERABLE），只能记为 wave a 的观察，不当作当前可核值。
+    「注册前 automations.json 与 automations/ 均不存在」同属 wave a 观察，原始行未留，现状不可反证。
 
 == §4 周期切换（产品 update 路由，产品支持的 cron kind）==
 切换时刻：2026-12-19 19:43:14 +0800（epoch ms 1797680594696）
@@ -79,9 +115,13 @@ automation.list 切换前后均 HTTP 200 且两条任务齐全；切换后巡检
 == §6 GUI 真实渲染（CDP 点击导航后读 innerText，非人类操作者）==
 读取时刻：2026-12-19 19:46:45 +0800；点击 BUTTON「自动化」后 2.5 s 读取，命中行逐字：
   披露期每日审核简报
-  每周一、周二、周三、周四、周五 08:30 · 上次 今天 19:45 · 失败 · node "/tmp/fa-home-KLMPKM/profiles/deskt
+  每周一、周二、周三、周四、周五 08:30 · 上次 今天 19:45 · 失败 · node "/tmp/fa-home-KLMPKM/profiles/deskt[TRUNCATED]
   纯规则引擎健康巡检
-  每分钟 · 上次 今天 19:45 · 成功 · node "/tmp/fa-home-KLMPKM/profiles/deskt
+  每分钟 · 上次 今天 19:45 · 成功 · node "/tmp/fa-home-KLMPKM/profiles/deskt[TRUNCATED]
+[M-3 修正] 上面两行末尾的 `…/profiles/deskt` 是**产品自身渲染截断**，不是回执省略：
+  AutomationsView.tsx:435 用 `automation.command.slice(0, 40)` 拼卡片 meta，40 字符正好切在 `deskt` 中间。
+  本回执在这两行尾显式加 `[TRUNCATED]` 标记；完整命令见 §1（逐字、未截断）。
+  wave b 21:29:28 复取的两张卡片 meta 同样带该 40 字符截断（见 §17）。
 「下次运行」文案位于编辑弹窗（AutomationsView.tsx:1375），本波未打开弹窗 ⇒ GUI「下次运行」文案 PENDING（未观察）；
   nextRunAt 的未来性已由 §2 磁盘值 + automation.list 投影证明。
 
@@ -96,6 +136,14 @@ cwd=/tmp（与脚本目录无关）；FUND_AUDIT_CLIENT_CONFIG 未设置（env -
 异常负例（同一 cwd，FUND_AUDIT_CLIENT_CONFIG 指向不存在的文件 /tmp/fa-nonexistent-client.json；shell TIME=2026-12-19 19:44:00 +0800）：
   node fund-audit-health-check.mjs → NEG_HEALTH_EXIT=1
   node fund-audit-daily-brief.mjs  → NEG_DAILY_EXIT=1
+  [M-4 修正] 上面两行原写 basename，而 cwd=/tmp ⇒ 照抄无法解析。wave b **实跑复取**（cwd=/tmp，
+  epoch=1797687210541 / 2026-12-19 21:33:30 +0800），实际执行的绝对路径命令逐字与直取退出码：
+  cd /tmp; S="/tmp/fa-home-KLMPKM/profiles/desktop/scripts/fund-audit"
+  FUND_AUDIT_CLIENT_CONFIG=/tmp/fa-nonexistent-client.json node "$S/fund-audit-health-check.mjs"  → NEG_HEALTH_EXIT=1
+  FUND_AUDIT_CLIENT_CONFIG=/tmp/fa-nonexistent-client.json node "$S/fund-audit-daily-brief.mjs"   → NEG_DAILY_EXIT=1
+  stderr 字节数 157 / 160，逐字与 wave a 19:44:00 那次相同（见下两行）；stdout 均 34 字节，逐字「正在请求基金审核服务…」。
+  退出码经 $? 直取。该负例在 CONFIG_INVALID 处早退，不发后端请求、不写运行记录、不改 DB。
+  健康正例同 cwd 的绝对路径命令（env -u 剥离变量）见上面 DAILY_EXIT / HEALTH_EXIT 两行，已是绝对路径。
   巡检 stderr 逐字：基金规则引擎巡检异常：（CONFIG_INVALID）未找到基金审核凭证配置，请先在沙箱外运行 init-fund-audit-client.mjs 完成初始化
   简报 stderr 逐字：披露期每日审核简报异常：（CONFIG_INVALID）未找到基金审核凭证配置，请先在沙箱外运行 init-fund-audit-client.mjs 完成初始化
 退出码均经 $? 直取（zsh PIPESTATUS 为空，未使用）。
@@ -120,9 +168,16 @@ GET /api/v1/integration/health（Authorization 头取自 fund-audit-client.json�
   ⇒ App.tsx:2479-2483 → api.ts:362-368 notifyRunFailed 的 new Notification 确实被调用（渲染进程侧实测）。
   通知权限未验证：未肉眼观察到 macOS 横幅；dev 构建 Electron 通知归属不稳，OS 级横幅展示与归属仍 PENDING。
   命令还原：2026-12-19 19:45:22 +0800 HTTP 200，还原后 command 与安装器 stdout 逐字相等（restoreCommandMatchesVerbatim=true）。
-每日简报运行记录原始行（output 字段含报告正文，已整字段移除；其余字段逐字）：
+每日简报运行记录原始行（健康行 output 含报告正文，整字段移除；异常行 output 为配置诊断，M-5 已恢复）：
   {"runId":"97b241b9-fe61-4de1-9aac-0bfa98fce40a","startedAt":1797680695837,"endedAt":1797680696609,"ok":true,"durationMs":772,"status":"ok","trigger":"manual","output":"<REDACTED: report prose omitted>"}
-  {"runId":"2e78e430-9290-44dd-a439-fd1f477bf366","startedAt":1797680719860,"endedAt":1797680720581,"ok":false,"status":"error","trigger":"manual","durationMs":721,"output":"<REDACTED: report prose omitted>"}
+  [M-5 修正 / wave b 复取，读取 epoch=1797687120077（2026-12-19 21:32:00 +0800）]
+  异常行**磁盘原始逐字**（output 全文 103 字符，是脚本配置诊断，不含凭证/报告正文/模型输出，故不再脱敏）：
+{"runId":"2e78e430-9290-44dd-a439-fd1f477bf366","startedAt":1797680719860,"endedAt":1797680720581,"ok":false,"status":"error","trigger":"manual","durationMs":721,"output":"正在请求基金审核服务…\n\n披露期每日审核简报异常：（CONFIG_INVALID）未找到基金审核凭证配置，请先在沙箱外运行 init-fund-audit-client.mjs 完成初始化\n\n（退出码 1）"}
+  output 前缀（CONFIG_INVALID 诊断）：披露期每日审核简报异常：（CONFIG_INVALID）未找到基金审核凭证配置，请先在沙箱外运行 init-fund-audit-client.mjs 完成初始化
+  output 尾部逐字：（退出码 1）  ⇒ 与手跑 NEG_DAILY_EXIT=1 一致，「（退出码 1）」现可核验。
+  健康行仍整字段脱敏：其 output 长 1420 字符，含基金代码/高危计数/报告链接等报告内容，按硬约束不入回执。
+  两条 daily 运行记录（wave b 复取）：97b241b9… startedAt=1797680695837 status=ok trigger=manual durationMs=772 outputChars=1420；
+    2e78e430… startedAt=1797680719860 status=error trigger=manual durationMs=721 outputChars=103。
   ⇒ 异常运行记录保留 status:"error"、ok:false、trigger:"manual"，output 尾部含「（退出码 1）」（appendRun 早于 emit）。
   每日简报 lastStatus=error lastRunAt=1797680720581（2026-12-19 19:45:20 +0800）；nextRunAt 未被这两次 update 改动（仍 1797813000000）。
 
@@ -135,7 +190,35 @@ node /tmp/fa-cdp.mjs /tmp/fa-expr-manual-error.mjs  EXIT=0（含 finally 还原�
 node /tmp/fa-cdp.mjs /tmp/fa-expr-gui.mjs           EXIT=0（第二次广选择器命中导航）
 手跑：DAILY_EXIT=0 HEALTH_EXIT=0 NEG_HEALTH_EXIT=1 NEG_DAILY_EXIT=1
 真后端 health 读取 EXIT=0
-/tmp/fa-cdp.mjs 与 /tmp/fa-expr-*.mjs 是一次性 CDP 助手（≤40 行 evaluate 助手 + 表达式文件），未提交、非框架。
+[M-6 修正 / wave b] wave a 的助手与表达式当时只在 /tmp、未提交（易失）。wave b 已**逐字提交**到
+  docs/evidence/receipts/phase2-automation-2026-12-19/（非框架、非产品代码，共 13 个文件）：
+  cdp-eval.mjs            ≤45 行 CDP 助手：`node cdp-eval.mjs reload` / `node cdp-eval.mjs eval <expr-file>`（CDP_PORT 默认 9333）
+  expr-register.mjs       wave a 两次 create 的 fetch 表达式（逐字 copied from /tmp/fa-expr-register.mjs）
+  expr-switch.mjs         wave a hourly→cron 的 list/update/list fetch 表达式
+  expr-observe.mjs        Notification 构造器包裹 + /huaanwork/events run-end 观察探针
+  expr-manual-healthy.mjs 手动健康运行 + run-end 等待
+  expr-manual-error.mjs   命令临时改坏 → 手动运行 → finally 逐字还原
+  expr-gui.mjs            点击「自动化」导航后读 innerText
+  expr-fetch-state.mjs    wave b：fetch 来源自证 + 同源 RPC 健康（reload 前后各跑一次）
+  expr-list.mjs           wave b：automation.list 投影
+  expr-modal-open.mjs / expr-modal-set-hourly.mjs / expr-modal-save.mjs  wave b：编辑弹窗三步（见 §16）
+  measure-window.mjs      wave b：磁盘窗口重测（行数/显式 trigger/status/时间戳/键序普查/最新行逐字）
+  复跑方式：source /tmp/fa-env.sh; cd <该目录>; node cdp-eval.mjs eval expr-list.mjs; node measure-window.mjs <label>
+  注：expr-*.mjs 内含隔离 profile 绝对路径与任务 id（非凭证）；助手不含任何 Key/Token。
+[M-6 第二问：§5 第 4 行（回执原第 77 行）键序与前三行不同的成因，已定位到写路径]
+  两个不同的键序来自**同一文件的两种序列化来源**，不是两条不同的运行路径：
+  1) 追加行保留写者字面量顺序：automations-host.ts:632-640 的 `summary` 字面量顺序为
+     runId,startedAt,endedAt,ok,output,**status,trigger,durationMs**。
+  2) 已存在行会被读侧规范化重排：automations-store.ts:586-592 的 appendRun 先 `recentRuns()` 读旧行，
+     再 `[...existing, clipped].slice(-RUNS_LIMIT)` **整文件重写**；而 stores.ts:633 的读侧
+     `const { status, trigger, ...rest } = parsed` 先剥离再回填 ⇒ 旧行键序变成
+     runId,startedAt,endedAt,ok,output,**durationMs,status,trigger**。
+  ⇒ 每次追加都把前面所有行重排一次，只有**最新一行**保持写者顺序。
+  wave b 21:32:00 机检普查（50 行）实证：
+    order=runId,startedAt,endedAt,ok,output,durationMs,status,trigger  count=49  lines 1..49
+    order=runId,startedAt,endedAt,ok,output,status,trigger,durationMs  count=1   line 50
+  这也说明：wave a §5 抄的第 1 行当时已被后续追加重排过（它呈规范化键序），
+  故「显式 trigger 非读侧补默认」的最强证据是**最新行**（写者顺序、尚未过读侧）——见 §15 的逐字钉。
 
 == §11 未执行项（wave b）==
 Step 6（≥51 次运行 / 恰 50 行窗口裁剪）：PENDING — 需真实 51 分钟等待，由控制器计时后派发 wave b。
@@ -145,6 +228,11 @@ Step 7（改回 hourly minute:0 并记两次周期变更）：PENDING — 属 wa
 == §12 已知副作用（不得扰动）==
 fixture 报告 9ef4ba33… 仍带第 8 项负例留下的 1 条已消除 / 66 条待处理，故意未回滚；本波未触碰该数据。
 本波新增副作用：两条自动化任务与其运行记录留在隔离 profile；每日简报命令曾临时改坏并已逐字还原。
+[M-9 补记] 故意保留的负例残留（wave a 造成，wave b 未回滚，21:32:00 复核仍在）：
+  每日简报 4ce2f925… 注册表 lastStatus=error、lastRunAt=1797680720581（19:45:20），
+  以及 automations/4ce2f925….runs.jsonl 第 2 行 status:"error" ok:false trigger:"manual"（runId=2e78e430…）。
+  这是 §9 负例的证据，**不回滚**；GUI 卡片因此显示「失败」（§6/§17 的 meta 行）。
+  巡检任务未受负例影响，lastStatus=ok。
 
 == §13 耐久摘录（可机检）==
 REGISTERED_DAILY_ID=4ce2f925-679f-45bc-bacc-8ea8b4812601
@@ -181,3 +269,223 @@ RECEIPT_GENERATED_AT=1797680907812
   对该 blob 重跑扫描: ANSI=0 trailing_ws=0 CR=0 single_final_newline=true lines=172 bytes=14469
   ⇒ §1–§13 的自检数字以**该 blob** 为准；本补记与其后的簿记追加不再使自检数字失真。
 短周期调度在本补记时刻仍运行: cron * * * * * enabled=true（wave b 计时起点 2026-12-19 19:43:14 +0800 / 1797680594696）。
+[M-8 修正] 上面只记了**一次**门禁实跑，却对应两个提交（d800da99a7 与 992edfeb3a）。逐条澄清：
+  第 1 次（d800da99a7 之后）：实跑 2026-12-19 19:50:11 +0800，WHITESPACE_EXIT=0，stdout 字节=0 —— 已记于上。
+  第 2 次（992edfeb3a 之后）：wave a 报告称已跑且 EXIT=0，但**当时未落盘时间戳**
+    ⇒ SECOND_GATE_TIMESTAMP=UNRECORDED（不可追溯补写，绝不臆造）。可核的时间边界：
+    992edfeb3a 提交时刻 = 2026-12-19 19:50:11 +0800（`git log -1 --date=iso-local`），
+    wave a 报告的收波复核时刻 = 19:50:20 +0800 ⇒ 第 2 次门禁只能落在 19:50:11–19:50:20 之间。
+  处置：wave b 对含本回执新内容的提交**重新实跑**门禁并落时间戳与退出码（见 §19），
+    该次覆盖 base..HEAD（含 d800da99a7、992edfeb3a 两个历史提交），使「两提交一跑」的缺口以实跑补齐。
+
+================ wave b（Steps 6-7 + I-1 + 九项 Minor）================
+wave b 执行区间：2026-12-19 21:27:10 – 21:35:39 +0800（epoch 1797686830903 – 1797687339786）
+机器与进程沿用 wave a：Electron pid 81584 / 后端 pid 97060 / 容器均未停止或重启；CDP 9333。
+R7（wave b 重述）：Step 7 的改期经**产品编辑弹窗 UI**（CDP 驱动点击/输入/保存）完成，
+  这是比 wave a 的裸 update 路由更贴近判据的路径，但**仍不是人类操作者**：
+  点击与键值由 CDP Runtime.evaluate 派发，不声称人类 GUI 验收通过。这是对判据字面的显式偏离。
+R1：隔离 profile PASS ≠ 生产上架验收。R3：外部模型 + 真实报告为 Owner 显式 override（本波未新增模型调用）。
+R5：无 Windows 机器、未做跨机验证。
+
+== §15 先清 Task 8 渲染残留：Page.reload 与 reload 后验证 ==
+残留成因（Task 8 实现者）：观察者清理时删掉了渲染进程自身的 window.fetch，再用**隐藏同源 iframe** 的
+  fetch 包一层还原；该残留持续到页面 reload 为止。自动化跑在**宿主**，不在渲染进程，故 reload 不动调度。
+reload 前自证（expr-fetch-state.mjs，at=1797686830903 / 21:27:10）：
+  fetchIsOwnProp=true  fetchIsNativeCode=false  fetchLength=161
+  fetchSourceHead=function (input, init) {\n    const url = typeof input === 'string' ? new URL(input, location.href).href : input\n    retu
+  iframeCount=1  iframes[0]={hidden:true,w:0,h:0,src:""}   ⇒ 隐藏 iframe 包装残留确在
+  同源 RPC /huaanwork/automation/list HTTP=200 count=2（残留期仍可用，但 fetch 非原生）
+reload 实跑：`node cdp-eval.mjs reload` → Page.reload{ignoreCache:false}
+  reloadedAt=1797686833521（21:27:13）  targetId=48957B35B0E1B474A9FF96ACBC43F4EC  result={}  RELOAD_EXIT=0
+reload 后自证（同一表达式，at=1797686846867 / 21:27:26，reload 后 13.3 s）：
+  fetchIsOwnProp=true  fetchIsNativeCode=true  fetchLength=34  fetchSourceHead=function fetch() { [native code] }
+  iframeCount=0  iframes=[]   ⇒ 包装与隐藏 iframe 均已消失，原生 fetch 恢复
+  同源 RPC /huaanwork/automation/list HTTP=200 count=2；巡检 enabled=true schedule=cron * * * * *
+  lastStatus=ok lastRunAt=1797686813511（21:26:53）
+reload 后调度仍在累加（实测，非推断）：
+  measure-window.mjs post-reload at=1797686887666（21:28:07）：末行 startedAt=1797686872368（21:27:52）
+  runId=d5efd6b4-bcc2-4e76-8c52-4e2b9d7de09f  status=ok  trigger=schedule
+  1797686872368 - 1797686833521 = 38847 ms > 0 ⇒ **reload 之后新产生了 1 条真调度运行**
+  文件 mtime=1797686873120（21:27:53）> reload 时刻；行数仍恰 50（写入侧裁剪生效）
+  ⇒ 调度未受 reload 干扰，enabled=true 且继续累加。
+
+== §16 I-1 关闭：编辑弹窗内真实保存 + 「下次运行」逐字 ==
+判据位置：AutomationsView.tsx:1375 的 `下次运行：${formatRunTime(savedNextRun)}`，
+  由 :1373 的 `saved`（= savedNextRun !== undefined，:1117）门控 ⇒ 只打开弹窗不够，**必须在弹窗内保存成功**。
+三步全部经 CDP 驱动真实 UI，**本波未调用任何 update 路由**：
+1) expr-modal-open.mjs（at=1797686924905 / 21:28:44）OPEN_EXIT=0
+   点击导航「自动化」→ 在 .automation-row 中按名定位「纯规则引擎健康巡检」→ 点击该行 BUTTON「编辑」
+   modalOpen=true  modalTitle=编辑任务  aria-label=编辑任务
+   弹窗初值：触发方式 SELECT value=cron；cron 表达式 INPUT value=* * * * *；每小时第几分钟 输入框不存在
+   footer=[取消(enabled), 保存(enabled)]；**nextRunLinesBeforeSave=[] savedBannerPresent=false**
+   ⇒ 实证「未保存时不渲染下次运行」，与 :1373 门控一致。
+2) expr-modal-set-hourly.mjs（at=1797686943742 / 21:29:03）SET_EXIT=0
+   用原生 prototype value setter + 派发 input/change 驱动 React 受控组件：
+   触发方式 cron → hourly；随后「每小时第几分钟」输入框渲染，值置 0
+   after={trigger:hourly, hourlyMinute:0, cronInputStillPresent:false, name:纯规则引擎健康巡检,
+          missedPolicy:skip, taskShape:independent}；command 框逐字未改（仍 health-check 绝对路径）
+   errorBanner=null；footer 保存仍 enabled；nextRunLines 仍为 []（尚未保存）
+3) expr-modal-save.mjs（clickedAt=1797686966348 / 21:29:26）SAVE_EXIT=0
+   点击弹窗内 BUTTON「保存」→ 走产品 submit()（AutomationsView.tsx:1075 updateAutomation）
+   settledAt=1797686966650（点击后 302 ms）  errorBanner=null
+   **captured 「下次运行」文案逐字：下次运行：今天 22:00**
+   保存后 footer 变为 [关闭, 完成]（= saved 态，:1381/:1384）；触发方式=hourly 每小时第几分钟=0
+   随后点击「关闭」（closedAt=1797686968152 / 21:29:28），modalAfterClose=false
+⇒ I-1 **CLOSED**：文案已在真实保存后渲染并逐字取回；关闭路径是弹窗保存，不是路由调用。
+  （formatRunTime 把同一天的 22:00 渲染为「今天 22:00」，AutomationsView.tsx:1397。）
+
+== §17 改回 hourly 后的三处复核（磁盘 / list / GUI 卡片）==
+磁盘 automations.json（measure-window.mjs post-modal-save，at=1797686968261 / 21:29:28）：
+  c13a757b-7d5b-4186-b821-776c8fe9a3d0  schedule={"kind":"hourly","minute":0}  enabled=true
+    createdAt=1797680572205（未变）  nextRunAt=1797688800000（2026-12-19 22:00:00 +0800）
+    ⇒ 相对读取时刻 21:29:28 为**未来**（delta=1831739 ms ≈ 30.5 min）；由 cron 期值重算而来
+      （cron 期最后一次实测 nextRunAt=1797686820000 / 21:27:00，取自 21:27:26 的 list 投影；
+       改期瞬间的 cron 期 nextRunAt 未单独取样，不臆造）
+    lastStatus=ok  lastRunAt=1797686933462（21:28:53）
+  4ce2f925-679f-45bc-bacc-8ea8b4812601  schedule={"kind":"weekly","days":[1,2,3,4,5],"time":"08:30"}
+    enabled=true  createdAt=1797680572201  nextRunAt=1797813000000（2026-12-21 08:30:00 +0800）
+    lastStatus=error（负例残留，故意保留）  lastRunAt=1797680720581
+    command=node "/tmp/fa-home-KLMPKM/profiles/desktop/scripts/fund-audit/fund-audit-daily-brief.mjs"（逐字未变）
+  ⇒ **每日任务完全未变**（schedule/nextRunAt/createdAt/command/lastStatus 全部与 wave a 结束时一致）。
+automation.list 投影（expr-list.mjs，at=1797687120077 / 21:32:00）HTTP=200 count=2：
+  c13a757b… schedule={"kind":"hourly","minute":0} enabled=true nextRunAt=1797688800000 lastStatus=ok
+    missedPolicy=skip taskShape=independent
+  4ce2f925… schedule=weekly days:[1,2,3,4,5] time:"08:30" enabled=true nextRunAt=1797813000000 lastStatus=error
+GUI 卡片 meta（保存并关闭弹窗后读，21:29:28）逐字：
+  披露期每日审核简报
+  每周一、周二、周三、周四、周五 08:30 · 上次 今天 19:45 · 失败 · node "/tmp/fa-home-KLMPKM/profiles/deskt[TRUNCATED]
+  纯规则引擎健康巡检
+  每小时的第 0 分钟 · 上次 今天 21:28 · 成功 · node "/tmp/fa-home-KLMPKM/profiles/deskt[TRUNCATED]
+  （[TRUNCATED] 同 M-3：产品 command.slice(0,40) 截断，非回执省略。）
+弹窗保存的附带写入（如实披露）：submit() 会连带提交 missedPolicy/taskShape，
+  故巡检条目新增两个显式键 missedPolicy="skip"、taskShape="independent"（磁盘键序普查见下），
+  取值与产品默认一致（automations-store.ts:130-131 只在合法字面量时落键；此前缺键即按默认 skip/independent 生效）
+  ⇒ 有效行为未变，只是把默认值显式化。未新增 unattended 键。
+  磁盘条目键序（21:31:45 读）：
+  4ce2f925:id|projectId|name|kind|schedule|command|enabled|createdAt|nextRunAt|lastRunAt|lastStatus
+  c13a757b:id|projectId|name|kind|schedule|command|enabled|createdAt|nextRunAt|lastRunAt|lastStatus|missedPolicy|taskShape
+cron 已停的实证：改期后 21:29:52 / 21:30:52 / 21:31:52 / 21:32:52 / 21:33:52 / 21:34:52 **均未产生新运行**
+  （21:32:00 与 21:35:39 两次重测末行 startedAt 恒为 1797686932370 / 21:28:52，文件 mtime 恒为 21:28:53）
+  ⇒ 短周期已终止，下一次真触发在 22:00（hourly minute:0），两条任务均保持注册且 enabled=true。
+
+== §18 Step 6 窗口重测（本波自测数字，附取数时刻；控制器早前观察单列）==
+本波自测（measure-window.mjs，读磁盘原始 JSONL，逐行 JSON.parse）：
+  取数时刻 A=1797686887666（21:28:07，reload 后）：raw_line_count=50 total_rows=50
+    显式 "trigger":"schedule" 行数=50  trigger_counts={"schedule":50}  status_counts={"ok":50}
+    schedule&&ok=50  manual=0 catchup=0 missed=0  all_ok_true=true
+    first_startedAt=1797683932285（20:38:52）  last_startedAt=1797686872368（21:27:52）
+    retained_span=2940083 ms（49.001 min）  elapsed_since_short_start=6292970 ms（104.883 min）
+  取数时刻 B=1797687120077（21:32:00，改回 hourly 后）：50 / 50 / 50，同上分布
+    first_startedAt=1797683992288（20:39:52）  last_startedAt=1797686932370（21:28:52）
+    retained_span=2940082 ms（49.001 min）  elapsed_since_short_start=6525381 ms（108.756 min）
+  取数时刻 C=1797687339786（21:35:39，定稿复核）：raw_line_count=50 bytes=12004 file_mtime=21:28:53
+    显式 "trigger":"schedule"=50  trigger_counts={"schedule":50}  status_counts={"ok":50}  schedule&&ok=50
+    manual=0 catchup=0 missed=0  all_ok_true=true
+    first_startedAt=1797683992288（20:39:52，runId=654fb167-71b6-4613-9dfa-e7c58d192b1c）
+    last_startedAt=1797686932370（21:28:52，runId=9b61e016-0e6f-4658-97ca-da77e7bc5897）
+    retained_span=2940082 ms = 49.001 min（50 条 × 1 分钟节律）
+    elapsed_since_short_start=6745090 ms = 112.418 min（起点 1797680594696 / 19:43:14）
+    **真 cron 运行总数推算**：首次真运行 startedAt=1797680692182（19:44:52，wave a 钉）
+      → 末次 1797686932370（21:28:52）跨度 6240188 ms = 104.003 min
+      ⇒ 按 1 分钟节律含两端共 **105 次**真调度运行，仅最新 50 条被保留（裁剪掉约 55 条）。
+    节律自证：相邻 startedAt 差 min=59999 max=60005，取值集合 {59999,60000,60001,60002,60003,60004,60005}
+      ⇒ 保留窗口内**无缺拍**（无 >60 s 的空洞），50 条连续。
+    目录内仅两个 <id>.runs.jsonl，**无 <id>.audit.jsonl**；script 运行不建 sessionId（未用会话 prune 限额描述）。
+  ⇒ Step 6 判据「恰 50 行」**PASS**（三次独立取数均 50）；实际运行次数远超 51（105 次），
+    「≥51 次运行」以 105 次推算 + 无缺拍节律 + 首末时间戳支撑；未伪造任何行、未手改 nextRunAt。
+控制器早前观察（**非本波测量**，原样转录，供对照）：
+  控制器称 20:35:14 +0800 测得：恰 50 行；显式 trigger=schedule 50；schedule&&ok 50；
+  first_startedAt=1797681052189（19:50:52）  last_startedAt=1797683992288（20:39:52）
+  retained_span=2940099 ms（49.0 min）  elapsed_since_short_start=3397592 ms（56.6 min，约 56 次运行）
+  交叉锚点（可机检）：控制器的 last_startedAt=1797683992288 **正是本波 B/C 两次取数的 first_startedAt**
+    ⇒ 两份观测在同一文件上首尾相接，裁剪滑窗行为一致。
+  诚实标注控制器数字的内部不一致（本波不代为修正）：
+    1797680594696 + 3397592 = 1797683992288 = 20:39:52，与其自称取数时刻 20:35:14 相差约 4.6 min；
+    且「等待 2620 s」自 19:43:14 起算应到 20:26:54。⇒ 控制器那段的时间标签自相矛盾，
+    其行数/计数/时间戳与本波实测相容，但**取数时刻标签不可信**；本波结论只用本波自测数字。
+波 a 首次运行是否仍在窗口内：wave_a_first_run_still_retained=false（runId=66cf7ac2… 已被裁剪淘汰）
+  ⇒ 该首次运行的逐字证据只存在于 wave a §5/§13（已提交），本波无法再从磁盘复取，如实标注。
+最新行逐字钉（写者键序、尚未过读侧规范化 ⇒ 显式 trigger 的最强证据，取数时刻 C）：
+{"runId":"9b61e016-0e6f-4658-97ca-da77e7bc5897","startedAt":1797686932370,"endedAt":1797686933462,"ok":true,"output":"正在请求基金审核服务…\n基金规则引擎巡检正常\n","status":"ok","trigger":"schedule","durationMs":1092}
+  该行是 cron 期最后一次真调度运行（21:28:52 → 21:28:53），显式 "trigger":"schedule" + "status":"ok" + ok:true。
+
+== §19 wave b 命令与退出码（全部 $? 直取；zsh PIPESTATUS 未用）==
+cd docs/evidence/receipts/phase2-automation-2026-12-19
+node cdp-eval.mjs eval expr-fetch-state.mjs   PRE_EXIT=0（reload 前）
+node cdp-eval.mjs reload                      RELOAD_EXIT=0
+node cdp-eval.mjs eval expr-fetch-state.mjs   POST_EXIT=0（reload 后）
+node measure-window.mjs post-reload           MEASURE1_EXIT=0
+node cdp-eval.mjs eval expr-modal-open.mjs    OPEN_EXIT=0
+node cdp-eval.mjs eval expr-modal-set-hourly.mjs SET_EXIT=0
+node cdp-eval.mjs eval expr-modal-save.mjs    SAVE_EXIT=0
+node measure-window.mjs post-modal-save       MEASURE2_EXIT=0
+node measure-window.mjs post-switch-hourly    MEASURE3_EXIT=0
+node cdp-eval.mjs eval expr-list.mjs          LIST_EXIT=0
+node measure-window.mjs wave-b-final          MEASURE4_EXIT=0
+ls -la / stat -f（§3 原始行）                  LS_EXIT=0 STAT_EXIT=0 LS_REF_EXIT=0 STAT_REF_EXIT=0 REF_CHECK_EXIT=0
+负例复跑（cwd=/tmp，绝对路径）                 NEG_HEALTH_EXIT=1 NEG_DAILY_EXIT=1
+空白门禁与提交簿记见 §21。
+
+== §20 wave b 耐久摘录（可机检）==
+RELOAD_AT=1797686833521
+FETCH_NATIVE_BEFORE_RELOAD=false
+FETCH_NATIVE_AFTER_RELOAD=true
+IFRAME_COUNT_BEFORE_RELOAD=1
+IFRAME_COUNT_AFTER_RELOAD=0
+RPC_HTTP_AFTER_RELOAD=200
+POST_RELOAD_NEW_RUN_STARTED_AT=1797686872368
+POST_RELOAD_NEW_RUN_ID=d5efd6b4-bcc2-4e76-8c52-4e2b9d7de09f
+MODAL_OPENED_AT=1797686924905
+MODAL_SAVED_BANNER_BEFORE_SAVE=false
+MODAL_SAVE_CLICKED_AT=1797686966348
+MODAL_SAVE_SETTLED_AT=1797686966650
+MODAL_NEXT_RUN_TEXT=下次运行：今天 22:00
+MODAL_CLOSED_AT=1797686968152
+I1_STATUS=CLOSED_VIA_EDITOR_MODAL_SAVE
+RESTORE_SCHEDULE_KIND=hourly
+RESTORE_SCHEDULE_MINUTE=0
+INSPECTION_NEXT_RUN_AT_AFTER_RESTORE=1797688800000
+INSPECTION_ENABLED_AFTER_RESTORE=true
+DAILY_NEXT_RUN_AT_UNCHANGED=1797813000000
+DAILY_SCHEDULE_UNCHANGED=weekly days:[1,2,3,4,5] time:"08:30"
+DAILY_LAST_STATUS_RETAINED=error
+WINDOW_MEASURED_AT_A=1797686887666
+WINDOW_MEASURED_AT_B=1797687120077
+WINDOW_MEASURED_AT_C=1797687339786
+WINDOW_RAW_LINES_C=50
+WINDOW_TRIGGER_SCHEDULE_C=50
+WINDOW_SCHEDULE_OK_C=50
+WINDOW_MANUAL_C=0
+WINDOW_CATCHUP_C=0
+WINDOW_MISSED_C=0
+WINDOW_FIRST_STARTED_AT_C=1797683992288
+WINDOW_LAST_STARTED_AT_C=1797686932370
+WINDOW_RETAINED_SPAN_MS_C=2940082
+WINDOW_ELAPSED_SINCE_SHORT_START_MS_C=6745090
+CRON_FIRST_TO_LAST_SPAN_MS=6240188
+CRON_RUN_COUNT_ESTIMATE_INCLUSIVE=105
+CRON_STARTED_AT_DELTA_MIN_MS=59999
+CRON_STARTED_AT_DELTA_MAX_MS=60005
+NEWEST_ROW_RUN_ID=9b61e016-0e6f-4658-97ca-da77e7bc5897
+NEWEST_ROW_TRIGGER=schedule
+NEWEST_ROW_STATUS=ok
+KEY_ORDER_NORMALIZED_ROWS=49
+KEY_ORDER_WRITER_ROWS=1
+WAVE_A_FIRST_RUN_STILL_RETAINED=false
+AUTOMATIONS_DIR_AUDIT_JSONL_PRESENT=false
+REFERENCE_JSON_MTIME_EPOCH=1797668368
+REFERENCE_JSON_BIRTH_EPOCH=1797668368
+INSPECTION_RUNS_BIRTH_EPOCH=1797680693
+AUTOMATIONS_JSON_BIRTH_EPOCH_NOW=1797686966
+SECOND_GATE_TIMESTAMP=UNRECORDED
+NEG_RERUN_AT=1797687210541
+NOTIFICATION_OS_BANNER=PENDING
+
+== §21 wave b 未执行项与边界 ==
+OS 级通知横幅：PENDING —— 沿用 wave a，本波未再触发 error 运行、未肉眼观察 macOS 横幅（渲染进程侧构造已实证）。
+人类 GUI 操作：PENDING —— 本波全部 UI 动作由 CDP 派发（R7），不声称人类操作者验收。
+Windows / 跨机：BLOCKED —— 无 Windows 机器（R5）。
+生产上架：BLOCKED —— 隔离 profile 结论不外推（R1）。
+wave a 首次运行磁盘复取：UNRECOVERABLE —— 已被 50 条窗口裁剪淘汰，只能引 wave a 已提交逐字行。
+automations.json 注册时 mtime（19:42:52）：UNRECOVERABLE —— 弹窗保存整文件重写换 inode（§3）。
+992edfeb3a 之后那次门禁的时间戳：UNRECORDED（§14 M-8），本波以新实跑覆盖 base..HEAD 补齐。
