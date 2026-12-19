@@ -170,3 +170,14 @@ NEG_DAILY_EXIT=1
 NOTIFICATION_CONSTRUCTED=1
 NOTIFICATION_OS_BANNER=PENDING
 RECEIPT_GENERATED_AT=1797680907812
+
+== §14 空白门禁与定版钉 blob（提交后补记）==
+空白门禁: cmd `FORCE_COLOR=0 NO_COLOR=1 node scripts/check-whitespace.mjs`（比较 base..HEAD，只能提交后跑）
+  实跑时刻 2026-12-19 19:50:11 +0800 → WHITESPACE_EXIT=0（stdout 字节=0）
+  提交 d800da99a7（本回执首次提交）
+定版钉 blob（避免自指行数漂移；2026-12-19 19:50:11 +0800 实跑）:
+  cmd `git rev-parse HEAD:docs/evidence/receipts/phase2-automation-2026-12-19.txt` → a70d6cc5d2bd6aaa131102e729d10778a2196c24
+  cmd `git cat-file blob a70d6cc5d2bd6aaa131102e729d10778a2196c24`
+  对该 blob 重跑扫描: ANSI=0 trailing_ws=0 CR=0 single_final_newline=true lines=172 bytes=14469
+  ⇒ §1–§13 的自检数字以**该 blob** 为准；本补记与其后的簿记追加不再使自检数字失真。
+短周期调度在本补记时刻仍运行: cron * * * * * enabled=true（wave b 计时起点 2026-12-19 19:43:14 +0800 / 1797680594696）。
