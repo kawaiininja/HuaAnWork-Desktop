@@ -452,6 +452,7 @@ docker stop audit-postgres audit-redis   # EXIT=0
 - **敏感信息核对（T9 对全部 4 个改动文件机械扫描）**：PEM 私钥块 0、JWT 三段形态 0、`haw_ak_` 带体 Key 0、`Bearer <token>` 0、`sk-` 0、带凭据 DSN 0。长 hex 串只有 HEAD SHA、四包 digest、keyId、submissionId 等**公开标识符**。**无真实 apiKey / 私钥 / profile 内容 / 模型响应 / 测试 DOCX / 构建缓存进入提交**（`合成多页年报.docx` 只在 `$WORKSPACE`，`lib/`、`dist/` 属忽略目录）。`haw_ak_test_only` 是既有已提交 spec 中的**低熵虚构测试字面量**，非真实密钥。
 - 四个改动文件均 **0 ANSI / 0 CR / 0 行尾空格 / 单个结尾换行**。
 - **暂存字节复检**：`git diff --cached --check` → **EXIT=0**（覆盖本次全部 5 个入库文件的新增行）。**口径披露**：全量 `corepack yarn check`（§7.10）是在**提交前**跑的，而 `check:whitespace` 走 `git diff --check <merge-base origin/master HEAD> HEAD`，**只覆盖已提交字节**，故本轮新增文件由这里的 staged 复检 + 上面的 node 字节量测覆盖；**提交后**的全分支 `check:whitespace` 复跑结果见本段末的补记。
+- **补记（提交后亲跑）**：本节与债表以提交 `5a94ffad84`（`docs: record phase2 acceptance execution, owner rulings and waivers`，5 files / +454 / −1）入库后，复跑 `FORCE_COLOR=0 NO_COLOR=1 node scripts/check-whitespace.mjs` → **EXIT=0，零输出**；`git diff --check` → **EXIT=0**；`git -C deepseek-harness status --porcelain` → **空**，pin 仍 `1600d8a1e1`。提交后工作树**仅余**遗留评审稿改动（`M`）与本计划未跟踪文件（`??`），两者全程未被 stage/commit。**未补写任何历史 exit 行**：本行是提交后新跑的真实结果。
 
 ### 7.12 交终审 triage 的延期清单（deferred minors / out-of-scope / nits）
 
