@@ -1515,3 +1515,10 @@ W2a-8 自检
     两件套脚本: trailing_ws=0 ANSI=0 末行换行=恰好 1 个 Key 形状命中=0。
   空白门禁: cmd `FORCE_COLOR=0 NO_COLOR=1 node scripts/check-whitespace.mjs`
     该脚本只覆盖已提交内容，故 EXIT 记于**提交之后**（见下方补记）。
+  补记（提交后实跑，18:49:33+0800，覆盖提交 16e6cfcc73）: **WHITESPACE_EXIT=0**
+  定版钉 blob（避免自指行数漂移；18:49:40 实跑，全 EXIT=0）:
+    git show 16e6cfcc73:docs/evidence/receipts/phase2-fullchain-2026-12-19.txt | wc -l → **1517**
+    git show 16e6cfcc73:docs/evidence/receipts/phase2-fullchain-2026-12-19.txt | wc -c → **122253**
+    对该 blob 重跑扫描: ANSI=0 trailing_ws=0 CR=0 single_final_newline=True
+      CLIENT_KEY 明文=0 REVIEWER_KEY 明文=0 Key 形状=0 私钥块形状=0 JWT 形状=0
+    ⇒ W2a 段自检数字以**该 blob** 为准；后续簿记追加不再使自检数字失真。
