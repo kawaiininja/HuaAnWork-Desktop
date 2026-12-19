@@ -503,6 +503,12 @@ automations.json 注册时 mtime（19:42:52）：UNRECOVERABLE —— 弹窗保�
   对该 blob 重跑扫描: ANSI=0 trailing_ws=0 CR=0 single_final_newline=true lines=491 bytes=42526
   ⇒ §1–§21 的自检数字以**该 blob** 为准；本补记与其后的簿记追加不再使自检数字失真。
   cmd `git diff --check`（工作树）→ WORKTREE_DIFFCHECK_EXIT=0
+第 2 次门禁（提交 6e9d1485ac「wave b 门禁与 blob 钉」之后，覆盖 base..HEAD 全部四个提交）:
+  实跑时刻 2026-12-19 21:38:04 +0800（epoch=1797687484234）→ WHITESPACE2_EXIT=0，stdout+stderr 字节=0
+  提交后 blob = f7d319663ccf3913b65cc666d0888448f1b2d79c（§22 追加后；自检数字仍以上面钉的 61d20247… 为准）
+自指终止约定（避免「补记门禁 → 新提交 → 又要补记」的无限递归）：
+  收尾提交之后的那一次门禁，其时间戳与退出码记在 wave b 报告（.superpowers/…/task-7-report.md），
+  不再回写本回执；本回执只记到上面两次实跑为止。
 运行态收尾（本补记时刻）：两条任务均注册且 enabled=true；
   巡检 c13a757b… = hourly minute:0，nextRunAt=1797688800000（22:00:00），lastStatus=ok；
   每日 4ce2f925… = weekly days:[1,2,3,4,5] time:"08:30"，nextRunAt=1797813000000，lastStatus=error（负例残留，故意保留）。
