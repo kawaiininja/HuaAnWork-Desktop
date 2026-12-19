@@ -1,6 +1,14 @@
 // wave 2b item 8 negative case: real installed fund-reviewer bridge, real sockets.
 // Operator-directed payload (bypasses persona completeness precondition on purpose).
-// Usage: DSH_HOME=... WORKSPACE=... node w2b-neg.mjs seed|negative
+// Usage: DSH_HOME=... WORKSPACE=... W2B_REPORT_ID=<report uuid> node w2b-neg.mjs seed|negative
+// Prerequisites (fix round 1, M2):
+//   W2B_REPORT_ID  — required; the uploaded multipage fixture report id (read at :14,
+//                    used by every get_sections_text / write_external_issues call).
+//   $WORKSPACE/multipage-fixture-structure.json — required; the fixture generator's
+//                    structure file, read at :15 for measured.banned_word_scan[sec7].quote.
+//                    Without it the script throws ENOENT before any bridge call.
+//   DSH_HOME profiles/desktop must contain the installed fund-reviewer agent package.
+// Not idempotent: a third run walks reopened -> eliminated again (see receipt Concerns 5).
 // Prints JSON lines: counts / offsets / ids / lengths only. No quote text, no keys.
 import { spawn } from 'node:child_process'
 import net from 'node:net'

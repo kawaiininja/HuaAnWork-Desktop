@@ -31,7 +31,11 @@ if hdr:
     names = [t['name'] for t in hdr['data']['header']['tools']]
     print('header_tools=%d mcp=%s' % (len(names), [n for n in names if n.startswith('mcp__')]))
 res = {o['data']['message'].get('toolCallId'): o['data']['message'] for o in L if o['type'] == 'tool/result'}
-print('idx | tool | arg_offset | arg_section_ids | next_offset | items | sec_ids_returned | text_chars | resp_bytes | isError | baozheng_n | wenzhuan_n | tail_sentinel')
+# fix round 1 (M3): report_id column added — it comes from tool/call.arguments,
+# because the get_sections_* result payload carries no report_id field.
+# fix round 1 (M7): item_chars column added — per-item char counts, so a partially
+# returned section (page1 truncates sec4) is visible instead of inferred.
+print('idx | tool | report_id | arg_offset | arg_section_ids | next_offset | items | sec_ids_returned | item_chars | text_chars | resp_bytes | isError | baozheng_n | wenzhuan_n | tail_sentinel')
 seq = []
 for i, o in enumerate(x for x in L if x['type'] == 'tool/call'):
     d = o['data']; a = d.get('arguments')
@@ -47,8 +51,9 @@ for i, o in enumerate(x for x in L if x['type'] == 'tool/call'):
     items = p.get('items') if isinstance(p.get('items'), list) else []
     txt = ''.join(str(it.get('text') or '') for it in items if isinstance(it, dict))
     ids = [it.get('section_id') for it in items if isinstance(it, dict)]
-    row = [i, d['name'].split('__')[-1], a.get('offset'), a.get('section_ids'), p.get('next_offset'),
-           len(items), ids, len(txt), len(body.encode('utf8')), m.get('isError'),
+    ichars = [len(str(it.get('text') or '')) for it in items if isinstance(it, dict)]
+    row = [i, d['name'].split('__')[-1], a.get('report_id'), a.get('offset'), a.get('section_ids'), p.get('next_offset'),
+           len(items), ids, ichars, len(txt), len(body.encode('utf8')), m.get('isError'),
            txt.count('\u4fdd\u8bc1'), txt.count('\u7a33\u8d5a'), 'SYNTHETIC-TAIL-9F3A' in txt]
     print(' | '.join(json.dumps(v, ensure_ascii=False) if isinstance(v, (list, dict)) else str(v) for v in row))
     if d['name'].endswith('get_sections_text'):
