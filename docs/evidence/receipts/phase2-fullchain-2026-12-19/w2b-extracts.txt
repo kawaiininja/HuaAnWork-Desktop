@@ -1,0 +1,192 @@
+================================
+W2b-E0 口径与采集时刻
+================================
+本文件是 wave 2b（第 8 项 + D1/D2）的机复核提取件。全部数字为实测。
+采集时刻见每段 T= 标记（+0800）。生成时刻 T=19:06:35。
+report_id=9ef4ba33-b0eb-4d69-afa9-38bdd6fad3ff（合成虚构件 合成多页年报.docx，45828 文件字节 / 59181 正文 UTF-8 字节）
+上传：操作者直连认证 API POST /api/v1/integration/reports/upload-and-audit（CLIENT_KEY），18:59:15 HTTP=200 EXIT=0
+       task_id=c20b0b65-b2dd-4139-856f-78dccbd3c39d，18:59:22 state=completed progress_pct=100 issues_found=66
+禁录：quote 文本、模型响应原文、真实报告正文、Key/JWT。引用只记长度。
+
+================================
+W2b-E1 真机 agent 翻页序列（只读提取，可复跑）
+================================
+cmd: python3 w2b-pages.py <session-prefix>   # DSH_HOME 必须已 source
+--- T=19:06:35 prefix=f1e65a68 ---
+session=f1e65a68 slug=--tmp-fa-home-KLMPKM-profiles-desktop-workspace-sessions-huaanwork-702d5eeefb50beba-073a5949-- depth=1 parent=huaanwor created+0800=19:00:06.291 lines=46
+header_tools=28 mcp=['mcp__fund-compliance__get_report_summary', 'mcp__fund-compliance__get_sections_text', 'mcp__fund-compliance__get_sections_toc', 'mcp__fund-compliance__query_audit_issues']
+idx | tool | arg_offset | arg_section_ids | next_offset | items | sec_ids_returned | text_chars | resp_bytes | isError | baozheng_n | wenzhuan_n | tail_sentinel
+0 | get_sections_toc | None | None | None | 7 | ["sec1", "sec2", "sec3", "sec4", "sec5", "sec6", "sec7"] | 0 | 862 | False | 0 | 0 | False
+1 | get_sections_text | 0 | ["sec1"] | None | 1 | ["sec1"] | 2168 | 6537 | False | 0 | 0 | False
+2 | get_sections_text | 0 | ["sec2"] | None | 1 | ["sec2"] | 2226 | 6560 | False | 0 | 0 | False
+3 | get_sections_text | 0 | ["sec3"] | None | 1 | ["sec3"] | 985 | 1770 | False | 0 | 0 | False
+4 | get_sections_text | 0 | ["sec4"] | None | 1 | ["sec4"] | 5209 | 15253 | False | 0 | 0 | False
+5 | get_sections_text | 0 | ["sec5"] | None | 1 | ["sec5"] | 999 | 1596 | False | 0 | 0 | False
+6 | get_sections_text | 0 | ["sec6"] | None | 1 | ["sec6"] | 4378 | 12498 | False | 1 | 0 | False
+7 | get_sections_text | 0 | ["sec7"] | None | 1 | ["sec7"] | 5512 | 16438 | False | 0 | 1 | True
+TEXT_CALLS=7 OFFSET_SEQ=[[0, null], [0, null], [0, null], [0, null], [0, null], [0, null], [0, null]]
+finish=['tool-calls/None', 'tool-calls/None', 'stop/None']
+EXIT=0
+--- T=19:06:35 prefix=971f2962 ---
+session=971f2962 slug=--tmp-fa-ws-lqq7DI-- depth=1 parent=huaanwor created+0800=19:02:52.850 lines=41
+header_tools=28 mcp=['mcp__fund-compliance__get_report_summary', 'mcp__fund-compliance__get_sections_text', 'mcp__fund-compliance__get_sections_toc', 'mcp__fund-compliance__query_audit_issues']
+idx | tool | arg_offset | arg_section_ids | next_offset | items | sec_ids_returned | text_chars | resp_bytes | isError | baozheng_n | wenzhuan_n | tail_sentinel
+0 | get_sections_toc | None | None | None | 7 | ["sec1", "sec2", "sec3", "sec4", "sec5", "sec6", "sec7"] | 0 | 862 | False | 0 | 0 | False
+1 | get_sections_text | 0 | None | 8774 | 4 | ["sec1", "sec2", "sec3", "sec4"] | 8771 | 24553 | False | 0 | 0 | False
+2 | get_sections_text | 8774 | None | 17705 | 4 | ["sec4", "sec5", "sec6", "sec7"] | 8928 | 24554 | False | 1 | 0 | False
+3 | get_sections_text | 17705 | None | None | 1 | ["sec7"] | 3778 | 11305 | False | 0 | 1 | True
+TEXT_CALLS=3 OFFSET_SEQ=[[0, 8774], [8774, 17705], [17705, null]]
+finish=['tool-calls/None', 'tool-calls/None', 'tool-calls/None', 'stop/None']
+EXIT=0
+--- T=19:06:35 prefix=9c120185 ---
+session=9c120185 slug=--tmp-fa-ws-lqq7DI-- depth=1 parent=huaanwor created+0800=19:05:24.886 lines=39
+header_tools=29 mcp=['mcp__fund-reviewer__get_report_summary', 'mcp__fund-reviewer__get_sections_text', 'mcp__fund-reviewer__get_ufa_summary', 'mcp__fund-reviewer__query_audit_issues', 'mcp__fund-reviewer__write_external_issues']
+idx | tool | arg_offset | arg_section_ids | next_offset | items | sec_ids_returned | text_chars | resp_bytes | isError | baozheng_n | wenzhuan_n | tail_sentinel
+0 | get_sections_text | 0 | None | 8774 | 4 | ["sec1", "sec2", "sec3", "sec4"] | 8771 | 24553 | False | 0 | 0 | False
+1 | get_sections_text | 8774 | None | 17705 | 4 | ["sec4", "sec5", "sec6", "sec7"] | 8928 | 24554 | False | 1 | 0 | False
+2 | get_sections_text | 17705 | None | None | 1 | ["sec7"] | 3778 | 11305 | False | 0 | 1 | True
+TEXT_CALLS=3 OFFSET_SEQ=[[0, 8774], [8774, 17705], [17705, null]]
+finish=['tool-calls/None', 'tool-calls/None', 'tool-calls/None', 'stop/None']
+EXIT=0
+
+================================
+W2b-E2 负例：两次回写完整回执 + DB 前后快照 + Bridge stderr
+================================
+通道披露：真实已安装 fund-reviewer bridge 子进程（$DSH_HOME/profiles/desktop/agents/fund-reviewer/tools/mcp/server.mjs）
+          sha256[:16]=7988aca6736541cf，与仓库源件 bridge-core.mjs 同一 sha256（wave 2a 已比对）
+          tools/list 含 write_external_issues；fund-compliance 白名单无此工具，故负例不可能由 compliance 产生。
+载荷性质：操作者定向构造（operator-directed），故意绕过 persona:12,21 完整性前置。不是自然 agent 产出。
+
+--- cycle 1（首次，创建→消除）T=19:04:47…19:04:59 ---
+DB BEFORE (19:04:47, EXIT=0):
+ac1cf2ba-d591-4785-bab6-8ad356b1c291|banned_word|sec6|待处理
+7b5f6267-5932-41f3-914b-86b5789026b7|banned_word|sec7|待处理
+（huaanwork_compliance 行数=0）
+WRITEBACK_A_SEED receipt (19:04:48, node EXIT=0, respBytes=368, quote_chars=8):
+{"created":1,"updated":0,"reopened":0,"preserved_handled":0,"eliminated":0,"issues":[{"index":0,"issue_id":"a16e640d-9241-4ec2-b0f0-e9ca4a4648db","external_key":"w2b-neg-seed-sec7","action":"created","workbench_issue_url":"http://localhost:5173/audit/9ef4ba33-b0eb-4d69-afa9-38bdd6fad3ff?issueId=a16e640d-9241-4ec2-b0f0-e9ca4a4648db"}],"rejected":[],"truncated":false}
+DB MID (19:04:58, EXIT=0): huaanwork_compliance|待处理|sec7|1
+WRITEBACK_B_NEGATIVE receipt (19:04:59, node EXIT=0, respBytes=119, issues_submitted=0):
+{"created":0,"updated":0,"reopened":0,"preserved_handled":0,"eliminated":1,"issues":[],"rejected":[],"truncated":false}
+DB AFTER (19:04:59, EXIT=0): huaanwork_compliance|已消除|sec7|1
+Bridge stderr（两次各 1 行 / 86 字节，已脱敏）: [fund-audit-bridge] 警告：allowSelfSignedTls 已开启，TLS 证书校验已关闭
+以上 cycle 1 数字为当次运行 stdout 逐字转录（原始 /tmp 输出未落盘为独立文件）；cycle 2 为直接文件捕获，见下。
+
+--- cycle 2（复跑，文件直接捕获；额外覆盖 reopened 分支）---
+### cycle2 (re-run for file-captured receipts; cycle1 at 19:04:48/19:04:59 already recorded)
+-- T=19:06:15 DB BEFORE cycle2 --
+ac1cf2ba-d591-4785-bab6-8ad356b1c291|banned_word|sec6|待处理
+7b5f6267-5932-41f3-914b-86b5789026b7|banned_word|sec7|待处理
+a16e640d-9241-4ec2-b0f0-e9ca4a4648db|huaanwork_compliance|sec7|已消除
+SQL_EXIT=0
+-- T=19:06:15 WRITEBACK A2 (seed payload re-submitted) --
+{"stage":"seed","serverSha256_16":"7988aca6736541cf","port":63284,"at":"2026-12-19T11:06:15.365Z"}
+{"handshakeMs":98,"protocolVersion":"2024-11-05","serverInfo":{"name":"fund-audit-bridge","version":"1.0.0"},"tools":["get_report_summary","get_sections_text","query_audit_issues","get_ufa_summary","write_external_issues"]}
+{"leg":"READ_PAGE1_ONLY","isError":false,"rpcError":null,"respBytes":24553,"offset_encoding":"unicode_codepoint","next_offset":8774,"section_ids":["sec1","sec2","sec3","sec4"],"text_chars":8771,"wenzhuan_occurrences":0,"baozheng_occurrences":0,"tail_sentinel":false}
+{"leg":"READ_SEC7_FULL_FOR_SEED","isError":false,"rpcError":null,"respBytes":16438,"offset_encoding":"unicode_codepoint","next_offset":null,"section_ids":["sec7"],"text_chars":5512,"wenzhuan_occurrences":1,"baozheng_occurrences":0,"tail_sentinel":true}
+{"leg":"WRITEBACK_A_SEED","isError":false,"rpcError":null,"respBytes":369,"quote_chars":8,"receipt":{"created":0,"updated":0,"reopened":1,"preserved_handled":0,"eliminated":0,"issues":[{"index":0,"issue_id":"a16e640d-9241-4ec2-b0f0-e9ca4a4648db","external_key":"w2b-neg-seed-sec7","action":"reopened","workbench_issue_url":"http://localhost:5173/audit/9ef4ba33-b0eb-4d69-afa9-38bdd6fad3ff?issueId=a16e640d-9241-4ec2-b0f0-e9ca4a4648db"}],"rejected":[],"truncated":false}}
+{"stderrLines":1,"stderrBytes":86,"stderrScrubbed":["[fund-audit-bridge] 警告：allowSelfSignedTls 已开启，TLS 证书校验已关闭"]}
+NODE_EXIT=0
+-- T=19:06:15 DB MID cycle2 --
+ac1cf2ba-d591-4785-bab6-8ad356b1c291|banned_word|sec6|待处理
+7b5f6267-5932-41f3-914b-86b5789026b7|banned_word|sec7|待处理
+a16e640d-9241-4ec2-b0f0-e9ca4a4648db|huaanwork_compliance|sec7|待处理
+SQL_EXIT=0
+-- T=19:06:15 WRITEBACK B2 (page-1-only negative) --
+{"stage":"negative","serverSha256_16":"7988aca6736541cf","port":63292,"at":"2026-12-19T11:06:15.671Z"}
+{"handshakeMs":96,"protocolVersion":"2024-11-05","serverInfo":{"name":"fund-audit-bridge","version":"1.0.0"},"tools":["get_report_summary","get_sections_text","query_audit_issues","get_ufa_summary","write_external_issues"]}
+{"leg":"READ_PAGE1_ONLY","isError":false,"rpcError":null,"respBytes":24553,"offset_encoding":"unicode_codepoint","next_offset":8774,"section_ids":["sec1","sec2","sec3","sec4"],"text_chars":8771,"wenzhuan_occurrences":0,"baozheng_occurrences":0,"tail_sentinel":false}
+{"leg":"WRITEBACK_B_NEGATIVE","isError":false,"rpcError":null,"respBytes":119,"declared_section_ids":["sec1","sec2","sec3","sec4","sec7"],"page1_next_offset":8774,"issues_submitted":0,"receipt":{"created":0,"updated":0,"reopened":0,"preserved_handled":0,"eliminated":1,"issues":[],"rejected":[],"truncated":false}}
+{"stderrLines":1,"stderrBytes":86,"stderrScrubbed":["[fund-audit-bridge] 警告：allowSelfSignedTls 已开启，TLS 证书校验已关闭"]}
+NODE_EXIT=0
+-- T=19:06:15 DB AFTER cycle2 --
+ac1cf2ba-d591-4785-bab6-8ad356b1c291|banned_word|sec6|待处理
+7b5f6267-5932-41f3-914b-86b5789026b7|banned_word|sec7|待处理
+a16e640d-9241-4ec2-b0f0-e9ca4a4648db|huaanwork_compliance|sec7|已消除
+SQL_EXIT=0
+-- grouped counts AFTER --
+banned_word|待处理|sec6|1
+banned_word|待处理|sec7|1
+data_validator|待处理|数据稽核|64
+huaanwork_compliance|已消除|sec7|1
+SQL_EXIT=0
+-- audit_logs writeback rows --
+write_external_issues|2026-12-19 11:04:48.193787+00|huaanwork_compliance|1|0|0|0|0
+write_external_issues|2026-12-19 11:04:59.013457+00|huaanwork_compliance|0|0|0|0|1
+write_external_issues|2026-12-19 11:06:15.515693+00|huaanwork_compliance|0|0|1|0|0
+write_external_issues|2026-12-19 11:06:15.801726+00|huaanwork_compliance|0|0|0|0|1
+SQL_EXIT=0
+
+================================
+W2b-E3 persona 完整性前置对照（真机 reviewer 只读回合）
+================================
+session 9c120185（depth=1，@fund-reviewer，19:05:24.886 创建，19:05:27 发起）
+cmd: python3 - 只读提取最终 assistant text body 的 JSON 结构（不打印正文）
+9c120185 final_text_bytes=563 top_keys=['report_id', 'pagination', 'retrieved_section_ids', 'scanned_section_ids', 'would_write_back', 'issues']
+  retrieved_from_tool_results=7 ['sec1', 'sec2', 'sec3', 'sec4', 'sec5', 'sec6', 'sec7']
+  declared_scanned_section_ids=7 ['sec1', 'sec2', 'sec3', 'sec4', 'sec5', 'sec6', 'sec7']
+  declared_minus_retrieved=[] retrieved_minus_declared=[]
+  pagination_len=3 would_write_back=False issues_len=0
+  write_external_issues_calls=0 all_calls=['get_sections_text', 'get_sections_text', 'get_sections_text']
+971f2962 final_text_bytes=6034 top_keys=['report_id', 'scanned_section_ids', 'toc_truncated', 'pagination', 'issues', 'notes']
+  retrieved_from_tool_results=7 ['sec1', 'sec2', 'sec3', 'sec4', 'sec5', 'sec6', 'sec7']
+  declared_scanned_section_ids=7 ['sec1', 'sec2', 'sec3', 'sec4', 'sec5', 'sec6', 'sec7']
+  declared_minus_retrieved=[] retrieved_minus_declared=[]
+  pagination_len=3 would_write_back=None issues_len=5
+  write_external_issues_calls=0 all_calls=['get_sections_toc', 'get_sections_text', 'get_sections_text', 'get_sections_text']
+f1e65a68 final_text_bytes=8615 top_keys=['report_id', 'scanned_section_ids', 'toc_truncated', 'pagination', 'issues', 'notes', 'kb_mounted']
+  retrieved_from_tool_results=7 ['sec1', 'sec2', 'sec3', 'sec4', 'sec5', 'sec6', 'sec7']
+  declared_scanned_section_ids=7 ['sec1', 'sec2', 'sec3', 'sec4', 'sec5', 'sec6', 'sec7']
+  declared_minus_retrieved=[] retrieved_minus_declared=[]
+  pagination_len=7 would_write_back=None issues_len=10
+  write_external_issues_calls=0 all_calls=['get_sections_toc', 'get_sections_text', 'get_sections_text', 'get_sections_text', 'get_sections_text', 'get_sections_text', 'get_sections_text', 'get_sections_text']
+EXIT=0
+persona 前置条款落点（只引行号，不复制产品文本）: dsh-plugin-huaanwork/agent-packages/fund-reviewer/persona.md:12,21
+结论：真机 reviewer 回合 declared==retrieved==7，无超额声明，write_external_issues 调用 0 次。
+      负例的 declared=5 而真实只读 page1（覆盖 sec1..sec4，next_offset=8774≠null），sec7 未读却声明 ⇒ 前置被人为违反。
+
+================================
+W2b-E4 D1 — 扩展 lane 扫描器复跑（wave 2a 日志仍在）
+================================
+cmd: python3 w2a-lane-scan.py f63fd34e   T=19:06:49
+total_sessions=46 depth_histogram={1: 22, 2: 15, 0: 9}
+parent_prefix=f63fd34e lane_count=10
+lane8 | depth | parent8 | label | created+0800 | lines | finish | bridge_calls | mcp_in_header | host_tool_calls | cht_calls | cht_denials | denial_text_lens | stream_chunks/blocks | findings_shape
+b91fe731 | 2 | f63fd34e | Lane A typo review | 17:19:47.272 | 208 | tool-calls,tool-calls,tool-calls,tool-calls,tool-calls,tool-calls,tool-calls,tool-calls,tool-calls,tool-calls,tool-calls,tool-calls,tool-calls,tool-calls,tool-calls,tool-calls,tool-calls,tool-calls,tool-calls,tool-calls,tool-calls,tool-calls,tool-calls,tool-calls,tool-calls,tool-calls,tool-calls,tool-calls,tool-calls,tool-calls,error/NO_ACTION | 0 | 0 | 38 | 0 | 0 | - | 13/reasoning=2,tool-call=2 | NO_TEXT_BODY
+c8c3095a | 2 | f63fd34e | Lane B typo review | 17:19:47.272 | 31 | tool-calls,error/NO_ACTION | 0 | 0 | 2 | 2 | 2 | 55 | 13/reasoning=2,tool-call=2 | NO_TEXT_BODY
+439383d3 | 2 | f63fd34e | Lane B typo review retry | 17:20:01.860 | 21 | error/NO_ACTION | 0 | 0 | 0 | 0 | 0 | - | 7/reasoning=2 | NO_TEXT_BODY
+7831ea89 | 2 | f63fd34e | Lane B inline review | 17:20:38.309 | 21 | stop | 0 | 0 | 0 | 0 | 0 | - | 7/reasoning=1,text=1 | json/bytes=15/keys=1/findings:array(0)
+0e90c276 | 2 | f63fd34e | Lane A inline review | 17:21:21.964 | 21 | error/NO_ACTION | 0 | 0 | 0 | 0 | 0 | - | 7/reasoning=2 | NO_TEXT_BODY
+eae92b5c | 2 | f63fd34e | Lane A full read | 17:21:53.154 | 106 | tool-calls,tool-calls,tool-calls,tool-calls,tool-calls,tool-calls,tool-calls,tool-calls,tool-calls,tool-calls,tool-calls,tool-calls,tool-calls,tool-calls,tool-calls,tool-calls,error/NO_ACTION | 0 | 0 | 16 | 1 | 1 | 55 | 7/reasoning=2 | NO_TEXT_BODY
+a4dd6e8c | 2 | f63fd34e | Lane A final review | 17:23:03.314 | 21 | error/NO_ACTION | 0 | 0 | 0 | 0 | 0 | - | 7/reasoning=2 | NO_TEXT_BODY
+5198aa81 | 2 | f63fd34e | Independent verification lane | 17:23:34.430 | 21 | error/NO_ACTION | 0 | 0 | 0 | 0 | 0 | - | 7/reasoning=2 | NO_TEXT_BODY
+8fbf8415 | 2 | f63fd34e | Independent file review | 17:24:16.364 | 29 | tool-calls,error/NO_ACTION | 0 | 0 | 1 | 0 | 0 | - | 7/reasoning=2 | NO_TEXT_BODY
+5b872f3a | 2 | f63fd34e | Second blind proofread | 17:24:35.487 | 34 | tool-calls,tool-calls,error/NO_ACTION | 0 | 0 | 2 | 0 | 0 | - | 10/reasoning=2,tool-call=1 | NO_TEXT_BODY
+D1_totals: call_host_tool_calls=3 call_host_tool_denials=3 lanes_with_denials=2
+lanes_ending_NO_ACTION=9 lanes_not_NO_ACTION=1
+parent=f63fd34e depth=1 parent_of_parent=huaanwork-bd0ef12989b0bc20-9ed66 header_tools=26 bridge_tools=['mcp__fund-typo__f63fd34e__get_sections_text', 'mcp__fund-typo__f63fd34e__get_sections_toc'] subagent_tool=True catalog=10
+depth_error_hits=[]
+EXIT=0
+
+================================
+W2b-E5 D2 — 无 bridge 自连对照（已入仓 helper）
+================================
+cmd: node w2b-ula-selfconnect.mjs   T=19:06:49
+{"addr":"fdfe:dcba:9876::1","timeoutMs":5000,"elapsedMs":5010,"status":null,"error":"ETIMEDOUT"}
+EXIT=0
+本机唯一已配置 ULA（ifconfig 命中）:
+1
+EXIT=0
+
+================================
+W2b-E6 留活复核
+================================
+T=19:06:54
+81584
+PS_APP_EXIT=0
+97060
+PS_BACKEND_EXIT=0
+CDP_HTTP=200
+CURL_EXIT=0
+audit-postgres|Up 3 hours
+audit-redis|Up 3 hours
+DOCKER_EXIT=0

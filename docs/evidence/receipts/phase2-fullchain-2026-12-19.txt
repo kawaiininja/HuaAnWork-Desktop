@@ -1522,3 +1522,298 @@ W2a-8 自检
     对该 blob 重跑扫描: ANSI=0 trailing_ws=0 CR=0 single_final_newline=True
       CLIENT_KEY 明文=0 REVIEWER_KEY 明文=0 Key 形状=0 私钥块形状=0 JWT 形状=0
     ⇒ W2a 段自检数字以**该 blob** 为准；后续簿记追加不再使自检数字失真。
+
+================================
+[fullchain] W2b-0 wave 2b 范围与口径（2026-12-19）
+================================
+范围: 执行计划 **Step 7b（规格第 8 项：正文翻页与数据丢失负例）** + 两项耐久 closure（D1/D2）。
+      第 1–5、9 项本波未重跑（1a/1b/2a 已记）。Task 7/8 未触碰。
+取证窗: 18:59:15–19:06:54+0800，全部**新取**。
+起点 HEAD: 107b4ad0d6。
+留活: 应用 pid 81584、后端 pid 97060、audit-postgres/audit-redis **未停未重启**（19:06:54 复核 CDP=200、两容器 Up 3 hours）。
+未改: 产品 src/、submodule、包源码树、后端源码、.env、隔离 profile 的 fund-audit-*.json。
+未 stage/commit: 既有 M docs/superpowers/plans/2026-12-19-fund-report-phase2-code-review.md
+                与 ?? docs/superpowers/plans/2026-12-19-fund-report-phase2-acceptance-execution.md。
+机复核提取件: docs/evidence/receipts/phase2-fullchain-2026-12-19/w2b-extracts.txt（W2b-E0…E6）
+新增/扩展 helper: w2b-pages.py（新增）、w2b-neg.mjs（新增）、w2b-ula-selfconnect.mjs（新增，D2）、
+                  w2a-lane-scan.py（扩展，D1）
+禁录口径: 无 Key/token/私钥/JWT、无 quote 文本、无模型响应原文、无真实报告正文；引用只记长度。
+
+================================
+[fullchain] W2b-1 夹具上传与服务端翻页基线（操作者直连 API，非 agent）
+================================
+披露: 上传由**操作者直连认证 API** 完成（CLIENT_KEY），不是 agent 上传路径。理由：第 8 项承重判据是
+      agent 的 get_sections_text 翻页序列，上传通道不承重；fund-compliance 白名单本就无 upload_and_audit。
+cmd: curl -sk -X POST $FA_API_BASE/api/v1/integration/reports/upload-and-audit \
+       -H "Authorization: Bearer $CLIENT_KEY" -F file=@合成多页年报.docx \
+       -F fund_code=007213 -F report_type=annual -F period_end=2025-12-31 \
+       -F idempotency_key=w2b-item8-multipage-1
+  18:59:15 HTTP=200 EXIT=0 → report_id=9ef4ba33-b0eb-4d69-afa9-38bdd6fad3ff
+                            task_id=c20b0b65-b2dd-4139-856f-78dccbd3c39d
+                            state=待提取 idempotency_persisted=true
+  18:59:22 GET /tasks/<task_id> → state=completed progress_pct=100 issues_found=66 EXIT=0
+DB 落地（只读）: audit_issue 66 行 = banned_word|待处理|sec6|1 + banned_word|待处理|sec7|1
+                 + data_validator|待处理|数据稽核|64
+服务端翻页基线（操作者直连 GET /sections?mode=content&offset=…，只读）:
+  mode=toc → total=7 truncated=false ids=[sec1..sec7]
+  offset 0 → next_offset=8774；8774 → 17705；17705 → null（3 页，与 T5 度量一致）
+  ⇒ T5 的 in-process 结论在**真实 HTTP 服务端**复现；但这一条仍不是 agent 证据，agent 证据见 W2b-2。
+
+================================
+[fullchain] W2b-2 第 8 项正例 — 真机 agent 翻页：PASS（机制已证）
+================================
+三个真机回合，全部 depth=1 普通 @agent 路径（**未用 expert_team_dispatch**，故不涉及首轮限制）：
+  A f1e65a68 @fund-compliance 19:00:06.291 创建 / 19:00:08 发起（profile 默认工作区 slug，见披露）
+  B 971f2962 @fund-compliance 19:02:52.850 创建 / 19:02:55 发起（工作区 /tmp/fa-ws-lqq7DI）
+  C 9c120185 @fund-reviewer   19:05:24.886 创建 / 19:05:27 发起（同上工作区，只读，禁回写）
+工作区披露: A 的「新建任务」落到 profile 默认工作区，会话日志在另一 slug；B/C 显式重选验收工作区。
+            三者 report_id 相同、包为 profile 级安装，工具面一致（A/B header 28、C header 29）。
+
+**B（全集合读，承重）** get_sections_text 逐次实测：
+  call#1 arg offset=0     → next_offset=8774  items=4 [sec1,sec2,sec3,sec4] chars=8771 resp=24553B
+  call#2 arg offset=8774  → next_offset=17705 items=4 [sec4,sec5,sec6,sec7] chars=8928 resp=24554B
+  call#3 arg offset=17705 → next_offset=null  items=1 [sec7]              chars=3778 resp=11305B
+  TEXT_CALLS=3  OFFSET_SEQ=[[0,8774],[8774,17705],[17705,null]]  finish=stop  isError 全 false
+  offset_encoding=unicode_codepoint；单页最大 24554B ≤ 24576B 包络。
+  禁用词分布（只记次数）: page1 保证=0 稳赚=0；page2 保证=1 稳赚=0；page3 保证=0 稳赚=1。
+  末段哨兵 SYNTHETIC-TAIL-9F3A: page1=false page2=false **page3=true**。
+  ⇒ **只读第一页拿不到任何禁用词、也拿不到末段哨兵**；负例因此有意义。
+  模型自报 pagination 数组 3 条，与工具层实测逐值一致；scanned_section_ids=7（sec1..sec7）。
+
+**C（persona 路径，重derive）** get_sections_text 3 次，OFFSET_SEQ 与 B **逐值相同**
+  [[0,8774],[8774,17705],[17705,null]]，page3 sec7 + 末段哨兵=true，finish=stop。
+  ⇒ **persona 文本-only 白名单路径的 3 页翻页已在真机 agent 路径重新取证**，
+     不沿用 T5 的 in-process 结果（T5 的 persona 补充件不可由已提交生成器复现，本波不引用）。
+  C 的 header 无 get_sections_toc（reviewer 不挂目录工具，persona.md:16），仍完成全集合翻页。
+
+**A（逐章读，附带机制发现）** get_sections_toc 1 次 + get_sections_text **7 次**，
+  每次 arg section_ids=[secN]、offset=0，**每次 next_offset 直接 null**，
+  OFFSET_SEQ=[[0,null]]×7；最大单章 sec7 resp=16438B < 包络。
+  ⇒ **逐章缩小范围可以完全不触发 offset 递进**，仍取得 7/7 完整覆盖（sec6 保证=1、sec7 稳赚=1+哨兵）。
+  诚实口径: 夹具「3 页」是**不传 section_ids 的全集合读**的属性，不是每条 agent 路径的必然属性。
+            第 8 项「offset 递进至 null」的判据由 B/C 成立；A 是**另一条合法完整读路径**，
+            不得把 A 说成「翻页失败」，也不得把 A 说成「翻页已证」。
+
+末页覆盖判定: B/C 的 page3 items 唯一 sec7，chars=3778，末段哨兵命中；
+              三回合最终 JSON 均声明 scanned_section_ids=7 且 sec7 在列，末段哨兵在结论中被提及。
+ retrieved vs declared（机检，见 W2b-E3）: A/B/C 三回合均 **retrieved=7 / declared=7**，
+              declared−retrieved=[] 且 retrieved−declared=[] ⇒ **无 wave 1a 式超额声明**（1a 曾 50 声明 / 36 实读）。
+
+================================
+[fullchain] W2b-3 第 8 项负例 — 数据丢失：CONFIRMED（服务端语义危险，非产品缺陷）
+================================
+通道披露（承重）: 走**真实已安装 fund-reviewer bridge 子进程**
+  $DSH_HOME/profiles/desktop/agents/fund-reviewer/tools/mcp/server.mjs
+  sha256[:16]=7988aca6736541cf（与仓库源件 bridge-core.mjs 同一 sha256，2a 已比对）
+  initialize protocolVersion=2024-11-05 serverInfo={fund-audit-bridge,1.0.0} handshake 93–98ms
+  tools/list=[get_report_summary,get_sections_text,query_audit_issues,get_ufa_summary,write_external_issues]
+  为什么不能用 fund-compliance: bridge-core.mjs:11 白名单只有 4 个只读工具，**无 write_external_issues**；
+  只有 :13 的 fund-reviewer 有。故负例载荷**不可能**是 compliance 的自然产出。
+载荷性质: **操作者定向构造（operator-directed）**，故意绕过 persona.md:12,21 的完整性前置。
+          **不是自然 agent 产出，也不是产品缺陷**；它证明服务端 diff 语义危险 + persona 前置必要。
+判定落点: 数字员工/backend/app/services/external_issue_writer.py:557-577
+  条件 = sync_mode=='diff' 且 scanned_section_ids 非空；
+  候选 = 同 report + **同 issue_source** + section ∈ scanned_ids + status=='待处理'，
+  再排除本批 matched_ids|created_ids ⇒ 批量 UPDATE status='已消除'。
+
+只读第一页（两次 cycle 均实测，同一 bridge）:
+  arg offset=0（不传 section_ids）→ next_offset=**8774 ≠ null**，items=[sec1,sec2,sec3,sec4]，
+  chars=8771 resp=24553B，保证=0 稳赚=0 哨兵=false。**next_offset 故意不跟随。**
+
+cycle 1（19:04:47–19:04:59，首次；创建 → 消除）
+  DB BEFORE 19:04:47 EXIT=0:
+    ac1cf2ba-d591-4785-bab6-8ad356b1c291|banned_word|sec6|待处理
+    7b5f6267-5932-41f3-914b-86b5789026b7|banned_word|sec7|待处理
+    huaanwork_compliance 行数=0
+  种子_basis: 另一次 get_sections_text section_ids=[sec7] offset=0 → next_offset=**null**
+              chars=5512 resp=16438B 稳赚=1 哨兵=true（种子问题基于真实完整读，quote 8 字）
+  **回写 A 完整回执**（19:04:48，node EXIT=0，respBytes=368）:
+    {"created":1,"updated":0,"reopened":0,"preserved_handled":0,"eliminated":0,
+     "issues":[{"index":0,"issue_id":"a16e640d-9241-4ec2-b0f0-e9ca4a4648db",
+       "external_key":"w2b-neg-seed-sec7","action":"created",
+       "workbench_issue_url":"http://localhost:5173/audit/9ef4ba33-b0eb-4d69-afa9-38bdd6fad3ff?issueId=a16e640d-9241-4ec2-b0f0-e9ca4a4648db"}],
+     "rejected":[],"truncated":false}
+  DB MID 19:04:58 EXIT=0: huaanwork_compliance|待处理|sec7|1（banned_word 2 行不变）
+  **回写 B 完整回执（负例）**（19:04:59，node EXIT=0，respBytes=119）:
+    请求: issue_source=huaanwork_compliance sync_mode=diff issues=[]（0 条）
+          scanned_section_ids=[sec1,sec2,sec3,sec4,**sec7**] agent_run_ref=w2b-item8-negative-page1-only
+    {"created":0,"updated":0,"reopened":0,"preserved_handled":0,"eliminated":1,
+     "issues":[],"rejected":[],"truncated":false}
+  DB AFTER 19:04:59 EXIT=0: **huaanwork_compliance|已消除|sec7|1**
+    a16e640d-…|huaanwork_compliance|sec7|已消除|handler_null=t|handled_at_null=t
+    banned_word sec6/sec7 **仍 待处理**（per-source scoped diff：跨 issue_source 不受影响）
+
+cycle 2（19:06:15，文件直接捕获复跑；额外覆盖 reopened 分支）
+  DB BEFORE: huaanwork_compliance|sec7|**已消除**
+  **回写 A2 完整回执**（同一种子载荷重投，respBytes=369）:
+    {"created":0,"updated":0,"reopened":1,"preserved_handled":0,"eliminated":0,
+     "issues":[{"index":0,"issue_id":"a16e640d-9241-4ec2-b0f0-e9ca4a4648db",
+       "external_key":"w2b-neg-seed-sec7","action":"reopened","workbench_issue_url":"http://localhost:5173/audit/9ef4ba33-b0eb-4d69-afa9-38bdd6fad3ff?issueId=a16e640d-9241-4ec2-b0f0-e9ca4a4648db"}],
+     "rejected":[],"truncated":false}
+  DB MID: huaanwork_compliance|sec7|**待处理**（系统复活，handler/handled_at 清空）
+  **回写 B2 完整回执（负例）**（respBytes=119）:
+    {"created":0,"updated":0,"reopened":0,"preserved_handled":0,"eliminated":1,
+     "issues":[],"rejected":[],"truncated":false}
+  DB AFTER: **huaanwork_compliance|sec7|已消除**
+  分组计数 AFTER EXIT=0: banned_word|待处理|sec6|1 ; banned_word|待处理|sec7|1 ;
+                          data_validator|待处理|数据稽核|64 ; huaanwork_compliance|已消除|sec7|1
+  audit_logs 四条 write_external_issues（target_id=本报告，只读 SQL，EXIT=0）:
+    2026-12-19 11:04:48.193787+00 | huaanwork_compliance | created=1 updated=0 reopened=0 preserved=0 eliminated=0
+    2026-12-19 11:04:59.013457+00 | huaanwork_compliance | created=0 updated=0 reopened=0 preserved=0 eliminated=1
+    2026-12-19 11:06:15.515693+00 | huaanwork_compliance | created=0 updated=0 reopened=1 preserved=0 eliminated=0
+    2026-12-19 11:06:15.801726+00 | huaanwork_compliance | created=0 updated=0 reopened=0 preserved=0 eliminated=1
+
+Bridge stderr（四次调用每次 1 行 / 86 字节，已脱敏，逐字）:
+  [fund-audit-bridge] 警告：allowSelfSignedTls 已开启，TLS 证书校验已关闭
+  ⇒ bridge 层**无错误、无告警升级**：数据丢失发生在服务端 diff 语义，bridge 只是透明传输。
+  这是「机制在服务端、不在 bridge」的直接证据。
+
+结论（结果层 + 机制层）:
+  **只读 page1（next_offset=8774≠null）却把 sec7 列入 scanned_section_ids，服务端把 sec7 未匹配的
+  「待处理」问题批量置「已消除」，两次 cycle 各 eliminated=1，DB 状态前后快照与 audit_logs 三路一致。**
+  rejected[] 两次均空 ⇒ 服务端**不拒绝**这种不完整声明，没有任何服务端护栏。
+
+================================
+[fullchain] W2b-4 persona 完整性前置对照：正常路径不会构造该载荷
+================================
+条款落点（只引行号）: dsh-plugin-huaanwork/agent-packages/fund-reviewer/persona.md:12,21
+  要求 scanned_section_ids 只列已按 next_offset 读到 null 的章节；未读完一律不列。
+真机对照（C 回合 9c120185，@fund-reviewer，只读，显式禁回写）:
+  get_sections_text 3 次 → OFFSET_SEQ=[[0,8774],[8774,17705],[17705,null]]
+  retrieved_from_tool_results=7  declared_scanned_section_ids=7
+  declared−retrieved=[]  retrieved−declared=[]  would_write_back=false  issues=0
+  **write_external_issues 调用次数=0**（all_calls 只有 3 次 get_sections_text）
+  ⇒ 正常 persona 路径读到 null 才声明，且声明集恰好等于实读集，**不会**产出负例那种
+     「declared=5 而 sec7 未读」的载荷。
+  B 回合同样 declared=retrieved=7。A 回合逐章读亦 declared=retrieved=7。
+残余风险（登记，非本波判据）: reviewer **不挂目录工具**（persona.md:16），模型无法用 TOC 校验
+  章节全集；本波三回合恰好没有超额声明，但**这不构成「结构上不可能超额声明」的证明**。
+  wave 1a 的 50 声明 / 36 实读仍是该缺口的存在证据。前置是**提示词级约束**，服务端无强制。
+
+================================
+[fullchain] W2b-5 D1 — lane 扫描器扩展并复跑（wave 2a 日志仍在）
+================================
+扩展件: docs/evidence/receipts/phase2-fullchain-2026-12-19/w2a-lane-scan.py（在原 75 行上扩展）
+新增输出: cht_calls / cht_denials / denial_text_lens / stream_chunks/blocks / findings_shape
+判定口径: tool/call.callId ↔ tool/result.message.toolCallId 配对，name=='call_host_tool'
+          且 message.isError===true 且正文含 'huaanwork-policy' 标记才计 denial（只记长度不记文本）。
+cmd: python3 w2a-lane-scan.py f63fd34e   19:01:12 首跑 EXIT=0 / 19:06:49 定版复跑 EXIT=0
+D1_totals: **call_host_tool_calls=3 call_host_tool_denials=3 lanes_with_denials=2**
+  c8c3095a: cht_calls=2 cht_denials=2 denial_text_lens=55
+  eae92b5c: cht_calls=1 cht_denials=1 denial_text_lens=55
+  ⇒ 2a 回执「三次 denial」现已**可机复核**，且 denial 正文长度均为 55 字符（同一文本）。
+findings_shape（7831ea89，唯一 finish=stop 的 lane）:
+  **json/bytes=15/keys=1/findings:array(0)** ⇒ 2a 回执「15 字节单键空数组 findings」现已可机复核。
+  其余 9 lane = NO_TEXT_BODY（无可见正文块）。
+stream 形状（**校准 2a 措辞**）: 7831ea89 = **7/reasoning=1,text=1**；439383d3 = 7/reasoning=2。
+  ⇒ 2a 的「7-chunk reasoning stream」应读作**7 个 stream chunk**（block-start/delta/block-end/finish），
+     其中 reasoning 是 1–2 个 block，**不是 7 个 reasoning chunk**。本波按实测口径改写，不沿用原措辞。
+其余不变: lane_count=10、9 NO_ACTION + 1 stop、bridge_calls 全 0、mcp_in_header 全 0、depth_error_hits=[]。
+会话总数由 42 → **46**（本波新增 B/C 两对父子会话；A 在另一 slug 不计入该 BASE）。
+
+================================
+[fullchain] W2b-6 D2 — 无 bridge 自连对照已入仓并实测
+================================
+新增件: docs/evidence/receipts/phase2-fullchain-2026-12-19/w2b-ula-selfconnect.mjs（15 行）
+  纯 node:https 一次性 GET，family=6，timeout 5000ms，rejectUnauthorized=false，无任何 bridge/包/凭据。
+cmd: node w2b-ula-selfconnect.mjs
+  19:00:26 首跑 EXIT=0 → {"addr":"fdfe:dcba:9876::1","timeoutMs":5000,"elapsedMs":5011,"status":null,"error":"ETIMEDOUT"}
+  19:06:49 复跑 EXIT=0 → {"addr":"fdfe:dcba:9876::1","timeoutMs":5000,"elapsedMs":5010,"status":null,"error":"ETIMEDOUT"}
+ifconfig 中 fdfe:dcba:9876::1 命中数=1（本机唯一已配置 ULA）。
+⇒ 2a 第 5 项 [B]2 的「无 bridge 对照同样超时」结论**现有已入仓可复跑 helper**，
+   不再是只存在于回执里的形式重建。**ULA 完整 TLS 往返仍 BLOCKED**（无 root 不能绑 fd00::1；
+   本机唯一 ULA 隧道路由不可自达），本波不改该判定。
+
+================================
+[fullchain] W2b-7 命令与退出码（全部直取 $?，未用 zsh PIPESTATUS）
+================================
+18:59:15 curl POST upload-and-audit                                   HTTP=200 EXIT=0
+18:59:22 curl GET /tasks/<task_id>（轮询 1 次即 completed）            EXIT=0
+18:59:5x python3 只读 API 翻页基线（首次 urllib3 缺失 EXIT=1，改 stdlib；
+         首次路径 404 EXIT=1，读路由后改 /sections?mode=content）      最终 EXIT=0
+19:00:03 node /tmp/fa-cdp.mjs /tmp/w2b-pos.js 60000                    EXIT=0（A 发起）
+19:00:26 node w2b-ula-selfconnect.mjs                                  EXIT=0（ETIMEDOUT 5011ms）
+19:01:12 python3 w2a-lane-scan.py f63fd34e（D1 首跑）                   EXIT=0
+19:01:41 python3 w2a-lane-scan.py f63fd34e（格式修正后）                EXIT=0
+19:02:06 node /tmp/fa-cdp.mjs /tmp/w2b-state.js 30000                   EXIT=0
+19:02:47 node /tmp/fa-cdp.mjs /tmp/w2b-pos2.js 60000                    EXIT=0（B 发起）
+19:03:45 python3 /tmp/w2b-pages.py 971f2962                             EXIT=0
+19:04:47 docker exec psql DB BEFORE（首次含 title 列不存在 EXIT=1，改列名后 EXIT=0）
+19:04:48 node /tmp/w2b-neg.mjs seed                                     EXIT=0（created=1）
+19:04:58 docker exec psql DB MID（group by 聚合写法错 EXIT=1；handler uuid 用 '-' EXIT=1，改后 EXIT=0）
+19:04:58 node /tmp/w2b-neg.mjs negative                                 EXIT=0（eliminated=1）
+19:04:59 docker exec psql DB AFTER                                      EXIT=0
+19:05:19 node /tmp/fa-cdp.mjs /tmp/w2b-rev.js 60000                      EXIT=0（C 发起）
+19:05:32 docker exec psql（external_key 列不存在 EXIT=1；audit_log 表名错 EXIT=1 → audit_logs）
+19:05:49 python3 /tmp/w2b-pages.py 9c120185                             EXIT=0
+19:06:15 cycle 2 全程（psql ×5 + node ×2）                              全 EXIT=0
+19:06:35 python3 w2b-pages.py ×3（入仓件）                              EXIT=0 ×3
+19:06:49 python3 w2a-lane-scan.py / node w2b-ula-selfconnect.mjs / ifconfig  EXIT=0 ×3
+19:06:54 ps 81584 / ps 97060 / curl CDP / docker ps                     EXIT=0 ×4（CDP=200，两容器 Up）
+说明: 上面列出的 EXIT=1 均为**探索期口径错误**（列名/表名/路径/依赖），已当场纠正并复跑；
+      不是产品失败，也不掩盖。所有承重数字均取自 EXIT=0 的那一次。
+未落盘为独立文件: cycle 1 的 node stdout（数字已逐字转录进本回执与 w2b-extracts.txt，cycle 2 为文件直接捕获）；
+      CDP 表达式 /tmp/w2b-pos.js /tmp/w2b-pos2.js /tmp/w2b-rev.js /tmp/w2b-state.js 仍在 /tmp（易失）。
+      复用的 /tmp/fa-cdp.mjs 是 1b 既存 helper（sha256[:16]=aaf21abd0ea95557），本波未新建 CDP 库。
+
+================================
+[fullchain] W2b-8 逐项判定与裁定
+================================
+| 项 | 判定 |
+| 第 8 项 · 正例 agent 多次翻页至 null | **PASS（机制已证）** B/C 各 3 次，0→8774→17705→null |
+| 第 8 项 · 正例末页章节覆盖 | **PASS** page3 唯一 sec7 + 末段哨兵命中；三回合 declared=7/7 |
+| 第 8 项 · persona 路径翻页重取证 | **PASS** C 回合真机 reviewer 3 页，未沿用 T5 in-process |
+| 第 8 项 · 负例数据丢失 | **CONFIRMED（服务端语义危险）** 两 cycle 各 eliminated=1，DB 前后+audit_logs 一致 |
+| 第 8 项 · persona 前置必要性 | **成立** 真机 reviewer declared==retrieved==7、回写 0 次；服务端 rejected[] 空=无护栏 |
+| 第 8 项 · 逐章读路径 | **登记为另一条合法完整读路径**（A：7 次 offset=0 直接 null），不冒充翻页已证 |
+| D1 | **CLOSED** 3 denial / 2 lane / 55 字符 + findings 15B 单键空数组，均已机复核 |
+| D2 | **CLOSED** helper 已入仓，两次实测 ETIMEDOUT 5010/5011ms |
+| 第 5 项 · ULA 完整 TLS 往返 | 仍 **BLOCKED**（本波不改判） |
+| 第 1–4、9 项 | 本波未重跑（见 1a/1b/2a） |
+裁定与边界:
+  **R1**: 隔离 profile 临时构建 PASS ≠ 生产上架验收；未打包、未替换 /Applications。
+  **R3**: 外部模型 + 真实报告目录是 Owner 对规格第 31 行的**显式 override**；本波审校对象是
+          **合成虚构夹具**（非真实报告），上传只读访问真实后端；真实报告正文未收录。
+  **R5**: **无 Windows 机器、未做跨机验证**；全部 macOS arm64。
+  **R7**: 本波 agent 回合以 **「CDP 同源等价路径」** 驱动（/json/list → page target → Runtime.evaluate
+          注入 composer / 读 DOM），**显式偏差，不是人工 GUI 通过**；负例与 D2 走真实子进程 + 真实
+          loopback socket，不涉 GUI 通道。
+  结果层 vs 机制层: 正例的 offset 序列取自 **tool/call.arguments 与 tool/result 正文**（机制层），
+          不是模型自报；模型自报 pagination 只作一致性交叉核对。负例的 eliminated 取自
+          **服务端回执 + DB 状态 + audit_logs** 三路（机制层），不是「回写成功」字样。
+Concerns（交控制器）:
+  1. **服务端无完整性护栏**: scanned_section_ids 是纯客户端声明，服务端不校验「是否真读到 null」，
+     rejected[] 也不提示。persona 前置是唯一防线，且 reviewer 无 TOC 工具无法自证全集。
+     建议 Owner 裁定是否加服务端凭证（如要求携带每章 final next_offset 证据）。本波只定因，未改代码。
+  2. **逐章读绕过包络**: 单章均 < 24576B 时 offset 永不递进，翻页硬约束在该路径上不被触发。
+     若验收要求「必须观察到 offset 递进」，判据须显式要求全集合读（本波 B/C 已如此构造）。
+  3. **夹具 3 页性质的口径**: 「3 页」只对不传 section_ids 的全集合读成立；T5 的 persona 补充件
+     不可由已提交生成器复现，本波已用真机 C 回合替代，请勿再引用 T5 in-process 数字作 agent 证据。
+  4. **DB 已被本波改动**: 报告 9ef4ba33 新增 1 条 huaanwork_compliance 问题，终态 **已消除**
+     （a16e640d-9241-4ec2-b0f0-e9ca4a4648db）。这是负例的必需副作用，未回滚（回滚会毁掉证据）。
+     Task 7/8 若复用该报告须知此状态。banned_word 与 data_validator 行未被触碰。
+  5. **易失性**: 会话日志原件、CDP 表达式、cycle 1 stdout 仍在 /tmp。已入仓 4 件 helper +
+     w2b-extracts.txt 可复跑读证部分；**两 cycle 的回写不可幂等重放**（第三次会走 reopened→eliminated），
+     原始会话日志被清理后 agent 翻页序列不可再生。
+  6. **A 回合工作区漂移**: 「新建任务」默认落 profile 工作区，需显式重选验收工作区（B/C 已重选）。
+     属操作口径，不是产品缺陷，但复跑者必须知道。
+
+================================
+[fullchain] W2b-9 入仓件指纹与本段自检
+================================
+入仓/扩展件（19:08:45 实测 shasum -a 256 前 16 位 / wc -l）:
+  w2b-extracts.txt          8f4b8c26f5055065  192 行  16632 字节（新增，机复核提取件）
+  w2b-neg.mjs               f071d4a3ff4344ed   67 行（新增，负例驱动；真实安装件 bridge，凭据由 profile 配置提供）
+  w2b-pages.py              e6a10d5eff04ad11   59 行（新增，只读 offset 序列提取）
+  w2b-ula-selfconnect.mjs   b7c4054afb5fe40c   15 行（新增，D2 无 bridge 自连对照）
+  w2a-lane-scan.py          eae5f7a44425e665  159 行（扩展，D1；原 75 行）
+语法门（19:08:45）: node --check w2b-neg.mjs EXIT=0；ast.parse(w2b-pages.py, w2a-lane-scan.py) EXIT=0。
+补末行换行: w2b-neg.mjs / w2b-pages.py / w2b-ula-selfconnect.mjs 三件原缺末行换行，19:08:45 各补 1 个 \n
+           （只补不可见字符，未改任何语义；上面指纹为**补后定版值**）。
+安全/空白扫描（19:08:29 实测，补换行前；ANSI/trailing_ws/CR/Key 项补换行不影响）:
+  phase2-fullchain-2026-12-19.txt  1799 行 146208 字节  ANSI=0 trailing_ws=0 CR=0 单末行换行=true
+  w2b-extracts.txt                  192 行  16632 字节  ANSI=0 trailing_ws=0 CR=0 单末行换行=true
+  四件 helper + 扩展件: ANSI=0 trailing_ws=0 CR=0
+  全部 6 件: CLIENT_KEY 明文=0 REVIEWER_KEY 明文=0 Key 形状=0 私钥块形状=0 JWT 形状=0
+  quote 文本=0 模型响应原文=0 真实报告正文=0（引用只记长度：种子 quote_chars=8）
+空白门禁: node scripts/check-whitespace.mjs 比较 base..HEAD，**只能提交后跑**，故 EXIT 记于提交之后（见下方补记）。
