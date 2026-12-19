@@ -1,0 +1,172 @@
+Phase 2 / Task 7 wave a — 自动化注册、真 schedule 触发与手跑负例回执
+生成时间：2026-12-19 19:48:27 +0800（epoch ms 1797680907812）
+采集机器：macOS darwin arm64；Electron pid 81584；CDP http://127.0.0.1:9333；宿主 profile /tmp/fa-home-KLMPKM/profiles/desktop
+后端：pid 97060，https://127.0.0.1:8443（真后端，非 mock）
+
+== 裁定与边界（逐条）==
+R7：本轮为「CDP 同源等价路径注册」——在应用渲染进程内 same-origin fetch 产品自有路由
+    POST /huaanwork/automation/create、/huaanwork/automation/update、/huaanwork/automation/run。
+    这是对判据字面「由操作者在 GUI 注册」的显式偏离，不声称人类 GUI 注册通过。
+    GUI 侧另经 CDP 点击「自动化」导航后读取真实渲染文本（见 §6），仍非人类操作者。
+R3：外部模型 + 真实报告为 Owner 对规格第 31 行的显式 override（本波不新增模型调用）。
+R1：隔离 profile PASS ≠ 生产上架验收。
+R5：无 Windows 机器、未做跨机验证。
+
+== §1 注册参数（逐字抄自 /tmp/fa-installer-stdout.txt 第 13-20 行）==
+1) 披露期每日审核简报  kind=script  schedule=weekly days:[1,2,3,4,5] time:"08:30"
+   command=node "/tmp/fa-home-KLMPKM/profiles/desktop/scripts/fund-audit/fund-audit-daily-brief.mjs"
+2) 纯规则引擎健康巡检  kind=script  schedule=hourly minute:0
+   command=node "/tmp/fa-home-KLMPKM/profiles/desktop/scripts/fund-audit/fund-audit-health-check.mjs"
+注册请求发出时刻：2026-12-19 19:42:52 +0800（epoch ms 1797680572195）；页面 origin http://127.0.0.1:43120
+两次 create 的 HTTP 状态均为 200。
+
+== §2 宿主写入三字段（读自磁盘 automations.json，非 API 投影）==
+id=4ce2f925-679f-45bc-bacc-8ea8b4812601
+  name=披露期每日审核简报  kind=script  enabled=true
+  createdAt=1797680572201  (2026-12-19 19:42:52 +0800)  typeof=number
+  nextRunAt=1797813000000  (2026-12-21 08:30:00 +0800)  typeof=number
+  schedule={"kind":"weekly","days":[1,2,3,4,5],"time":"08:30"}
+  command=node "/tmp/fa-home-KLMPKM/profiles/desktop/scripts/fund-audit/fund-audit-daily-brief.mjs"
+id=c13a757b-7d5b-4186-b821-776c8fe9a3d0
+  name=纯规则引擎健康巡检  kind=script  enabled=true
+  createdAt=1797680572205  (2026-12-19 19:42:52 +0800)  typeof=number
+  nextRunAt=1797680880000  (2026-12-19 19:48:00 +0800)  typeof=number
+  schedule={"kind":"cron","expr":"* * * * *"}
+  command=node "/tmp/fa-home-KLMPKM/profiles/desktop/scripts/fund-audit/fund-audit-health-check.mjs"
+注册当时的未来性判定（now=1797680581254，2026-12-19 19:43:01 +0800）：
+  4ce2f925-679f-45bc-bacc-8ea8b4812601  nextRunAt=1797813000000  future=true  deltaSec=132419（注册时 hourly→weekly 的下一工作日 08:30）
+  c13a757b-7d5b-4186-b821-776c8fe9a3d0  nextRunAt=1797681600000  future=true  deltaSec=1019（注册时 hourly minute:0）
+注册当时磁盘 nextRunAt 逐字：daily=1797813000000（2026-12-21 08:30:00 +0800）、health=1797681600000（2026-12-19 20:00:00 +0800）
+
+== §3 安装器未触碰 automations.json ==
+注册前基线（本波首次 ls，早于注册请求 1797680572195）：profile 下 automations.json 不存在；automations/ 目录不存在。
+安装器只写 fund-audit-automations.reference.json：mtime=2026-12-19 16:19:28 +0800（注册后未变），
+  内容为模板数组，逐条不含 id / createdAt / nextRunAt（jq 校验：两条均只有 name/kind/projectId/schedule/command/enabled）。
+automations.json mtime=2026-12-19 19:42:52 +0800 = 宿主 create 路由写入时刻，晚于安装器 16:19:28。
+
+== §4 周期切换（产品 update 路由，产品支持的 cron kind）==
+切换时刻：2026-12-19 19:43:14 +0800（epoch ms 1797680594696）
+请求：POST /huaanwork/automation/update  body={"id":"c13a757b-7d5b-4186-b821-776c8fe9a3d0","schedule":{"kind":"cron","expr":"* * * * *"}}
+HTTP 200；返回 schedule={"kind":"cron","expr":"* * * * *"}
+nextRunAt 由 1797681600000（2026-12-19 20:00:00 +0800）重算为 1797680640000（2026-12-19 19:44:00 +0800）
+  ⇒ updateAutomation 的 scheduleChanged 分支确实重算（automations-store.ts:352-357）。
+automation.list 切换前后均 HTTP 200 且两条任务齐全；切换后巡检 schedule 为 cron * * * * *，每日简报仍 weekly。
+短周期调度起始时间（供 wave b 计时）：2026-12-19 19:43:14 +0800，首个到期时刻 2026-12-19 19:44:00 +0800。
+调度器 tick 默认 60000 ms（automation-scheduler.ts:40；pid 81584 环境未设 HUAANWORK_AUTOMATION_TICK_MS）。
+
+== §5 首个真 schedule 触发（原始 JSONL 逐字，未加工）==
+文件：/tmp/fa-home-KLMPKM/profiles/desktop/automations/c13a757b-7d5b-4186-b821-776c8fe9a3d0.runs.jsonl
+第 1 行（首次真调度触发，显式 trigger 且 status=ok）：
+{"runId":"66cf7ac2-9855-4282-8261-b8e951399c62","startedAt":1797680692182,"endedAt":1797680693329,"ok":true,"output":"正在请求基金审核服务…\n基金规则引擎巡检正常\n","durationMs":1147,"status":"ok","trigger":"schedule"}
+  startedAt=1797680692182（2026-12-19 19:44:52 +0800）
+  endedAt=1797680693329（2026-12-19 19:44:53 +0800）
+两个陷阱的处置：
+  陷阱一（stores.ts:638 读侧把缺失/非法 trigger 默认补 schedule）：以上为磁盘原始行，"trigger":"schedule" 显式存在。
+  陷阱二（missed/catchup/重启补记也写 schedule，automation-scheduler.ts:143,246,266）：同一行 "status":"ok" 且 "ok":true，
+    output 为「基金规则引擎巡检正常」，非 missed/cancelled 文案；trigger 亦非 catchup。
+本波结束时巡检运行记录统计（2026-12-19 19:48:27 +0800）：
+  总行数=4
+  显式 "trigger":"schedule" 行数=4
+  同时 "status":"ok" 且 "trigger":"schedule" 行数=4
+  status 分布={"ok":4}
+  目录内只有 <id>.runs.jsonl 两个文件，无 <id>.audit.jsonl；script 运行不建 sessionId。
+本波全部巡检原始行（逐字）：
+{"runId":"66cf7ac2-9855-4282-8261-b8e951399c62","startedAt":1797680692182,"endedAt":1797680693329,"ok":true,"output":"正在请求基金审核服务…\n基金规则引擎巡检正常\n","durationMs":1147,"status":"ok","trigger":"schedule"}
+{"runId":"acf38b57-8114-49e8-81df-4225199bd152","startedAt":1797680720582,"endedAt":1797680721353,"ok":true,"output":"正在请求基金审核服务…\n基金规则引擎巡检正常\n","durationMs":771,"status":"ok","trigger":"schedule"}
+{"runId":"2328e236-4b11-471c-98b2-a4ce079d5aa9","startedAt":1797680812185,"endedAt":1797680812943,"ok":true,"output":"正在请求基金审核服务…\n基金规则引擎巡检正常\n","durationMs":758,"status":"ok","trigger":"schedule"}
+{"runId":"ff8cdd53-bff9-4686-8314-65df2ee9394e","startedAt":1797680872185,"endedAt":1797680872950,"ok":true,"output":"正在请求基金审核服务…\n基金规则引擎巡检正常\n","status":"ok","trigger":"schedule","durationMs":765}
+
+== §6 GUI 真实渲染（CDP 点击导航后读 innerText，非人类操作者）==
+读取时刻：2026-12-19 19:46:45 +0800；点击 BUTTON「自动化」后 2.5 s 读取，命中行逐字：
+  披露期每日审核简报
+  每周一、周二、周三、周四、周五 08:30 · 上次 今天 19:45 · 失败 · node "/tmp/fa-home-KLMPKM/profiles/deskt
+  纯规则引擎健康巡检
+  每分钟 · 上次 今天 19:45 · 成功 · node "/tmp/fa-home-KLMPKM/profiles/deskt
+「下次运行」文案位于编辑弹窗（AutomationsView.tsx:1375），本波未打开弹窗 ⇒ GUI「下次运行」文案 PENDING（未观察）；
+  nextRunAt 的未来性已由 §2 磁盘值 + automation.list 投影证明。
+
+== §7 手跑负例（非脚本 cwd、无 FUND_AUDIT_CLIENT_CONFIG）==
+cwd=/tmp（与脚本目录无关）；FUND_AUDIT_CLIENT_CONFIG 未设置（env -u 显式剥离）。
+时刻 2026-12-19 19:43:49 +0800 起：
+  env -u FUND_AUDIT_CLIENT_CONFIG node "/tmp/fa-home-KLMPKM/profiles/desktop/scripts/fund-audit/fund-audit-daily-brief.mjs"  → DAILY_EXIT=0
+  env -u FUND_AUDIT_CLIENT_CONFIG node "/tmp/fa-home-KLMPKM/profiles/desktop/scripts/fund-audit/fund-audit-health-check.mjs" → HEALTH_EXIT=0
+  健康巡检 stdout 逐字：正在请求基金审核服务… / 基金规则引擎巡检正常
+  健康巡检 stderr 字节数=0；每日简报 stderr 字节数=0 ⇒ 无告警。
+  ⇒ 凭证经脚本目录 .profile-root 回落解析成功（fund-audit-script-common.mjs:190-206），不依赖 cwd 或环境变量。
+异常负例（同一 cwd，FUND_AUDIT_CLIENT_CONFIG 指向不存在的文件 /tmp/fa-nonexistent-client.json；shell TIME=2026-12-19 19:44:00 +0800）：
+  node fund-audit-health-check.mjs → NEG_HEALTH_EXIT=1
+  node fund-audit-daily-brief.mjs  → NEG_DAILY_EXIT=1
+  巡检 stderr 逐字：基金规则引擎巡检异常：（CONFIG_INVALID）未找到基金审核凭证配置，请先在沙箱外运行 init-fund-audit-client.mjs 完成初始化
+  简报 stderr 逐字：披露期每日审核简报异常：（CONFIG_INVALID）未找到基金审核凭证配置，请先在沙箱外运行 init-fund-audit-client.mjs 完成初始化
+退出码均经 $? 直取（zsh PIPESTATUS 为空，未使用）。
+
+== §8 「未配置扫描器」合法环境实测（真后端，非 mock）==
+GET /api/v1/integration/health（Authorization 头取自 fund-audit-client.json，Key 未落盘、未入回执）：
+  HTTP=200 ok=true llm_mode=zero_llm ufa_rules_count=2149 scanner_configured=false scanner_running=false
+  读取时刻 2026-12-19 19:45:59 +0800（epoch ms 1797680759993）
+判定分支 fund-audit-health-check.mjs:13 只在 scanner_configured===true 且 scanner_running!==true 时告警；
+  本环境 configured=false ⇒ 不进入告警分支，实测退出 0 且 stderr 0 字节（§7），调度运行亦 status=ok（§5）。
+
+== §9 产品内手动运行 + 运行记录 error + 系统通知 ==
+探针：在渲染进程包裹 window.Notification 构造器记录调用，并另开 ws://127.0.0.1:43120/huaanwork/events 记录 run-end。
+  安装时刻 2026-12-19 19:44:39 +0800，安装时 Notification.permission=granted。这是观察探针，不改产品 src。
+手动健康运行（每日简报，命令逐字未改）：2026-12-19 19:44:55 +0800
+  POST /huaanwork/automation/run HTTP 200 queued=true runId=97b241b9-fe61-4de1-9aac-0bfa98fce40a
+  run-end 事件：ok=true status=ok durationMs=772；新增 Notification 构造次数=0（符合「仅 error/timeout 发」）
+手动异常运行（同任务，命令临时前置 FUND_AUDIT_CLIENT_CONFIG=/tmp/fa-nonexistent-client.json）：
+  update 2026-12-19 19:45:19 +0800 HTTP 200 → run 2026-12-19 19:45:19 +0800 HTTP 200 queued=true runId=2e78e430-9290-44dd-a439-fd1f477bf366
+  run-end 事件：ok=false status=error durationMs=721
+  Notification 构造记录：at=1797680720582 title=「披露期每日审核简报」运行失败 body=点击 HuaAnWork 查看运行详情 permission=granted
+  ⇒ App.tsx:2479-2483 → api.ts:362-368 notifyRunFailed 的 new Notification 确实被调用（渲染进程侧实测）。
+  通知权限未验证：未肉眼观察到 macOS 横幅；dev 构建 Electron 通知归属不稳，OS 级横幅展示与归属仍 PENDING。
+  命令还原：2026-12-19 19:45:22 +0800 HTTP 200，还原后 command 与安装器 stdout 逐字相等（restoreCommandMatchesVerbatim=true）。
+每日简报运行记录原始行（output 字段含报告正文，已整字段移除；其余字段逐字）：
+  {"runId":"97b241b9-fe61-4de1-9aac-0bfa98fce40a","startedAt":1797680695837,"endedAt":1797680696609,"ok":true,"durationMs":772,"status":"ok","trigger":"manual","output":"<REDACTED: report prose omitted>"}
+  {"runId":"2e78e430-9290-44dd-a439-fd1f477bf366","startedAt":1797680719860,"endedAt":1797680720581,"ok":false,"status":"error","trigger":"manual","durationMs":721,"output":"<REDACTED: report prose omitted>"}
+  ⇒ 异常运行记录保留 status:"error"、ok:false、trigger:"manual"，output 尾部含「（退出码 1）」（appendRun 早于 emit）。
+  每日简报 lastStatus=error lastRunAt=1797680720581（2026-12-19 19:45:20 +0800）；nextRunAt 未被这两次 update 改动（仍 1797813000000）。
+
+== §10 命令与退出码 ==
+node /tmp/fa-cdp.mjs /tmp/fa-expr-register.mjs      EXIT=0（两次 create HTTP 200）
+node /tmp/fa-cdp.mjs /tmp/fa-expr-switch.mjs        EXIT=0（list/update/list HTTP 200）
+node /tmp/fa-cdp.mjs /tmp/fa-expr-observe.mjs       EXIT=0（探针安装，permission=granted）
+node /tmp/fa-cdp.mjs /tmp/fa-expr-manual-healthy.mjs EXIT=0
+node /tmp/fa-cdp.mjs /tmp/fa-expr-manual-error.mjs  EXIT=0（含 finally 还原）
+node /tmp/fa-cdp.mjs /tmp/fa-expr-gui.mjs           EXIT=0（第二次广选择器命中导航）
+手跑：DAILY_EXIT=0 HEALTH_EXIT=0 NEG_HEALTH_EXIT=1 NEG_DAILY_EXIT=1
+真后端 health 读取 EXIT=0
+/tmp/fa-cdp.mjs 与 /tmp/fa-expr-*.mjs 是一次性 CDP 助手（≤40 行 evaluate 助手 + 表达式文件），未提交、非框架。
+
+== §11 未执行项（wave b）==
+Step 6（≥51 次运行 / 恰 50 行窗口裁剪）：PENDING — 需真实 51 分钟等待，由控制器计时后派发 wave b。
+Step 7（改回 hourly minute:0 并记两次周期变更）：PENDING — 属 wave b。
+本波结束时短周期 cron * * * * * 仍在运行，enabled=true，未改配置、未手点替代调度。
+
+== §12 已知副作用（不得扰动）==
+fixture 报告 9ef4ba33… 仍带第 8 项负例留下的 1 条已消除 / 66 条待处理，故意未回滚；本波未触碰该数据。
+本波新增副作用：两条自动化任务与其运行记录留在隔离 profile；每日简报命令曾临时改坏并已逐字还原。
+
+== §13 耐久摘录（可机检）==
+REGISTERED_DAILY_ID=4ce2f925-679f-45bc-bacc-8ea8b4812601
+REGISTERED_INSPECTION_ID=c13a757b-7d5b-4186-b821-776c8fe9a3d0
+DAILY_CREATED_AT=1797680572201
+INSPECTION_CREATED_AT=1797680572205
+DAILY_NEXT_RUN_AT_AT_CREATE=1797813000000
+INSPECTION_NEXT_RUN_AT_AT_CREATE=1797681600000
+PERIOD_SWITCH_AT=1797680594696
+INSPECTION_NEXT_RUN_AT_AFTER_SWITCH=1797680640000
+FIRST_SCHEDULE_RUN_ID=66cf7ac2-9855-4282-8261-b8e951399c62
+FIRST_SCHEDULE_STARTED_AT=1797680692182
+FIRST_SCHEDULE_ENDED_AT=1797680693329
+FIRST_SCHEDULE_TRIGGER=schedule
+FIRST_SCHEDULE_STATUS=ok
+INSPECTION_RUN_LINES_AT_RECEIPT=4
+INSPECTION_SCHEDULE_OK_LINES_AT_RECEIPT=4
+DAILY_ERROR_RUN_LINES=1
+MANUAL_DAILY_EXIT=0
+MANUAL_HEALTH_EXIT=0
+NEG_HEALTH_EXIT=1
+NEG_DAILY_EXIT=1
+NOTIFICATION_CONSTRUCTED=1
+NOTIFICATION_OS_BANNER=PENDING
+RECEIPT_GENERATED_AT=1797680907812
