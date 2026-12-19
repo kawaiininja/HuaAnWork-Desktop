@@ -1817,3 +1817,10 @@ Concerns（交控制器）:
   全部 6 件: CLIENT_KEY 明文=0 REVIEWER_KEY 明文=0 Key 形状=0 私钥块形状=0 JWT 形状=0
   quote 文本=0 模型响应原文=0 真实报告正文=0（引用只记长度：种子 quote_chars=8）
 空白门禁: node scripts/check-whitespace.mjs 比较 base..HEAD，**只能提交后跑**，故 EXIT 记于提交之后（见下方补记）。
+补记（提交后实跑，19:10:24+0800，覆盖提交 c4726acd25）: **WHITESPACE_EXIT=0**
+定版钉 blob（避免自指行数漂移；19:10:24 实跑，全 EXIT=0）:
+  git show c4726acd25:docs/evidence/receipts/phase2-fullchain-2026-12-19.txt | wc -l → **1819**
+  git show c4726acd25:docs/evidence/receipts/phase2-fullchain-2026-12-19.txt | wc -c → **147968**
+  对该 blob 重跑扫描: ANSI=0 trailing_ws=0 CR=0 single_final_newline=True
+    CLIENT_KEY 明文=0 REVIEWER_KEY 明文=0 Key 形状=0 私钥块形状=0 JWT 形状=0
+  ⇒ W2b 段自检数字以**该 blob** 为准；后续簿记追加不再使自检数字失真。
