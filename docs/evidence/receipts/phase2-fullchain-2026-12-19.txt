@@ -1254,3 +1254,4 @@ cmd: docker ps --format '{{.Names}}|{{.Status}}' | grep audit
 空白门禁: cmd `FORCE_COLOR=0 NO_COLOR=1 node scripts/check-whitespace.mjs`
   该脚本比较 `git diff --check <merge-base origin/master HEAD>..HEAD`，**只覆盖已提交内容**，
   故其 EXIT 记于**提交之后**（见下方补记与 task-6-report.md 修复轮 1 节），不在此预写。
+  补记（提交后实跑，18:30:19+0800，覆盖提交 758d0cfc4b）: **WHITESPACE_EXIT=0**
