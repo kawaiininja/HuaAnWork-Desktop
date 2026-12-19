@@ -16,6 +16,14 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
 const INSTALLER = fileURLToPath(new URL('../../scripts/fund-audit/init-fund-audit-client.mjs', import.meta.url))
 
+interface BridgeCoreModule {
+  loadBridgeConfig: (context: { profileDir: string; slug: string }) => Promise<{ apiKey: string }>
+}
+
+async function loadBridgeCore(): Promise<BridgeCoreModule> {
+  return import('../../scripts/fund-audit/bridge-core.mjs?installer-spec=' + Date.now()) as Promise<BridgeCoreModule>
+}
+
 const tempDirs: string[] = []
 
 function makeTempProfile(prefix = 'fund-installer-'): string {
@@ -390,6 +398,81 @@ describe('fund audit installer', () => {
     expect(existsSync(join(profile, 'fund-audit-reviewer.json'))).toBe(false)
     const client = JSON.parse(readFileSync(join(profile, 'fund-audit-client.json'), 'utf8')) as Record<string, unknown>
     expect(client.apiKey).toBe('haw_ak_client_key')
+  })
+
+  it.each<[string, string]>([
+    ['reviewer', 'auditor'],
+    ['reviewer', 'fund_accountant'],
+    ['rule_admin', 'auditor'],
+    ['rule_admin', 'fund_accountant'],
+    ['admin', 'auditor'],
+    ['admin', 'fund_accountant'],
+  ])('fails closed before writing when downgrading %s to %s with an existing reviewer credential file', async (fromRole, toRole) => {
+    const profile = makeTempProfile(`fund-downgrade-${fromRole}-${toRole}-`)
+    const clientPath = join(profile, 'fund-audit-client.json')
+    const reviewerPath = join(profile, 'fund-audit-reviewer.json')
+    const installHigh = runInstaller(baseArgs(profile, 'https://192.168.1.20:8443', fromRole), {
+      FUND_AUDIT_API_KEY: 'haw_ak_old_client',
+      FUND_AUDIT_REVIEWER_API_KEY: 'haw_ak_stale_write_back',
+    })
+    expect(installHigh.status).toBe(0)
+    expect(existsSync(clientPath)).toBe(true)
+    expect(existsSync(reviewerPath)).toBe(true)
+    const originalClient = readFileSync(clientPath, 'utf8')
+    const originalReviewer = readFileSync(reviewerPath, 'utf8')
+
+    const downgrade = runInstaller([...baseArgs(profile, 'https://192.168.1.20:8443', toRole), '--force'], {
+      FUND_AUDIT_API_KEY: 'haw_ak_new_readonly',
+    })
+    expect(downgrade.status).not.toBe(0)
+    expect(downgrade.stderr).toContain('fund-audit-reviewer.json')
+    expect(downgrade.stderr).toContain('显式删除')
+    expect(downgrade.stderr).not.toContain('haw_ak_')
+    expect(readFileSync(clientPath, 'utf8')).toBe(originalClient)
+    expect(readFileSync(reviewerPath, 'utf8')).toBe(originalReviewer)
+
+    const core = await loadBridgeCore()
+    const beforeRemoval = await core.loadBridgeConfig({ profileDir: profile, slug: 'fund-reviewer' })
+    expect(beforeRemoval.apiKey).toBe('haw_ak_stale_write_back')
+
+    rmSync(reviewerPath)
+    const retry = runInstaller([...baseArgs(profile, 'https://192.168.1.20:8443', toRole), '--force'], {
+      FUND_AUDIT_API_KEY: 'haw_ak_new_readonly',
+    })
+    expect(retry.status).toBe(0)
+    expect(existsSync(reviewerPath)).toBe(false)
+    const updatedClient = JSON.parse(readFileSync(clientPath, 'utf8')) as Record<string, unknown>
+    expect(updatedClient.role).toBe(toRole)
+    expect(updatedClient.apiKey).toBe('haw_ak_new_readonly')
+
+    const afterRemoval = await core.loadBridgeConfig({ profileDir: profile, slug: 'fund-reviewer' })
+    expect(afterRemoval.apiKey).toBe('haw_ak_new_readonly')
+  })
+
+  it('fails closed without --force when a low-privilege install finds a leftover reviewer credential file', () => {
+    const profile = makeTempProfile('fund-leftover-reviewer-')
+    const reviewerPath = join(profile, 'fund-audit-reviewer.json')
+    writeFileSync(reviewerPath, `${JSON.stringify({
+      apiBaseUrl: 'https://192.168.1.20:8443',
+      webBaseUrl: 'https://192.168.1.20:5173',
+      apiKey: 'haw_ak_stale_write_back',
+      timeoutMs: 30000,
+      allowSelfSignedTls: false,
+      allowLanHostname: false,
+      role: 'reviewer',
+    }, null, 2)}\n`, { mode: 0o600 })
+    chmodSync(reviewerPath, 0o600)
+
+    const result = runInstaller(baseArgs(profile, 'https://192.168.1.20:8443', 'auditor'), {
+      FUND_AUDIT_API_KEY: 'haw_ak_new_readonly',
+    })
+    expect(result.status).not.toBe(0)
+    expect(result.stderr).toContain('fund-audit-reviewer.json')
+    expect(result.stderr).toContain('显式删除')
+    expect(result.stderr).not.toContain('haw_ak_')
+    expect(existsSync(join(profile, 'fund-audit-client.json'))).toBe(false)
+    expect(existsSync(join(profile, 'scripts'))).toBe(false)
+    expect(existsSync(join(profile, 'fund-audit-automations.reference.json'))).toBe(false)
   })
 
   it.each<[string, string[]]>([

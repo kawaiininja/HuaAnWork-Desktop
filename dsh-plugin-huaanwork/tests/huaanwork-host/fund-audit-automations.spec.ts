@@ -12,6 +12,7 @@ import dns from 'node:dns'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createServer, type Server } from 'node:https'
+import { createServer as createTcpServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -924,17 +925,13 @@ describe('fund audit automation scripts', () => {
       }
     })
 
-    it.runIf(HAS_PWSH)('rejects 302 redirects without following and passes healthy envelopes in PowerShell', async () => {
-      const mock = await startMock((req, res) => {
-        if (req.url === '/api/v1/integration/health') {
-          res.writeHead(302, { location: '/redirect-target' })
-          res.end()
-          return
-        }
-        sendEnvelope(res, 200, { ok: true, result: HEALTHY_RESULT })
+    it.runIf(HAS_PWSH)('rejects 302 redirects without following in PowerShell', async () => {
+      const mock = await startMock((_req, res) => {
+        res.writeHead(302, { location: '/redirect-target' })
+        res.end()
       })
       try {
-        const profile = makeTempProfile('fund-pwsh-')
+        const profile = makeTempProfile('fund-pwsh-302-')
         const install = runInstaller([...baseArgs(profile, `https://127.0.0.1:${mock.port}`), '--allow-self-signed-tls', '--script-runtime', 'pwsh'], {
           FUND_AUDIT_API_KEY: 'haw_ak_test_only',
         })
@@ -945,6 +942,91 @@ describe('fund audit automation scripts', () => {
         expect(mock.requests.map(r => r.url)).toEqual(['/api/v1/integration/health'])
       } finally {
         await mock.close()
+      }
+    })
+
+    it.runIf(HAS_PWSH)('passes healthy envelopes and rejects unhealthy envelopes in PowerShell', async () => {
+      const healthy = await makeInstalledProfile(healthyHandler)
+      try {
+        const result = await runPwsh(join(healthy.profile, 'scripts', 'fund-audit', 'fund-audit-health-check.ps1'))
+        expect(result.status).toBe(0)
+        expect(firstLine(result.stdout)).toBe(STATUS_LINE)
+        expect(lastLine(result.stdout)).toBe('基金规则引擎巡检正常')
+        expect(result.stderr.trim()).toBe('')
+        expect(Buffer.byteLength(result.stdout, 'utf8')).toBeLessThanOrEqual(24576)
+      } finally {
+        await healthy.close()
+      }
+
+      const staleScanner = await makeInstalledProfile((_req, res) => {
+        sendEnvelope(res, 200, { ok: true, result: { ...HEALTHY_RESULT, scanner_configured: true, scanner_running: false } })
+      })
+      try {
+        const result = await runPwsh(join(staleScanner.profile, 'scripts', 'fund-audit', 'fund-audit-health-check.ps1'))
+        expect(result.status).toBe(1)
+        expect(result.stderr).toContain('扫描器未运行或状态停滞')
+      } finally {
+        await staleScanner.close()
+      }
+
+      const standardMode = await makeInstalledProfile((_req, res) => {
+        sendEnvelope(res, 200, { ok: true, result: { ...HEALTHY_RESULT, llm_mode: 'standard' } })
+      })
+      try {
+        const result = await runPwsh(join(standardMode.profile, 'scripts', 'fund-audit', 'fund-audit-health-check.ps1'))
+        expect(result.status).toBe(1)
+        expect(result.stderr).toContain('服务端未处于零 LLM 模式')
+      } finally {
+        await standardMode.close()
+      }
+    })
+
+    it.runIf(HAS_PWSH)('renders daily brief envelopes in PowerShell', async () => {
+      const outOfWindow = await makeInstalledProfile((_req, res) => {
+        sendEnvelope(res, 200, {
+          ok: true,
+          result: {
+            generated_at: '2026-12-18T08:30:00+08:00',
+            disclosure_window: { in_window: false, progress_pct: 0, window_start: '2026-10-01', window_end: '2026-12-31', workdays_total: 60, workdays_elapsed: 0 },
+            recent_audit_quality: { workdays: 3 },
+            high_risk_pending: [],
+            scanner: { configured: false, running: false },
+            truncated: false,
+          },
+        })
+      })
+      try {
+        const result = await runPwsh(join(outOfWindow.profile, 'scripts', 'fund-audit', 'fund-audit-daily-brief.ps1'))
+        expect(result.status).toBe(0)
+        expect(firstLine(result.stdout)).toBe(STATUS_LINE)
+        expect(result.stdout).toContain('当前不在披露窗口')
+        expect(result.stdout).not.toContain('0%')
+        expect(Buffer.byteLength(result.stdout, 'utf8')).toBeLessThanOrEqual(24576)
+      } finally {
+        await outOfWindow.close()
+      }
+
+      const truncated = await makeInstalledProfile((_req, res) => {
+        sendEnvelope(res, 200, {
+          ok: true,
+          result: {
+            generated_at: '2026-12-18T08:30:00+08:00',
+            disclosure_window: { in_window: true, progress_pct: 42.5, window_start: '2026-10-01', window_end: '2026-12-31', workdays_total: 60, workdays_elapsed: 25 },
+            recent_audit_quality: { workdays: 3 },
+            high_risk_pending: [{ report_id: 'report-high-1' }],
+            scanner: { configured: true, running: true },
+            truncated: true,
+          },
+        })
+      })
+      try {
+        const result = await runPwsh(join(truncated.profile, 'scripts', 'fund-audit', 'fund-audit-daily-brief.ps1'))
+        expect(result.status).toBe(0)
+        expect(result.stdout).toContain('24 KiB')
+        expect(result.stdout).toContain('缩减')
+        expect(Buffer.byteLength(result.stdout, 'utf8')).toBeLessThanOrEqual(24576)
+      } finally {
+        await truncated.close()
       }
     })
 
@@ -1056,6 +1138,109 @@ describe('fund audit automation scripts', () => {
         }
         expect(mock.requests).toHaveLength(0)
       } finally {
+        await close()
+      }
+    })
+
+    it('rejects octal, shorthand, integer, hex, and trailing-dot numeric hosts in both shell scripts before curl runs', async () => {
+      if (process.platform === 'win32') return
+      const { profile, close } = await makeInstalledProfile(healthyHandler)
+      const proxySeen: string[] = []
+      const proxy = createTcpServer(socket => {
+        socket.on('error', () => undefined)
+        let data = ''
+        socket.on('data', chunk => {
+          data += chunk.toString('utf8')
+          if (data.includes('\r\n\r\n')) {
+            proxySeen.push(data.split('\r\n')[0] ?? '')
+            socket.end('HTTP/1.1 403 Forbidden\r\n\r\n')
+          }
+        })
+      })
+      await new Promise<void>((resolveListen, rejectListen) => {
+        proxy.once('error', rejectListen)
+        proxy.listen(0, '127.0.0.1', () => {
+          proxy.off('error', rejectListen)
+          resolveListen()
+        })
+      })
+      const proxyAddr = proxy.address()
+      if (proxyAddr === null || typeof proxyAddr === 'string') {
+        await close()
+        throw new Error('local proxy did not expose a TCP port')
+      }
+      const proxyUrl = `http://127.0.0.1:${proxyAddr.port}`
+      const proxyEnv = {
+        HTTPS_PROXY: proxyUrl,
+        https_proxy: proxyUrl,
+        ALL_PROXY: proxyUrl,
+        all_proxy: proxyUrl,
+      }
+      try {
+        const cases: Array<[string, boolean]> = [
+          ['https://010.0.0.1', false],
+          ['https://010.0.0.1', true],
+          ['https://0127.0.0.1', false],
+          ['https://0127.0.0.1', true],
+          ['https://0172.020.0.1', false],
+          ['https://10.00.0.1', false],
+          ['https://[::ffff:010.0.0.1]', false],
+          ['https://[::ffff:010.0.0.1]', true],
+          ['https://1.1.1', false],
+          ['https://1.1.1', true],
+          ['https://1.2', true],
+          ['https://134744072', false],
+          ['https://134744072', true],
+          ['https://0x08080808', false],
+          ['https://0x08080808', true],
+          ['https://0x0a.0.0.1', true],
+          ['https://10.0.0.0x1', true],
+          ['https://8.8.8.8.', true],
+          ['https://10.0.0.1.', true],
+          ['https://256.0.0.1', true],
+          ['https://foo.123', true],
+          ['https://foo.0x1', true],
+        ]
+        for (const [apiBaseUrl, allowLanHostname] of cases) {
+          const configPath = writeScriptConfig({
+            apiBaseUrl,
+            webBaseUrl: null,
+            apiKey: 'haw_ak_test_only',
+            timeoutMs: 30000,
+            allowSelfSignedTls: true,
+            allowLanHostname,
+          })
+          for (const name of ['fund-audit-health-check.sh', 'fund-audit-daily-brief.sh']) {
+            const result = await runBash(
+              join(profile, 'scripts', 'fund-audit', name),
+              makeUnrelatedDirectory(),
+              { FUND_AUDIT_CLIENT_CONFIG: configPath, ...proxyEnv },
+            )
+            expect(result.status, `${name} ${apiBaseUrl} allowLan=${allowLanHostname}`).toBe(1)
+            expect(lastLine(result.stderr), `${name} ${apiBaseUrl}`).toMatch(/受信内网地址/)
+            expect(result.stderr, `${name} ${apiBaseUrl}`).not.toContain('无法连接')
+          }
+        }
+        expect(proxySeen).toEqual([])
+
+        // Numeric-leading corporate hostname must still pass URL validation when allowLanHostname=true.
+        const allowedConfig = writeScriptConfig({
+          apiBaseUrl: 'https://123.internal:8443',
+          webBaseUrl: null,
+          apiKey: 'haw_ak_test_only',
+          timeoutMs: 30000,
+          allowSelfSignedTls: true,
+          allowLanHostname: true,
+        })
+        const allowedResult = await runBash(
+          join(profile, 'scripts', 'fund-audit', 'fund-audit-health-check.sh'),
+          makeUnrelatedDirectory(),
+          { FUND_AUDIT_CLIENT_CONFIG: allowedConfig, ...proxyEnv },
+        )
+        expect(allowedResult.stderr).not.toContain('受信内网地址')
+        expect(proxySeen).toEqual(['CONNECT 123.internal:8443 HTTP/1.1'])
+      } finally {
+        await new Promise<void>(resolveClose => proxy.close(() => resolveClose()))
         await close()
       }
     })

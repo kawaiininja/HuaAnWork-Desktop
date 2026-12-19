@@ -240,6 +240,16 @@ function writeExclusiveConfig(filePath, config) {
   }
 }
 
+function hasExistingPath(filePath) {
+  try {
+    fs.lstatSync(filePath)
+    return true
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return false
+    throw cliError(`无法检查已有文件 ${path.basename(filePath)}，请检查目录权限`)
+  }
+}
+
 function writeConfigFile(filePath, config, force) {
   if (force && fs.existsSync(filePath)) {
     const tmpPath = path.join(path.dirname(filePath), `.${path.basename(filePath)}.tmp-${process.pid}-${Date.now()}`)
@@ -457,6 +467,12 @@ function main() {
     })
   }
 
+  if (!canWriteBack && hasExistingPath(reviewerPath)) {
+    throw cliError(
+      `检测到已有 ${REVIEWER_FILE}，低权限角色 ${options.role} 不得保留写回凭证（fund-reviewer 会优先读取该旧文件）；已拒绝写入任何文件。请先在服务端吊销旧写回 Key 并显式删除 ${REVIEWER_FILE} 后再重新运行初始化`,
+    )
+  }
+
   for (const target of configTargets) {
     if (!fs.existsSync(target.filePath)) continue
     if (!options.force) {
@@ -553,7 +569,7 @@ function main() {
   }
   if (canWriteBack && !reviewerKey) {
     lines.push('警告：未提供 FUND_AUDIT_REVIEWER_API_KEY，fund-reviewer 将回退使用 client Key；若 client Key 缺少 issues:write_external scope（需角色等级 ≥2），回写会被服务端 403 拒绝。')
-    if (fs.existsSync(reviewerPath)) {
+    if (hasExistingPath(reviewerPath)) {
       lines.push('警告：已有 fund-audit-reviewer.json 仍然保留，fund-reviewer 会优先读取该旧文件；如需更新请传入 FUND_AUDIT_REVIEWER_API_KEY 并加 --force。')
     }
   }

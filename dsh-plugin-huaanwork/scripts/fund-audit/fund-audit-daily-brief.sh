@@ -129,10 +129,21 @@ validate_api_base_url() {
       n = split(s, arr, ".")
       if (n != 4) return 0
       for (i = 1; i <= 4; i++) {
-        if (arr[i] !~ /^[0-9]+$/) return 0
-        if (arr[i] + 0 > 255) return 0
+        if (arr[i] !~ /^(0|[1-9][0-9]*)$/) return 0
+        if (length(arr[i]) > 3 || arr[i] + 0 > 255) return 0
       }
       return 1
+    }
+    function is_numeric_host(h,   trimmed, n, parts, last) {
+      trimmed = h
+      if (length(trimmed) > 1 && substr(trimmed, length(trimmed), 1) == ".") {
+        trimmed = substr(trimmed, 1, length(trimmed) - 1)
+      }
+      n = split(trimmed, parts, ".")
+      if (n < 1) return 1
+      last = parts[n]
+      if (last ~ /^[0-9]+$/ || last ~ /^0x[0-9a-f]*$/) return 1
+      return 0
     }
     function is_lan_ipv6(s,   z, ip, v4, mapped, p1, p2, colon, hi, lo, first, parts, np, dpos) {
       ip = tolower(s)
@@ -160,6 +171,7 @@ validate_api_base_url() {
         return 0
       }
       np = split(ip, parts, ":")
+      if (np < 2) return 0
       first = parts[1]
       if (length(first) == 4 && first ~ /^f[cd][0-9a-f][0-9a-f]$/) return 1
       if (length(first) == 4 && first ~ /^fe[89ab][0-9a-f]$/) return 1
@@ -201,10 +213,17 @@ validate_api_base_url() {
       } else {
         host = lower_auth
       }
-      if (host == "") { print "ERR:apiBaseUrl 不是有效的 URL"; exit }
+      if (host == "" || host ~ /^\./ || host ~ /\.\./ || host !~ /^[a-z0-9._-]+$/) {
+        print "ERR:apiBaseUrl 不是有效的 URL"
+        exit
+      }
       if (parse_ipv4(host, v4)) {
         if (!is_lan_ipv4(v4[1]+0, v4[2]+0, v4[3]+0, v4[4]+0)) { print "ERR:目标域名未解析到受信内网地址"; exit }
         print "OK:https://" authority
+        exit
+      }
+      if (is_numeric_host(host)) {
+        print "ERR:目标域名未解析到受信内网地址"
         exit
       }
       if (length(host) > 6 && substr(host, length(host) - 5) == ".local") {

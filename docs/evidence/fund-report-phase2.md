@@ -139,3 +139,28 @@ M2 digest 记录：无（未执行签名上架）。残余风险和未完成项�
 
 - 暂存并提交范围仅限 `docs/evidence/fund-report-phase2.md` 与 `dsh-plugin-huaanwork/tests/huaanwork-host/fund-audit-e2e.spec.ts`，提交信息 `test: verify fund audit huaanwork integration`。
 - 敏感信息核对：本文件与新增 spec 不含真实 apiKey、私钥、profile 内容、模型响应敏感内容、测试 DOCX 或构建缓存；`lib/`、`dist/` 属 `.gitignore` 忽略目录，未进入提交；内置 `typo-check` 三文件 SHA-256 记录为 `e896e18fd8a591cc11283d7298fbc7c56932cd0c45c59af256fc1a2ea84a3eb4`（agent.json）、`f6062b5cfb5069b3ac9e6daf5a732e26019868651af03a8fa607d51908d600b1`（persona.md）、`a1d3aba7f4b08ce245bd70b08434191ec9fdd2afdb233e39c75b3cec02149c98`（skill/SKILL.md），均未改动。
+
+## 6. 评审修复波复验记录（2026-12-19，基于 HEAD `d044565d84` + §十一 校准修复）
+
+> 说明：§0–§5 为历史执行记录，按约定原样保留不改写。本节记录基于已提交 HEAD `d044565d84` 对 `2026-12-19-fund-report-phase2-code-review.md` §十一发现的校准修复与实跑复验结果（随本修复波提交入库）。
+
+- 基线 HEAD：`d044565d848871e0da17815b8bf5cb8fb681d360`（`fix: close fund audit phase2 code review findings`）
+- 本批修复范围：
+  - `P2C-I6`：`dsh-plugin-huaanwork/scripts/fund-audit/fund-audit-health-check.sh`、`fund-audit-daily-brief.sh` 收紧 `parse_ipv4()`（拒绝前导零）并新增 `is_numeric_host()`（拦截 2/3 段缩写、单整数、十六进制、尾点 IPv4、数字 TLD 等数值型主机）及 host 基本字符集校验；`dsh-plugin-huaanwork/tests/huaanwork-host/fund-audit-automations.spec.ts` 新增零触网回环代理回归测试（覆盖两份 `.sh` 与数字开头合法域名正例 `123.internal:8443`）。
+  - `P2C-I7`：`dsh-plugin-huaanwork/scripts/fund-audit/init-fund-audit-client.mjs` 新增 `hasExistingPath()`（`lstatSync`），在低权限角色（`auditor` / `fund_accountant`）写入任何文件前若检测到既有 `fund-audit-reviewer.json` 即 fail-closed；`dsh-plugin-huaanwork/tests/huaanwork-host/fund-audit-installer.spec.ts` 新增全部 6 种降级组合与无 `--force` 残留场景测试。
+  - `P2C-M7`：`dsh-plugin-huaanwork/tests/huaanwork-host/fund-audit-automations.spec.ts` 将原单条 `it.runIf(HAS_PWSH)` 拆分为 3 条独立用例（302 重定向、健康/异常包络、每日简报包络）。本机无 `pwsh`，3 条均如实显示跳过。
+  - `P2C-M6`：`docs/superpowers/plans/2026-12-18-fund-report-phase2-plan-review.md` 文首新增引用块对齐 §15 状态（「修订已落盘，待独立对抗复评」，非 GO），保留初评历史原文。
+  - `P2C-M8`：追加本节刷新最终 HEAD 与修复波复验结果。
+
+| 命令 / 检查 | 退出码 | 结果 |
+| --- | --- | --- |
+| `node --experimental-strip-types dsh-plugin-huaanwork/scripts/build-fund-audit-packages.mjs --check` | 0 | `4 packages, sha256=7988aca6736541cf567312325455101afa025e2904a24ecc35ff519ff0766f86, bytes=25469`（< 25,600） |
+| `node --check dsh-plugin-huaanwork/scripts/fund-audit/*.mjs` 与两份 `.sh` 的 `bash -n` | 0 | 全部通过 |
+| `git diff --stat 6bbdf341a31e1538eca50b357f02280bacb44ba7 -- dsh-plugin-huaanwork/src dsh-plugin-huaanwork/package.json package.json deepseek-harness` | 0 | 空输出（核心运行时与依赖清单零差异） |
+| `corepack yarn workspace dsh-plugin-huaanwork vitest run` 上述 6 个 `fund-audit` 规格 | 0 | `6 files passed; 222 passed / 3 skipped (225)`（`automations` 38 passed + 3 skipped、`bridge` 76、`e2e` 1、`installer` 46、`packages` 29、`team` 32） |
+| `corepack yarn workspace dsh-plugin-huaanwork typecheck` | 0 | 通过，无诊断输出 |
+| `corepack yarn workspace dsh-plugin-huaanwork test` | 0 | `372 passed / 4 skipped (376)` 文件；`6192 passed / 18 skipped (6210)` 用例 |
+| `@huaanwork/agent-package-format` / `@huaanwork/catalog-signing` / `@huaanwork/policy` / `@huaanwork/skill-format` `test` | 0 | 分别 35 pass、13 pass、68 pass / 2 skipped、50 pass |
+| `corepack yarn check`（完整根门禁） | 0 | 重跑全链通过（3m32s）：`dsh-plugin-huaanwork` vitest `372 passed / 4 skipped (376)` 文件、`6192 passed / 18 skipped (6210)` 用例；`market-server` `14/244`、`update-server` `5/88`、`@huaanwork/skill-format` `50`、`@huaanwork/agent-package-format` `35`、`@huaanwork/catalog-signing` `13`、`agent-catalog-server` `7/112`、`agent-catalog-admin` `15` 及全部 `verify:*` / 卫生 / 布局门禁通过。首次运行曾因无关用例 `tests/huaanwork-host/knowledge-hybrid-search.spec.ts:518` 偶发竞态（期望 `0.4` 实得 `0.64`）退出 1，未改源码重跑后退出 0 |
+
+**未验证 / 仍阻塞项（维持原口径）**：M2 离线签名、隔离 profile 真机全链、真实多页正文回写负例、GUI 两条自动化任务注册与 `trigger=schedule`、KB 语料挂载与 `kb_search` 命中、Windows ACL 与 `.ps1` 真跑（本机无 `pwsh`，3 条 PowerShell 行为用例跳过）、第二台机器及系统通知权限仍为 `BLOCKED` / `PENDING` / 未验证。
