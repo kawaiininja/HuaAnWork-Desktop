@@ -110,6 +110,13 @@ import { ROUTE_TABLE } from '../src/huaanwork-host/routes.ts'
 import { setAgentPackageHost, setAgentsDirectory } from '../src/huaanwork-host/sessions.ts'
 import { readHuaanworkSettingsSync, writeHuaanworkSettings } from '../src/huaanwork-host/settings.ts'
 import { containsPrivateKey, redactReport, redactSecrets } from './huaanwork-acceptance-redaction.mjs'
+import {
+  createProbeLog,
+  createSecretRegistry,
+  errorText,
+  gitSha,
+  installKeyring,
+} from './huaanwork-acceptance-probe-kit.mjs'
 
 const LOG = '[agent-package-m2]'
 const FIXTURE_DIR = fileURLToPath(new URL('../tests/fixtures/agent-package', import.meta.url))
@@ -127,8 +134,13 @@ const CLI_TIMEOUT_MS = 90_000
  * the throwaway signing key, appended as soon as they exist. `log`, the CLI
  * failure paths and the final report all redact against this list, so a value
  * cannot escape through a code path that forgot to pass an explicit list.
+ *
+ * The list, its registrar and the logger itself come from the shared probe kit
+ * (`huaanwork-acceptance-probe-kit.mjs`), which the fund-audit signing probe also
+ * imports — one implementation, per-probe state.
  */
-const activeSecrets = []
+const { activeSecrets, registerSecrets } = createSecretRegistry()
+const log = createProbeLog(LOG, activeSecrets)
 
 /**
  * Obvious throwaway test tokens (>= 32 chars, pairwise distinct). They are
@@ -142,19 +154,6 @@ function makeTokens() {
     admin: `m2-probe-admin-${nonce}-000000000000`,
   }
 }
-
-/** Register token values as redaction targets (raw and trimmed, like the CLI). */
-function registerSecrets(values) {
-  for (const value of values) {
-    if (typeof value !== 'string' || value.length === 0) continue
-    activeSecrets.push(value)
-    const trimmed = value.trim()
-    if (trimmed !== value && trimmed.length > 0) activeSecrets.push(trimmed)
-  }
-}
-
-const log = (message) =>
-  process.stderr.write(`${LOG} ${redactSecrets(message, activeSecrets)}\n`)
 
 function usage(message) {
   log(message)
@@ -184,22 +183,8 @@ function parseArgs(argv) {
   return args
 }
 
-function errorText(error) {
-  return error instanceof Error ? error.message : String(error)
-}
-
 function delay(ms) {
   return new Promise((resolve) => { setTimeout(resolve, ms) })
-}
-
-function gitSha() {
-  if (process.env.GITHUB_SHA) return process.env.GITHUB_SHA
-  try {
-    const { execFileSync } = process.getBuiltinModule('node:child_process')
-    return execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
-  } catch {
-    return null
-  }
 }
 
 async function capture(child, timeoutMs) {
@@ -345,15 +330,6 @@ function writeLocalPackage(profileDir, version, persona) {
     publishStatus: 'none',
   }
   writeAgentPackageState(profileDir, state)
-}
-
-function installKeyring(profileDir, publicKeyHex, keyId) {
-  mkdirSync(profileDir, { recursive: true })
-  writeFileSync(
-    join(profileDir, 'agent-catalog-keyring.json'),
-    `${JSON.stringify({ schemaVersion: 1, keys: [{ keyId, publicKeyHex, slot: 1 }] }, null, 2)}\n`,
-    { mode: 0o600 },
-  )
 }
 
 // ---------------------------------------------------------------------------

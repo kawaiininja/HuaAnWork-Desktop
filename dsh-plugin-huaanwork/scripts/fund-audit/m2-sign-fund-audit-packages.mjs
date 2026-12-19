@@ -20,11 +20,15 @@
 // --state-dir <path>：给定该参数时不删除临时根，把 catalog entriesDir/dataDir、
 // keyring 路径与 consumer profile 路径写进报告，供 Task 4 真机环境消费
 // （控制器裁定 2026-12-19：否则签名产物被删，T4/T6 拿不到已签名包）。
+// 三个 token **未持久化**：T4 若对着保留的 dataDir/keyringPath 重开 catalog，
+// 必须自铸新的 read/publish/admin token，旧 token 不可复用（见报告 stateDir.handoff）。
 //
-// 退出码：0 PASS，1 FAIL（断言失败），3 BLOCKED（catalog 未能启动），2 用法错误。
+// 退出码：0 PASS，1 FAIL（断言失败或报告写盘失败），3 BLOCKED（catalog 未能启动），2 用法错误。
 //
-// 用法（静态导入链含 TypeScript parameter properties，须 transform-types）：
-//   node --experimental-transform-types \
+// 用法（静态导入链含 TypeScript parameter properties，须 transform-types；
+// --disable-warning=ExperimentalWarning 去掉 ExperimentalWarning 与 --trace-warnings
+// 提示，使耐久回执 pristine）：
+//   node --experimental-transform-types --disable-warning=ExperimentalWarning \
 //     dsh-plugin-huaanwork/scripts/fund-audit/m2-sign-fund-audit-packages.mjs \
 //     --out /tmp/fund-m2-report.json [--state-dir /tmp/fund-m2-state]
 import { execFile } from 'node:child_process'
@@ -39,12 +43,15 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { connect } from 'node:net'
 import { homedir, platform as osPlatform, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { verifyAgentPackageDirectory } from '@huaanwork/agent-package-format/digest'
+import {
+  createAgentPackageDigest,
+  readUnsignedPackageFiles,
+  verifyAgentPackageDirectory,
+} from '@huaanwork/agent-package-format/digest'
 import { fingerprintPublicKeyHex, generateKeyPair } from '@huaanwork/catalog-signing'
 
 import { digestSha256 } from '../../../agent-catalog-admin/src/review.ts'
@@ -67,6 +74,13 @@ import {
   writeAgentPackageState,
 } from '../../src/huaanwork-host/agent-package/store.ts'
 import { containsPrivateKey, redactReport, redactSecrets } from '../huaanwork-acceptance-redaction.mjs'
+import {
+  createProbeLog,
+  createSecretRegistry,
+  errorText,
+  gitSha,
+  installKeyring,
+} from '../huaanwork-acceptance-probe-kit.mjs'
 
 const LOG = '[fund-m2]'
 const SLUGS = ['fund-recon', 'fund-compliance', 'fund-typo', 'fund-reviewer']
@@ -74,21 +88,20 @@ const PACKAGES_ROOT = fileURLToPath(new URL('../../agent-packages', import.meta.
 const CLI_PATH = fileURLToPath(new URL('../../../agent-catalog-admin/src/cli.ts', import.meta.url))
 const REPO_ROOT = resolve(fileURLToPath(new URL('../../../', import.meta.url)))
 const CLI_TIMEOUT_MS = 90_000
-const BASE_PORT = 18_080
-const PORT_PROBE_LIMIT = 50
 
 /**
  * 本进程内全部活秘密：三 token 与一次性私钥，一经生成就登记。日志、CLI 失败
  * 引用与最终报告都对这份清单脱敏，任何漏传显式清单的路径也逃不出去。
+ *
+ * 清单、登记器与 log 本体来自共享 probe kit（与 M2 参照探针同一份实现），
+ * 状态仍是本探针私有的。
  */
-const activeSecrets = []
-
-const log = (message) =>
-  process.stderr.write(`${LOG} ${redactSecrets(message, activeSecrets)}\n`)
+const { activeSecrets, registerSecrets } = createSecretRegistry()
+const log = createProbeLog(LOG, activeSecrets)
 
 function usage(message) {
   log(message)
-  log('usage: node --experimental-transform-types scripts/fund-audit/m2-sign-fund-audit-packages.mjs --out <file> [--state-dir <dir>]')
+  log('usage: node --experimental-transform-types --disable-warning=ExperimentalWarning scripts/fund-audit/m2-sign-fund-audit-packages.mjs --out <file> [--state-dir <dir>]')
   process.exit(2)
 }
 
@@ -115,20 +128,6 @@ function parseArgs(argv) {
   return args
 }
 
-function errorText(error) {
-  return error instanceof Error ? error.message : String(error)
-}
-
-/** 登记秘密（原值与 trimmed 值都登记，与既有探针同形）。 */
-function registerSecrets(values) {
-  for (const value of values) {
-    if (typeof value !== 'string' || value.length === 0) continue
-    activeSecrets.push(value)
-    const trimmed = value.trim()
-    if (trimmed !== value && trimmed.length > 0) activeSecrets.push(trimmed)
-  }
-}
-
 /** 三个一次性 token：各 64 字符、两两不同（>= 32 字符是服务端硬门槛）。 */
 function makeTokens() {
   const token = () => randomUUID().replace(/-/g, '') + randomUUID().replace(/-/g, '')
@@ -140,17 +139,8 @@ function makeTokens() {
   return tokens
 }
 
-function gitSha() {
-  try {
-    const { execFileSync } = process.getBuiltinModule('node:child_process')
-    return execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
-  } catch {
-    return null
-  }
-}
-
 // ---------------------------------------------------------------------------
-// 隔离目录与端口
+// 隔离目录与 catalog
 // ---------------------------------------------------------------------------
 
 /**
@@ -188,43 +178,25 @@ function makeDirs(stateDir) {
   return dirs
 }
 
-function portOpen(port) {
-  return new Promise((resolvePromise) => {
-    const socket = connect({ host: '127.0.0.1', port })
-    let settled = false
-    const finish = (open) => {
-      if (settled) return
-      settled = true
-      socket.destroy()
-      resolvePromise(open)
-    }
-    socket.setTimeout(250)
-    socket.once('connect', () => finish(true))
-    socket.once('timeout', () => finish(false))
-    socket.once('error', () => finish(false))
-  })
-}
-
-/** PORT=18080 起探测，被占用则递增（上限 50 个候选）。 */
-async function findFreePort() {
-  for (let port = BASE_PORT; port < BASE_PORT + PORT_PROBE_LIMIT; port += 1) {
-    if (!(await portOpen(port))) return port
-  }
-  throw new Error(`no free port in ${String(BASE_PORT)}..${String(BASE_PORT + PORT_PROBE_LIMIT - 1)}`)
-}
-
+/**
+ * 与参照探针 huaanwork-agent-package-m2-acceptance.mjs 同做法：config 先按
+ * PORT:'18080' 解析，再覆盖 `port: 0` 并 `listen(0, …)` 取 OS 分配的临时端口。
+ * 不做 TCP 预探测——probe→listen 之间有 TOCTOU 竞态，且会把端口冲突变成 BLOCKED。
+ */
 async function bootCatalog(dirs, tokens, keyringEntry) {
-  const port = await findFreePort()
-  const config = loadAgentCatalogConfig({
-    HOST: '127.0.0.1',
-    PORT: String(port),
-    AGENT_CATALOG_ENTRIES_DIR: dirs.entries,
-    AGENT_CATALOG_DATA_DIR: dirs.data,
-    AGENT_CATALOG_TOKEN: tokens.read,
-    AGENT_CATALOG_PUBLISH_TOKEN: tokens.publish,
-    AGENT_CATALOG_ADMIN_TOKEN: tokens.admin,
-    AGENT_CATALOG_KEYRING_PATH: dirs.keyring,
-  })
+  const config = {
+    ...loadAgentCatalogConfig({
+      HOST: '127.0.0.1',
+      PORT: '18080',
+      AGENT_CATALOG_ENTRIES_DIR: dirs.entries,
+      AGENT_CATALOG_DATA_DIR: dirs.data,
+      AGENT_CATALOG_TOKEN: tokens.read,
+      AGENT_CATALOG_PUBLISH_TOKEN: tokens.publish,
+      AGENT_CATALOG_ADMIN_TOKEN: tokens.admin,
+      AGENT_CATALOG_KEYRING_PATH: dirs.keyring,
+    }),
+    port: 0,
+  }
   if (config.keyring.length !== 1 || config.keyring[0].keyId !== keyringEntry.keyId) {
     throw new Error('the server parsed an unexpected keyring')
   }
@@ -232,7 +204,7 @@ async function bootCatalog(dirs, tokens, keyringEntry) {
   const server = createAgentCatalogServer(config, runtime)
   await new Promise((resolvePromise, reject) => {
     server.once('error', reject)
-    server.listen(port, '127.0.0.1', () => {
+    server.listen(0, '127.0.0.1', () => {
       server.off('error', reject)
       resolvePromise()
     })
@@ -257,7 +229,11 @@ async function bootCatalog(dirs, tokens, keyringEntry) {
 
 /**
  * 用服务端同款 legacy 读取器按 name 匹配：存在 kind:"tool" 条目即记录并停止
- * 该包发布，不得绕过。entries 目录是本次运行新建的隔离目录，正常为空。
+ * 该包发布，不得绕过。
+ *
+ * 作用域自描述（F1）：读的是**本次运行新建的隔离 entries 目录**，按构造为空，
+ * 所以本预检对生产上架没有证明力。生产 entriesDir 的同名 legacy kind:"tool"
+ * 退役核对是操作者动作，本脚本不读生产目录（R1 隔离前提）。
  */
 function precheckSlugConflicts(entriesDir) {
   const entries = loadEntries(entriesDir)
@@ -299,23 +275,14 @@ function seedLocalPackage(creatorProfile, slug) {
   return manifest
 }
 
-/** 与 huaanwork-agent-package-m2-acceptance.mjs:349-356 同形。 */
-function installKeyring(profileDir, publicKeyHex, keyId) {
-  mkdirSync(profileDir, { recursive: true })
-  writeFileSync(
-    join(profileDir, 'agent-catalog-keyring.json'),
-    `${JSON.stringify({ schemaVersion: 1, keys: [{ keyId, publicKeyHex, slot: 1 }] }, null, 2)}\n`,
-    { mode: 0o600 },
-  )
-}
-
 // ---------------------------------------------------------------------------
 // 真实离线 admin CLI（真实子进程，每包独立）
 // ---------------------------------------------------------------------------
 
 /**
  * admin CLI 环境：真实契约是 AGENT_CATALOG_URL + 三 token（cli.ts:16-19、
- * makeClient），brief 另点名 ENTRIES_DIR/DATA_DIR，一并带上（超集，无害）。
+ * makeClient）。ENTRIES_DIR/DATA_DIR 是 **server-only 变量，admin CLI 不读**，
+ * 原 brief 点名了它们，故一并带上（超集注入，无害）。
  * 继承环境里的 AGENT_CATALOG_* 一律剥掉，防止外部生产目录变量渗入子进程。
  */
 function adminEnv(catalog, dirs, tokens) {
@@ -449,7 +416,18 @@ async function signOnePackage({ slug, dirs, catalog, tokens, keyId, keyringEntry
     throw new Error(`${slug} 验签 manifest 身份不符`)
   }
 
-  log(`${slug} 签名上架完成 submissionId=${submissionId} digestSha256=${receipt.digestSha256}`)
+  // 源树 → 回执相等（F5）：cpSync 结构上逐字，但 digest 链只证副本→服务端→consumer。
+  // 这里从 agent-packages/ 源树独立重算，任何重写 draftId/updatedAt 的改动都会在此失败。
+  const sourceDir = join(PACKAGES_ROOT, slug)
+  const sourceManifest = JSON.parse(readFileSync(join(sourceDir, 'agent.json'), 'utf8'))
+  const sourceDigestSha256 = digestSha256(
+    createAgentPackageDigest(sourceManifest, readUnsignedPackageFiles(sourceDir)),
+  )
+  if (sourceDigestSha256 !== receipt.digestSha256) {
+    throw new Error(`${slug} 源树 digest 与回执不一致：播种非逐字`)
+  }
+
+  log(`${slug} 签名上架完成 submissionId=${submissionId} digestSha256=${receipt.digestSha256} sourceDigestSha256=${sourceDigestSha256}`)
   return {
     slug,
     version,
@@ -459,6 +437,8 @@ async function signOnePackage({ slug, dirs, catalog, tokens, keyId, keyringEntry
     keyId: verified.signature.keyId,
     installedDigestSha256,
     digestMatch: true,
+    sourceDigestSha256,
+    sourceDigestMatch: true,
     publishedStatus: publishedBody.status,
     consumerEnabled: true,
     digestFiles: verified.digest.files.length,
@@ -482,13 +462,13 @@ async function main() {
     verdict: 'FAIL',
     exitCode: 1,
     generatedAt: new Date().toISOString(),
-    commit: gitSha(),
+    commit: gitSha({ cwd: REPO_ROOT }),
     platform: osPlatform(),
     node: process.version,
     keyId: null,
     catalog: null,
     tempRoot: dirs.root,
-    slugConflicts: [],
+    slugPrecheck: { scope: 'isolated-entries-only', conflicts: [], productionEntriesInspected: false },
     packages: [],
     ...(args.stateDir === undefined ? {} : { stateDir: { retained: true } }),
   }
@@ -497,9 +477,12 @@ async function main() {
   let exitCode = 1
   let runError = null
   try {
+    // 结论口径进每一份耐久回执（F3）：隔离签名通过不等于生产上架验收通过。
+    log('口径：隔离 PASS ≠ 生产上架验收（Owner 裁定 R1，2026-12-19）——本次只用一次性 keyring 与临时目录，生产 profile / keyring / 凭据未触碰，生产上架仍待真实凭据与生产流程。')
     // 预检先于任何写入：legacy kind:"tool" 冲突记录在案，冲突包停止发布。
-    report.slugConflicts = precheckSlugConflicts(dirs.entries)
-    for (const conflict of report.slugConflicts) {
+    report.slugPrecheck.conflicts = precheckSlugConflicts(dirs.entries)
+    log('slug 预检作用域：只读本次隔离 catalog 的 entries 目录（按构造为空），本预检不构成生产上架无冲突的保证；生产 entriesDir 的同名 kind:"tool" 退役核对仍是操作者动作（productionEntriesInspected=false）。')
+    for (const conflict of report.slugPrecheck.conflicts) {
       log(`slug 冲突：${conflict.slug} 存在 legacy kind=tool 条目，停止该包发布`)
     }
 
@@ -525,7 +508,7 @@ async function main() {
 
     installKeyring(dirs.consumerProfile, pair.publicKeyHex, keyId)
 
-    const blockedSlugs = new Set(report.slugConflicts.map((conflict) => conflict.slug))
+    const blockedSlugs = new Set(report.slugPrecheck.conflicts.map((conflict) => conflict.slug))
     for (const slug of SLUGS) {
       if (blockedSlugs.has(slug)) continue
       report.packages.push(await signOnePackage({ slug, dirs, catalog, tokens, keyId, keyringEntry }))
@@ -575,7 +558,10 @@ async function main() {
       creatorProfile: dirs.creatorProfile,
       consumerProfile: dirs.consumerProfile,
       consumerKeyringPath: join(dirs.consumerProfile, 'agent-catalog-keyring.json'),
+      tokensPersisted: false,
+      handoff: '三个 token（read/publish/admin）只活在本次进程内存里，未持久化到任何保留产物。Task 4 若对着保留的 dataDir/keyringPath 重开 catalog，必须自铸新 token（>= 32 字符、两两不同），旧 token 不可复用；已签名安装的 consumer profile 可直接读，无需 token。',
     }
+    log(`handoff：保留根 ${dirs.root}；三 token 未持久化（tokensPersisted=false），T4 重开 catalog 必须自铸新 token，旧 token 不可复用。`)
   } else {
     try {
       rmSync(dirs.root, { recursive: true, force: true })
@@ -597,7 +583,15 @@ async function main() {
       process.exit(1)
     }
   }
-  writeFileSync(args.out, `${JSON.stringify(safeReport, null, 2)}\n`)
+  // 报告写盘也在 try 内（F6）：ENOENT/EACCES 不得变成裸 unhandled-rejection 栈，
+  // 退出码必须留在文档化的 0/1/2/3 契约里（写盘失败 = FAIL 1，无耐久报告）。
+  try {
+    writeFileSync(args.out, `${JSON.stringify(safeReport, null, 2)}\n`)
+  } catch (error) {
+    log(`report write failed: ${redactSecrets(errorText(error), activeSecrets)}`)
+    log(`verdict=FAIL exit=1 packages=${String(safeReport.packages.length)} report=${args.out}（未写盘；本次链路 verdict=${safeReport.verdict}，但拿不到耐久报告即 FAIL）`)
+    process.exit(1)
+  }
   log(`verdict=${safeReport.verdict} exit=${String(exitCode)} packages=${String(safeReport.packages.length)} report=${args.out}`)
   process.stdout.write(`${serialized}\n`, () => {
     process.exit(exitCode)
