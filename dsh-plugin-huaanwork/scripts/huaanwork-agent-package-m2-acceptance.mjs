@@ -99,6 +99,7 @@ import {
   createAgentPackageHost,
 } from '../src/huaanwork-host/agent-package/host.ts'
 import { stopAllAgentPackageProcesses } from '../src/huaanwork-host/agent-package/runtime.ts'
+import { createSubagentRunRegistry } from '../src/huaanwork-host/subagent-runs.ts'
 import {
   agentPackageDir,
   readAgentPackageState,
@@ -556,6 +557,8 @@ async function dispatchHttpTurn({ host, workspaceRoot, sessionId, activation }) 
     huaanworkAgentPackageRequest: requestContainer,
     huaanworkPackageChildSessions: childSessions,
     subagents: { startActivation: activation.startActivation },
+    huaanworkSubagentRuns: createSubagentRunRegistry({ emit: () => {} }),
+    huaanworkPackageChildAllow: new Map(),
   }
   const dispatched = await host.dispatch({
     ctx,
@@ -1187,10 +1190,16 @@ async function runProbe({ dirs, catalog, tokens, keyring, fields, steps, negativ
   let staleDispatchError = null
   try {
     await host.dispatch({
+      // The two holders are required here too: `dispatch` rejects a missing
+      // registry/allow table before it ever reaches the revocation check, so
+      // without them this negative would observe the assembly error instead of
+      // the real 撤销 rejection it is asserting.
       ctx: {
         get: () => undefined,
         huaanworkWorkspaceRoot: { current: dirs.workspace },
         subagents: { startActivation: async () => { throw new Error('must not start') } },
+        huaanworkSubagentRuns: createSubagentRunRegistry({ emit: () => {} }),
+        huaanworkPackageChildAllow: new Map(),
       },
       sessionId: `${SESSION_PREFIX}-session-4`,
       pkg: stalePkg,
