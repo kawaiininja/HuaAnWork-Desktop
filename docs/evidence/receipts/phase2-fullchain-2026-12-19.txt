@@ -1,0 +1,336 @@
+Phase 2 真机全链验收回执 — wave 1a（第 1 项主链编排 / 第 2 项回写回执逐条核对）
+================================================================================
+
+范围声明
+--------
+本回执只覆盖 task-6 的 Step 2（第 1 项）与 Step 3（第 2 项）。
+第 3/4/5/8/9 项 **未跑**，由后续 wave 负责，本文件不得被读作它们已通过。
+后续 wave 请在本文件追加各自小节，不要改写本 wave 的既有结论。
+
+构建与环境
+----------
+仓库 HEAD（本 wave 取证时）: e8bd0f7b90
+分支: feat/fund-report-phase2
+Electron pid: 81584（本 wave 全程未重启、未重配；收尾时仍在运行）
+CDP: http://127.0.0.1:9333 ，GET /json/list 恒为 1 个 page 目标
+页面 URL: http://127.0.0.1:43120/?dsh-desktop-mode=advanced&...
+页面标题: DeepSeek Harness（已登记的命名债，非缺陷）
+隔离 profile: DSH_HOME=/tmp/fa-home-KLMPKM
+隔离工作区: WORKSPACE=/tmp/fa-ws-lqq7DI
+后端: https://127.0.0.1:8443（自签 TLS，llm_mode=zero_llm，banned_words_count=2）
+后端 APP_DEBUG=true；.env 未设 INTEGRATION_WEB_BASE_URL（取默认空串）
+档位: ask（界面显示「✋ 修改前询问」），模型 deepseek
+专家团: 定期报告联合审校 @team:fund-report-audit
+  模板 id 00000000-0000-4000-8000-000000000210，enabled=true（本 wave 开始前已为 true，未改动）
+
+操作路径与裁定偏差（必读）
+--------------------------
+R7 deviation: 本 wave 全程以 **CDP 同源等价路径** 驱动产品（Runtime.evaluate 注入
+  composer 值 + 派发 input 事件 + 点击发送/停止/查看主报告/深链锚点），
+  **不是**准则字面的「操作者在 GUI」人工点击。记为对字面判据的显式偏离，
+  不得被读作人工 GUI 通过。
+R3 override: Owner 已知情批准把**真实季报**发往**外部模型**（deepseek），
+  显式覆盖 spec 第 31 行「不得把真实报告发送到外部服务」。
+  记为 override + Owner 知情接受，**不是合规**。
+
+环境前置补齐（本 wave 新增，必须知情）
+--------------------------------------
+真机首跑被后端 422 FUND_REQUIRED 卡死。定位到权威实现：
+  数字员工/backend/app/services/integration_service.py:575-583
+  —— fund_code 必须命中 fund 主表；require_fund_code_access 再按
+  users.allowed_fund_codes 白名单校验（app/core/data_access.py:86-94）。
+Task 4 底座只播种了 5 只演示基金（000001/000002/040003/040008/512120），
+真实季报的基金 007213 **既不在 fund 表、也不在 auditor1 白名单**，
+因此任何真实报告上传都必然 FUND_REQUIRED。这是**环境夹具缺口，不是产品缺陷**。
+Bridge 侧已正确透传 fund_code（scripts/fund-audit/bridge-core.mjs:388），
+故失败与桌面端无关。
+
+本 wave 做的**增量**夹具补齐（未改后端源码、未改 backend/.env、未重启后端）：
+  1) insert into fund(id,code,name,type) values
+     ('10000000-0000-0000-0000-000000000213','007213',<基金全称>,'债券型')
+  2) users[auditor1].allowed_fund_codes 追加 '007213'（保留原 5 项，未放宽机制）
+前: fund codes = 000001,000002,040003,040008,512120
+    auditor1 whitelist = 000001,000002,040008,512120,040003
+后: fund codes = 000001,000002,007213,040003,040008,512120
+    auditor1 whitelist = 000001,000002,040008,512120,040003,007213
+两次 SQL 均在一个事务内完成并打印前后快照；第一次因 allowed_fund_codes 是 json
+列、误用 text[] 而整单回滚（exit=1），改 cast(:c as json) 后成功（exit=0）。
+**该补齐是本 wave 的显式环境偏差，需 Owner 知情**；它使真实报告能以真实基金归属入库，
+避免把真实报告挂到别的基金代码下造成证据失真。
+
+真实报告入工作区（原件只读未动）
+--------------------------------
+源: test folder/《007213_...2026年第1季度报告》.docx（工作区之外）
+拷贝: $WORKSPACE/007213_华安安平定开2026年第1季度报告.docx
+cp exit=0；两侧 sha256 一致:
+  2589b6e7662d450de209a1fc94ae59cca1a460faf161bab65c5c7c07ea135a22
+文件名前缀带 007213 以便服务端文件名推断；原件未修改。
+
+清理前一位实现者的遗留运行
+--------------------------
+接手时 profile 内存在前一位实现者 17:01 起的团队运行，且**主会话回合仍在跑**：
+recon 反复 FUND_REQUIRED，团长自行用 bash/python 抽取 docx 文本再派工（绕开产品上传路径）。
+该运行不构成本 wave 的证据。17:14 以 CDP 点击「停止」终止该回合（未退出应用）。
+其日志保留于 $DSH_HOME/sessions/--tmp-fa-ws-lqq7DI--/huaanwork-bd0ef12989b0bc20-7804bd2b/。
+
+================================================================================
+第 1 项 — 主链编排（ask 档，真实季报）: PASS
+================================================================================
+发起方式: CDP 同源等价路径，新建任务 → 选择项目「基金季报验收」→ composer 输入并发送
+  @team:fund-report-audit ./007213_华安安平定开2026年第1季度报告.docx
+发送时刻 17:16:31（本地 +0800）。以下时刻均为本地 +0800。
+
+运行标识
+--------
+主会话: huaanwork-bd0ef12989b0bc20-9ed66782（delegationDepth=0）
+成员子会话（会话 id / 派工结果 id）:
+  recon      63302e00-161a-483c-afbf-72f13e66b4e0 / 1e5e74aa-4d63-4d66-8f9a-651b79cfbe9e
+  compliance 1bc00ea8-8bfc-4a1a-808d-bc92a38b86be / 66155922-a0f8-4e57-9a0b-149a5c97fc9d
+  typo       f63fd34e-bce3-4ed9-aec4-8b80d9bac9f6 / 8ebd9ef4-a238-4eff-92f5-490fc76b4658
+  reviewer   9b27926b-120d-4564-8e1d-ec5b449ebebb / 2a0ccaff-b2dc-45b2-9435-f9efaf09fe07
+业务标识:
+  report_id 4b1a6a90-75c6-478f-9f79-d37c38e239ea
+  task_id   b14d8958-67d8-4225-bd44-cfac17efb80d
+  ufa extract_run_id b9def114-8c43-4c3e-acbf-40d99209f6b2
+  主 Artifact artifactId 88201df7-dee1-4f70-ad00-7947e4a98428
+
+派工顺序（子会话 createdAt 为权威时序）
+--------------------------------------
+17:16:36  recon 子会话建立（d=1）—— 单独派工
+17:16:38  upload_and_audit 一次成功: state=待提取 → get_audit_status state=completed
+          progress_pct=100 issues_found=2；workbench_url 为绝对 http URL
+17:16:39  get_report_summary: fund_code=007213 report_type=q1 period_end=2026-03-31
+          status=待复核 issue_counts.total=2 issues_by_source={banned_word:{danger:2}}
+          ufa: rules_total=366 rules_passed=6 rules_failed=0 rules_skipped=360
+17:19:31  compliance 子会话建立（d=1）
+17:19:31  typo       子会话建立（d=1）
+          —— 同一 assistant 块内 **2 项 expert_team_dispatch 并发**，
+             团队卡实时显示「进行中 2」，即并行成立（非串行）
+17:25:03  reviewer 子会话建立（d=1，kind=review，团队卡「审查 1」）
+17:26:06  reviewer 回写 huaanwork_compliance
+17:26:08  reviewer 回写 huaanwork_typo
+17:26:58  result_present format="markdown" → 主 Artifact 生成
+17:26:59  turn/end reason=completed
+
+终态团队卡（CDP 读取原文）
+--------------------------
+定期报告联合审校 已完成 10:30 交付已完成
+调用 4/24 · 派工 4 · 进行中 0 · 完成 4 · 失败 0 · 已终止 0 · 审查 1 · 返修 0
+主报告已生成 查看主报告
+四行成员: @fund-recon 执行成员/执行/第1版/v1.0.0/已完成
+          @fund-compliance 执行成员/执行/第1版/v1.0.0/已完成
+          @fund-typo 执行成员/执行/第1版/v1.0.0/已完成
+          @fund-reviewer 审查成员/审查/第1版/v1.0.0/已完成
+
+Artifact 格式
+-------------
+result_present 入参 format="markdown"（显式，未被覆盖为 html）
+渲染容器 class: artifact-card / artifact-preview / artifact-markdown
+标题「华安安平定开2026年第1季度报告联合审校终审报告」，8.4 KB，2026/12/19 17:26:58
+终审结论 [VERDICT: PASS]
+
+ask 档边界观察（不属本 wave 判据，仅记录）
+------------------------------------------
+主会话 bash `ls` 触发批准请求后放行；含 shell 元字符的命令被护栏拒绝。
+成员子会话内 bash 一律被拒（子会话无审批界面），compliance 走只读 MCP
+（get_sections_toc / get_sections_text / query_audit_issues）完成，符合 D9。
+typo 主会话确实派出了 d=2 子 lane（b91fe731 / c8c3095a / 439383d3 / 7831ea89 /
+0e90c276 / eae92b5c），但主 Artifact 自述「第二路补位多次派发失败，双盲流程未完整形成，
+属流程降级」。**第 9 项双盲深度不在本 wave 范围，未判定**，留给后续 wave 核实。
+
+================================================================================
+第 2 项 — 回写回执逐条核对: PASS（1 个子项 BLOCKED，见末尾）
+================================================================================
+共 4 次成功回写 + 1 次工具级参数拒绝，全部来自 reviewer 包的
+mcp__fund-reviewer__write_external_issues，报告恒为
+report_id=4b1a6a90-75c6-478f-9f79-d37c38e239ea，sync_mode=diff，
+scanned_section_ids 恒为完整 50 节。
+
+回执 A — 首轮主链 compliance（17:26:06，会话 9b27926b）
+------------------------------------------------------
+载荷: issue_source=huaanwork_compliance，issues=3
+  item0 section_id=sec16 severity=warning category=表述合规 quote 长度 49 original 长度 14 confidence 0.85
+  item1 section_id=sec34 severity=info    category=表述合规 quote 长度 56 original 长度 18 confidence 0.5
+  item2 section_id=sec18 severity=info    category=表述合规 quote 长度 35 original 长度 35 confidence 0.6
+逐条核对:
+  created            = 3  ← 三条均为首次入库，DB 新增 3 行，一一对应
+  updated            = 0  ← 回写前该 report 无 huaanwork_compliance 行，无可更新项，正确
+  reopened           = 0  ← 回写前无「已消除」外来行，正确
+  preserved_handled  = 0  ← 回写前无人工处置状态行，正确
+  eliminated         = 0  ← 回写前无同来源陈旧「待处理」行，正确
+  rejected           = [] ← 三条 quote 均 ≥8 字且为章节连续子串，Quote Gate 全通过
+  truncated          = false
+  issues[] 三条 action 均为 created，external_key 依次
+    02161f30709190fe / 552582f9b7345f11 / 716da51a3721107c
+    issue_id 依次 1e564e7a-b4c8-4f97-ab6b-826f8042377e /
+                 ee73fe1d-9c9f-4437-89b0-754f7a038e89 /
+                 9b1b004b-99c9-4302-bb0a-563645f6276c
+    每条均带绝对 workbench_issue_url
+
+回执 B — 首轮主链 typo（17:26:08，同会话）
+------------------------------------------
+载荷: issue_source=huaanwork_typo，issues=0（typo 未发现确定问题）
+逐条核对: created=0 updated=0 reopened=0 preserved_handled=0 eliminated=0
+          rejected=[] truncated=false issues=[]
+  ← 空载荷 + diff：该来源此前无行，故不产生任何消除；正确（非「回写成功」笼统结论）
+
+回执 C — 幂等/状态重放探针（17:32:15，会话 f4e8f08e）
+----------------------------------------------------
+**这是操作者指令驱动的定向探针，不是模型自主选择**：以 CDP 派 @fund-reviewer，
+要求用 query_audit_issues 取回三条 huaanwork_compliance 问题后按原值逐字重放。
+重放前由 DB 直写预置状态（模拟人工处置 / 系统消除，非 GUI 点击，显式披露）:
+  ee73fe1d(sec34) 待处理 → 已确认（handler=reviewer1 用户 id，handled_at=now）
+  9b1b004b(sec18) 待处理 → 已消除
+  1e564e7a(sec16) 保持 待处理
+载荷: issues=3，顺序 sec34 / sec18 / sec16，scanned=50
+逐条核对:
+  created            = 0  ← 三条 dedupe_key 全部命中既有行，未建重复行，正确
+  updated            = 1  ← sec16 命中且状态「待处理」→ 原位改正文，正确
+  reopened           = 1  ← sec18 命中且状态「已消除」→ 原位复活为「待处理」，正确
+  preserved_handled  = 1  ← sec34 命中但状态「已确认」属人工保护集 → 不改正文不改状态，正确
+  eliminated         = 0  ← 三条全部重放，无陈旧行，正确
+  rejected           = []
+  truncated          = false
+  issues[] action 与索引严格对应:
+    index0 sec34 → preserved_handled
+    index1 sec18 → reopened
+    index2 sec16 → updated
+  语义权威: 数字员工/backend/app/services/external_issue_writer.py:517-543
+
+回执 D — 差异消除探针（17:33:34，会话 3c749064）
+----------------------------------------------
+同为操作者定向探针：只重放 sec34 与 sec18 两条，**故意不再上报 sec16**
+（视为已修复），scanned_section_ids 仍为完整 50 节。
+逐条核对:
+  created            = 0
+  updated            = 1  ← sec18 此时为「待处理」（回执 C 刚复活）→ 原位更新，正确
+  reopened           = 0  ← 本次无「已消除」命中行，正确
+  preserved_handled  = 1  ← sec34 仍「已确认」，正确
+  eliminated         = 1  ← sec16 未重放、状态「待处理」、属同来源且在 scanned 内
+                            → 原子条件更新置「已消除」，正确
+  rejected           = []
+  truncated          = false
+  issues[] 只含 index0 sec34=preserved_handled、index1 sec18=updated；
+  被消除的 sec16 不出现在 issues[]（符合契约：消除只计数不列出）
+边界声明: 本探针的 scanned_section_ids 是**真实读全**的 50 节，
+  与第 8 项「只读第一页却谎报 scanned」的人为危险负例**不是同一件事**，
+  本 wave 未构造该负例，第 8 项仍未跑。
+
+工具级拒绝（真实负例，非 rejected[]）
+-------------------------------------
+17:32:10 回执 C 的第一次尝试返回 `Error: INVALID_PARAMS`（工具级，未进服务端）。
+对照两次载荷: 第一次把 agent_run_ref 放进了**每个 issue item 内部**，
+第二次移到顶层即通过。issue item schema 为 additionalProperties:false
+（bridge-core.mjs:330），故拒绝正确。
+观察（Minor，非本 wave 判据）: 错误文案只有裸 INVALID_PARAMS，不含字段名/索引，
+定位成本全靠人工对比载荷。
+
+按 `禁用词：` 标题前缀去重: PASS
+--------------------------------
+权威规则在**reviewer 包侧的回写前置**，不是服务端 upsert：
+  agent-packages/fund-reviewer/persona.md:11
+  agent-packages/fund-reviewer/skill/SKILL.md:18
+  —— 去重键是服务端 title 以 `禁用词：` 开头，命中即**去除不回写**。
+实测: 服务端既有 2 条 banned_word 行，title 均为 `禁用词：保证`
+  （sec1 issue 5c3d15ff-01ac-48bf-87f0-b6fb3f1f08b4；
+    sec12 issue bd703286-00ae-4885-8677-798ed9ce2803）。
+reviewer 判定二者为误报并按前缀规则剔除，**四次回写载荷中没有任何 title 以
+`禁用词：` 开头的条目**（首轮三条 title 前缀为 【明确性】/【表述规范】/【数据一致性】）。
+DB 复核: banned_word 行数始终为 2，状态始终「待处理」，未被外来 diff 消除、
+未产生重复行 —— 与 D3「外来来源永不覆写 banned_word」一致。
+
+绝对深链在系统浏览器打开: PASS（直接观测）
+------------------------------------------
+主 Artifact 渲染出 6 个锚点，全部为绝对 http URL、target="_blank"，例:
+  http://localhost:5173/audit/4b1a6a90-75c6-478f-9f79-d37c38e239ea?issueId=1e564e7a-b4c8-4f97-ab6b-826f8042377e
+机制: dsh-plugin-huaanwork/src/electron-runtime.ts:1069-1081
+  setWindowOpenHandler → http/https/mailto 走 shell.openExternal，恒返回 action:'deny'。
+直接证据: 因工作台前端（5173）在本验收环境未运行，临时在 127.0.0.1:5173 起一个
+**只做请求记录的观测端点**（非工作台、非产品组件，取证后立即 kill），
+再以 CDP 点击该锚点。观测端点收到:
+  2026-12-19T09:29:34.613Z GET /audit/4b1a6a90-75c6-478f-9f79-d37c38e239ea?issueId=1e564e7a-b4c8-4f97-ab6b-826f8042377e
+  User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15
+              (KHTML, like Gecko) Version/27.0.1 Safari/605.1.15
+  Host: localhost:5173
+UA 为 **Safari**（非 Electron），路径与 issueId 与锚点完全一致 ⇒ 深链确由系统浏览器打开。
+同时 CDP /json/list 目标数点击前后恒为 1，页面 location 未变 ⇒ 未开应用内窗口。
+请求日志: /tmp/fa-t6-logs/deeplink-requests.log（含 favicon 等 Safari 附带请求）
+
+BLOCKED 子项 — INTEGRATION_WEB_BASE_URL="" 时仅文本编号、相对 /audit/... 不可点击
+-------------------------------------------------------------------------------
+真实原因: 该开关是**后端**配置（数字员工/backend/app/core/config.py，
+spec 第 97 行）。当前 .env 未设 INTEGRATION_WEB_BASE_URL（默认空串）
+但 **APP_DEBUG=true**，按 spec 走 debug 回落，服务端因此返回绝对
+http://localhost:5173/... 而非 null。要复现「生产未配 → workbench_url=null →
+仅文本编号」必须把 APP_DEBUG 改为 false，即**重配后端**，
+被本任务硬约束明确禁止（不得停止或重配后端 / 不得改 backend/.env）。
+故本子项 **BLOCKED（未跑）**，不以代码级推断冒充真机通过。
+客户端侧相对链接降级规则（MarkdownText sanitizeUrl，spec D11 引 render.tsx:53-68,542-545）
+本 wave **未真机触发**：Artifact 内不含相对 /audit/ 链接，无可观测样本。
+
+DB 前后快照（report_id=4b1a6a90-...）
+------------------------------------
+上传前 report 表只有 2 条播种报告；上传后新增本报告（fund 007213 / q1 / 2026-03-31）。
+首轮上传+确定性流水线后 audit_issue: 2 行（均 banned_word / 待处理）
+回执 A 后: 5 行（2 banned_word 待处理 + 3 huaanwork_compliance 待处理）
+回执 C 前预置: sec34=已确认, sec18=已消除, sec16=待处理
+回执 D 后终态（5 行，无新增无重复）:
+  5c3d15ff-01ac-48bf-87f0-b6fb3f1f08b4 banned_word          sec1  待处理
+  bd703286-00ae-4885-8677-798ed9ce2803 banned_word          sec12 待处理
+  1e564e7a-b4c8-4f97-ab6b-826f8042377e huaanwork_compliance sec16 已消除
+  9b1b004b-99c9-4302-bb0a-563645f6276c huaanwork_compliance sec18 待处理
+  ee73fe1d-9c9f-4437-89b0-754f7a038e89 huaanwork_compliance sec34 已确认
+
+================================================================================
+日志与产物路径（不内联敏感内容）
+================================================================================
+会话原始日志（zstd 多帧，需 `zstd -dc` 而非单帧解压）:
+  $DSH_HOME/sessions/--tmp-fa-ws-lqq7DI--/<会话 id>/session.v4.jsonl.zstd
+  会话元数据缓存: $DSH_HOME/storages/session_projcache/sessions/<会话 id>.json
+本 wave 解压副本与回执 JSON（含真实报告文本，**仅限本机 /tmp，未提交**）:
+  /tmp/fa-t6-logs/writeback-1.json        回执 A 原文
+  /tmp/fa-t6-logs/writeback-2.json        回执 B 原文
+  /tmp/fa-t6-logs/replay-1.json           INVALID_PARAMS 原文
+  /tmp/fa-t6-logs/replay-2.json           回执 C 原文
+  /tmp/fa-t6-logs/diff-1.json             回执 D 原文
+  /tmp/fa-t6-logs/*-args.json             各次载荷
+  /tmp/fa-t6-logs/deeplink-requests.log   Safari 深链请求观测
+CDP 一次性 helper（≤40 行，未提交）: /tmp/fa-cdp.mjs
+会话日志摘要器（未提交）: /tmp/fa-sum.mjs
+深链观测端点（未提交，已 kill）: /tmp/fa-5173-probe.mjs
+
+未提交截图: 主 Artifact 与成员结果正文含真实季报原文与模型输出，
+按硬约束不得进仓；脱敏后信息量近乎为零，故本 wave 以文本回执 + 上述日志路径取证。
+
+================================================================================
+命令与退出码（$? 直取；zsh PIPESTATUS 为空，未使用）
+================================================================================
+cp 真实报告 → $WORKSPACE                                   exit=0
+夹具补齐 SQL 第一次（text[] → json 列类型不匹配，整单回滚） exit=1
+夹具补齐 SQL 第二次（cast(:c as json)）                     exit=0
+CDP 探针 / 发送 / 停止 / 等待 / 点击深链（node /tmp/fa-cdp.mjs） 各次 exit=0
+深链观测端点 kill                                           exit=0
+git rev-parse --short HEAD → e8bd0f7b90                     exit=0
+收尾 curl CDP /json/list                                    http=200
+
+收尾状态（留给后续 wave）
+-------------------------
+Electron pid 81584 **仍在运行**，CDP 9333 仍 LISTEN，未重启未重配。
+后端、容器、profile 配置（fund-audit-client.json / fund-audit-reviewer.json，
+两者 webBaseUrl 均为 null）均未改动。
+DB 增量: fund 007213 一行 + auditor1 白名单追加 '007213' + 本报告及其 5 条 issue
+  + sec34 的人工「已确认」处置（handler=reviewer1）。后续 wave 若需干净初态请显式清理。
+专家团模板 enabled 保持 true。
+$WORKSPACE 内新增 007213_华安安平定开2026年第1季度报告.docx（原件未动）。
+未触碰 docs/superpowers/plans/2026-12-19-fund-report-phase2-code-review.md（既有 M）
+与 docs/superpowers/plans/2026-12-19-fund-report-phase2-acceptance-execution.md（既有 ??）。
+
+结论
+----
+第 1 项 主链编排: PASS（CDP 同源等价路径；recon → 并行 compliance/typo → reviewer
+  → markdown 主 Artifact，4/4 完成 0 失败）
+第 2 项 回写回执逐条核对: PASS（created/updated/reopened/preserved_handled/eliminated
+  五个计数各有真实非零或可解释零值证据，rejected[] 逐次核对；
+  `禁用词：` 前缀去重成立；绝对深链经 Safari 直接观测）
+  其中「INTEGRATION_WEB_BASE_URL="" → 仅文本编号」子项 **BLOCKED**（需重配后端，越界）
+第 3/4/5/8/9 项: 未跑（后续 wave）
