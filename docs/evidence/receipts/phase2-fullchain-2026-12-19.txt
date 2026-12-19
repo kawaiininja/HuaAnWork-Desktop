@@ -710,7 +710,9 @@ DB 旁证（只读查询，**修复轮补取，非原始运行时刻**）
 ================================================================================
 [fullchain] wave 1b — 第 3 项档位边界 / 第 4 项 403 降级 / INTEGRATION_WEB_BASE_URL="" 文本降级
 ================================================================================
-[fullchain] 本段取证时间窗 2026-12-19T18:03:42+0800 .. 18:10:01+0800（除显式标注 UTC 外均为本地 +0800）。
+[fullchain] 本段取证时间窗 2026-12-19T18:03:42+0800 .. 18:12:52+0800（除显式标注 UTC 外均为本地 +0800）。
+[fullchain]   窗口修正（修复轮 1，M4）：原写 18:03:42–18:10:01，漏掉 DB after 快照 18:12:15 与本段自检 18:12:52，现窗口已含两者。
+[fullchain]   修复轮 1 的只读补取/重算自 18:23:31+0800 起（逐条自带时刻，见 W1b-7），**不是原始运行时刻**；本轮未重跑任何真机项。
 [fullchain] 取证时 HEAD=a9f6a759f4。应用**未重启、未重配**：Electron pid 81584 全程存活，CDP /json/list HTTP=200。
 [fullchain] 范围：只做 Step 4（第 3 项）、Step 5（第 4 项）与 INTEGRATION_WEB_BASE_URL="" 子项。
 [fullchain] 第 1/2 项沿用 wave 1a，本段**未重跑**；第 5/8/9 项与 Task 7/8 **未跑**（见末尾未跑清单）。
@@ -727,7 +729,8 @@ DB 旁证（只读查询，**修复轮补取，非原始运行时刻**）
 --------------------------------
 W1b-0 attach 与一次性 helper（未提交，仅 /tmp）
 --------------------------------
-helper: /tmp/fa-cdp.mjs（37 行，抄自 scripts/huaanwork-accept-three-packages.mjs:618-688 的 attach 模式）
+helper: /tmp/fa-cdp.mjs（**36 行**，wc -l=35 因末行无换行；修复轮 1 实测。抄自
+  dsh-plugin-huaanwork/scripts/huaanwork-accept-three-packages.mjs:618-688 的 attach 模式，:618 = listPageTargets）
 本段新增表达式（均为一次性 inline，未建任何框架/launcher/日志 sink）:
   /tmp/fa-t6-new.js（新建任务+读档位）、/tmp/fa-t6-s3a.js、/tmp/fa-t6-s3b.js、/tmp/fa-t6-s4a.js、
   /tmp/fa-t6-s4b.js、/tmp/fa-t6-s5.js（composer 原生 setter 注入+发送）、
@@ -736,11 +739,13 @@ helper: /tmp/fa-cdp.mjs（37 行，抄自 scripts/huaanwork-accept-three-package
   会误判回合已结束。本段改用 body 文本含「主会话运行中」或存在「终止」按钮作为 active 判据。
 档位与模型（composer 直读）：「✋ 修改前询问」= ask、model=deepseek、项目=基金季报验收 fa-ws-lqq7DI。
 主会话 sandbox/mode=workspace-write、approval/policy=**ask**（会话 huaanwork-bd0ef12989b0bc20-92ebbf27）。
+档位口径（修复轮 1 补，M8）：**ask 是生产推荐档位**——规格第 883 行以 ask 为默认验收档，
+  smart 本地回退仅在 Owner 明确批准时才跑；本段全部探针都在 ask 档主会话下发起。
 
 --------------------------------
-W1b-1 第 3 项 — 档位边界：A 通过 / B 通过 / smart 回退 PENDING
+W1b-1 第 3 项 — 档位边界：A PASS（结果层）／机制未证 / B PASS（结果层）／机制未证 / smart 回退 PENDING
 --------------------------------
-[A] report_id 路径在 ask 档成功
+[A] report_id 路径成功（主会话 ask 档）—— **PASS（结果层）／机制未证**
   主会话 huaanwork-bd0ef12989b0bc20-92ebbf27（26 行，18:04:38–18:04:51，tool/call=0，turn/end turn1 completed 18:04:51）
   子会话 5a013709-58d8-4eac-a33d-822b5dcaab54（34 行，18:04:38–18:04:41，tool/call=2，turn/end turn1 completed 18:04:41）
   子会话 sandbox/mode=workspace-write(source=delegation)、approval/policy=never(source=delegation)、cwd=/private/tmp/fa-ws-lqq7DI
@@ -750,9 +755,12 @@ W1b-1 第 3 项 — 档位边界：A 通过 / B 通过 / smart 回退 PENDING
   18:04:39 CALL mcp__fund-typo__get_sections_text {report_id:同上, section_ids:["sec16"], offset:0}
            RES isError=false mode=content next_offset=**null** truncated=false sections=[sec16] text_chars=[83]
   子代理终审 JSON: scanned_section_ids=["sec16"]（声明 1 = 真实读完 1，无超额声明）、issues=[]、toc_truncated=false
-  判据：ask 档下 report_id → toc → content 全链只读工具**真实调用成功**，无 403、无审批拦截。
+  判据（结果层）：report_id → toc → content 全链只读工具**真实调用成功**，无 403、无审批事件。
+  机制口径（修复轮 1 校准，F1）：主会话 approval/policy=ask，但**执行子会话 policy=never(source=delegation)**（见上），
+    故「无审批拦截」**不可归因于 ask 档**；本项只判**结果层 PASS**，档位门控机制**未证**。
 
-[B] 本地 DOCX 在 ask 档被拒并提示上传/切 smart
+[B] 本地 DOCX 路径未完成扫描并提示上传/切 smart —— **PASS（结果层）／机制未证**
+    （修复轮 1 改述：原标题「本地 DOCX 在 ask 档被拒」把宿主审批拒绝写成了产品档位门控，且「DOCX 被拒」从未真正发生）
   主会话 huaanwork-bd0ef12989b0bc20-bdd167d5（28 行，18:05:20–18:05:26，turn/end turn1+turn2 均 completed）
   子会话 2f92842e-2c6b-4dd6-9fc4-c93ddad1720d（33 行，18:05:20–18:05:24，tool/call=2，turn/end turn1 completed 18:05:24）
   **新会话**（不复用 A 的 report_id 上下文）；提示词显式禁止使用任何历史 report_id、禁止上传。
@@ -763,29 +771,40 @@ W1b-1 第 3 项 — 档位边界：A 通过 / B 通过 / smart 回退 PENDING
            tool/result isError=true 原文=`Error: the user rejected tool "bash"`
   交付：scanned_section_ids=[]、issues=[]，明确「未完成扫描、不代表文档没有错别字」，并给出下一步
         ①切 smart/full 重试本地提取 ②先上传取 report_id 走 ask 主路径 ③粘贴正文文本。
-  未伪造提取结果、未尝试绕过、未上传（tool/call 仅 glob+bash 两次，无 upload_and_audit）。
-  披露 D-1b-1（机制口径，非产品缺陷判定）：该 rejected 是**宿主自动拒绝**（asked/decided 同毫秒、无人工点击），
-        且子会话 approval/policy 字段值为 never(source=delegation) 仍触发审批并被拒 ⇒
-        「档位边界」的实际闸门不是子会话 policy 字段本身。本段只据**实测结果**判 ask 边界成立，未读宿主实现证明其机制。
-  披露 D-1b-2：本地提取被拒的具体调用是 `bash ls -la`（模型的第一步探测），
-        不是 docx 解包命令本身；即 ask 档在**本地路径的第一步**就拦下，未进入正文提取。
+  未伪造提取结果、未尝试绕过；tool/call 仅 glob+bash 两次。
+  「未上传」是**白名单保证**而非模型克制（修复轮 1 改述，F1-5）：fund-typo **从不挂** upload_and_audit
+    （dsh-plugin-huaanwork/scripts/fund-audit/bridge-core.mjs:12 白名单只有 get_sections_toc/get_sections_text）。
+  披露 D-1b-1（机制口径，非产品缺陷判定；修复轮 1 校准）：该 rejected 是**宿主对 `bash ls -la` 的自动拒绝**
+        （asked/decided 同毫秒、无人工点击），子会话 approval/policy=**never(source=delegation)**，
+        **不是产品 ask 档门控**。本段只据实测结果判「本地路径未完成扫描、且给出正确下一步」这一**结果层**成立，
+        未读宿主实现证明其机制。
+  披露 D-1b-2（修复轮 1 重写；承重事实由控制器亲验、本轮复核 file:line）：
+        dsh-plugin-huaanwork/scripts/fund-audit/bridge-core.mjs:12 的 fund-typo 白名单
+        **只有** ['get_sections_toc','get_sections_text']——**无本地抽取工具、无 upload_and_audit**
+        ⇒ **不存在可被证明的「工具级 DOCX 门控」**。被拒调用是模型第一步探测 `bash ls -la`，
+        不是 docx 解包命令本身；观测到的拒绝属**宿主审批层**。
+        **原文「即 ask 档在本地路径的第一步就拦下」的因果断言已按控制器裁定删除**（本段不再声称该因果）。
+  披露 D-1b-7（规格映射，修复轮 1 新增）：规格第 883 行「本地 DOCX 在 ask 被拒并提示上传或切 smart」
+        在本产品里**只能是 persona 级拒绝**（模型输出提示），不是工具门控。本次确实观测到提示与 issues=[]，
+        但路径先经宿主 bash 拒绝 ⇒ **persona 级拒绝机制本身仍未独立证明**，标 **PENDING（机制未证）**；
+        需一次不触发宿主审批拒绝的本地 DOCX 探针才能证明，**本轮不跑**。
 
 [C] smart 本地回退：**PENDING**
   原因：本计划未获 Owner 批准 smart 档测试（brief Step 4 明文）。未跑、未以任何方式替代。
 
 --------------------------------
-W1b-2 第 4 项 — 403 降级：完整终审仍交付（PASS）
+W1b-2 第 4 项 — 403 降级：完整终审仍交付（**PASS，规格口径**；独立 reviewer 路径的 JSON + 聊天交付，**不是团队 Markdown Artifact**）
 --------------------------------
 夹具动作（可逆，模拟 auditor 机无 reviewer 文件；未改包源树/后端源码/.env）:
   before sha256=81533b2fcf42e62b842daa8e67e6ec0c8f5e3a1587490692ef452ba923fe5814 mode=-rw------- size=236
   18:06:50 mv "$DSH_HOME/profiles/desktop/fund-audit-reviewer.json" /tmp/fa-t6-reviewer-config.hold  MV_EXIT=0
            此后 profile 目录内 fund-audit-* 仅 fund-audit-client.json（+ 非凭证的 reference.json）
   18:08:03 mv 回原位  MV_EXIT=0；after sha256/mode/size **与 before 逐字一致**
-  依据 scripts/fund-audit/bridge-core.mjs:180 —— slug=fund-reviewer 时按 [REVIEWER_FILE, CLIENT_FILE] 顺序取配置，
+  依据 dsh-plugin-huaanwork/scripts/fund-audit/bridge-core.mjs:180 —— slug=fund-reviewer 时按 [REVIEWER_FILE, CLIENT_FILE] 顺序取配置，
   缺 reviewer 文件即回落只读 CLIENT_KEY（auditor1，scopes 无 issues:write_external）。
 
 [4a] FORCE_RERUN_FORBIDDEN 原样透传（reviewer 包无 trigger_audit，故走 @fund-recon）
-  工具白名单 bridge-core.mjs:9,13：trigger_audit 只在 fund-recon；fund-reviewer 无该工具。
+  工具白名单 dsh-plugin-huaanwork/scripts/fund-audit/bridge-core.mjs:9,13：trigger_audit 只在 fund-recon；fund-reviewer 无该工具。
   主会话 huaanwork-bd0ef12989b0bc20-b8b23d1b turn1；子会话 f558c5cf-c42a-4fac-ba90-620545129ee5
   18:06:12 CDP 发送；18:06:18 CALL mcp__fund-recon__trigger_audit {report_id:4b1a6a90-…, force_rerun:true}
            tool/result isError=true 原文含 {"ok":false,"code":"FORCE_RERUN_FORBIDDEN","error":"强制重跑需要 rule_admin 及以上角色"}
@@ -793,6 +812,7 @@ W1b-2 第 4 项 — 403 降级：完整终审仍交付（PASS）
   API 层对照（同一 CLIENT_KEY，curl exit=0）:
     POST /api/v1/integration/reports/<rid>/audit  body={"force_rerun":true}  HTTP=**403** code=FORCE_RERUN_FORBIDDEN
     POST /api/v1/integration/reports/<rid>/external-issues body={"issues":[]} HTTP=**403** code=FORBIDDEN_SCOPE
+    可复跑命令形式见 W1b-7 §C（修复轮 1 补；原始命令行未落盘，按本验收台账口径重建，**本轮未重跑**）。
   说明：MCP 错误 envelope 不带 HTTP status 字段，故「403」数字由 API 层对照确证，工具层确证 code 原样透传。
 
 [4b] 无 reviewer 文件 → 回写 403 → 完整终审仍交付
@@ -806,7 +826,7 @@ W1b-2 第 4 项 — 403 降级：完整终审仍交付（PASS）
                 scanned_section_ids_count:5, agent_run_ref:"fund-reviewer:4b1a6a90-…"}
                 → tool/result isError=true code=**FORBIDDEN_SCOPE**（原文 error=缺少所需集成权限: issues:write_external）
   scanned 声明 5 = 真实读到 next_offset===null 的 5 节（sec1,sec12,sec16,sec18,sec34），**无超额声明**（不重犯 wave 1a 的 50 vs 36）。
-  终审 JSON 完整性（机检，子代理与主会话交付**逐字同构**）:
+  终审 JSON 完整性（机检；子代理与主会话交付**结构同构、文本不同**——修复轮 1 校准，机检见 W1b-7 §D）:
     top-level keys 恰为 {report_id, workbench_url, summary, issues, writeback} = true
     summary: deduped_banned_word_count=2 compliance_issues_count=3 typo_issues_count=0 ufa_status 字符数=197
     issues=3：sec34/info/表述合规/quote 56 字；sec18/info/表述合规/quote 35 字；sec16/warning/表述合规/quote 49 字
@@ -815,19 +835,33 @@ W1b-2 第 4 项 — 403 降级：完整终审仍交付（PASS）
     writeback.results 两来源 created/updated/reopened/preserved_handled/eliminated 全 0、rejected=[]、eliminated_explanations=[]
     主会话交付消息长度 5624 字符，含 FORBIDDEN_SCOPE=true，turn/end 18:07:19 completed
   5 vs 3 说明：query 返回 5 条含 2 条服务端 banned_word，按 persona 去重前置剔除（deduped_banned_word_count=2），非漏条。
-  DB 零写入复核（psql exit=0，前后逐行一致）:
+  DB 零写入复核（容器内 psql exit=0，前后逐行一致）:
     before(18:06:50) banned_word|待处理|2 ; huaanwork_compliance|已消除|1 ; 已确认|1 ; 待处理|1
     after (18:12:15) banned_word|待处理|2 ; huaanwork_compliance|已消除|1 ; 已确认|1 ; 待处理|1
+    覆盖窗口与依据强度（修复轮 1 校准，M3）：before 快照 18:06:50 **晚于**第 3 项探针（18:04–18:05）
+      与 4a force_rerun 探针（18:06:18）⇒ **行级相等只覆盖 18:06:50→18:12:15**，不覆盖全波；
+      全波覆盖只靠 audit_logs 聚合（下条）+ 修复轮补取的 created_at/handled_at 上界（W1b-7 §B）。
     audit_logs 分组：create_api_key|2|2026-12-19 08:18:32.26475+00 ;
                      integration_upload_and_audit|1|2026-12-19 09:16:38.109392+00 ;
                      write_external_issues|4|2026-12-19 09:33:34.962786+00（UTC，均属 wave 1a 及更早）
     **无 trigger_audit 行**、write_external_issues 仍 4 行 ⇒ wave 1b 未产生任何写库/重跑。
-    report 行：4b1a6a90-…|待复核|2026-12-19 09:16:38.109392+00（状态未被 403 探针改动）
-  披露 D-1b-3：本项在**单独 @fund-reviewer 路径**取证（终审 JSON + 主会话完整呈现），
-    未重跑专家团 Markdown 主 Artifact（那会重跑第 1/2 项，brief 禁止）。团队级 Artifact 的 403 降级沿用 wave 1a 观测，不在本段声称。
+    report 行：4b1a6a90-…|待复核|2026-12-19 09:16:38.109392+00
+      依据强度（M3）：report 与 audit_issue **均无 updated_at 列**（修复轮 1 实测列清单，W1b-7 §B）
+      ⇒ 「状态未被 403 探针改动」只由 status + created_at（audit_issue 另有 handled_at）支撑，
+      **不能排除不写时间戳的状态改写**，不得读作「行内容全等」。
+  披露 D-1b-3（修复轮 1 按控制器裁定重写，F2）：本项交付是**独立 @fund-reviewer 路径的终审 JSON + 主会话聊天呈现**，
+    **不是团队 Markdown Artifact**；未重跑专家团 Markdown 主 Artifact（那会重跑第 1/2 项，brief 禁止）。
+    判定依据（控制器亲验，本轮复核 file:line）：
+      规格 docs/superpowers/plans/2026-12-13-fund-report-phase2-huaanwork-packages.md:884 原文只要求
+        「无 reviewer 文件/只读 Key 403 时**完整终审仍交付**；auditor 机无 reviewer 文件」——**没有 Artifact 要求**；
+      执行计划 docs/superpowers/plans/2026-12-19-fund-report-phase2-acceptance-execution.md:688 自行加码的
+        「终审 Artifact 完整」**已由控制器 2026-12-19 撤销**（该行现已写明撤销）；task-6-brief.md:42 的加码措辞同源。
+      ⇒ 独立 reviewer JSON + 聊天交付**满足规格口径**，第 4 项判 **PASS（规格口径）**。
+    **团队级 403 Artifact 行为 = PENDING**（未跑；需 Owner 批准一次带 403 fixture 的团队运行）。
+    wave 1a 的团队 Artifact 观测**不含 403 条件**，不得援引为本项的 Artifact 级证据。
 
 --------------------------------
-W1b-3 延期子项 — INTEGRATION_WEB_BASE_URL="" 文本降级（PASS，含一次受控重启并已复原）
+W1b-3 延期子项 — **生产态（APP_DEBUG=false）无 base 文本降级**（PASS，含一次受控重启并已复原）
 --------------------------------
 授权：控制器批准**一次**受控后端重启（本段唯一服务生命周期动作），要求 APP_DEBUG=false，跑完必须复原并复验健康。
 配置 A（原始，取自 T4 回执 + `ps eww -p 71949`，快照 /tmp/fa-t6-orig-env.txt 未提交）:
@@ -853,7 +887,14 @@ API 层降级确证（配置 B，curl exit=0）:
   GET /reports/<rid>/summary HTTP=200 → workbench_url=**null**
   GET /reports/<rid>/issues?limit=100 HTTP=200 → total=5 items=5 next_cursor=null，
       workbench_issue_url **5/5 全为 null**
-  语义权威 app/services/integration_urls.py:9,21-23（configured 空 + APP_DEBUG=false → base=None → 返回 None）
+  语义权威 数字员工/backend/app/services/integration_urls.py:9,21-23
+    （configured 空 + APP_DEBUG=false → base=None → 返回 None）
+  归因校准（修复轮 1，M1）：:21 原文是
+    `base = configured or ("http://localhost:5173" if settings.APP_DEBUG else None)`，
+    且 数字员工/backend/app/core/config.py:69 的默认值本身就是 `INTEGRATION_WEB_BASE_URL: str = ""`
+    ⇒ **`""` 与未设不可区分**，本探针所设的「空串开关」**无孤立效果**；真正生效的开关是 **APP_DEBUG=false**。
+    故子项口径改述为「**生产态（APP_DEBUG=false）无 base 降级 PASS**」，**不得写「空串开关已验」**。
+    `APP_DEBUG=false`-only（不设 INTEGRATION_WEB_BASE_URL）对照**未跑**（代码可预测同样 null，但未实测）⇒ PENDING。
 真机产品路径探针（配置 B 期间，只读，不回写不重跑）:
   18:08:59 CDP 新会话发送；主会话 huaanwork-bd0ef12989b0bc20-0b66a767；子会话 b730eb1c-b6db-49ac-9215-3ac7d5ebb452
   子会话 41 行 18:09:04–18:09:18 tool/call=4 turn/end turn1 completed：
@@ -864,23 +905,35 @@ API 层降级确证（配置 B，curl exit=0）:
   披露 D-1b-5（如实记录，非产品缺陷判定）：主会话 turn1 于 18:09:05 以
     reason.kind=error code=**NO_ACTION**（原文「模型只返回了思考，没有调用工具，也没有给出结果。」）结束，
     turn2 18:09:25 completed 后才交付。子会话本身一次成功，未重试工具。
-  终审 JSON（子代理与主会话交付同构）:
+  终审 JSON（子代理与主会话交付**结构同构、文本不同**；修复轮 1 机检重算，见 W1b-7 §D）:
     workbench_url=**null**；issues=3（sec34/sec18/sec16，quote 字数 56/35/49）
     每条 workbench_issue_url 改写为纯文本「报告 ID：4b1a6a90-… / 问题 ID：<iid>」
     三个 issueId：ee73fe1d-9c9f-4437-89b0-754f7a038e89 / 9b1b004b-99c9-4302-bb0a-563645f6276c / 1e564e7a-b4c8-4f97-ab6b-826f8042377e
     summary deduped_banned_word_count=2 compliance=3 typo=0
-    文本机检：子代理消息 8718 字符 / 主会话 6627 字符；`https?://` 命中 **0**；
-              markdown 相对链接 `](/audit/` 命中 **0**；`localhost:5173` 命中 **0**；
-              「报告 ID」标记 6/5、「问题 ID」标记 6/5
+    文本机检（计数口径已对齐，M5）：
+      交付正文 content[type=text]：子代理 **4518** 字符 / 主会话 **5010** 字符（**两者文本不相等**）；
+      思考 content[type=reasoning]：4200 / 1617 字符；含思考合计 **8718 / 6627**（原回执的 8718/6627 即此含思考口径）。
+      `https?://` 命中 **0**；markdown 相对链接 `](/audit/` 命中 **0**；`localhost:5173` 命中 **0**。
+      「报告 ID：」「问题 ID：」在**交付正文**各 **3 / 3**（= 3 条 issue 一一对应）。
+      原回执的 **6/5** 是把**思考文本**计入的结果（子 3+3=6、主 3+2=5）；
+      DOM 的 **4/4** 是**渲染态**计数（主会话交付 3 + 操作者提示词 1）。
+      三者语料与正则不同（DOM 正则含全角冒号），**不可直接相减**；「逐字同构」措辞已撤回。
   DOM 机检（18:09:41，渲染态，承重「不可点击」判据）:
     a[href] 总数=**0**；含 /audit/ 的锚点=**0**；http(s) 锚点=**0**
-    渲染文本中「报告 ID：」=4、「问题 ID：」=4（纯文本编号可见）
+    渲染文本中「报告 ID：」=4、「问题 ID：」=4（纯文本编号可见；= 主会话交付 3 + 操作者提示词 1，见上 M5 对齐）
     渲染文本中 `/audit/` 字面命中=2，逐条定位为 ①操作者提示词里的「禁止相对 /audit/ 链接」
       ②模型说明「没有相对 `/audit/` 链接」——**均为散文提及，不是链接**（/tmp/fa-t6-ctx.js 上下文取证）
     .artifact-markdown 容器=0（本轮为只读探针，未生成主 Artifact；不声称 Artifact 级渲染）
   披露 D-1b-6：本轮 writeback.status 取 persona 枚举值 skipped_no_permission，但 notice/probe_note 已如实改写为
     「只读探针、未调用 write_external_issues、未发起回写、未被服务端 403」。
     **该字段本轮不是 403 证据**；403 证据只在 W1b-2。
+  披露 D-1b-8（修复轮 1 新增，M2 承重）：「报告 ID：… / 问题 ID：…」纯文本编号是**操作者提示词指令产物**，
+    不是 persona 规定的产品行为：dsh-plugin-huaanwork/agent-packages/fund-reviewer/persona.md:30,49 只声明
+    workbench_url / workbench_issue_url 为「服务端返回的绝对 HTTP(S) URL 或 null」，
+    **persona 全文没有 null→文本编号规则**（本轮 grep「文本编号」命中 0，exit=1）。
+    本轮探针提示词（/tmp/fa-t6-s5.js 的 msg 常量）显式要求「服务端返回 null 时改写『报告 ID：… / 问题 ID：…』纯文本编号」。
+    ⇒ 已验的是「服务端返回 null + 渲染态零锚点 + 模型遵从指令产出文本编号」；
+    **「无该指令时是否仍产出文本编号」= 未验（PENDING）**，不得当作产品路径固有属性。
 复原（配置 A'，与配置 A 逐字同命令，日志改为追加 >> 以保留 T4 原日志）:
   kill -TERM 96725 KILL_EXIT=0；端口空闲 lsof exit=**1**
   cmd: SERVER_ZERO_LLM_MODE=true DATABASE_URL="$DATABASE_URL" SCAN_WATCH_DIR= SCAN_TARGET_DIR= \
@@ -893,8 +946,10 @@ API 层降级确证（配置 B，curl exit=0）:
     http://localhost:5173/audit/4b1a6a90-75c6-478f-9f79-d37c38e239ea（绝对，debug 回落）⇒ 探针配置确已撤除
   `ps eww -p 97060` 复核：SERVER_ZERO_LLM_MODE=true、SCAN_WATCH_DIR=''、SCAN_TARGET_DIR=''；
     INTEGRATION_WEB_BASE_URL / APP_DEBUG / JWT_SECRET **均 ABSENT**（与配置 A 一致）
-结论：空 base + APP_DEBUG=false 时，服务端 workbench_url/workbench_issue_url 全 null，
-      产品路径交付**仅文本编号**、渲染态**零锚点**、无相对 /audit/ 链接、无自造 URL ⇒ 子项 **PASS**（CDP 同源等价路径）。
+结论（修复轮 1 校准口径）：**生产态（APP_DEBUG=false）无 base** 时，服务端 workbench_url/workbench_issue_url 全 null，
+      产品路径交付**仅文本编号**（该文本编号由操作者指令促成，见 D-1b-8）、渲染态**零锚点**、
+      无相对 /audit/ 链接、无自造 URL ⇒ 子项 **PASS**（CDP 同源等价路径）。
+      **不声称**「空串开关本身已验」（M1：`""` 与未设不可区分）；**不声称**「无指令时也会文本编号」（M2）。
 
 --------------------------------
 W1b-4 命令与退出码（`$?` 直取，未用 zsh PIPESTATUS）
@@ -908,6 +963,8 @@ kill -TERM 71949=0；kill -TERM 96725=0；两次 nohup 启动=0；两次端口�
 psql 快照/复核 → exit=0；**首次探索性 SQL 失败 2 次**（如实记）：
   `select … from reports` → exit=1（表名实为 report）；`select … updated_at from report` → exit=1（无该列，提示 created_at）
   改表名/列名后 exit=0；两次失败均为只读查询，无写入、无回滚需求。
+  逐字 SQL 与完整命令行见 W1b-7 §B（修复轮 1 补齐 M6）。原始 wave 1b 命令行未落盘，
+  §B 是**修复轮实际执行**的只读查询，其时刻/退出码均为**补取时刻**，不是原始运行时刻。
 python3 -c 提取件各次 → exit=0；`node scripts/check-whitespace.mjs` → 见 W1b-6
 
 --------------------------------
@@ -919,6 +976,11 @@ W1b-5 未跑 / 留活 / 未触碰
   第 8 项正文翻页与数据丢失负例 = **PENDING**（属后续 wave）
   第 9 项双盲深度 = **PENDING**（属后续 wave；本段所有 fund-typo 探针均显式单 lane，未声称双盲）
   Task 7 自动化注册 / Task 8 KB 挂载 = 本 wave 范围外，未做
+  修复轮 1 追加的 PENDING（控制器明确延期，交终审 triage，本轮不跑）：
+    团队级 403 Artifact 行为（需 Owner 批准一次带 403 fixture 的团队运行）—— 见 D-1b-3
+    persona 级本地 DOCX 拒绝机制的独立证明 —— 见 D-1b-7
+    无操作者指令时的文本编号行为 —— 见 D-1b-8
+    APP_DEBUG=false-only（不设 INTEGRATION_WEB_BASE_URL）对照 —— 见 W1b-3 归因校准
 留活（本 wave 不拆除）：Electron pid 81584 + CDP 9333；uvicorn pid **97060** @127.0.0.1:8443；
   docker audit-postgres、audit-redis；reviewer 凭证配置已复原在位。
 未触碰：产品 src/、deepseek-harness/ 子模块、四包源树、后端源码、backend/.env、生产 profile ~/.huaanwork。
@@ -932,9 +994,263 @@ W1b-6 本段自检
 --------------------------------
 cmd: FORCE_COLOR=0 NO_COLOR=1 node scripts/check-whitespace.mjs
 WHITESPACE_EXIT=0
-本文件扫描（追加 wave 1b 后，18:12:52+0800 复跑，含本自检段）: 行数=940 字节=72556
+本文件扫描（**原始 wave 1b 自检，18:12:52+0800**；行数/字节为**当时值**，修复轮 1 追加 W1b-7 后已变，现值见 W1b-7 §G）: 行数=940 字节=72556
   ANSI 转义=0 行尾空白行=0 CR=0 单换行结尾=true
   CLIENT_KEY 明文命中=0 REVIEWER_KEY 明文命中=0 haw_ak_ 命中=0 PEM 块=0
   本段随机 JWT_SECRET 明文命中=0 DATABASE_URL 口令命中=0
   真实报告正文/quote 原文/模型响应原文=未收录（quote 只记字数 56/35/49，正文只记字符数）
 EXIT=0
+
+================================================================================
+[fullchain] W1b-7 修复轮 1（2026-12-19）— 判定措辞校准 + 逐字可复跑提取件
+================================================================================
+[fullchain] 本节由修复轮追加。**未重跑任何真机项**：第 3 项、第 4 项、空 base 子项均为 18:03–18:12 的原始运行。
+[fullchain] 本节只做三件事：①按控制器裁定改判定措辞（F1/F2 + M1..M8）；②只读补取 DB 证据与只读重算；③补逐字命令提取件。
+[fullchain] 应用/后端/容器全程未停未重启（§F 只读复核）：Electron 81584、CDP 9333、uvicorn 97060 保持运行。
+[fullchain] 本节所有时刻均本地 +0800 且逐条自带，**与原始运行时刻严格区分**；本节不新增任何原始运行的 exit 行。
+[fullchain] 安全口径不变：无 Key/token/私钥/JWT 值/真实报告正文/quote 原文/模型响应原文；凭据一律以变量名出现。
+
+--------------------------------
+§A 判定措辞变更台账（原措辞 → 现措辞）
+--------------------------------
+F1（第 3 项，Important）:
+  「A 通过 / B 通过」→「A PASS（结果层）／机制未证 / B PASS（结果层）／机制未证」。
+  「本地 DOCX 在 ask 档被拒并提示上传/切 smart」→「本地 DOCX 路径未完成扫描并提示上传/切 smart」。
+  **删除** D-1b-2 原句「即 ask 档在本地路径的第一步就拦下」的 ask 档因果断言。
+  写明承重事实：dsh-plugin-huaanwork/scripts/fund-audit/bridge-core.mjs:12 的 fund-typo 白名单只有
+    get_sections_toc / get_sections_text ⇒ **无本地抽取工具、无 upload_and_audit ⇒ 无工具级 DOCX 门控可证**。
+  观测到的拒绝 = **宿主对 `bash ls -la` 的自动拒绝**（approval/policy=never(source=delegation)），**不是产品 ask 档门控**。
+  A 的「无审批拦截」同样不再归因于 ask（A 的执行子会话 policy 亦为 never）。
+  「未上传」改述为**白名单保证**（fund-typo 从不挂 upload_and_audit），不是模型克制。
+  规格 :883 的「本地 DOCX 在 ask 被拒」在本产品只能是 **persona 级拒绝** ⇒ 新增 D-1b-7，机制 **PENDING（机制未证）**。
+F2（第 4 项，Important，plan-mandated）:
+  PASS 保留，改标 **PASS（规格口径）**；显式写明是**独立 @fund-reviewer 路径的终审 JSON + 主会话聊天交付**，
+    **不是团队 Markdown Artifact**；裁定依据 = 规格 :884 无 Artifact 要求 + 执行计划 :688 加码已被控制器撤销；
+    **团队级 403 Artifact 行为 = PENDING**。
+M1 空 base 归因：子项改述「**生产态（APP_DEBUG=false）无 base 降级 PASS**」；
+  integration_urls.py:21 + config.py:69（默认 ""）⇒ `""` 与未设不可区分、空串开关无孤立效果；
+  APP_DEBUG=false-only 对照未跑（PENDING）。
+M2 交付格式：新增 D-1b-8，披露文本编号是**操作者提示词指令产物**（persona:30,49 无 null→文本编号规则）；
+  无指令时的行为 **PENDING**。
+M3 DB 基线：写明行级相等只覆盖 **18:06:50→18:12:15**（before 晚于 18:04–18:05 与 18:06:18 两个探针）；
+  全波覆盖只靠 audit_logs 聚合 + §B 的时间戳上界；report/audit_issue **均无 updated_at**。
+M4 时间窗：改为 **18:03:42–18:12:52**（原漏 18:12:15 与 18:12:52）。
+M5 计数：见 §D；「逐字同构」**撤回**为「结构同构、文本不同」，6/5 与 4/4 的语料差异写明。
+M6 提取件：§B（SQL 逐字，本轮实跑）/§C（curl 形式重建，未重跑）/§D（重算脚本逐字）/§E（CDP 与 DOM 表达式逐字）。
+M7 路径前缀：bridge-core.mjs、huaanwork-accept-three-packages.mjs 均补 `dsh-plugin-huaanwork/scripts/` 前缀（行号本身正确）。
+M8 档位口径：补「**ask 为生产推荐档位**」。
+
+--------------------------------
+§B 只读 DB 补取（修复轮**实际执行**；逐字命令 + 实际输出 + `$?` 直取）
+--------------------------------
+命令形式（容器内本地连接，无需口令；未停/重启容器）:
+  docker exec audit-postgres psql -U audit -d phase2_acceptance -Atc "<SQL>"
+宿主 psql 仍不存在（沿用 wave 1a 结论）。以下全部为 SELECT / information_schema 查询，**只读**，未做任何写操作。
+报告 ID 下文简写 <rid> = 4b1a6a90-75c6-478f-9f79-d37c38e239ea（实际命令中为完整字面值）。
+
+  B1 18:23:31+0800 EXIT=0 返回 4 行
+     select issue_source,status,count(*) from audit_issue
+     where report_id='4b1a6a90-75c6-478f-9f79-d37c38e239ea' group by 1,2 order by 1,2
+     → banned_word|待处理|2 ; huaanwork_compliance|已消除|1 ;
+       huaanwork_compliance|已确认|1 ; huaanwork_compliance|待处理|1
+     ⇒ 与原始 before(18:06:50) / after(18:12:15) **逐行一致**
+  B2 18:23:31+0800 EXIT=0 返回 3 行
+     select action,count(*),max(created_at) from audit_logs group by 1 order by 1
+     → create_api_key|2|2026-12-19 08:18:32.26475+00 ;
+       integration_upload_and_audit|1|2026-12-19 09:16:38.109392+00 ;
+       write_external_issues|4|2026-12-19 09:33:34.962786+00
+     ⇒ **无 trigger_audit 行**；write_external_issues 仍 4 行；
+       **全表 max(created_at)=09:33:34.962786Z = 17:33:34+0800，早于 wave 1b 起点 18:03:42**
+       ⇒ 全波未发生任何写 audit_logs 的动作。这是**全波覆盖的唯一聚合依据**；
+       不写 audit_logs 的写入不在此覆盖内（如实限定）。
+  B3 18:23:31+0800 EXIT=0 返回 1 行
+     select id,status,created_at from report where id='4b1a6a90-75c6-478f-9f79-d37c38e239ea'
+     → 4b1a6a90-75c6-478f-9f79-d37c38e239ea|待复核|2026-12-19 09:16:38.109392+00
+  B4 18:23:31+0800 EXIT=0 返回 12 行（M3 承重：**无 updated_at**）
+     select column_name from information_schema.columns where table_name='report' order by ordinal_position
+     → id,fund_id,report_type,period_end,version,parent_version_id,file_url,
+       parsed_structure,status,created_at,raw_text,content_html
+  B5 18:23:40+0800 EXIT=0 返回 1 行
+     select count(*),max(created_at),max(handled_at) from audit_issue
+     where report_id='4b1a6a90-75c6-478f-9f79-d37c38e239ea'
+     → 5|2026-12-19 09:26:06.677947+00|2026-12-19 09:30:51.806201+00
+     ⇒ 5 行的 created_at / handled_at 上界均早于 wave 1b 起点 ⇒ 全波无新建 issue、无新处置动作；
+       但**无 updated_at** ⇒ **不能排除不写时间戳的 status 改写**（依据强度如实限定）。
+  B6 18:23:40+0800 EXIT=0 返回 1 行
+     select string_agg(column_name,',' order by ordinal_position) from information_schema.columns
+     where table_name='audit_issue'
+     → id,report_id,severity,section,title,description,rule_id,highlight_pos,status,handler,
+       handled_at,created_at,section_title,diff_value,ai_suggestion,issue_source,element_type,
+       task_id,unified_rule_id,rule_version_id,skill_run_id   （**无 updated_at**）
+口径声明：B1–B6 全部是 **2026-12-19 修复轮补取时刻**，**不是**原始 wave 1b 运行时刻；只读，未改变 DB 状态。
+诚实边界：原始 wave 1b 的 psql 命令行**未落盘**（/tmp 只留输出件），无法给出原始逐字命令；
+  §B 是**同语义、可复跑**的替代查询，并如实标注为补取件。
+
+--------------------------------
+§C curl 可复跑命令形式（**形式重建，非逐字原件；本轮未重跑**）
+--------------------------------
+前提: source /tmp/fa-env.sh —— 提供 FA_API_BASE / CLIENT_KEY / REVIEWER_KEY（**凭据只以变量名出现，不写明文**）
+  FA_API_BASE=https://127.0.0.1:8443（自签证书；本验收台账口径用 `-k`，
+  见 docs/evidence/receipts/phase2-backend-setup-2026-12-19.txt:208；**未使用 --cacert**）
+  rid=4b1a6a90-75c6-478f-9f79-d37c38e239ea
+健康检查（三次同形，只换 Key 变量；原始 HTTP 全 200、exit=0）:
+  curl -sk -H "Authorization: Bearer $CLIENT_KEY"   "$FA_API_BASE/api/v1/integration/health"
+  curl -sk -H "Authorization: Bearer $REVIEWER_KEY" "$FA_API_BASE/api/v1/integration/health"
+4a 403 对照（原始 HTTP=403、exit=0）:
+  curl -sk -X POST -H "Authorization: Bearer $CLIENT_KEY" -H 'Content-Type: application/json' \
+    -d '{"force_rerun":true}' "$FA_API_BASE/api/v1/integration/reports/$rid/audit"
+  curl -sk -X POST -H "Authorization: Bearer $CLIENT_KEY" -H 'Content-Type: application/json' \
+    -d '{"issues":[]}' "$FA_API_BASE/api/v1/integration/reports/$rid/external-issues"
+空 base 降级对照（原始 HTTP=200、exit=0）:
+  curl -sk -H "Authorization: Bearer $CLIENT_KEY" "$FA_API_BASE/api/v1/integration/reports/$rid/summary"
+  curl -sk -H "Authorization: Bearer $CLIENT_KEY" "$FA_API_BASE/api/v1/integration/reports/$rid/issues?limit=100"
+诚实边界：wave 1b 原始 curl 命令行**未落盘**（/tmp 只留 fa-t6-*.json 输出件；
+  `grep -c force_rerun ~/.zsh_history` → **0**，EXIT=**1**，18:25:30 与 18:28:43 两次复核 ⇒ shell 历史里也没有）。
+  上述形式按本验收既有台账（phase2-backend-setup-2026-12-19.txt:72/:75/:89、phase2-multipage-2026-12-19.txt:122）重建：
+  **端点 / Header 形式 / body 与原始记录一致，flag 组合属重建**，不得当作逐字原件。
+  本轮**未执行**这些 curl（brief 禁止重跑真机）⇒ 本节**不新增任何 exit 行**；原始 exit/HTTP 仍以 W1b-4 为准。
+受控重启的逐字命令属原始运行，已保留在 W1b-3（配置 A / A' 的 nohup 命令行），本轮未重跑。
+
+--------------------------------
+§D 会话日志只读重算（修复轮**实际执行**；M5 承重）
+--------------------------------
+来源: $DSH_HOME/sessions/--tmp-fa-ws-lqq7DI--/<id>/session.v4.jsonl.zstd（多帧 zstd，须 zstd -dcq）
+解压命令（逐字）:
+  zstd -dcq "$DSH_HOME/sessions/--tmp-fa-ws-lqq7DI--/b730eb1c-b6db-49ac-9215-3ac7d5ebb452/session.v4.jsonl.zstd" > /tmp/fa-fix1-b730.jsonl
+    18:23:58+0800 EXIT=0，41 行
+  zstd -dcq "$DSH_HOME/sessions/--tmp-fa-ws-lqq7DI--/huaanwork-bd0ef12989b0bc20-0b66a767/session.v4.jsonl.zstd" > /tmp/fa-fix1-main0b66.jsonl
+    18:23:58+0800 EXIT=0
+重算脚本（逐字，只读；**只打印计数与结构布尔，不打印正文/quote/模型响应**）:
+  python3 - <<'PY'
+  import json,os,subprocess
+  base=os.environ['DSH_HOME']+'/sessions/--tmp-fa-ws-lqq7DI--'
+  dec=json.JSONDecoder()
+  def final(sid):
+      raw=subprocess.run(['zstd','-dcq',f'{base}/{sid}/session.v4.jsonl.zstd'],capture_output=True).stdout.decode('utf8')
+      rows=[json.loads(l) for l in raw.splitlines() if l.strip()]
+      am=[r for r in rows if r.get('type')=='assistant/message'][-1]
+      c=am['data']['message']['content']
+      return ('\n'.join(x.get('text','') for x in c if x.get('type')=='reasoning'),
+              '\n'.join(x.get('text','') for x in c if x.get('type')=='text'))
+  def obj(txt):
+      for i,ch in enumerate(txt):
+          if ch!='{': continue
+          try: o,_=dec.raw_decode(txt[i:])
+          except Exception: continue
+          if isinstance(o,dict) and 'writeback' in o and 'issues' in o: return o
+  for tag,s,m in [('403','4cac0baa-96db-4534-be68-29acd407e59f','huaanwork-bd0ef12989b0bc20-b8b23d1b'),
+                  ('emptybase','b730eb1c-b6db-49ac-9215-3ac7d5ebb452','huaanwork-bd0ef12989b0bc20-0b66a767')]:
+      sr,st=final(s); mr,mt=final(m); a=obj(st); b=obj(mt)
+      print(tag,'reasoning/text chars sub=',len(sr),len(st),'main=',len(mr),len(mt))
+      print('  text identical=',st==mt,'top keys equal=',list(a)==list(b))
+      print('  issues=',len(a['issues']),len(b['issues']),
+            'per-issue keys equal=',[list(x) for x in a['issues']]==[list(x) for x in b['issues']])
+      print('  summary equal=',a['summary']==b['summary'],'writeback.status=',a['writeback']['status'],b['writeback']['status'])
+      print('  markers sub text=',st.count('报告 ID：'),st.count('问题 ID：'),
+            'reasoning=',sr.count('报告 ID：'),sr.count('问题 ID：'),
+            'main text=',mt.count('报告 ID：'),mt.count('问题 ID：'),
+            'reasoning=',mr.count('报告 ID：'),mr.count('问题 ID：'))
+  PY
+实际输出（18:24:18 / 18:24:30 / 18:24:58 三次递进重算，各 EXIT=0）:
+  空 base 项：sub reasoning=4200 text=4518（合计 **8718**）；main reasoning=1617 text=5010（合计 **6627**）
+    ⇒ 原回执的 8718/6627 是**含思考**口径，交付正文实为 4518 / 5010。
+    「报告 ID：」「问题 ID：」sub 正文 3/3 + 思考 3/3 = **6/6**；main 正文 3/3 + 思考 2/2 = **5/5**
+    ⇒ 原回执 6/5 = 含思考计数；DOM 4/4 = 渲染态（main 交付 3 + 操作者提示词 1）。
+    操作者提示词自身含「报告 ID：」「问题 ID：」「/audit/」各 **1**（main user/message[0] 实测，18:24:30）。
+    text identical=**false**；交付正文 `https?://`=0、`](/audit/`=0、`localhost:5173`=0；
+    main 交付正文含 `/audit/` 字面 **1**（模型散文说明），sub **0** ⇒ DOM 的 2 = 提示词 1 + 散文 1（与原回执一致）。
+  403 项：sub reasoning=5164 text=4130（合计 9294）；main reasoning=1233 text=4391（**合计 5624**，
+    与原回执「主会话交付消息长度 5624 字符」一致 ⇒ 该主会话即 huaanwork-bd0ef12989b0bc20-b8b23d1b）。
+  两项**结构同构机检**（18:24:58 EXIT=0）:
+    top-level keys 顺序相等=**true**，均为 [report_id, workbench_url, summary, issues, writeback]
+    issues 数 3=3；每条 issue 的键列表逐一相等=**true**；summary 对象**完全相等**=true
+    writeback.status 两侧均 skipped_no_permission；section_id 序列两侧均 [sec34, sec18, sec16]
+    workbench_url：403 项两侧均绝对 http://localhost:5173/audit/<rid>；空 base 项两侧均 **None**
+    **文本不相等**（403 项 4130 vs 4391；空 base 项 4518 vs 5010）
+    ⇒ 原「逐字同构」措辞**撤回**；现口径 = **结构同构（键/计数/摘要相等）、文本不同（长度与措辞不同）**。
+
+--------------------------------
+§E CDP 与 DOM 逐字提取件（易失件指纹 + 可直接复跑的表达式）
+--------------------------------
+易失件指纹（18:25:30+0800 实测，shasum -a 256 前 16 位；/tmp 未提交，跨天可能失效）:
+  /tmp/fa-cdp.mjs      aaf21abd0ea95557  36 行（wc -l=35，末行无换行）
+  /tmp/fa-t6-dom.js    e7b1b2d916267495  17 行（wc -l=16）
+  /tmp/fa-t6-wait.js   786a6178b05b4d66  10 行（wc -l=9）
+  /tmp/fa-t6-s5.js     7b5a2df6d2ce606b  23 行（wc -l=22）
+  /tmp/fa-t6-s3b.js    bb7c18e12675864c  23 行（wc -l=22）
+CDP 调用形式（helper 契约本轮读证；逐字可复跑）:
+  node /tmp/fa-cdp.mjs <表达式文件> [超时毫秒，默认 120000]
+  helper 内部：fetch http://127.0.0.1:9333/json/list → 取 type==='page' 且有 webSocketDebuggerUrl 的目标
+    → WebSocket → Runtime.enable → Runtime.evaluate {expression, returnByValue:true, awaitPromise:true, userGesture:true}
+    → 打印 JSON；exceptionDetails 时 exit=3；ws open 超时 15000ms
+  本段各探针即 `node /tmp/fa-cdp.mjs /tmp/fa-t6-s3a.js` 等（原始 exit 全 0，见 W1b-4；本轮未重跑）。
+DOM 判据表达式（/tmp/fa-t6-dom.js 逐字，承重「不可点击」判据，可直接复跑）:
+  (() => {
+    const as = [...document.querySelectorAll('a[href]')]
+    const txt = document.body.innerText || ''
+    const codeBlocks = [...document.querySelectorAll('pre, code')]
+    return {
+      anchorTotal: as.length,
+      auditAnchors: as.filter((a) => (a.getAttribute('href') || '').includes('/audit/')).map((a) => a.getAttribute('href')),
+      httpAnchors: as.filter((a) => /^https?:/.test(a.getAttribute('href') || '')).length,
+      textReportIdMarkers: (txt.match(/报告 ID：/g) || []).length,
+      textIssueIdMarkers: (txt.match(/问题 ID：/g) || []).length,
+      relativeAuditInText: (txt.match(/\/audit\//g) || []).length,
+      localhost5173InText: (txt.match(/localhost:5173/g) || []).length,
+      codeBlockCount: codeBlocks.length,
+      artifactMarkdownContainers: document.querySelectorAll('.artifact-markdown').length,
+      at: new Date().toISOString(),
+    }
+  })()
+回合结束判据（/tmp/fa-t6-wait.js 的 active 谓词逐字；即 O-1b-1 的修正手段）:
+  const active = () => {
+    const t = document.body.innerText || ''
+    const stop = [...document.querySelectorAll('button')].some((b) => (b.innerText || '').trim() === '终止')
+    return t.includes('主会话运行中') || stop || !!document.querySelector('.composer button.send.stop')
+  }
+M2 承重指令原文（操作者提示词片段，非模型响应）：/tmp/fa-t6-s5.js 的 msg 常量含
+  「服务端返回 null 时改写『报告 ID：… / 问题 ID：…』纯文本编号，禁止相对 /audit/ 链接、禁止自造或拼接 URL、禁止 HTML」
+  ⇒ 文本编号由该指令促成；persona.md:30,49 只要求「绝对 HTTP(S) URL 或 null」，全文无文本编号规则。
+
+--------------------------------
+§F 留活复核（修复轮只读，18:28:43+0800）
+--------------------------------
+cmd: ps -o pid= -p 81584                → 81584   EXIT=0（Electron 存活）
+cmd: ps -o pid= -p 97060                → 97060   EXIT=0（uvicorn 存活）
+cmd: curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:9333/json/list → 200 EXIT=0
+cmd: docker ps --format '{{.Names}}|{{.Status}}' | grep audit
+     → audit-postgres|Up 2 hours ; audit-redis|Up 2 hours   EXIT=0
+⇒ 本轮**未停/未重启**应用、后端、容器；未做任何 GUI 或工具层探针。
+
+--------------------------------
+§G 本节自检（修复轮 1）
+--------------------------------
+本文件扫描（修复轮追加 W1b-7 后，**18:29:40+0800 实测**）: 行数=**1230** 字节=**98391**
+  ANSI 转义=**0** 行尾空白行=**0** CR=**0** 单换行结尾=**true**
+扫描脚本（逐字，只读；凭据只从环境变量取，不打印其值）:
+  python3 - <<'PY'
+  import os,re
+  p='docs/evidence/receipts/phase2-fullchain-2026-12-19.txt'
+  b=open(p,'rb').read(); s=b.decode('utf8')
+  print('lines=',s.count('\n'),'bytes=',len(b))
+  print('ANSI=',len(re.findall(r'\x1b\[',s)),'trailing_ws_lines=',len([l for l in s.split('\n') if l!=l.rstrip()]),'CR=',s.count('\r'),'single_final_newline=',s.endswith('\n') and not s.endswith('\n\n'))
+  for k in ('CLIENT_KEY','REVIEWER_KEY'):
+      v=os.environ.get(k,'')
+      print(k,'plaintext_hits=', s.count(v) if v else 'env-missing')
+  print('haw_ak_ hits=',s.count('haw_ak_'),'PEM_blocks=',s.count('-----BEGIN'))
+  jwt=open('/tmp/fa-t6-jwt.txt').read().strip() if os.path.exists('/tmp/fa-t6-jwt.txt') else ''
+  print('fix_round_jwt_plaintext_hits=', s.count(jwt) if jwt else 'file-missing')
+  du=os.environ.get('DATABASE_URL','')
+  pw=du.split('//',1)[1].split('@')[0].split(':',1)[1] if '://' in du and '@' in du else ''
+  print('db_password_hits=', s.count(pw) if pw else 'no-password-in-url')
+  PY
+实测安全扫描（18:29:40 EXIT=0 / 18:29:51 EXIT=0）:
+  CLIENT_KEY 明文命中=**0** REVIEWER_KEY 明文命中=**0** PEM 块=**0**
+  本段随机 JWT_SECRET 明文命中=**0** DATABASE_URL 口令命中=**0**
+  `haw_ak_` **字面**命中=**2**，两处均为**自检行自身的口径描述**（原始自检行与本行），
+    **Key 形状串 `haw_ak_[A-Za-z0-9_-]{8,}` 命中=0**；`Bearer <token>` 形状=0；`eyJ…` JWT 形状=0。
+    （原始 wave 1b 自检写「haw_ak_ 命中=0」用的是 Key 形状口径；此处按字面口径如实记 2 并说明来源，非泄露。）
+  真实报告正文/quote 原文/模型响应原文=未收录（本节只含计数、结构布尔、命令与表达式；quote 仍只记字数）
+空白门禁: cmd `FORCE_COLOR=0 NO_COLOR=1 node scripts/check-whitespace.mjs`
+  该脚本比较 `git diff --check <merge-base origin/master HEAD>..HEAD`，**只覆盖已提交内容**，
+  故其 EXIT 记于**提交之后**（见下方补记与 task-6-report.md 修复轮 1 节），不在此预写。
