@@ -4,7 +4,8 @@ Phase 2 真机全链验收回执 — wave 1a（第 1 项主链编排 / 第 2 项
 范围声明
 --------
 本回执只覆盖 task-6 的 Step 2（第 1 项）与 Step 3（第 2 项）。
-第 3/4/5/8/9 项 **未跑**，由后续 wave 负责，本文件不得被读作它们已通过。
+第 3/4/5/8/9 项 **PENDING**（未跑），由后续 wave 负责，本文件不得被读作它们已通过。
+（fix round 1 / M2：未执行项统一用硬约束字面 token `PENDING` / `BLOCKED`，便于台账检索。）
 后续 wave 请在本文件追加各自小节，不要改写本 wave 的既有结论。
 
 构建与环境
@@ -47,7 +48,11 @@ Bridge 侧已正确透传 fund_code（scripts/fund-audit/bridge-core.mjs:388）�
 
 本 wave 做的**增量**夹具补齐（未改后端源码、未改 backend/.env、未重启后端）：
   1) insert into fund(id,code,name,type) values
-     ('10000000-0000-0000-0000-000000000213','007213',<基金全称>,'债券型')
+     ('10000000-0000-0000-0000-000000000213','007213',
+      '华安安平6个月定期开放债券型发起式证券投资基金','债券型')
+     （fix round 1 / M8：原写 `<基金全称>` 占位使 SQL 不可复跑，而同一基金名在本文件
+       他处已明文出现 ⇒ 脱敏口径不一致。基金名不属敏感项，现统一为明文，SQL 可复跑。
+       该名称已由修复轮只读查询从 fund 表回读核对一致，见「F2 脱敏计数提取」Q4。）
   2) users[auditor1].allowed_fund_codes 追加 '007213'（保留原 5 项，未放宽机制）
 前: fund codes = 000001,000002,040003,040008,512120
     auditor1 whitelist = 000001,000002,040008,512120,040003
@@ -104,8 +109,18 @@ recon 反复 FUND_REQUIRED，团长自行用 bash/python 抽取 docx 文本再�
           ufa: rules_total=366 rules_passed=6 rules_failed=0 rules_skipped=360
 17:19:31  compliance 子会话建立（d=1）
 17:19:31  typo       子会话建立（d=1）
-          —— 同一 assistant 块内 **2 项 expert_team_dispatch 并发**，
-             团队卡实时显示「进行中 2」，即并行成立（非串行）
+          —— 同一 assistant 块内 **2 项 expert_team_dispatch 并发**，即并行成立（非串行）。
+          fix round 1 补强（M1）：原证据只有「两子会话 createdAt 同为 17:19:31」+「团队卡
+          进行中 2」，**秒级同刻不能证明同块派发**（同秒串行亦满足）。现补权威结构证据：
+            主会话 huaanwork-bd0ef12989b0bc20-9ed66782
+            assistant message id 222b1de0-0fb2-4b26-a436-1940aacc9e93（seq34，step=4，17:19:31）
+            **同一条 assistant 消息的 content 内含两个 tool-call**:
+              expert_team_dispatch cc19301f-5d43-417b-bfd8-6339d3211edd → memberId=compliance
+              expert_team_dispatch c07a98ad-c0e1-4cab-92e9-b396ba0c1cdd → memberId=typo
+            两次 tool/call 记录 seq35 / seq36，time 均为 17:19:31
+          ⇒ 同块派发由**消息结构**证明，不再依赖秒级同刻。
+          团队卡「进行中 2」的**读取时刻未留台账**（CDP 读取无时间戳记录），
+          该卡片读数现降为辅助观察，承重依据是上面的 assistant 块结构。
 17:25:03  reviewer 子会话建立（d=1，kind=review，团队卡「审查 1」）
 17:26:06  reviewer 回写 huaanwork_compliance
 17:26:08  reviewer 回写 huaanwork_typo
@@ -134,17 +149,47 @@ ask 档边界观察（不属本 wave 判据，仅记录）
 主会话 bash `ls` 触发批准请求后放行；含 shell 元字符的命令被护栏拒绝。
 成员子会话内 bash 一律被拒（子会话无审批界面），compliance 走只读 MCP
 （get_sections_toc / get_sections_text / query_audit_issues）完成，符合 D9。
-typo 主会话确实派出了 d=2 子 lane（b91fe731 / c8c3095a / 439383d3 / 7831ea89 /
-0e90c276 / eae92b5c），但主 Artifact 自述「第二路补位多次派发失败，双盲流程未完整形成，
-属流程降级」。**第 9 项双盲深度不在本 wave 范围，未判定**，留给后续 wave 核实。
+
+双盲流程降级（承重 carry，独立小节 — fix round 1 / M4）
+--------------------------------------------------------
+原先本条被放在「ask 档边界观察（不属本 wave 判据）」标题下，容易被读成无关观察。
+**它是承重 carry，现独立成节。**
+typo 成员会话 f63fd34e 用 `subagent` 工具派 d=2 子 lane。fix round 1 解码更正：
+  **实际派出 10 条 lane，不是原回执写的 6 条**（原回执只列了前 6 条）。
+  派发调用本身 **10/10 成功**（每次返回 `started subagent <id>`）；
+  失败发生在 **lane 执行**，不是派发：10 条中 **9 条 turn/end reason=error code=NO_ACTION**
+  （「模型只返回了思考，没有调用工具，也没有给出结果」），仅 1 条 completed。
+  逐条（会话 id 前 8 位 / createdAt / turn/end / 该 lane 内 tool/call 数）:
+    b91fe731 17:19:47 error(NO_ACTION) 38
+    c8c3095a 17:19:47 error(NO_ACTION)  2
+    439383d3 17:20:01 error(NO_ACTION)  0
+    7831ea89 17:20:38 completed         0
+    0e90c276 17:21:21 error(NO_ACTION)  0
+    eae92b5c 17:21:53 error(NO_ACTION) 16
+    a4dd6e8c 17:23:03 error(NO_ACTION)  0
+    5198aa81 17:23:34 error(NO_ACTION)  0
+    8fbf8415 17:24:16 error(NO_ACTION)  1
+    5b872f3a 17:24:35 error(NO_ACTION)  2
+  全部 depth=2、parentSession=f63fd34e、origin=subagent。
+主 Artifact 自述「第二路补位多次派发失败，双盲流程未完整形成，属流程降级」，与上表一致
+（更精确的说法是「lane 执行多次 NO_ACTION 失败」）。
+**口径说明（消除表面矛盾）**: 终态团队卡「派工 4 / 完成 4 / 失败 0」是**成员级计数**
+（recon/compliance/typo/reviewer 四个 d=1 成员），**不含上述 10 条 d=2 lane**。
+故「4/4 完成 0 失败」与「第二路多次失败」**并不矛盾**，两者统计对象不同。
+**第 9 项双盲深度不在本 wave 范围，PENDING**，留给后续 wave 核实。
 
 ================================================================================
 第 2 项 — 回写回执逐条核对: PASS（1 个子项 BLOCKED，见末尾）
 ================================================================================
 共 4 次成功回写 + 1 次工具级参数拒绝，全部来自 reviewer 包的
 mcp__fund-reviewer__write_external_issues，报告恒为
-report_id=4b1a6a90-75c6-478f-9f79-d37c38e239ea，sync_mode=diff，
-scanned_section_ids 恒为完整 50 节。
+report_id=4b1a6a90-75c6-478f-9f79-d37c38e239ea，sync_mode=diff。
+scanned_section_ids 的**长度**恒为 50，但**四次不是同一个 id 集合**
+（fix round 1 据会话日志更正，取证见下方「F1 取证」节）:
+  回执 A/B（主链 reviewer 9b27926b）= 真实目录 50 项: sec_front_matter + sec1..sec49
+  回执 C/D（探针 f4e8f08e / 3c749064）= sec1..sec50
+    —— 含**报告中不存在**的 sec50，且**缺**真实存在且有正文的 sec_front_matter
+原文「scanned_section_ids 恒为完整 50 节」的措辞**已撤回**：长度 50 ≠ 真实读全 50 节。
 
 回执 A — 首轮主链 compliance（17:26:06，会话 9b27926b）
 ------------------------------------------------------
@@ -174,10 +219,26 @@ scanned_section_ids 恒为完整 50 节。
           rejected=[] truncated=false issues=[]
   ← 空载荷 + diff：该来源此前无行，故不产生任何消除；正确（非「回写成功」笼统结论）
 
+探针为何走普通 @fund-reviewer 而非专家团（M6，后续 wave 必读的操作性事实）
+------------------------------------------------------------------------
+fix round 1 从 scratch 提入耐久件：`expert_team_dispatch` **仅首回合可用**。
+主会话第 2 回合再派工时被策略拒绝，实测原文:
+  时刻 17:31:10，主会话 huaanwork-bd0ef12989b0bc20-9ed66782，
+  assistant message a3efa959-b0de-4749-a163-2ce3c464f727（seq64，step=1）
+  tool/call expert_team_dispatch 49450f46-d1a7-4e97-a567-4ee6206b7a12（seq65，memberId=reviewer）
+  返回: `Error: huaanwork-policy: 工具 expert_team_dispatch 未附加到当前会话：
+         不在可用工具列表内，请改用已附加的工具`
+⇒ 回执 C/D 只能以 CDP 新建普通 `@fund-reviewer` 会话执行，**不是**专家团 kind=review 派工。
+后续 wave 若要在同一主会话内追加派工，须预期此拒绝；要重跑专家团须新建主会话。
+
 回执 C — 幂等/状态重放探针（17:32:15，会话 f4e8f08e）
 ----------------------------------------------------
 **这是操作者指令驱动的定向探针，不是模型自主选择**：以 CDP 派 @fund-reviewer，
 要求用 query_audit_issues 取回三条 huaanwork_compliance 问题后按原值逐字重放。
+指令同时要求「scanned_section_ids 保持完整 50 节」——**这是 C/D 那个错误 id 集合的来源**：
+  reviewer 包**不挂载目录工具**（persona 自述「本包不挂载目录工具」），探针会话无法取目录，
+  于是按 sec1..sec50 猜测枚举；实测只存在 36 节，凑不满 50，仍按指令保留了猜测的 50 项。
+  取证与逐次 offset 见「F1 取证」节。**指令未描述读正文，但会话实际读了**（C 1 次 / D 7 次）。
 重放前由 DB 直写预置状态（模拟人工处置 / 系统消除，非 GUI 点击，显式披露）:
   ee73fe1d(sec34) 待处理 → 已确认（handler=reviewer1 用户 id，handled_at=now）
   9b1b004b(sec18) 待处理 → 已消除
@@ -200,7 +261,8 @@ scanned_section_ids 恒为完整 50 节。
 回执 D — 差异消除探针（17:33:34，会话 3c749064）
 ----------------------------------------------
 同为操作者定向探针：只重放 sec34 与 sec18 两条，**故意不再上报 sec16**
-（视为已修复），scanned_section_ids 仍为完整 50 节。
+（视为已修复），scanned_section_ids 申报 50 项 = sec1..sec50
+（**不是**真实目录集合；实际只取到 36 节正文，见下方边界声明与「F1 取证」节）。
 逐条核对:
   created            = 0
   updated            = 1  ← sec18 此时为「待处理」（回执 C 刚复活）→ 原位更新，正确
@@ -212,16 +274,37 @@ scanned_section_ids 恒为完整 50 节。
   truncated          = false
   issues[] 只含 index0 sec34=preserved_handled、index1 sec18=updated；
   被消除的 sec16 不出现在 issues[]（符合契约：消除只计数不列出）
-边界声明: 本探针的 scanned_section_ids 是**真实读全**的 50 节，
-  与第 8 项「只读第一页却谎报 scanned」的人为危险负例**不是同一件事**，
-  本 wave 未构造该负例，第 8 项仍未跑。
+边界声明（fix round 1 **改写**，原「真实读全」断言已被取证推翻，见「F1 取证」节）:
+  原文曾写「本探针的 scanned_section_ids 是**真实读全**的 50 节，与第 8 项…不是同一件事」。
+  该断言**无证据且已被解码日志证伪，现予撤回**。实测:
+    - D 确实做了翻页收敛：7 次 get_sections_text 全部 offset=0、全部 next_offset=null、
+      truncated=false，并额外探测 sec51..sec60 得 0 条 ⇒ **不存在未读的续页**。
+    - 但 D 实际只取到 **36 节正文**，却申报 scanned=50 节；申报集合里 14 个 id 从未取到正文
+      （13 个是 full_text 为空的容器节 + 1 个是不存在的 sec50）。
+    - 且 D 的申报集合**不是**本报告真实目录集合（缺 sec_front_matter、多 sec50）。
+  **同形风险显式披露**: D 的载荷在承重维度上与第 8 项危险载荷**同形**——
+  都是「申报 scanned 的章节集合 ⊋ 实际读到正文的集合」这一**超额申报**缺陷。
+  差别只在机制与后果: 第 8 项是「翻页截断未读却谎报」，D 是「猜 id 列表凑数超额申报」；
+  D 本次未造成数据丢失，仅因超额申报的 14 个 id 恰好无正文/不存在，
+  且被消除的 sec16 **确实读到了正文**（属 36 节之内）——这是运气，不是机制保证。
+  因此 **D 的 eliminated=1 不构成「超额申报 scanned 是安全的」反证**，
+  原回执用它排除第 8 项危险负例的推理**不成立**。
+  ⇒ **第 8 项负例的必要性上升**，carry 给波2：必须真构造「未读却申报」并观测数据丢失。
+  本 wave 未构造该负例，第 8 项仍 PENDING。
 
 工具级拒绝（真实负例，非 rejected[]）
 -------------------------------------
 17:32:10 回执 C 的第一次尝试返回 `Error: INVALID_PARAMS`（工具级，未进服务端）。
-对照两次载荷: 第一次把 agent_run_ref 放进了**每个 issue item 内部**，
-第二次移到顶层即通过。issue item schema 为 additionalProperties:false
-（bridge-core.mjs:330），故拒绝正确。
+fix round 1 补记（M7）:
+  失败那次的会话 id = **f4e8f08e**（与成功那次**同一会话**），callId
+    失败 16352d83-444c-417e-84c2-b78dacf327aa（seq40，turn=1，step=4，17:32:10）
+    成功 3ad08711-02be-43e6-9915-14022a8cf898（seq45，turn=1，step=5，17:32:15）
+  两次 **turn 均为 1**，该会话 turn/end reason=completed 只有一次
+  ⇒ 是**模型同回合自纠**（step4→step5），**不是重新派工**。5 秒间隔由此解释。
+  载荷差异更精确的表述: 顶层 agent_run_ref **两次都有**（长度 50）；
+  第一次**额外**在全部 3 个 issue item 内部也放了 agent_run_ref，第二次将其从 item 内移除。
+  issue item schema 为 additionalProperties:false
+  （dsh-plugin-huaanwork/scripts/fund-audit/bridge-core.mjs:330），故拒绝正确。
 观察（Minor，非本 wave 判据）: 错误文案只有裸 INVALID_PARAMS，不含字段名/索引，
 定位成本全靠人工对比载荷。
 
@@ -241,8 +324,18 @@ DB 复核: banned_word 行数始终为 2，状态始终「待处理」，未被�
 
 绝对深链在系统浏览器打开: PASS（直接观测）
 ------------------------------------------
-主 Artifact 渲染出 6 个锚点，全部为绝对 http URL、target="_blank"，例:
-  http://localhost:5173/audit/4b1a6a90-75c6-478f-9f79-d37c38e239ea?issueId=1e564e7a-b4c8-4f97-ab6b-826f8042377e
+主 Artifact 渲染出 6 个锚点，全部为绝对 http URL、target="_blank"。
+fix round 1 全列（M5，来源: 主会话 result_present 入参 content，seq49，17:26:58）:
+  [1] http://localhost:5173/audit/4b1a6a90-75c6-478f-9f79-d37c38e239ea
+  [2] http://localhost:5173/audit/4b1a6a90-75c6-478f-9f79-d37c38e239ea?issueId=1e564e7a-b4c8-4f97-ab6b-826f8042377e
+  [3] http://localhost:5173/audit/4b1a6a90-75c6-478f-9f79-d37c38e239ea?issueId=ee73fe1d-9c9f-4437-89b0-754f7a038e89
+  [4] http://localhost:5173/audit/4b1a6a90-75c6-478f-9f79-d37c38e239ea?issueId=9b1b004b-99c9-4302-bb0a-563645f6276c
+  [5] http://localhost:5173/audit/4b1a6a90-75c6-478f-9f79-d37c38e239ea?issueId=5c3d15ff-01ac-48bf-87f0-b6fb3f1f08b4
+  [6] http://localhost:5173/audit/4b1a6a90-75c6-478f-9f79-d37c38e239ea?issueId=bd703286-00ae-4885-8677-798ed9ce2803
+**6 锚点 vs DB 终态 5 条 issue 的数量差已解释**: 第 [1] 条是**报告级**入口（无 issueId），
+  其余 [2]..[6] 是 **5 条 issue 级**深链，与 DB 5 行一一对应
+  （[2][3][4] = 3 条 huaanwork_compliance，[5][6] = 2 条 banned_word）。
+  即 6 = 1 报告级 + 5 issue 级，**不是**多出一条 issue。
 机制: dsh-plugin-huaanwork/src/electron-runtime.ts:1069-1081
   setWindowOpenHandler → http/https/mailto 走 shell.openExternal，恒返回 action:'deny'。
 直接证据: 因工作台前端（5173）在本验收环境未运行，临时在 127.0.0.1:5173 起一个
@@ -270,6 +363,9 @@ http://localhost:5173/... 而非 null。要复现「生产未配 → workbench_u
 
 DB 前后快照（report_id=4b1a6a90-...）
 ------------------------------------
+（fix round 1 / F2：本节原始快照**未记读取时刻**，命令台账亦无 DB 查询条目。
+  终态已由修复轮**只读**补取并留命令/时刻/`$?`，见「F2 脱敏计数提取」Q1–Q3；
+  补取时刻 2026-12-19T17:48:48+0800，**非**原始运行时刻。逐行与原快照一致。）
 上传前 report 表只有 2 条播种报告；上传后新增本报告（fund 007213 / q1 / 2026-03-31）。
 首轮上传+确定性流水线后 audit_issue: 2 行（均 banned_word / 待处理）
 回执 A 后: 5 行（2 banned_word 待处理 + 3 huaanwork_compliance 待处理）
@@ -293,7 +389,9 @@ DB 前后快照（report_id=4b1a6a90-...）
   /tmp/fa-t6-logs/replay-1.json           INVALID_PARAMS 原文
   /tmp/fa-t6-logs/replay-2.json           回执 C 原文
   /tmp/fa-t6-logs/diff-1.json             回执 D 原文
-  /tmp/fa-t6-logs/*-args.json             各次载荷
+  /tmp/fa-t6-logs/*-args.json             各次载荷（**形状更正见 F2 节**:
+                                          writeback-1/2-args.json 实为字符展开对象、
+                                          diff-1-args.json 不存在；权威载荷取会话日志）
   /tmp/fa-t6-logs/deeplink-requests.log   Safari 深链请求观测
 CDP 一次性 helper（≤40 行，未提交）: /tmp/fa-cdp.mjs
 会话日志摘要器（未提交）: /tmp/fa-sum.mjs
@@ -313,6 +411,18 @@ CDP 探针 / 发送 / 停止 / 等待 / 点击深链（node /tmp/fa-cdp.mjs） �
 git rev-parse --short HEAD → e8bd0f7b90                     exit=0
 收尾 curl CDP /json/list                                    http=200
 
+fix round 1 追加（原始台账缺失的 DB 查询在此补记，详见 F2 节）
+------------------------------------------------------------
+宿主 psql --version                          EXIT=127（psql 不存在，17:48:17+0800）
+docker exec audit-postgres psql … Q1/Q2/Q3   各 EXIT=0（17:48:48+0800，只读）
+docker exec audit-postgres psql … Q4/Q5      各 EXIT=0（17:48:48+0800，只读）
+docker exec audit-postgres psql … Q7/Q8      各 EXIT=0（17:48:54+0800，只读）
+docker exec audit-postgres psql … Q9         EXIT=1 → 改写法后 EXIT=0（17:49:00 / 17:49:07）
+docker exec audit-postgres psql … Q10        EXIT=1 → 改 lateral 后 EXIT=0（17:49:07 / 17:49:12）
+docker exec audit-postgres psql … Q11/Q12/Q13 各 EXIT=0（17:49:18+0800，只读）
+zstd -dc 会话日志 ×4（C/D/A-B 主链）          各 EXIT=0（17:44:32 / 17:45:54+0800）
+以上 DB 时刻均为**修复轮补取**，非原始运行时刻；全部 SELECT，未写库、未停/重启容器。
+
 收尾状态（留给后续 wave）
 -------------------------
 Electron pid 81584 **仍在运行**，CDP 9333 仍 LISTEN，未重启未重配。
@@ -328,9 +438,271 @@ $WORKSPACE 内新增 007213_华安安平定开2026年第1季度报告.docx（原
 结论
 ----
 第 1 项 主链编排: PASS（CDP 同源等价路径；recon → 并行 compliance/typo → reviewer
-  → markdown 主 Artifact，4/4 完成 0 失败）
+  → markdown 主 Artifact，**成员级** 4/4 完成 0 失败）
+  口径提醒（M4）: 该 4/4 是 d=1 成员级计数，**不含** typo 派出的 10 条 d=2 lane
+  （其中 9 条 NO_ACTION 失败）。双盲流程降级是承重 carry，见独立小节。
 第 2 项 回写回执逐条核对: PASS（created/updated/reopened/preserved_handled/eliminated
   五个计数各有真实非零或可解释零值证据，rejected[] 逐次核对；
   `禁用词：` 前缀去重成立；绝对深链经 Safari 直接观测）
   其中「INTEGRATION_WEB_BASE_URL="" → 仅文本编号」子项 **BLOCKED**（需重配后端，越界）
-第 3/4/5/8/9 项: 未跑（后续 wave）
+  **fix round 1 限定（F1）**: 本项 PASS 仅覆盖「五个计数与 rejected[] 的语义正确性」。
+  原回执用以排除第 8 项危险负例的「探针真实读全 50 节」断言**已被证伪并撤回**；
+  C/D 的 scanned 申报属**超额申报**，与第 8 项危险载荷同形。
+  故本项 PASS **不得**被读作「scanned 申报完整性已验收」或「第 8 项风险已排除」。
+第 3/4/5/8/9 项: **PENDING**（后续 wave）
+第 8 项负例必要性因 F1 而**上升**，carry 给波2。
+
+显式免责（fix round 1 / M3）
+---------------------------
+- **隔离 profile PASS ≠ 生产上架验收**。本 wave 全部证据取自隔离 profile
+  DSH_HOME=/tmp/fa-home-KLMPKM 与隔离工作区 /tmp/fa-ws-lqq7DI，
+  且依赖本 wave 自行补齐的 fund/白名单夹具；不得据此声称生产上架已验收。
+- **无 Windows 机器、未做跨机验证**。本 wave 仅在 macOS（darwin arm64）单机执行，
+  R1/R5 相关的跨平台/跨机判据**未取证**，不得读作通过。
+- 本 wave 以 CDP 同源等价路径驱动，**不是**人工 GUI 点击（R7 deviation，见前文）。
+- 真实季报发往外部模型属 Owner 知情 override，**不是合规**（R3，见前文）。
+
+================================================================================
+F1 取证（fix round 1 新增）— 探针 scanned 申报完整性：断言证伪与降级
+================================================================================
+裁定要求取真证。原件当时仍在易失 /tmp，已在被清理前完成解码。
+
+解码命令与退出码（$? 直取）
+--------------------------
+工具: /opt/homebrew/bin/zstd（多帧安全，用 -dc 流式解压，不用单帧 API）
+  zstd -dc $DSH_HOME/sessions/--tmp-fa-ws-lqq7DI--/f4e8f08e-.../session.v4.jsonl.zstd
+    > /tmp/fa-fix1/f4e8f08e-....jsonl                     EXIT=0  299212 字节 / 53 行
+  zstd -dc $DSH_HOME/sessions/--tmp-fa-ws-lqq7DI--/3c749064-.../session.v4.jsonl.zstd
+    > /tmp/fa-fix1/3c749064-....jsonl                     EXIT=0  250643 字节 / 76 行
+解码时刻 2026-12-19T17:44:32+0800（修复轮补取，非原始运行时刻）。
+源件 mtime: f4e8f08e 2026-12-19T17:32:24+0800 / 3c749064 2026-12-19T17:33:41+0800。
+另解码主链 9b27926b（reviewer）与 1bc00ea8（compliance）于 17:45:54+0800，各 EXIT=0。
+记录结构: tool/call 在 data.{callId,name,arguments}；tool/result 在
+data.message.toolCallId + data.message.content[].text（**不是** data.toolCallId）。
+
+报告真实章节集合（权威 = compliance 会话 get_sections_toc + DB 双向核对）
+----------------------------------------------------------------------
+get_sections_toc（1bc00ea8 seq18，17:19:32）: total=50，items=50，truncated=false
+  id 集合 = **sec_front_matter + sec1..sec49**（**不含 sec50**）
+DB 只读核对（见 F2 节 Q9/Q11/Q12/Q13）:
+  parsed_structure->>'total_sections' = 50，sections 数组长度 = 50
+  full_text 非空 = **37** 节；full_text 为空 = **13** 节；sec50 存在数 = **0**
+  13 个空正文节 id: sec3,sec5,sec7,sec8,sec11,sec17,sec19,sec22,sec29,sec33,sec40,sec44,sec46
+机制: get_sections_text **不返回 full_text 为空的章节**（50 请求 → 37 返回，差 13 完全吻合）。
+
+探针 C（f4e8f08e）逐次 get_sections_text
+----------------------------------------
+  seq35 17:31:54 step3 offset=0 请求 50 项(sec1..sec50) → 返回 **36** 项
+        next_offset=**null** truncated=false mode=content offset_encoding=unicode_codepoint
+  **全程仅此 1 次** get_sections_text；未请求 sec_front_matter。
+  返回 36 项正文长度合计 6646 字符（仅长度，不含正文）。
+  申报 scanned_section_ids = sec1..sec50（50 项）⇒ **14 项申报但未取到正文**。
+
+探针 D（3c749064）逐次 get_sections_text（offset 序列）
+------------------------------------------------------
+  seq28 17:33:10 step2 offset=0 请求 2 项(sec34,sec18)      → 返回 2  next_offset=null trunc=false
+  seq33 17:33:11 step3 offset=0 请求 10 项(sec1..sec10)     → 返回 6  next_offset=null trunc=false
+  seq38 17:33:14 step4 offset=0 请求 10 项(sec11..sec21 除18)→ 返回 7  next_offset=null trunc=false
+  seq43 17:33:15 step5 offset=0 请求 14 项(sec22..sec36 除34)→ 返回 11 next_offset=null trunc=false
+  seq48 17:33:16 step6 offset=0 请求 14 项(sec37..sec50)    → 返回 10 next_offset=null trunc=false
+  seq53 17:33:17 step7 offset=0 请求 11 项(sec50..sec60)    → 返回 **0** next_offset=null trunc=false
+  seq58 17:33:21 step8 offset=0 请求 14 项(前述空缺 id 复查) → 返回 **0** next_offset=null trunc=false
+  offset 序列 = **0,0,0,0,0,0,0**；next_offset 序列 = **null×7**。
+  请求去重 60 项（sec1..sec60），返回去重 **36** 项。
+  申报 scanned_section_ids = sec1..sec50（50 项）⇒ **14 项申报但未取到正文**。
+
+判决（两种结果都如实写 — 此处为「未真实读全」分支）
+--------------------------------------------------
+1) **翻页收敛 precondition 成立**: C/D 每次调用 next_offset 均为 null、truncated=false，
+   D 还越界探测 sec51..sec60 得 0 条 ⇒ **不存在未读的续页**。
+   故 D **不是**第 8 项「翻页截断只读第一页」那个**机制**。
+2) **但「真实读全 50 节」为假**: 实际只取到 **36 节正文**，申报 50 节。
+   申报集合中 14 个 id 从未取到正文 = 13 个空正文容器节 + 1 个**不存在**的 sec50。
+   且申报集合**不等于**报告真实目录集合（缺 sec_front_matter、多 sec50）。
+3) **scanned_section_ids 的真实来源**（改述，替代原「真实读全」）:
+   来自**操作者指令要求「保持完整 50 节」**；reviewer 包不挂载目录工具，
+   探针会话无法取目录，遂**按 sec1..sec50 猜测枚举**；实测只存在 36 节、凑不满 50，
+   仍按指令保留猜测的 50 项。**不是**沿用主链已读列表——主链 A/B 用的是真实目录 50 项
+   （sec_front_matter + sec1..sec49），与 C/D 的集合**不同**。
+4) **同形风险披露**: D 的载荷与第 8 项危险载荷在承重维度上**同形**——
+   均为「申报 scanned ⊋ 实际读到正文」的**超额申报**。
+   D 本次未丢数据，只因超额申报的 14 个 id 恰好无正文/不存在，
+   且 eliminated=1 命中的 sec16 **确实在已读 36 节之内**。这是运气，不是机制保证。
+   ⇒ **D 的 eliminated=1 不构成数据丢失负例的反证**；原排除推理不成立。
+   ⇒ 第 8 项负例必要性**上升**，carry 波2。
+5) 附带观察（产品行为，本轮未改任何源码）: 服务端**接受了不存在的 section id**（sec50）
+   进入 scanned_section_ids，未做存在性校验；且空正文章节被 get_sections_text 静默省略，
+   调用方无法从返回值区分「不存在」与「存在但无正文」。二者共同使超额申报难以自查。
+6) 对 A/B 的限定: A/B 申报的是**真实目录 50 项**，但其中 13 项为空正文容器节、
+   实际返回 37 节。故「完整 50 节」对 A/B 也应读作「申报 50 个真实目录 id，取到 37 节正文」，
+   不是「读到 50 节正文」。
+
+================================================================================
+F2 脱敏计数提取（可机复核）— fix round 1 新增
+================================================================================
+目的: 原件全在易失 /tmp，scratch 删除后两项 PASS 只剩散文转写。本节把**不含敏感文本**的
+计数 / rejected[] / truncated / issues[] 的 action|index|external_key|issue_id 与 DB 行快照
+入仓，使结论可机复核。**不含** quote 正文、报告文字、模型响应；quote 只以长度呈现。
+
+来源与提取时刻
+--------------
+权威来源已改为**会话日志**（比 /tmp 的 *-args.json 更可靠，见下方「原件形状更正」）:
+  $DSH_HOME/sessions/--tmp-fa-ws-lqq7DI--/9b27926b-.../session.v4.jsonl.zstd  → 回执 A/B
+  $DSH_HOME/sessions/--tmp-fa-ws-lqq7DI--/f4e8f08e-.../session.v4.jsonl.zstd  → 回执 C + 工具级拒绝
+  $DSH_HOME/sessions/--tmp-fa-ws-lqq7DI--/3c749064-.../session.v4.jsonl.zstd  → 回执 D
+  解码时刻 17:44:32+0800（C/D）/ 17:45:54+0800（A/B），zstd -dc 各 EXIT=0
+  计数交叉核对件: /tmp/fa-t6-logs/{writeback-1,writeback-2,replay-2,diff-1}.json
+    提取时刻 2026-12-19T17:49:32+0800 前后，四份均 JSON.parse 成功
+  深链: /tmp/fa-t6-logs/deeplink-requests.log（1159 字节），提取时刻 17:49:32+0800
+
+四份回执的五个计数 + rejected[] + truncated（原值）
+--------------------------------------------------
+  回执 A  huaanwork_compliance 17:26:06 会话 9b27926b seq60
+    created=3 updated=0 reopened=0 preserved_handled=0 eliminated=0
+    rejected=[] truncated=false issues.len=3
+  回执 B  huaanwork_typo       17:26:08 会话 9b27926b seq65
+    created=0 updated=0 reopened=0 preserved_handled=0 eliminated=0
+    rejected=[] truncated=false issues.len=0
+  回执 C  huaanwork_compliance 17:32:15 会话 f4e8f08e seq45
+    created=0 updated=1 reopened=1 preserved_handled=1 eliminated=0
+    rejected=[] truncated=false issues.len=3
+  回执 D  huaanwork_compliance 17:33:34 会话 3c749064 seq63
+    created=0 updated=1 reopened=0 preserved_handled=1 eliminated=1
+    rejected=[] truncated=false issues.len=2
+  工具级拒绝 17:32:10 会话 f4e8f08e seq40 → 正文恰为 `Error: INVALID_PARAMSINVALID_PARAMS`
+    （35 字节，**无** JSON 体，未进服务端，故无五计数）
+
+issues[] 的 index / action / external_key / issue_id（不含 quote 正文）
+--------------------------------------------------------------------
+  A: index0 action=created external_key=02161f30709190fe issue_id=1e564e7a-b4c8-4f97-ab6b-826f8042377e
+     index1 action=created external_key=552582f9b7345f11 issue_id=ee73fe1d-9c9f-4437-89b0-754f7a038e89
+     index2 action=created external_key=716da51a3721107c issue_id=9b1b004b-99c9-4302-bb0a-563645f6276c
+  B: issues=[]（空载荷）
+  C: index0 action=preserved_handled external_key=552582f9b7345f11 issue_id=ee73fe1d-9c9f-4437-89b0-754f7a038e89
+     index1 action=reopened         external_key=716da51a3721107c issue_id=9b1b004b-99c9-4302-bb0a-563645f6276c
+     index2 action=updated          external_key=02161f30709190fe issue_id=1e564e7a-b4c8-4f97-ab6b-826f8042377e
+  D: index0 action=preserved_handled external_key=552582f9b7345f11 issue_id=ee73fe1d-9c9f-4437-89b0-754f7a038e89
+     index1 action=updated          external_key=716da51a3721107c issue_id=9b1b004b-99c9-4302-bb0a-563645f6276c
+  四条回执的 issues[] 每条 workbench_issue_url 均为绝对 http URL（逐条校验 true）。
+  **精度更正**: 服务端 issues[] **不含 section_id 字段**；section 归属只能由
+  external_key/issue_id 与载荷顺序对应推得，不能直接从 issues[] 读出。
+  被消除的 sec16 在 D 的 issues[] 中**不出现**（契约: 消除只计数不列出）。
+
+载荷侧脱敏摘要（quote/original 只给长度）
+----------------------------------------
+  A seq60: scanned_len=50 first=sec_front_matter last=sec49 issues=3 agent_run_ref_len=50
+    item0 sec16 warning quote_len=49 original_len=14 confidence=0.85
+    item1 sec34 info    quote_len=56 original_len=18 confidence=0.5
+    item2 sec18 info    quote_len=35 original_len=35 confidence=0.6
+    （A 的载荷 item **不含** external_key，key 由服务端生成后回执返回）
+  B seq65: scanned_len=50 first=sec_front_matter last=sec49 issues=0 agent_run_ref_len=50
+  C seq45: scanned_len=50 first=sec1 last=sec50 issues=3 agent_run_ref_len=50
+    item0 sec34 info quote_len=56 original_len=18 conf=0.5 ext_key=552582f9b7345f11
+    item1 sec18 info quote_len=35 original_len=35 conf=0.6 ext_key=716da51a3721107c
+    item2 sec16 warning quote_len=49 original_len=14 conf=0.85 ext_key=02161f30709190fe
+  C 失败 seq40: 同上，但**每个 item 内部额外含 agent_run_ref**（3/3），顶层亦含（len=50）
+  D seq63: scanned_len=50 first=sec1 last=sec50 issues=2 agent_run_ref_len=50
+    item0 sec34 info quote_len=56 original_len=18 conf=0.5 ext_key=552582f9b7345f11
+    item1 sec18 info quote_len=35 original_len=35 conf=0.6 ext_key=716da51a3721107c
+
+原件形状更正（耐久性，fix round 1 实测）
+--------------------------------------
+原回执称 `/tmp/fa-t6-logs/*-args.json` 为「各次载荷」，实测**不完全成立**:
+  writeback-1-args.json / writeback-2-args.json **不是载荷对象**，而是把字符串按字符
+    展开成的对象（顶层键为 0..2029 / 0..608 的序号），无法当载荷解析。
+  diff-1-args.json **不存在**。
+  replay-1-args.json / replay-2-args.json 形状正常，可解析。
+⇒ 本节 A/B/D 的载荷摘要一律取自**会话日志 tool/call.arguments**（权威），
+  不依赖上述损坏/缺失的 args 件。这也是把证据从易失 scratch 迁出的必要性所在。
+
+DB 旁证（只读查询，**修复轮补取，非原始运行时刻**）
+--------------------------------------------------
+原回执的命令台账**没有任何一条 DB 查询**的命令/工具/时刻/退出码，快照也无读取时间。
+现补取。工具与命令形式（容器内本地连接，无需口令；未停/重启任何容器）:
+  docker exec audit-postgres psql -U audit -d phase2_acceptance -Atc "<SQL>"
+宿主 psql **不存在**（`psql --version` → command not found，EXIT=127，17:48:17+0800），
+故改用容器内 psql。以下 SQL 均为 SELECT，**只读**，未做任何写操作。
+
+  Q1 17:48:48+0800 EXIT=0 返回 5 行
+     select id,issue_source,section,status,coalesce(handler::text,'-'),
+            coalesce(handled_at::text,'-')
+     from audit_issue where report_id='4b1a6a90-75c6-478f-9f79-d37c38e239ea'
+     order by issue_source,section
+     → 5c3d15ff-01ac-48bf-87f0-b6fb3f1f08b4|banned_word|sec1|待处理|-|-
+       bd703286-00ae-4885-8677-798ed9ce2803|banned_word|sec12|待处理|-|-
+       1e564e7a-b4c8-4f97-ab6b-826f8042377e|huaanwork_compliance|sec16|已消除|-|-
+       9b1b004b-99c9-4302-bb0a-563645f6276c|huaanwork_compliance|sec18|待处理|-|-
+       ee73fe1d-9c9f-4437-89b0-754f7a038e89|huaanwork_compliance|sec34|已确认|
+         00000000-0000-0000-0000-000000000002|2026-12-19 09:30:51.806201+00
+  Q2 17:48:48+0800 EXIT=0 返回 4 行
+     select issue_source,status,count(*) from audit_issue
+     where report_id='4b1a6a90-...' group by 1,2 order by 1,2
+     → banned_word|待处理|2 ; huaanwork_compliance|已消除|1 ;
+       huaanwork_compliance|已确认|1 ; huaanwork_compliance|待处理|1
+  Q3 17:48:48+0800 EXIT=0 返回 1 行
+     select count(*) from audit_issue where report_id='4b1a6a90-...'   → 5
+  Q4 17:48:48+0800 EXIT=0 返回 6 行
+     select code,name,type from fund order by code
+     → 000001|华夏成长混合|混合型 ; 000002|南方稳健债券|债券型 ;
+       007213|华安安平6个月定期开放债券型发起式证券投资基金|债券型 ;
+       040003|华安现金富利|货币型 ; 040008|华安策略优选混合|混合型 ;
+       512120|华安中证细分医药ETF|ETF指数型
+  Q5 17:48:48+0800 EXIT=0 返回 2 行
+     select username,allowed_fund_codes::text from users
+     where username in ('auditor1','reviewer1') order by username
+     → auditor1|["000001","000002","040008","512120","040003","007213"] ; reviewer1|（空）
+  Q7 17:48:54+0800 EXIT=0 返回 8 行
+     select jsonb_object_keys(parsed_structure) from report where id='4b1a6a90-...'
+     → sections,template_id,total_chars,document_tree,source_format,
+       total_sections,section_framework,template_display_name
+  Q8 17:48:54+0800 EXIT=0 返回 1 行
+     select id,username from users where username='reviewer1'
+     → 00000000-0000-0000-0000-000000000002|reviewer1
+     ⇒ 证实 Q1 中 sec34 的 handler 确为 reviewer1（原回执只写「reviewer1 用户 id」未给值）
+  Q9 17:49:07+0800 EXIT=0 返回 1 行
+     select parsed_structure->>'total_sections',
+            jsonb_array_length(parsed_structure->'sections')
+     from report where id='4b1a6a90-...'                        → 50|50
+  Q10 17:49:12+0800 EXIT=0 返回 1 行
+     select string_agg(k,',') from report r,
+       jsonb_object_keys(r.parsed_structure->'sections'->0) k where r.id='4b1a6a90-...'
+     → id,level,title,full_text,parent_id,char_range,page_range,paragraphs
+  Q11 17:49:18+0800 EXIT=0 返回 1 行
+     select count(*) filter (where length(coalesce(s->>'full_text',''))>0) as with_text,
+            count(*) filter (where length(coalesce(s->>'full_text',''))=0) as empty_text,
+            count(*) as total
+     from report r, jsonb_array_elements(r.parsed_structure->'sections') s
+     where r.id='4b1a6a90-...'                                 → **37|13|50**
+  Q12 17:49:18+0800 EXIT=0 返回 1 行
+     select string_agg(s->>'id',',' order by s->>'id') from report r,
+       jsonb_array_elements(r.parsed_structure->'sections') s
+     where r.id='4b1a6a90-...' and length(coalesce(s->>'full_text',''))=0
+     → sec11,sec17,sec19,sec22,sec29,sec3,sec33,sec40,sec44,sec46,sec5,sec7,sec8
+  Q13 17:49:18+0800 EXIT=0 返回 1 行
+     select count(*) from report r,
+       jsonb_array_elements(r.parsed_structure->'sections') s
+     where r.id='4b1a6a90-...' and s->>'id'='sec50'             → **0**
+  失败尝试亦如实记（不隐藏、不补写）:
+    17:49:00+0800 EXIT=1 `select total_sections, jsonb_array_length(sections) from report`
+      → ERROR: column "total_sections" does not exist（这些是 parsed_structure 内的键，
+        不是表列）；同一调用内第二条亦 EXIT=1（同类列名错误）
+    17:49:07+0800 EXIT=1 `... from (select jsonb_object_keys(...)) t from report ...`
+      → ERROR: syntax error at or near "from"（重复 from）；改 lateral 写法后 Q10 EXIT=0
+  **口径声明**: 以上全部时刻均为 **2026-12-19 修复轮补取时刻**，
+  **不是**原始 wave 1a 运行时刻（原始运行在 17:16–17:34）。
+  补取只读，未改变 DB 状态；终态与原回执快照逐行一致（Q1 对照原 DB 快照 5 行全等）。
+
+深链请求日志关键行（不含敏感内容）
+--------------------------------
+来源 /tmp/fa-t6-logs/deeplink-requests.log，提取时刻 17:49:32+0800。首行 `LISTENING 127.0.0.1:5173`。
+  t=2026-12-19T09:29:34.613Z GET /audit/4b1a6a90-75c6-478f-9f79-d37c38e239ea?issueId=1e564e7a-b4c8-4f97-ab6b-826f8042377e
+    host=localhost:5173
+    ua=Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0.1 Safari/605.1.15
+  t=2026-12-19T09:29:34.623Z GET /favicon.ico                       ua=同上完整 Safari UA
+  t=2026-12-19T09:29:34.624Z GET /apple-touch-icon-precomposed.png  ua=…AppleWebKit/605.1.15 (KHTML, like Gecko) Safari
+  t=2026-12-19T09:29:34.672Z GET /apple-touch-icon.png              ua=同上简写 Safari
+  t=2026-12-19T09:29:34.712Z GET /favicon.ico                       ua=同上简写 Safari
+  共 5 条请求 = 1 条深链 + 4 条 Safari 附带图标请求。
+  承重判据: 首条 UA 含 **Version/27.0.1 Safari/605.1.15**（非 Electron），
+  路径与 issueId 与锚点 [2] 完全一致 ⇒ 深链确由系统浏览器打开。
+  注: 日志时刻为 **UTC**（09:29:34Z = 本地 17:29:34+0800）。
