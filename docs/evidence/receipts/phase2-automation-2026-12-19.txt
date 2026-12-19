@@ -489,3 +489,22 @@ Windows / 跨机：BLOCKED —— 无 Windows 机器（R5）。
 wave a 首次运行磁盘复取：UNRECOVERABLE —— 已被 50 条窗口裁剪淘汰，只能引 wave a 已提交逐字行。
 automations.json 注册时 mtime（19:42:52）：UNRECOVERABLE —— 弹窗保存整文件重写换 inode（§3）。
 992edfeb3a 之后那次门禁的时间戳：UNRECORDED（§14 M-8），本波以新实跑覆盖 base..HEAD 补齐。
+
+== §22 wave b 空白门禁与定版钉 blob（提交后实跑补记）==
+提交 e688329229（wave b 回执 + 13 个助手/表达式文件）
+  cmd `git diff --cached --check` → DIFFCHECK_EXIT=0（提交前）
+  cmd `FORCE_COLOR=0 NO_COLOR=1 node scripts/check-whitespace.mjs`（比较 base..HEAD，含 d800da99a7、992edfeb3a、e688329229）
+  实跑时刻 2026-12-19 21:37:42 +0800（起 epoch=1797687462457，止 epoch=1797687462596，耗时 139 ms）
+  → WHITESPACE_EXIT=0，stdout+stderr 字节=0
+  ⇒ M-8 的「两提交一跑」缺口由本次实跑覆盖 base..HEAD 补齐（历史那次的时间戳仍 UNRECORDED）。
+定版钉 blob（避免自指行数漂移）:
+  cmd `git rev-parse HEAD:docs/evidence/receipts/phase2-automation-2026-12-19.txt` → 61d20247fbaa247db9cf57d06cb851e80dbc5135
+  cmd `git cat-file blob 61d20247fbaa247db9cf57d06cb851e80dbc5135` → CATFILE_EXIT=0
+  对该 blob 重跑扫描: ANSI=0 trailing_ws=0 CR=0 single_final_newline=true lines=491 bytes=42526
+  ⇒ §1–§21 的自检数字以**该 blob** 为准；本补记与其后的簿记追加不再使自检数字失真。
+  cmd `git diff --check`（工作树）→ WORKTREE_DIFFCHECK_EXIT=0
+运行态收尾（本补记时刻）：两条任务均注册且 enabled=true；
+  巡检 c13a757b… = hourly minute:0，nextRunAt=1797688800000（22:00:00），lastStatus=ok；
+  每日 4ce2f925… = weekly days:[1,2,3,4,5] time:"08:30"，nextRunAt=1797813000000，lastStatus=error（负例残留，故意保留）。
+  应用 pid 81584 / 后端 pid 97060 / 容器未停止或重启；仅渲染页面 reload 一次（§15）。
+  挂载知识库与 fixture 报告 9ef4ba33… 的 1 已消除 / 66 待处理未触碰。
