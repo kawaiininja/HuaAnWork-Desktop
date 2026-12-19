@@ -49,9 +49,9 @@ Stop 把 Invoke-WebRequest -MaximumRedirection 0 的非终止错误提升为终�
 
 实跑输出（完整，去 ANSI 色码；EXIT 行由 $? 直接捕获，zsh 下 PIPESTATUS 为空）：
 
-    
+
      RUN  v4.1.8 /Users/amonmiao/Downloads/cursor/智能办公平台/HuaAnWork-Desktop/dsh-plugin-huaanwork
-    
+
      ❯ tests/huaanwork-host/fund-audit-automations.spec.ts (42 tests | 2 failed | 27 skipped) 7235ms
            ↓ unwraps ok:true result, exits 0 and prints no warning when healthy
            ↓ exits 1 with the zero-LLM warning when the server is in standard mode
@@ -95,19 +95,19 @@ Stop 把 Invoke-WebRequest -MaximumRedirection 0 的非终止错误提升为终�
            ✓ rejects untrusted hosts and non-origin apiBaseUrl in shell scripts before any request 261ms
            ✓ unwraps only top-level result in shell scripts and rejects 302 redirects without following  499ms
            ✓ keeps the installed automation scripts present in the profile script directory 68ms
-    
+
     ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
-    
+
      FAIL  tests/huaanwork-host/fund-audit-automations.spec.ts > fund audit automation scripts > shell and PowerShell fallbacks > rejects 302 redirects without following in PowerShell
     AssertionError: expected '基金规则引擎巡检异常：无法连接基金审核服务：Operation is no…' to contain '重定向'
-    
+
     - Expected
     + Received
-    
+
     - 重定向
     + 基金规则引擎巡检异常：无法连接基金审核服务：Operation is not valid due to the current state of the object.
     +
-    
+
      ❯ tests/huaanwork-host/fund-audit-automations.spec.ts:941:31
         939|         const result = await runPwsh(join(profile, 'scripts', 'fund-au…
         940|         expect(result.status).toBe(1)
@@ -115,19 +115,19 @@ Stop 把 Invoke-WebRequest -MaximumRedirection 0 的非终止错误提升为终�
            |                               ^
         942|         expect(mock.requests.map(r => r.url)).toEqual(['/api/v1/integr…
         943|       } finally {
-    
+
     ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
-    
+
      FAIL  tests/huaanwork-host/fund-audit-automations.spec.ts > fund audit automation scripts > shell and PowerShell fallbacks > rejects 302 redirects without following in PowerShell daily brief
     AssertionError: expected '披露期每日审核简报异常：无法连接基金审核服务：Operation is n…' to contain '重定向'
-    
+
     - Expected
     + Received
-    
+
     - 重定向
     + 披露期每日审核简报异常：无法连接基金审核服务：Operation is not valid due to the current state of the object.
     +
-    
+
      ❯ tests/huaanwork-host/fund-audit-automations.spec.ts:961:31
         959|         const result = await runPwsh(join(profile, 'scripts', 'fund-au…
         960|         expect(result.status).toBe(1)
@@ -135,15 +135,15 @@ Stop 把 Invoke-WebRequest -MaximumRedirection 0 的非终止错误提升为终�
            |                               ^
         962|         expect(result.stderr).not.toContain('haw_ak_test_only')
         963|         expect(mock.requests.map(r => r.url)).toEqual(['/api/v1/integr…
-    
+
     ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
-    
-    
+
+
      Test Files  1 failed (1)
           Tests  2 failed | 13 passed | 27 skipped (42)
        Start at  15:06:26
        Duration  7.67s (transform 40ms, setup 0ms, import 344ms, tests 7.24s, environment 0ms)
-    
+
     EXIT=1
 
 预期符合：EXIT=1；health 与 daily-brief 两条 302 用例均因 stderr 不含「重定向」而 FAIL，
@@ -179,9 +179,9 @@ health-check 用 Fail-Health，daily-brief 用 Fail-Brief，其余逐字相同�
 
 实跑输出（完整，去 ANSI 色码）：
 
-    
+
      RUN  v4.1.8 /Users/amonmiao/Downloads/cursor/智能办公平台/HuaAnWork-Desktop/dsh-plugin-huaanwork
-    
+
      ✓ tests/huaanwork-host/fund-audit-automations.spec.ts (42 tests) 10137ms
            ✓ prefers FUND_AUDIT_CLIENT_CONFIG over .profile-root and fails closed when it is missing  332ms
            ✓ rejects 302 redirects without following in PowerShell  628ms
@@ -190,12 +190,12 @@ health-check 用 Fail-Health，daily-brief 用 Fail-Brief，其余逐字相同�
            ✓ renders daily brief envelopes in PowerShell  1342ms
            ✓ rejects octal, shorthand, integer, hex, and trailing-dot numeric hosts in both shell scripts before curl runs  1104ms
            ✓ unwraps only top-level result in shell scripts and rejects 302 redirects without following  506ms
-    
+
      Test Files  1 passed (1)
           Tests  42 passed (42)
        Start at  15:07:07
        Duration  10.56s (transform 74ms, setup 0ms, import 332ms, tests 10.14s, environment 0ms)
-    
+
     EXIT=0
 
 预期符合：EXIT=0，42 passed / 0 skipped（原 41 + 新增 1），输出无杂音（无 warning／无 skipped）。
@@ -215,9 +215,9 @@ health-check 用 Fail-Health，daily-brief 用 Fail-Brief，其余逐字相同�
 
 实跑输出（完整，去 ANSI 色码）：
 
-    
+
      RUN  v4.1.8 /Users/amonmiao/Downloads/cursor/智能办公平台/HuaAnWork-Desktop/dsh-plugin-huaanwork
-    
+
      ❯ tests/huaanwork-host/fund-audit-automations.spec.ts (42 tests | 2 failed | 40 skipped) 1294ms
            ↓ unwraps ok:true result, exits 0 and prints no warning when healthy
            ↓ exits 1 with the zero-LLM warning when the server is in standard mode
@@ -261,19 +261,19 @@ health-check 用 Fail-Health，daily-brief 用 Fail-Brief，其余逐字相同�
            ↓ rejects untrusted hosts and non-origin apiBaseUrl in shell scripts before any request
            ↓ unwraps only top-level result in shell scripts and rejects 302 redirects without following
            ↓ keeps the installed automation scripts present in the profile script directory
-    
+
     ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
-    
+
      FAIL  tests/huaanwork-host/fund-audit-automations.spec.ts > fund audit automation scripts > shell and PowerShell fallbacks > rejects 302 redirects without following in PowerShell
     AssertionError: expected '基金规则引擎巡检异常：无法连接基金审核服务：Operation is no…' to contain '重定向'
-    
+
     - Expected
     + Received
-    
+
     - 重定向
     + 基金规则引擎巡检异常：无法连接基金审核服务：Operation is not valid due to the current state of the object.
     +
-    
+
      ❯ tests/huaanwork-host/fund-audit-automations.spec.ts:941:31
         939|         const result = await runPwsh(join(profile, 'scripts', 'fund-au…
         940|         expect(result.status).toBe(1)
@@ -281,19 +281,19 @@ health-check 用 Fail-Health，daily-brief 用 Fail-Brief，其余逐字相同�
            |                               ^
         942|         expect(mock.requests.map(r => r.url)).toEqual(['/api/v1/integr…
         943|       } finally {
-    
+
     ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
-    
+
      FAIL  tests/huaanwork-host/fund-audit-automations.spec.ts > fund audit automation scripts > shell and PowerShell fallbacks > rejects 302 redirects without following in PowerShell daily brief
     AssertionError: expected '披露期每日审核简报异常：无法连接基金审核服务：Operation is n…' to contain '重定向'
-    
+
     - Expected
     + Received
-    
+
     - 重定向
     + 披露期每日审核简报异常：无法连接基金审核服务：Operation is not valid due to the current state of the object.
     +
-    
+
      ❯ tests/huaanwork-host/fund-audit-automations.spec.ts:961:31
         959|         const result = await runPwsh(join(profile, 'scripts', 'fund-au…
         960|         expect(result.status).toBe(1)
@@ -301,15 +301,15 @@ health-check 用 Fail-Health，daily-brief 用 Fail-Brief，其余逐字相同�
            |                               ^
         962|         expect(result.stderr).not.toContain('haw_ak_test_only')
         963|         expect(mock.requests.map(r => r.url)).toEqual(['/api/v1/integr…
-    
+
     ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
-    
-    
+
+
      Test Files  1 failed (1)
           Tests  2 failed | 40 skipped (42)
        Start at  15:07:43
        Duration  1.72s (transform 33ms, setup 0ms, import 335ms, tests 1.29s, environment 0ms)
-    
+
     EXIT=1
 
 结果：精确转红 —— 2 failed | 40 skipped (42)，红的正是 health 与 daily-brief 两条
@@ -328,9 +328,9 @@ PowerShell 302 用例，断言与 RED 阶段完全一致（stderr 误报「无�
       tests/huaanwork-host/fund-audit-automations.spec.ts > /tmp/t1b-restore-green.txt 2>&1
     echo "EXIT=$?" >> /tmp/t1b-restore-green.txt
 
-    
+
      RUN  v4.1.8 /Users/amonmiao/Downloads/cursor/智能办公平台/HuaAnWork-Desktop/dsh-plugin-huaanwork
-    
+
      ✓ tests/huaanwork-host/fund-audit-automations.spec.ts (42 tests) 9937ms
            ✓ prefers FUND_AUDIT_CLIENT_CONFIG over .profile-root and fails closed when it is missing  330ms
            ✓ rejects 302 redirects without following in PowerShell  610ms
@@ -339,12 +339,12 @@ PowerShell 302 用例，断言与 RED 阶段完全一致（stderr 误报「无�
            ✓ renders daily brief envelopes in PowerShell  1365ms
            ✓ rejects octal, shorthand, integer, hex, and trailing-dot numeric hosts in both shell scripts before curl runs  959ms
            ✓ unwraps only top-level result in shell scripts and rejects 302 redirects without following  452ms
-    
+
      Test Files  1 passed (1)
           Tests  42 passed (42)
        Start at  15:07:54
        Duration  10.39s (transform 77ms, setup 0ms, import 355ms, tests 9.94s, environment 0ms)
-    
+
     EXIT=0
 
 结果：EXIT=0，42 passed / 0 skipped。红→绿→变异红→还原绿，四态齐全。
@@ -402,16 +402,16 @@ fund-audit-installer.spec.ts 亦引用两份 .ps1（仅断言落盘存在性与�
       tests/huaanwork-host/fund-audit-installer.spec.ts > /tmp/t1b-installer.txt 2>&1
     echo "EXIT=$?" >> /tmp/t1b-installer.txt
 
-    
+
      RUN  v4.1.8 /Users/amonmiao/Downloads/cursor/智能办公平台/HuaAnWork-Desktop/dsh-plugin-huaanwork
-    
+
      ✓ tests/huaanwork-host/fund-audit-installer.spec.ts (46 tests) 4003ms
-    
+
      Test Files  1 passed (1)
           Tests  46 passed (46)
        Start at  15:10:58
        Duration  4.19s (transform 67ms, setup 0ms, import 98ms, tests 4.00s, environment 0ms)
-    
+
     EXIT=0
 
 结果：EXIT=0，46 passed。全量根门禁仍由 Task 9 负责，本任务未跑。
