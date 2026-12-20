@@ -17,3 +17,6 @@ dsh-community-market/lib/
 # M5 market-server offline signing keys — private key must never be committed
 market-server/keys/
 WindowsApp/
+
+# Local CSRC/NPC regulation corpus (R6) — keep binary regulation docs out of git
+docs/regulations/

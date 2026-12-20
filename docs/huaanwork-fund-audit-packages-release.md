@@ -134,7 +134,7 @@ node dsh-plugin-huaanwork/scripts/fund-audit/export-kb-corpus.mjs \
   --output-dir <新的空输出目录>
 ```
 
-- [ ] **格式限制注意**：`export-kb-corpus.mjs` 当前只复制 `.md` / `.txt` / `.pdf` 三类法规文件，会跳过 `.docx` 及其他扩展名。若法规目录中含 `.docx` 核心法规，须先在暂存副本中转为 `.md`/`.txt`/`.pdf` 再导出，或经变更与单测更新导出器白名单后再执行。
+- [ ] **支持格式**：`export-kb-corpus.mjs` 只读复制 `.md` / `.txt` / `.pdf` / `.docx` 四类法规文件（与 HuaAnWork 知识库内置的 OOXML 提取器匹配），自动跳过 `.xlsx` / `.DS_Store` 等其他扩展名。
 - [ ] 校验导出输出：`exit 0`、`manifest.json` 中 `complete: true`、且 `regulations/` 目录下存在真实法规文件（若出现 `MEMORY_ITEM_TOO_LARGE` / `RESPONSE_TOO_LARGE`，按服务端 `P1B-M13` 告警处置后更换空输出目录重跑）。
 - [ ] **挂载前排除 `manifest.json`**：将 `manifest.json` 移出/排除出待挂载目录，避免 FTS 检索产生自指噪声（Phase 2 R6 复盘结论）。
 - [ ] 在桌面端知识库挂载该语料目录并等待索引完成，随后运行 `@fund-compliance` 验证 `kb_search` 真实命中法规条文并给出引用依据（未完成前，R6 判据保持 `VACUOUS / NOT MET`）。
