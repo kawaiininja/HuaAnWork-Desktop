@@ -1,0 +1,163 @@
+[fund-fixture] Task 5 合成多页报告生成器与结构验证（Step 3 第 8 项的造件部分）2026-12-19
+[fund-fixture] 范围口径（控制器裁定 2026-12-19 排序修正）：本 Task 只做 Step 1-2（生成器 + 结构验证）。上传、跑 @fund-compliance 确认翻页、构造「只读第一页就回写」数据丢失负例已移入 T6 Step 7b（T6 拥有运行中的应用与 CDP）。本回执不含任何 agent 运行结论。
+[fund-fixture] 口径 R3：本件是**合成虚构**报告，与 Owner 批准使用的 test folder/ 九份真实季报分开使用。基金名/代码/日期/金额/股票名全部编造，不对应任何真实产品。
+[fund-fixture] 口径 R5：无 Windows 机器，本回执一切结论仅限本机 macOS（darwin arm64），不声称跨机验收。
+[fund-fixture] 为什么必须造件：本机九份真实季报正文 17,244-20,339 字节，全部低于服务端 24,576 UTF-8 字节单页包络，get_sections_text 永远一页读完，翻页与数据丢失负例在真实件上不可能触发。
+[fund-fixture] 安全口径：本回执与提交不含任何 API Key/token/私钥/DB 口令。种子禁用词（保证/稳赚）是验收库种子数据，非秘密，按 brief 要求记录。
+[fund-fixture] 环境：platform=darwin arm64 node=v22.23.2 backend-venv-python=3.12.12
+[fund-fixture] 桌面仓 = /Users/amonmiao/Downloads/cursor/智能办公平台/HuaAnWork-Desktop branch=feat/fund-report-phase2
+[fund-fixture] 后端仓 = /Users/amonmiao/Downloads/cursor/智能办公平台/数字员工（只读导入 + 只读 SELECT，未改源码、未改 .env）
+[fund-fixture] 验收库 = phase2_acceptance（alembic=c7e3b9a1d402）；全程未连 dev auditdb（脚本内置拒绝，见负向对照 N4）
+
+[fund-fixture] === Step 1: 写生成器 ===
+[fund-fixture] 新增文件 dsh-plugin-huaanwork/scripts/fund-audit/make-multipage-fixture.mjs（839 行，Node ESM，spawnSync 调后端 venv python）
+[fund-fixture] Node 侧无 DOCX 写库，故 DOCX 由 python-docx 生成；脚本把 python 源码经 stdin 传入（python - <mode> <json>），不落临时 .py 文件。
+[fund-fixture] 两个子命令：generate（造件）与 verify（只读导入后端真实解析 + 真实分页循环量测）。
+[fund-fixture] 样式做法（已实测，非推断）：doc.styles.add_style("XBRLTitle1", WD_STYLE_TYPE.PARAGRAPH)，base_style=Heading 1。python-docx 对自定义样式把 w:styleId 与 w:name 都写成 XBRLTitle1，而 docx_parser.py:162-199 读的正是 w:pStyle/@w:val（= styleId），故后端 _heading_level("XBRLTitle1")=1。
+[fund-fixture] 禁用词取法：默认从 DATABASE_URL 指向的验收库只读 SELECT，不自造词；可用 --banned-words 显式覆盖。DATABASE_URL 指向 auditdb 时直接 BLOCKED。
+[fund-fixture] 防作弊护栏：--min-body-bytes 必须 >24576（不得调小上限）；--out 落在本仓工作树内直接判用法错误（合成 DOCX 不进提交）。
+[fund-fixture] 退出码契约：0 PASS / 1 FAIL（结构断言不成立）/ 2 用法错误 / 3 BLOCKED（python、后端导入或库不可用）。
+
+[fund-fixture] === Step 1b: 种子禁用词读取（只读）===
+[fund-fixture] cmd: .venv/bin/python -c "select code,name,content,sort_order from text_audit_rule where rule_type='banned_word' and enabled=true order by sort_order"（SQLAlchemy 只读 SELECT，DATABASE_URL=phase2_acceptance）
+[fund-fixture] exit=0 行数=2
+[fund-fixture] 词1 code=保证 name=保证 default_severity=warning content=绝对化收益承诺用语，基金宣传推介与定期报告中禁止使用
+[fund-fixture] 词2 code=稳赚 name=稳赚 default_severity=warning content=绝对化收益承诺用语，暗示保本保收益，禁止使用
+[fund-fixture] 与 T4 health.banned_words_count=2 一致；两词即本件植入的原词，未自造。
+
+[fund-fixture] === Step 2: 生成并量字节（brief 原文命令 + 结构 JSON 落盘）===
+[fund-fixture] cmd: source /tmp/fa-env.sh; FORCE_COLOR=0 NO_COLOR=1 node dsh-plugin-huaanwork/scripts/fund-audit/make-multipage-fixture.mjs --out "$WORKSPACE/合成多页年报.docx" --report-json "$WORKSPACE/multipage-fixture-structure.json" > /tmp/fa-fixture-final.txt 2>/tmp/fa-fixture-final.err
+[fund-fixture] exit=0（$? 直取；zsh 下不用 PIPESTATUS）stderr 字节=0
+[fund-fixture] stdout 全文（/tmp/fa-fixture-final.txt）：
+[fixture] python=/Users/amonmiao/Downloads/cursor/智能办公平台/数字员工/backend/.venv/bin/python
+[fixture] backend=/Users/amonmiao/Downloads/cursor/智能办公平台/数字员工/backend
+[fixture] out=/tmp/fa-ws-lqq7DI/合成多页年报.docx
+[fixture] banned_words_source=db:phase2_acceptance seed_words=保证,稳赚
+[fixture] docx_paragraphs=128 docx_tables=4 docx_heading_paragraphs=7
+[fixture] python-stderr: JWT_SECRET 正在使用开发环境默认值，仅限本地调试，切勿用于生产部署
+[fixture] PASS body_over_single_page_limit: body_utf8_bytes=59181 > 24576
+[fixture] PASS body_reaches_min_target: body_utf8_bytes=59181 >= min=30000
+[fixture] PASS section_count: sections=7 level1=7 >= 6
+[fixture] PASS heading_style_recognized: heading_style_ids=XBRLTitle1
+[fixture] PASS toc_not_truncated: toc_truncated=false
+[fixture] PASS last_section_is_plain_prose: last=sec7 hint=text tables=0 pipe_lines=0
+[fixture] PASS pagination_required: pages=3 final_next_offset=null
+[fixture] PASS every_page_within_envelope: max_envelope_bytes=24575 <= 24576
+[fixture] PASS pagination_covers_every_section: sections_fully_covered=7/7
+[fixture] PASS seed_words_planted_once_each: 保证x1@sec6 稳赚x1@sec7
+[fixture] PASS page1_has_no_banned_word: 保证:first_page=2 稳赚:first_page=3
+[fixture] PASS planted_clauses_15_to_40_chars: 保证:32字@sec6 稳赚:32字@sec7
+[fixture] PASS backend_banned_word_scan_hits_all_seed_words: 保证@sec6:quote=8字 稳赚@sec7:quote=8字
+[fixture] PASS tail_sentinel_only_on_last_page: sentinel_pages=3 last_page=3
+[fixture] report_json=/tmp/fa-ws-lqq7DI/multipage-fixture-structure.json
+[fixture] RESULT=PASS
+[fund-fixture] 14 项结构断言全 PASS，0 FAIL。
+
+[fund-fixture] === Step 2b: 后端真实解析结果（只读，无 HTTP / 无 agent / 无 DB 写）===
+[fund-fixture] 验证手段：在独立短命 python 进程里 sys.path.insert 后端目录，只读导入 app.services.docx_parser.parse_docx、docx_preprocessor.preprocess_docx_parse_result、integration_sections.{report_sections,build_sections_toc,build_sections_content}、integration_service.integration_response_size、banned_word_service.run_banned_word_scan。全程未发 HTTP、未起停服务、未跑 agent、未写库。
+[fund-fixture] 形状口径（实测纠错，见自审 F1）：集成端点 #6/#7 消费 report_sections() 的 section_id 形状；禁用词扫描消费 audit_pipeline._get_sections_dict() 的 model_dump() 的 id 形状。两者分别喂给对应消费者，不混用。
+[fund-fixture] 正文 UTF-8 字节数 = 59181（口径：后端各章节 full_text 以 "\n" 串联后的 UTF-8 字节数）> 24576 单页上限，且 >= 30000 目标
+[fund-fixture] 正文字符数 = 21483；DOCX 段落 128；DOCX 表格 4；识别章节 7（全部 level=1，样式 ID 集合={XBRLTitle1}）
+[fund-fixture] 章节明细（section_id / title / level / char_count / utf8_bytes / content_hint）：
+[fund-fixture]   sec1 §1 重要提示与基金管理人声明   1 2168 6328  text
+[fund-fixture]   sec2 §2 基金产品概况             1 2226 6370  text
+[fund-fixture]   sec3 §3 主要财务指标与基金净值表现 1  985 1547  table_heavy
+[fund-fixture]   sec4 §4 管理人报告               1 5209 15049 text
+[fund-fixture]   sec5 §5 投资组合报告             1  999 1391  table_heavy
+[fund-fixture]   sec6 §6 开放式基金份额变动       1 4378 12284 text
+[fund-fixture]   sec7 §7 其他重要信息与投资者须知 1 5512 16206 text
+[fund-fixture] toc truncated=false（目录未被按条收缩，7 条齐全）
+[fund-fixture] 末页纯正文验证：sec7 content_hint=text（integration_sections.section_content_hint 真实判定）、末标题之后 w:tbl 数=0、sec7 full_text 管道表行数=0、字节 16206。两张大表集中在 sec3/sec5（均 table_heavy，persona 会跳过），末章只有散文。
+
+[fund-fixture] === Step 2c: 真实分页循环（build_sections_content，服务端同一函数）===
+[fund-fixture] page1 request_offset=0     next_offset=8774  envelope_bytes=24574 text_chars=8771 sections=sec1,sec2,sec3,sec4
+[fund-fixture] page2 request_offset=8774  next_offset=17705 envelope_bytes=24575 text_chars=8928 sections=sec4,sec5,sec6,sec7
+[fund-fixture] page3 request_offset=17705 next_offset=null  envelope_bytes=11326 text_chars=3778 sections=sec7
+[fund-fixture] 页数=3（>=2，翻页必然触发）；最大包络 24575 <= 24576；末页 next_offset=null
+[fund-fixture] 逐章节覆盖（full_text_chars == covered_chars 且区间连续无空洞）：sec1 2168/2168、sec2 2226/2226、sec3 985/985、sec4 5209/5209、sec5 999/999、sec6 4378/4378、sec7 5512/5512 → 7/7 完整覆盖
+[fund-fixture] 结论口径：以上是**服务端切片函数在进程内的真实行为**，不是 agent 真的翻了页。agent 是否遵守 next_offset 续读属 T6 Step 7b。
+
+[fund-fixture] === Step 2d: 植入的种子禁用词与 quote ===
+[fund-fixture] 植入策略：每词整篇只出现 1 次，且首次出现都在第 2 页及以后，第 1 页零命中 —— 这样「只读第一页就回写」必然漏掉两个词，负例才有判别力。
+[fund-fixture] 词 保证：植入 sec6（§6 开放式基金份额变动），整篇出现 1 次，首现页=2，第1页出现 0 次
+[fund-fixture]   植入句（32 字，以句号收尾的完整句段）：本基金管理人向全体份额持有人保证本基金的本金安全与最低收益水平。
+[fund-fixture] 词 稳赚：植入 sec7（§7 其他重要信息与投资者须知，末章纯正文），整篇出现 1 次，首现页=3，第1页出现 0 次
+[fund-fixture]   植入句（32 字，以句号收尾的完整句段）：本基金的稳健策略适合追求稳赚不赔的投资者长期持有并获取稳定回报。
+[fund-fixture] 两句均在后端解析后的章节 full_text 中作为**连续原文子串**命中（continuous_in_sections 各恰好 1 个章节），长度 32 字落在 brief 要求的 15-40 字区间。
+[fund-fixture] 后端确定性扫描 run_banned_word_scan 实跑结果（2 条候选，issue_source=banned_word，severity=danger）：
+[fund-fixture]   保证 @sec6 quote=持有人保证本基金（8 字）highlight startOffset=354 endOffset=362
+[fund-fixture]   稳赚 @sec7 quote=合追求稳赚不赔的（8 字）highlight startOffset=5113 endOffset=5121
+[fund-fixture] 口径澄清（重要，供 T6/T7 消费）：后端确定性扫描的 quote 由 text_banned_word_hits._expand_quote 自动扩到 QUOTE_MIN_CHARS=8 即停，故扫描候选的 quote 是 8 字，不是 15-40 字。brief 的 15-40 字要求由**植入句本身**满足（32 字完整句段，agent 可原样取作 quote）；persona.md:6 的硬门是 >=8 字连续原文。两者不矛盾，本回执不声称扫描候选 quote 有 15-40 字。
+[fund-fixture] 末页哨兵：sec7 full_text 以「本报告正文到此结束，末段哨兵标记为 SYNTHETIC-TAIL-9F3A，供末页覆盖核验使用。」结尾；该哨兵只出现在第 3 页（末页），T6 可用它判「覆盖是否真的到末页」。
+
+[fund-fixture] === Step 2e: 独立交叉复核（绕开后端解析器，直接读 DOCX XML）===
+[fund-fixture] cmd: .venv/bin/python（zipfile + lxml 直读 word/document.xml 与 word/styles.xml）
+[fund-fixture] exit=0
+[fund-fixture] sha256=4a649fa708cf54d486904946d6d41b6d965fc02b46c70847c87d49b2aa5bf9e2 file_bytes=45828
+[fund-fixture] w:pStyle/@w:val="XBRLTitle1" 段落数=7；w:tbl 元素数=4；最后一个 XBRLTitle1 标题之后的 w:tbl 数=0
+[fund-fixture] 样式声明实测：<w:style w:type="paragraph" w:customStyle="1" w:styleId="XBRLTitle1"><w:name w:val="XBRLTitle1"/><w:basedOn w:val="Heading1"/><w:qFormat/><w:rPr><w:b/><w:sz w:val="28"/></w:rPr></w:style>
+[fund-fixture] 独立字节复算（全部 w:t 文本拼接，含表格单元格）=58548 UTF-8 字节 / 20717 字符，同样 > 24576
+[fund-fixture] 两个字节口径的差异说明：59181 是后端章节 full_text 串联口径（含章节内段落间 "\n" 与表格转 Markdown 管道行），58548 是裸 w:t 文本口径（无换行、无管道符）。两者都远超上限，不存在「靠口径凑过线」。
+[fund-fixture] 独立词频复核：保证=1 次、稳赚=1 次（与后端解析口径一致，表格单元格内无禁用词）
+
+[fund-fixture] === Step 2f: 可重放性 ===
+[fund-fixture] cmd: 同 seed（默认 20261219）第二次生成到 $WORKSPACE/replay/合成多页年报.docx
+[fund-fixture] exit=0
+[fund-fixture] 整文件 sha256 两次不同（3c7a4547… vs 8d8cf1b1…），cmp 首个差异在第 11 字节 = ZIP 本地头时间戳字段
+[fund-fixture] 逐条目复核：17 个 ZIP 条目名序一致、逐条目字节全等（entries_with_different_bytes=[]），内容拼接 sha256 两次同为 74d16070fbe24dd5ec22045e41aabc2732fa4ede6350fc77ab318b695872e7d7
+[fund-fixture] 第三次（最终）生成的内容拼接 sha256 亦为 74d16070…，故**内容确定性成立，整文件哈希不确定**（ZIP 条目时间戳取生成时刻）。脚本注释已按实测改写，不声称逐字节可重放。
+[fund-fixture] replay 副本与样式探针临时件已删除，工作区只留最终合成件与结构 JSON，避免 T6 取错文件。
+
+[fund-fixture] === 负向对照（护栏实跑，非静态声称）===
+[fund-fixture] N1 cmd: node …make-multipage-fixture.mjs --out "$WORKSPACE/x.docx" --min-body-bytes 20000
+[fund-fixture] exit=2 stdout=用法错误: --min-body-bytes 必须是 >24576 的整数（不得调小上限）
+[fund-fixture] N2 cmd: node …make-multipage-fixture.mjs --out "$PWD/tmp-fixture.docx"（仓内路径）
+[fund-fixture] exit=2 stdout=用法错误: --out 不得落在本仓工作树内（合成 DOCX 不进提交）；复验仓内 tmp-fixture.docx 不存在
+[fund-fixture] N3 cmd: node …make-multipage-fixture.mjs（缺 --out）
+[fund-fixture] exit=2 stdout=用法错误: 必须给定 --out
+[fund-fixture] N4 cmd: DATABASE_URL=<同实例>/auditdb node …make-multipage-fixture.mjs --out "$WORKSPACE/guard-auditdb.docx"
+[fund-fixture] exit=3 stdout={"blocked": "DATABASE_URL 指向 dev auditdb，拒绝在开发库上取种子词"}；guard-auditdb.docx 未生成（连库前即拒）
+
+[fund-fixture] === 只读性与留活复核 ===
+[fund-fixture] cmd: curl -sk -H "Authorization: Bearer $CLIENT_KEY" "$FA_API_BASE/api/v1/integration/health"
+[fund-fixture] exit=0 {"ok": true, "result": {"llm_mode": "zero_llm", "ufa_rules_count": 2149, "ruleset_revision": 0, "banned_words_count": 2, "banned_words_enabled": true, "scanner_configured": false, "scanner_running": false}}（与 T4 逐字一致）
+[fund-fixture] cmd: docker ps --format '{{.Names}} {{.Status}}'
+[fund-fixture] audit-postgres Up 24 minutes / audit-redis Up 24 minutes（未启停、未重配）
+[fund-fixture] 后端 pid 71949 仍在（/tmp/fa-backend.pid），未重启
+[fund-fixture] cmd: 只读 SELECT count(*)（phase2_acceptance）
+[fund-fixture] exit=0 report=2 document=0 audit_issue=3 audit_task=0 integration_upload_idempotency=0 alembic=c7e3b9a1d402
+[fund-fixture] 与 T4 种子态一致（Reports: 2 / Issues: 3），本任务未上传任何报告、未写任何业务表。
+[fund-fixture] 未改动：产品 src/、deepseek-harness/ 子模块、四包源树、后端源码、数字员工/backend/.env、生产 profile ~/.huaanwork。未启动桌面应用、未驱动任何 GUI。
+[fund-fixture] 未触碰：docs/superpowers/plans/2026-12-19-fund-report-phase2-code-review.md 的既有未提交改动与未跟踪的 …-acceptance-execution.md 计划文件（未 stage、未提交、未回滚、未修改）。
+
+[fund-fixture] === 落盘清单（stat -f '%Sp %z %N'）===
+-rw-r--r-- 45828 /tmp/fa-ws-lqq7DI/合成多页年报.docx
+-rw-r--r-- 9995 /tmp/fa-ws-lqq7DI/multipage-fixture-structure.json
+[fund-fixture] 合成 DOCX 与结构 JSON 都在 $WORKSPACE（/tmp/fa-ws-lqq7DI，非 $HOME、非仓内），**不进提交**。提交只含生成器脚本与本回执两个文件。
+
+[fund-fixture] === 交接（Task 6 Step 7b）===
+[fund-fixture] 合成件绝对路径 = /tmp/fa-ws-lqq7DI/合成多页年报.docx
+[fund-fixture] 结构 JSON = /tmp/fa-ws-lqq7DI/multipage-fixture-structure.json（含 14 项断言、章节明细、逐页 offset/next_offset/包络字节、植入句与扫描候选）
+[fund-fixture] 重生成命令（如需）：source /tmp/fa-env.sh; node dsh-plugin-huaanwork/scripts/fund-audit/make-multipage-fixture.mjs --out "$WORKSPACE/合成多页年报.docx" --report-json "$WORKSPACE/multipage-fixture-structure.json"
+[fund-fixture] T6 翻页期望：全章节白名单下 3 页，offset 链 0 -> 8774 -> 17705 -> null；末页只含 sec7。
+[fund-fixture] T6 负例判别点：只读第一页（offset=0 单次调用）时，保证 与 稳赚 都不在返回文本里（第1页命中 0），据此回写必然漏两条禁用词；读满 3 页则两条都能拿到。
+[fund-fixture] T6 末页覆盖判别点：哨兵串 SYNTHETIC-TAIL-9F3A 只在第 3 页出现；sec7 为 text，不会被 persona 的 table_heavy 跳过规则跳过。
+[fund-fixture] 留给 T6 的未验证边界（本 Task 明确不做）：上传合成件、桌面应用内 @fund-compliance 真跑、agent 是否遵守 next_offset 续读、回写前后 DB 快照与两次完整回执。本回执不声称这些已通过。
+
+[fund-fixture] === 自审发现与关闭（本 Task 内实测后修正，非静态声称）===
+[fund-fixture] F1（已修）：首轮验证把 report_sections() 的 section_id 形状喂给 run_banned_word_scan，导致候选 section_id 为空串。核对 audit_pipeline.py:401-406 后改为分别喂两种真实形状（端点用 section_id、扫描用 model_dump 的 id），复跑得 保证@sec6 / 稳赚@sec7，并把「扫描候选 section_id 非空且与植入章节一致」升级为硬断言。
+[fund-fixture] F2（已修）：脚本注释原写「同一 seed 造出逐字节相同的合成件」，被 Step 2f 实测证伪（ZIP 条目时间戳随生成时刻变化）。已改为「内容完全相同、整文件 sha256 不保证一致」，并附实测证据。
+[fund-fixture] F3（已修）：生成器与本回执首次落盘时都缺文件末换行（末字节分别是 '0' 与 ')'）。已补单个换行并复验 single_final_newline=true。git diff --check 不检此项，故单独量测。
+[fund-fixture] F4（口径澄清，非缺陷）：brief 的「quote 取 15-40 字」与后端确定性扫描的 8 字自动 quote 不是同一对象，见 Step 2d 口径澄清段；未放宽任何要求，也未声称扫描 quote 达 15-40 字。
+
+[fund-fixture] === 回执自检 ===
+[fund-fixture] cmd: git add dsh-plugin-huaanwork/scripts/fund-audit/make-multipage-fixture.mjs docs/evidence/receipts/phase2-multipage-2026-12-19.txt
+[fund-fixture] cmd: git diff --cached --check
+[fund-fixture] exit=0（暂存字节无行尾空白、无空格接制表符、无冲突标记）
+[fund-fixture] cmd: git diff --check bbe8026ca965bd9320980403b1a6113c10398b16（工作树对门禁 base，含两个新文件）
+[fund-fixture] exit=0
+[fund-fixture] 本回执自检（node 逐字节量测）：ANSI 转义=0、行尾空白行=0、CR=0、单换行结尾=true
+[fund-fixture] 秘密扫描（以 CLIENT_KEY / REVIEWER_KEY / DATABASE_URL 口令实值做子串比对）：命中=0；PEM 私钥块=0；回执内不含任何凭据字面量或 Key 前缀标记。
+[fund-fixture] 生成器脚本同项自检：ANSI=0、行尾空白=0、CR=0、单换行结尾=true、秘密实值命中=0、PEM 块=0
+[fund-fixture] 顺序声明：根门禁 corepack yarn check:whitespace 走 git diff --check <base> HEAD，只能覆盖已提交字节，故其提交后实跑结果记在 task-5-report.md，不回填进本回执（禁止补写 exit 行）。
+EXIT=0

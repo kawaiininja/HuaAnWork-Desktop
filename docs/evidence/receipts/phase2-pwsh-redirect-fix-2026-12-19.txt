@@ -1,0 +1,431 @@
+Task 1b 回执：修复两份 .ps1 的重定向诊断（T1 实跑暴露的产品缺陷）
+日期：2026-12-19
+分支：feat/fund-report-phase2
+环境：macOS arm64（darwin 27.0.0）／pwsh 7.7.1 Core／Node v22.23.2／vitest 4.1.8
+规格：dsh-plugin-huaanwork/tests/huaanwork-host/fund-audit-automations.spec.ts
+
+================================================================================
+1. 机制与锚点（本机独立实测，复核控制器结论）
+================================================================================
+
+决定变量是 $ErrorActionPreference（两份脚本第 3 行均为 'Stop'），不是传输协议。
+Stop 把 Invoke-WebRequest -MaximumRedirection 0 的非终止错误提升为终止异常，故 catch 触发。
+修复不引入任何传输条件逻辑或传输条件注释。
+
+实测异常安全字段（探针为 /tmp 临时脚本，运行后不留存于仓库；其完整输出逐字嵌入下方，
+证据以本回执为准。探针走真实 HTTPS 302；
+仅打印下列安全字段，全程不读取、不打印、不返回 $_.TargetObject）：
+
+    FullyQualifiedErrorId=MaximumRedirectExceeded,Microsoft.PowerShell.Commands.InvokeWebRequestCommand
+    ExceptionType=System.InvalidOperationException
+    ResponseIsNull=True
+    ExceptionMessage=Operation is not valid due to the current state of the object.
+    MessageMatchesRedirection=False
+    AnchorMatches=True
+    probe-exit=0
+    EXIT=0
+
+结论：
+- FullyQualifiedErrorId 是唯一不依赖语言本地化的锚点（AnchorMatches=True）。
+- Exception.Response 为 null ⇒ 现有 .Response 3xx 分支落空。
+- Exception.Message 不含 redirection（MessageMatchesRedirection=False）⇒ 现有
+  英文-only 正则 '(?i)redirection' 分支落空；中文 Windows 上非终止错误原始消息为
+  「已超过最大重定向计数…」，任何基于消息文本的匹配都不可靠。
+- 故新锚点判定必须前置于两层旧分支；两层旧分支保留为额外防御（未删）。
+
+================================================================================
+2. RED（Step 1–2：先写失败测试，daily-brief 302 此前无覆盖）
+================================================================================
+
+新增用例：'rejects 302 redirects without following in PowerShell daily brief'
+（紧随现有 health 302 用例之后，置于 'shell and PowerShell fallbacks' describe 内）
+端点：/api/v1/integration/brief/daily（核实于 fund-audit-daily-brief.ps1:131）
+泄密守卫：expect(result.stderr).not.toContain('haw_ak_test_only')（保留）
+
+命令：
+    corepack yarn workspace dsh-plugin-huaanwork vitest run \
+      tests/huaanwork-host/fund-audit-automations.spec.ts -t "PowerShell" > /tmp/t1b-red.txt 2>&1
+    echo "EXIT=$?" >> /tmp/t1b-red.txt
+
+实跑输出（完整，去 ANSI 色码；EXIT 行由 $? 直接捕获，zsh 下 PIPESTATUS 为空）：
+
+
+     RUN  v4.1.8 /Users/amonmiao/Downloads/cursor/智能办公平台/HuaAnWork-Desktop/dsh-plugin-huaanwork
+
+     ❯ tests/huaanwork-host/fund-audit-automations.spec.ts (42 tests | 2 failed | 27 skipped) 7235ms
+           ↓ unwraps ok:true result, exits 0 and prints no warning when healthy
+           ↓ exits 1 with the zero-LLM warning when the server is in standard mode
+           ↓ exits 1 with a Chinese warning for llm_mode=standard
+           ↓ exits 1 with a Chinese warning for ufa_rules_count=0
+           ↓ exits 1 with a Chinese warning for scanner stale
+           ↓ exits 1 with a Chinese warning when the server is unreachable
+           ↓ exits 0 with no warning for a legal environment: scanning disabled (scanner_configured=false, scanner_running=false)
+           ↓ exits 0 with no warning for a legal environment: scanner running (scanner_configured=true, scanner_running=true)
+           ↓ turns ok:false envelopes into a sanitized Chinese warning and exit 1
+           ↓ reports plain non-2xx bodies with HTTP status and exit 1
+           ↓ rejects responses larger than 24,576 bytes and exits 1
+           ↓ keeps TLS verification on unless --allow-self-signed-tls was used
+           ↓ fails closed when the credential config permissions are wider than 0600
+           ↓ prefers FUND_AUDIT_CLIENT_CONFIG over .profile-root and fails closed when it is missing
+           ↓ falls back to the platform default profile path when .profile-root is absent
+           ↓ renders the real #12 fields when inside the disclosure window
+           ↓ states that today is outside the disclosure window instead of rendering 0%
+           ↓ explains that the Top list was truncated by the server 24 KiB guard
+           ↓ turns ok:false envelopes into a sanitized Chinese warning and exit 1
+           ↓ clips oversized rendered output to at most 24 KiB without splitting UTF-8 characters
+           ↓ exports getJson with the fixed 20s/24,576 constants and unwraps ok:true result
+           ↓ throws a redacted error with code/error for ok:false envelopes
+           ↓ maps non-2xx, redirects, invalid JSON, missing result envelopes, and oversized bodies to codes
+           ↓ rejects invalid integration paths before any request
+           ↓ rejects untrusted target URLs before DNS lookup or socket connection
+           ↓ enforces pinnedLookup LAN validation when allowLanHostname is true
+           ↓ redacts secrets and clips output tail-safely without splitting UTF-8
+           ✓ ships node-free shell scripts with the mandated SCRIPT_DIR resolution 1ms
+           ✓ ships native-only PowerShell scripts using $PSScriptRoot with redirect, origin, LAN, and permission guards 1ms
+           × rejects 302 redirects without following in PowerShell 637ms
+           × rejects 302 redirects without following in PowerShell daily brief 745ms
+           ✓ passes healthy envelopes and rejects unhealthy envelopes in PowerShell  1958ms
+           ✓ renders daily brief envelopes in PowerShell  1338ms
+           ✓ keeps Node automation sources compatible with Node 18 8ms
+           ✓ runs the shell health check without Node using .profile-root 150ms
+           ✓ fails the shell health check with a Chinese warning on a stale scanner 124ms
+           ✓ renders the shell daily brief out-of-window notice and truncated notice 228ms
+           ✓ fails closed in shell scripts when credential permissions are wider than 0600 97ms
+           ✓ rejects octal, shorthand, integer, hex, and trailing-dot numeric hosts in both shell scripts before curl runs  1104ms
+           ✓ rejects untrusted hosts and non-origin apiBaseUrl in shell scripts before any request 261ms
+           ✓ unwraps only top-level result in shell scripts and rejects 302 redirects without following  499ms
+           ✓ keeps the installed automation scripts present in the profile script directory 68ms
+
+    ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+     FAIL  tests/huaanwork-host/fund-audit-automations.spec.ts > fund audit automation scripts > shell and PowerShell fallbacks > rejects 302 redirects without following in PowerShell
+    AssertionError: expected '基金规则引擎巡检异常：无法连接基金审核服务：Operation is no…' to contain '重定向'
+
+    - Expected
+    + Received
+
+    - 重定向
+    + 基金规则引擎巡检异常：无法连接基金审核服务：Operation is not valid due to the current state of the object.
+    +
+
+     ❯ tests/huaanwork-host/fund-audit-automations.spec.ts:941:31
+        939|         const result = await runPwsh(join(profile, 'scripts', 'fund-au…
+        940|         expect(result.status).toBe(1)
+        941|         expect(result.stderr).toContain('重定向')
+           |                               ^
+        942|         expect(mock.requests.map(r => r.url)).toEqual(['/api/v1/integr…
+        943|       } finally {
+
+    ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+     FAIL  tests/huaanwork-host/fund-audit-automations.spec.ts > fund audit automation scripts > shell and PowerShell fallbacks > rejects 302 redirects without following in PowerShell daily brief
+    AssertionError: expected '披露期每日审核简报异常：无法连接基金审核服务：Operation is n…' to contain '重定向'
+
+    - Expected
+    + Received
+
+    - 重定向
+    + 披露期每日审核简报异常：无法连接基金审核服务：Operation is not valid due to the current state of the object.
+    +
+
+     ❯ tests/huaanwork-host/fund-audit-automations.spec.ts:961:31
+        959|         const result = await runPwsh(join(profile, 'scripts', 'fund-au…
+        960|         expect(result.status).toBe(1)
+        961|         expect(result.stderr).toContain('重定向')
+           |                               ^
+        962|         expect(result.stderr).not.toContain('haw_ak_test_only')
+        963|         expect(mock.requests.map(r => r.url)).toEqual(['/api/v1/integr…
+
+    ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+
+
+     Test Files  1 failed (1)
+          Tests  2 failed | 13 passed | 27 skipped (42)
+       Start at  15:06:26
+       Duration  7.67s (transform 40ms, setup 0ms, import 344ms, tests 7.24s, environment 0ms)
+
+    EXIT=1
+
+预期符合：EXIT=1；health 与 daily-brief 两条 302 用例均因 stderr 不含「重定向」而 FAIL，
+实收文案为误报的「无法连接基金审核服务：Operation is not valid due to the current state of the object.」。
+计数 42 = 原 41 + 新增 1。
+
+================================================================================
+3. 修复（Step 3）
+================================================================================
+
+两份脚本 catch 块最前面插入基于 FullyQualifiedErrorId 的判定（先于 .Response 与 message 分支）。
+health-check 用 Fail-Health，daily-brief 用 Fail-Brief，其余逐字相同：
+
+    if ($_.FullyQualifiedErrorId -match '^MaximumRedirectExceeded,') {
+      Fail-Health '服务端返回重定向响应，已拒绝跟随'
+    }
+
+- fund-audit-health-check.ps1：catch 于 :118，新判定 :123-125，.Response 分支保留于 :126。
+- fund-audit-daily-brief.ps1：catch 于 :143，新判定 :148-150，.Response 分支保留于 :151。
+- $detail 仍只取 Sanitize-Text ([string]$_.Exception.Message)（health :133／brief :158）。
+- dsh-plugin-huaanwork/scripts/fund-audit/ 内无任何 TargetObject 引用（grep 结果 NONE）。
+- 三个代码文件纯新增 35 行、0 删除（health +7／brief +7／spec +21）；未改 firstLine/lastLine，
+  未引入 CRLF（文件仍 UTF-8 BOM + LF），X1 未触碰。
+
+================================================================================
+4. GREEN（Step 4：全规格文件）
+================================================================================
+
+命令：
+    corepack yarn workspace dsh-plugin-huaanwork vitest run \
+      tests/huaanwork-host/fund-audit-automations.spec.ts > /tmp/t1b-green.txt 2>&1
+    echo "EXIT=$?" >> /tmp/t1b-green.txt
+
+实跑输出（完整，去 ANSI 色码）：
+
+
+     RUN  v4.1.8 /Users/amonmiao/Downloads/cursor/智能办公平台/HuaAnWork-Desktop/dsh-plugin-huaanwork
+
+     ✓ tests/huaanwork-host/fund-audit-automations.spec.ts (42 tests) 10137ms
+           ✓ prefers FUND_AUDIT_CLIENT_CONFIG over .profile-root and fails closed when it is missing  332ms
+           ✓ rejects 302 redirects without following in PowerShell  628ms
+           ✓ rejects 302 redirects without following in PowerShell daily brief  627ms
+           ✓ passes healthy envelopes and rejects unhealthy envelopes in PowerShell  1937ms
+           ✓ renders daily brief envelopes in PowerShell  1342ms
+           ✓ rejects octal, shorthand, integer, hex, and trailing-dot numeric hosts in both shell scripts before curl runs  1104ms
+           ✓ unwraps only top-level result in shell scripts and rejects 302 redirects without following  506ms
+
+     Test Files  1 passed (1)
+          Tests  42 passed (42)
+       Start at  15:07:07
+       Duration  10.56s (transform 74ms, setup 0ms, import 332ms, tests 10.14s, environment 0ms)
+
+    EXIT=0
+
+预期符合：EXIT=0，42 passed / 0 skipped（原 41 + 新增 1），输出无杂音（无 warning／无 skipped）。
+
+================================================================================
+5. 变异反证（Step 5：证明修复真承重）
+================================================================================
+
+5a. 变异：把两份脚本新插入的 FullyQualifiedErrorId 判定三行临时注释掉
+    （标记 # MUTATION-PROOF-TEMP），两层旧分支原样保留。
+
+命令：
+    corepack yarn workspace dsh-plugin-huaanwork vitest run \
+      tests/huaanwork-host/fund-audit-automations.spec.ts \
+      -t "302 redirects without following in PowerShell" > /tmp/t1b-mutation.txt 2>&1
+    echo "EXIT=$?" >> /tmp/t1b-mutation.txt
+
+实跑输出（完整，去 ANSI 色码）：
+
+
+     RUN  v4.1.8 /Users/amonmiao/Downloads/cursor/智能办公平台/HuaAnWork-Desktop/dsh-plugin-huaanwork
+
+     ❯ tests/huaanwork-host/fund-audit-automations.spec.ts (42 tests | 2 failed | 40 skipped) 1294ms
+           ↓ unwraps ok:true result, exits 0 and prints no warning when healthy
+           ↓ exits 1 with the zero-LLM warning when the server is in standard mode
+           ↓ exits 1 with a Chinese warning for llm_mode=standard
+           ↓ exits 1 with a Chinese warning for ufa_rules_count=0
+           ↓ exits 1 with a Chinese warning for scanner stale
+           ↓ exits 1 with a Chinese warning when the server is unreachable
+           ↓ exits 0 with no warning for a legal environment: scanning disabled (scanner_configured=false, scanner_running=false)
+           ↓ exits 0 with no warning for a legal environment: scanner running (scanner_configured=true, scanner_running=true)
+           ↓ turns ok:false envelopes into a sanitized Chinese warning and exit 1
+           ↓ reports plain non-2xx bodies with HTTP status and exit 1
+           ↓ rejects responses larger than 24,576 bytes and exits 1
+           ↓ keeps TLS verification on unless --allow-self-signed-tls was used
+           ↓ fails closed when the credential config permissions are wider than 0600
+           ↓ prefers FUND_AUDIT_CLIENT_CONFIG over .profile-root and fails closed when it is missing
+           ↓ falls back to the platform default profile path when .profile-root is absent
+           ↓ renders the real #12 fields when inside the disclosure window
+           ↓ states that today is outside the disclosure window instead of rendering 0%
+           ↓ explains that the Top list was truncated by the server 24 KiB guard
+           ↓ turns ok:false envelopes into a sanitized Chinese warning and exit 1
+           ↓ clips oversized rendered output to at most 24 KiB without splitting UTF-8 characters
+           ↓ exports getJson with the fixed 20s/24,576 constants and unwraps ok:true result
+           ↓ throws a redacted error with code/error for ok:false envelopes
+           ↓ maps non-2xx, redirects, invalid JSON, missing result envelopes, and oversized bodies to codes
+           ↓ rejects invalid integration paths before any request
+           ↓ rejects untrusted target URLs before DNS lookup or socket connection
+           ↓ enforces pinnedLookup LAN validation when allowLanHostname is true
+           ↓ redacts secrets and clips output tail-safely without splitting UTF-8
+           ↓ ships node-free shell scripts with the mandated SCRIPT_DIR resolution
+           ↓ ships native-only PowerShell scripts using $PSScriptRoot with redirect, origin, LAN, and permission guards
+           × rejects 302 redirects without following in PowerShell 644ms
+           × rejects 302 redirects without following in PowerShell daily brief 634ms
+           ↓ passes healthy envelopes and rejects unhealthy envelopes in PowerShell
+           ↓ renders daily brief envelopes in PowerShell
+           ↓ keeps Node automation sources compatible with Node 18
+           ↓ runs the shell health check without Node using .profile-root
+           ↓ fails the shell health check with a Chinese warning on a stale scanner
+           ↓ renders the shell daily brief out-of-window notice and truncated notice
+           ↓ fails closed in shell scripts when credential permissions are wider than 0600
+           ↓ rejects octal, shorthand, integer, hex, and trailing-dot numeric hosts in both shell scripts before curl runs
+           ↓ rejects untrusted hosts and non-origin apiBaseUrl in shell scripts before any request
+           ↓ unwraps only top-level result in shell scripts and rejects 302 redirects without following
+           ↓ keeps the installed automation scripts present in the profile script directory
+
+    ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+     FAIL  tests/huaanwork-host/fund-audit-automations.spec.ts > fund audit automation scripts > shell and PowerShell fallbacks > rejects 302 redirects without following in PowerShell
+    AssertionError: expected '基金规则引擎巡检异常：无法连接基金审核服务：Operation is no…' to contain '重定向'
+
+    - Expected
+    + Received
+
+    - 重定向
+    + 基金规则引擎巡检异常：无法连接基金审核服务：Operation is not valid due to the current state of the object.
+    +
+
+     ❯ tests/huaanwork-host/fund-audit-automations.spec.ts:941:31
+        939|         const result = await runPwsh(join(profile, 'scripts', 'fund-au…
+        940|         expect(result.status).toBe(1)
+        941|         expect(result.stderr).toContain('重定向')
+           |                               ^
+        942|         expect(mock.requests.map(r => r.url)).toEqual(['/api/v1/integr…
+        943|       } finally {
+
+    ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+     FAIL  tests/huaanwork-host/fund-audit-automations.spec.ts > fund audit automation scripts > shell and PowerShell fallbacks > rejects 302 redirects without following in PowerShell daily brief
+    AssertionError: expected '披露期每日审核简报异常：无法连接基金审核服务：Operation is n…' to contain '重定向'
+
+    - Expected
+    + Received
+
+    - 重定向
+    + 披露期每日审核简报异常：无法连接基金审核服务：Operation is not valid due to the current state of the object.
+    +
+
+     ❯ tests/huaanwork-host/fund-audit-automations.spec.ts:961:31
+        959|         const result = await runPwsh(join(profile, 'scripts', 'fund-au…
+        960|         expect(result.status).toBe(1)
+        961|         expect(result.stderr).toContain('重定向')
+           |                               ^
+        962|         expect(result.stderr).not.toContain('haw_ak_test_only')
+        963|         expect(mock.requests.map(r => r.url)).toEqual(['/api/v1/integr…
+
+    ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+
+
+     Test Files  1 failed (1)
+          Tests  2 failed | 40 skipped (42)
+       Start at  15:07:43
+       Duration  1.72s (transform 33ms, setup 0ms, import 335ms, tests 1.29s, environment 0ms)
+
+    EXIT=1
+
+结果：精确转红 —— 2 failed | 40 skipped (42)，红的正是 health 与 daily-brief 两条
+PowerShell 302 用例，断言与 RED 阶段完全一致（stderr 误报「无法连接」）。
+这证明保留的两层旧分支对本场景确实无效，新锚点判定是唯一承重层。
+
+5b. 还原：从修复态备份逐字节还原，SHA-256 双向核对一致，变异标记零残留。
+
+    11dd4babbda878ccac824c140717248fabc37977948d9d7d9119c0ebe5f00e5f  fund-audit-health-check.ps1
+    7adfae0c2e368ff188886a1025dbdb86311769c2cbf5cf72e30f1e6026779d47  fund-audit-daily-brief.ps1
+    grep -rn "MUTATION-PROOF-TEMP" dsh-plugin-huaanwork/scripts/fund-audit/
+    -> 无匹配（grep exit 1），变异标记零残留
+
+还原后重跑取绿（全新捕获，非回填）：
+    corepack yarn workspace dsh-plugin-huaanwork vitest run \
+      tests/huaanwork-host/fund-audit-automations.spec.ts > /tmp/t1b-restore-green.txt 2>&1
+    echo "EXIT=$?" >> /tmp/t1b-restore-green.txt
+
+
+     RUN  v4.1.8 /Users/amonmiao/Downloads/cursor/智能办公平台/HuaAnWork-Desktop/dsh-plugin-huaanwork
+
+     ✓ tests/huaanwork-host/fund-audit-automations.spec.ts (42 tests) 9937ms
+           ✓ prefers FUND_AUDIT_CLIENT_CONFIG over .profile-root and fails closed when it is missing  330ms
+           ✓ rejects 302 redirects without following in PowerShell  610ms
+           ✓ rejects 302 redirects without following in PowerShell daily brief  607ms
+           ✓ passes healthy envelopes and rejects unhealthy envelopes in PowerShell  1961ms
+           ✓ renders daily brief envelopes in PowerShell  1365ms
+           ✓ rejects octal, shorthand, integer, hex, and trailing-dot numeric hosts in both shell scripts before curl runs  959ms
+           ✓ unwraps only top-level result in shell scripts and rejects 302 redirects without following  452ms
+
+     Test Files  1 passed (1)
+          Tests  42 passed (42)
+       Start at  15:07:54
+       Duration  10.39s (transform 77ms, setup 0ms, import 355ms, tests 9.94s, environment 0ms)
+
+    EXIT=0
+
+结果：EXIT=0，42 passed / 0 skipped。红→绿→变异红→还原绿，四态齐全。
+
+================================================================================
+6. 独立真 302 探针（不依赖 vitest 断言的旁证）
+================================================================================
+
+探针为 /tmp 临时脚本（运行后不留存于仓库，完整输出逐字嵌入下方）：
+真实自签 HTTPS 302 服务 + 真实安装器落盘 profile + 真实 pwsh 执行。
+仅打印 exit／stderr／请求 URL 列表与布尔判定；stderr 打印前对密钥做兜底脱敏；
+全程不读取、不打印异常 TargetObject。
+
+    === health-check ===
+    exit=1
+    stderr="基金规则引擎巡检异常：服务端返回重定向响应，已拒绝跟随"
+    requests=["/api/v1/integration/health"]
+    redirect-followed=false
+    key-leaked-in-stderr=false
+    key-leaked-in-stdout=false
+    path-ok=true
+    === daily-brief ===
+    exit=1
+    stderr="披露期每日审核简报异常：服务端返回重定向响应，已拒绝跟随"
+    requests=["/api/v1/integration/brief/daily"]
+    redirect-followed=false
+    key-leaked-in-stderr=false
+    key-leaked-in-stdout=false
+    path-ok=true
+    EXIT=0
+
+两份脚本均：exit=1、给出正确中文重定向诊断、只收到一次正确端点请求、
+未跟随重定向（redirect-followed=false）、stderr/stdout 均无明文密钥。
+
+================================================================================
+7. 安全不变量与泄密守卫
+================================================================================
+
+- fail-closed 未削弱：exit 1 + 未跟随重定向，两条 302 用例均断言
+  mock.requests 恰为单一正确端点（health /api/v1/integration/health、
+  brief /api/v1/integration/brief/daily）。缺陷是诊断文案错误，不是安全绕过。
+- 泄密硬约束：异常 TargetObject 含明文 Authorization: Bearer <apiKey>，而
+  Sanitize-Text 只覆盖 Exception.Message。本次修复未新增任何 TargetObject 输出路径；
+  $detail 仍只取 Sanitize-Text ([string]$_.Exception.Message)。
+- 新用例保留 not.toContain('haw_ak_test_only') 泄密守卫；探针另测 stdout 亦无密钥。
+
+================================================================================
+7b. 旁路规格回归（另一处 .ps1 消费者，防连带破坏）
+================================================================================
+
+fund-audit-installer.spec.ts 亦引用两份 .ps1（仅断言落盘存在性与命令路径字符串，
+不断言脚本内容／字节数），故本次纯新增不影响它。实跑复核：
+
+    corepack yarn workspace dsh-plugin-huaanwork vitest run \
+      tests/huaanwork-host/fund-audit-installer.spec.ts > /tmp/t1b-installer.txt 2>&1
+    echo "EXIT=$?" >> /tmp/t1b-installer.txt
+
+
+     RUN  v4.1.8 /Users/amonmiao/Downloads/cursor/智能办公平台/HuaAnWork-Desktop/dsh-plugin-huaanwork
+
+     ✓ tests/huaanwork-host/fund-audit-installer.spec.ts (46 tests) 4003ms
+
+     Test Files  1 passed (1)
+          Tests  46 passed (46)
+       Start at  15:10:58
+       Duration  4.19s (transform 67ms, setup 0ms, import 98ms, tests 4.00s, environment 0ms)
+
+    EXIT=0
+
+结果：EXIT=0，46 passed。全量根门禁仍由 Task 9 负责，本任务未跑。
+
+================================================================================
+8. 变更文件（4 个，仅暂存这 4 个）
+================================================================================
+
+M  dsh-plugin-huaanwork/scripts/fund-audit/fund-audit-health-check.ps1   (+7)
+M  dsh-plugin-huaanwork/scripts/fund-audit/fund-audit-daily-brief.ps1    (+7)
+M  dsh-plugin-huaanwork/tests/huaanwork-host/fund-audit-automations.spec.ts (+21)
+A  docs/evidence/receipts/phase2-pwsh-redirect-fix-2026-12-19.txt        (本回执)
+
+未触碰：产品 src/、deepseek-harness/、firstLine/lastLine 与 X1（CRLF，Owner 裁定 R5 无 Windows 真机）。
+未暂存／未修改既有未提交改动 docs/superpowers/plans/2026-12-19-fund-report-phase2-code-review.md，
+未暂存未跟踪计划 docs/superpowers/plans/2026-12-19-fund-report-phase2-acceptance-execution.md。
+本任务只跑聚焦规格文件；全量根门禁由 Task 9 负责。

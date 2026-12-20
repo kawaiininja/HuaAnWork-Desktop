@@ -1,0 +1,75 @@
+
+[1m[30m[46m RUN [49m[39m[22m [36mv4.1.8 [39m[90m/Users/amonmiao/Downloads/cursor/智能办公平台/HuaAnWork-Desktop/dsh-plugin-huaanwork[39m
+
+ [31m❯[39m tests/huaanwork-host/fund-audit-automations.spec.ts [2m([22m[2m41 tests[22m[2m | [22m[31m1 failed[39m[2m)[22m[33m 10162[2mms[22m[39m
+       [32m✓[39m unwraps ok:true result, exits 0 and prints no warning when healthy[32m 156[2mms[22m[39m
+       [32m✓[39m exits 1 with the zero-LLM warning when the server is in standard mode[32m 145[2mms[22m[39m
+       [32m✓[39m exits 1 with a Chinese warning for llm_mode=standard[32m 140[2mms[22m[39m
+       [32m✓[39m exits 1 with a Chinese warning for ufa_rules_count=0[32m 152[2mms[22m[39m
+       [32m✓[39m exits 1 with a Chinese warning for scanner stale[32m 147[2mms[22m[39m
+       [32m✓[39m exits 1 with a Chinese warning when the server is unreachable[32m 140[2mms[22m[39m
+       [32m✓[39m exits 0 with no warning for a legal environment: scanning disabled (scanner_configured=false, scanner_running=false)[32m 136[2mms[22m[39m
+       [32m✓[39m exits 0 with no warning for a legal environment: scanner running (scanner_configured=true, scanner_running=true)[32m 140[2mms[22m[39m
+       [32m✓[39m turns ok:false envelopes into a sanitized Chinese warning and exit 1[32m 141[2mms[22m[39m
+       [32m✓[39m reports plain non-2xx bodies with HTTP status and exit 1[32m 143[2mms[22m[39m
+       [32m✓[39m rejects responses larger than 24,576 bytes and exits 1[32m 143[2mms[22m[39m
+       [32m✓[39m keeps TLS verification on unless --allow-self-signed-tls was used[32m 140[2mms[22m[39m
+       [32m✓[39m fails closed when the credential config permissions are wider than 0600[32m 131[2mms[22m[39m
+       [33m[2m✓[22m[39m prefers FUND_AUDIT_CLIENT_CONFIG over .profile-root and fails closed when it is missing [33m 342[2mms[22m[39m
+       [32m✓[39m falls back to the platform default profile path when .profile-root is absent[32m 144[2mms[22m[39m
+       [32m✓[39m renders the real #12 fields when inside the disclosure window[32m 141[2mms[22m[39m
+       [32m✓[39m states that today is outside the disclosure window instead of rendering 0%[32m 141[2mms[22m[39m
+       [32m✓[39m explains that the Top list was truncated by the server 24 KiB guard[32m 141[2mms[22m[39m
+       [32m✓[39m turns ok:false envelopes into a sanitized Chinese warning and exit 1[32m 142[2mms[22m[39m
+       [32m✓[39m clips oversized rendered output to at most 24 KiB without splitting UTF-8 characters[32m 149[2mms[22m[39m
+       [32m✓[39m exports getJson with the fixed 20s/24,576 constants and unwraps ok:true result[32m 14[2mms[22m[39m
+       [32m✓[39m throws a redacted error with code/error for ok:false envelopes[32m 11[2mms[22m[39m
+       [32m✓[39m maps non-2xx, redirects, invalid JSON, missing result envelopes, and oversized bodies to codes[32m 19[2mms[22m[39m
+       [32m✓[39m rejects invalid integration paths before any request[32m 7[2mms[22m[39m
+       [32m✓[39m rejects untrusted target URLs before DNS lookup or socket connection[32m 8[2mms[22m[39m
+       [32m✓[39m enforces pinnedLookup LAN validation when allowLanHostname is true[32m 16[2mms[22m[39m
+       [32m✓[39m redacts secrets and clips output tail-safely without splitting UTF-8[32m 7[2mms[22m[39m
+       [32m✓[39m ships node-free shell scripts with the mandated SCRIPT_DIR resolution[32m 0[2mms[22m[39m
+       [32m✓[39m ships native-only PowerShell scripts using $PSScriptRoot with redirect, origin, LAN, and permission guards[32m 1[2mms[22m[39m
+[31m       [31m×[31m rejects 302 redirects without following in PowerShell[39m[33m 1013[2mms[22m[39m
+       [33m[2m✓[22m[39m passes healthy envelopes and rejects unhealthy envelopes in PowerShell [33m 2059[2mms[22m[39m
+       [33m[2m✓[22m[39m renders daily brief envelopes in PowerShell [33m 1333[2mms[22m[39m
+       [32m✓[39m keeps Node automation sources compatible with Node 18[32m 7[2mms[22m[39m
+       [32m✓[39m runs the shell health check without Node using .profile-root[32m 153[2mms[22m[39m
+       [32m✓[39m fails the shell health check with a Chinese warning on a stale scanner[32m 123[2mms[22m[39m
+       [32m✓[39m renders the shell daily brief out-of-window notice and truncated notice[32m 229[2mms[22m[39m
+       [32m✓[39m fails closed in shell scripts when credential permissions are wider than 0600[32m 95[2mms[22m[39m
+       [33m[2m✓[22m[39m rejects octal, shorthand, integer, hex, and trailing-dot numeric hosts in both shell scripts before curl runs [33m 1166[2mms[22m[39m
+       [32m✓[39m rejects untrusted hosts and non-origin apiBaseUrl in shell scripts before any request[32m 258[2mms[22m[39m
+       [33m[2m✓[22m[39m unwraps only top-level result in shell scripts and rejects 302 redirects without following [33m 502[2mms[22m[39m
+       [32m✓[39m keeps the installed automation scripts present in the profile script directory[32m 70[2mms[22m[39m
+
+[31m⎯⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Tests 1 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[41m[1m FAIL [22m[49m tests/huaanwork-host/fund-audit-automations.spec.ts[2m > [22mfund audit automation scripts[2m > [22mshell and PowerShell fallbacks[2m > [22mrejects 302 redirects without following in PowerShell
+[31m[1mAssertionError[22m: expected '基金规则引擎巡检异常：无法连接基金审核服务：Operation is no…' to contain '重定向'[39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 重定向[39m
+[31m+ 基金规则引擎巡检异常：无法连接基金审核服务：Operation is not valid due to the current state of the object.[39m
+[31m+[39m
+
+[36m [2m❯[22m tests/huaanwork-host/fund-audit-automations.spec.ts:[2m941:31[22m[39m
+    [90m939|[39m         const result = await runPwsh(join(profile, 'scripts', 'fund-au…
+    [90m940|[39m         [34mexpect[39m(result[33m.[39mstatus)[33m.[39m[34mtoBe[39m([34m1[39m)
+    [90m941|[39m         [34mexpect[39m(result[33m.[39mstderr)[33m.[39m[34mtoContain[39m([32m'重定向'[39m)
+    [90m   |[39m                               [31m^[39m
+    [90m942|[39m         expect(mock.requests.map(r => r.url)).toEqual(['/api/v1/integr…
+    [90m943|[39m       } [35mfinally[39m {
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯[22m[39m
+
+
+[2m Test Files [22m [1m[31m1 failed[39m[22m[90m (1)[39m
+[2m      Tests [22m [1m[31m1 failed[39m[22m[2m | [22m[1m[32m40 passed[39m[22m[90m (41)[39m
+[2m   Start at [22m 14:56:19
+[2m   Duration [22m 10.64s[2m (transform 77ms, setup 0ms, import 373ms, tests 10.16s, environment 0ms)[22m
+
+EXIT=1

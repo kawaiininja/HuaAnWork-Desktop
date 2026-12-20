@@ -1,0 +1,235 @@
+[fund-kb] Task 8 KB 语料导出、目录挂载、回合冻结与 kb_search 命中取证 2026-12-19
+[fund-kb] 判据裁定 R6（Owner）：本机语料只有 memory/confirmed 现有 2 条（审文角色画像、跨期勾稽口径），**不是法规条文**。故「fund-compliance 能 kb_search 命中法规条文并据此给出依据」这一判据**不成立/空转（VACUOUS，NOT MET）**，本回执按 R6 如实登记，绝不写成 PASS。已验的是链路本身：导出 → 目录挂载 → 回合冻结 → kb_search → 引用落盘。
+[fund-kb] 口径 R1：本回执一切结论仅限本机本次运行的实测字节与实测响应，不含静态推断冒充实跑。
+[fund-kb] 口径 R3：外部模型 + 真实报告是 Owner 对规格第 31 行的显式 override，本 Task 的真机模型运行按该 override 执行。
+[fund-kb] 口径 R5：无 Windows 机器，一切结论仅限本机 macOS（darwin arm64），不声称跨机验收。
+[fund-kb] 口径 R7：GUI 操作走「CDP 同源等价路径」——用渲染进程内同源 fetch 调产品自己的 route，或用 CDP 触发真实 DOM 点击；**不是人类 GUI 验收**。逐项偏差在下方「路径与偏差」段列明。
+[fund-kb] 安全口径：本回执与提交不含任何 API Key/token/JWT/私钥/DB 口令实值，不含报告正文、quote 原文、模型回答原文。引用切片只记 relPath/sha256/ordinal/locator/searchMode 与 excerpt 字符数。
+[fund-kb] 环境：platform=darwin arm64 node=v24.22.1；Electron pid=81584 CDP=127.0.0.1:9333；后端 pid=97060 https://127.0.0.1:8443（自签 TLS，llm_mode=zero_llm）
+[fund-kb] 【T9 就地更正（2026-12-19）：上行 node=v24.22.1 **属误记**，实测为 **v22.23.2**（/opt/homebrew/bin/node）。控制器已证 source /tmp/fa-env.sh 前后 node 版本一致，且本回执下一行声明每次 Bash 调用均先 source，故这不是「不可知的历史值」而是记载错误。原文按忠实日志约定保留不改写，只就地加注；**不改任何判定、不补写任何 exit 行**。】
+[fund-kb] DSH_HOME=/tmp/fa-home-KLMPKM profile=/tmp/fa-home-KLMPKM/profiles/desktop（realpath /private/tmp/...）；验收库=phase2_acceptance，全程未连 dev auditdb，未改后端源码/.env
+[fund-kb] 每次 Bash 调用均先 source /tmp/fa-env.sh（0600，幂等）；退出码一律 $? 直取（zsh 下 PIPESTATUS 为空）。
+
+[fund-kb] === Step 0: 自签 admin 凭证（T4 两把 Key 都导不了 KB）===
+[fund-kb] 依据：api_key_service.py SCOPE_MIN_LEVEL memory:read=3；reviewer 等级 2、auditor 等级 1，故 T4 的 CLIENT_KEY/REVIEWER_KEY 均无权导出。
+[fund-kb] cmd: <backend>/.venv/bin/python /tmp/fa-sign-admin.py（POST /api/auth/login → POST /api/admin/api-keys）
+[fund-kb] **请求形状内联（M8：/tmp 脚本易失，形状必须耐久；一切实值不入回执）**：
+[fund-kb]   0) TLS：自签证书，验收专用 ssl.create_default_context() 后置 check_hostname=False、verify_mode=ssl.CERT_NONE；BASE 取环境变量 FA_API_BASE（本次=https://127.0.0.1:8443）；超时 30s。
+[fund-kb]   1) POST {BASE}/api/auth/login，Header Content-Type: application/json，body={"username":<admin 用户名>,"password":<口令，不入回执>} → 200，取 resp.access_token（JWT，值不入回执）与 resp.user{id,username,role}；本次 role=admin。
+[fund-kb]   2) POST {BASE}/api/admin/api-keys，Header Content-Type: application/json + Authorization: Bearer <上一步 JWT>，body={"user_id":<user.id>,"name":"phase2-acceptance-kb-admin","scopes":["memory:read"]} → 200。
+[fund-kb]   3) 响应含 raw_key / key_hash / key_prefix：**只把去掉 raw_key、key_hash 的元数据打印**，key_prefix 一律替换为 "haw_ak_<redacted>"；实值只写进 0600 临时文件。
+[fund-kb]   4) 导出器凭证文件形状（/tmp/fa-admin-client.json，os.open(...,0o600) 写入后再 chmod 0600）：{"apiBaseUrl":<纯 origin>,"apiKey":<raw_key，不入回执>,"timeoutMs":30000,"allowSelfSignedTls":true,"allowLanHostname":false,"role":"admin"}。文件名**不得**是 fund-audit-reviewer.json（导出器 REVIEWER_CONFIG_REJECTED 守卫）。
+[fund-kb]   5) 等级依据（只读核源）：api_key_service.py SCOPE_MIN_LEVEL 里 memory:read=3；reviewer=2、auditor=1 ⇒ 必须 admin 才能导出。
+[fund-kb] exit=0；LOGIN_HTTP=200 role=admin；ISSUE_HTTP=200
+[fund-kb] 新 Key 元数据（无实值）：id=fac28783-8132-40aa-8a7a-42ee18e8820b name=phase2-acceptance-kb-admin scopes=["memory:read"] user_id=00000000-0000-0000-0000-000000000001 username=admin
+[fund-kb] created_at=2026-12-19T11:54:11.787164+00:00 expires_at=2027-03-19T11:54:11.791992+00:00 revoked_at=null last_used_at=null
+[fund-kb] 凭证落盘：/tmp/fa-admin-client.json mode=0o600 role=admin apiBaseUrl=https://127.0.0.1:8443（纯 origin）allowSelfSignedTls=true allowLanHostname=false timeoutMs=30000
+[fund-kb] 文件名不是 fund-audit-reviewer.json（导出器 REVIEWER_CONFIG_REJECTED 守卫）；未写入 profile、未进提交、未打印实值。
+
+[fund-kb] === Step 1: 导出器实跑（四参数全给）===
+[fund-kb] cmd: source /tmp/fa-env.sh; mkdir -p /tmp/fa-regulations; NO_COLOR=1 node dsh-plugin-huaanwork/scripts/fund-audit/export-kb-corpus.mjs --profile-dir "$DSH_HOME/profiles/desktop" --admin-config /tmp/fa-admin-client.json --regulations-dir /tmp/fa-regulations --output-dir /tmp/fa-kb-corpus
+[fund-kb] exit=0；stderr 字节=0；stdout 行数=6；输出目录运行前不存在（OUTPUT_DIR_ABSENT），/tmp/fa-regulations 本次新建且为空
+[fund-kb] stdout 末行逐字：提示：把输出目录挂载为 HuaAnWork 知识库是操作者动作（使用既有知识库功能导入）；导出器不会自动挂载或改写知识库状态。
+[fund-kb] stdout 计数行：记忆文件：2 条（manifest.json；complete:true）／法规文件：0 个（仅 .md/.txt/.pdf，只读复制到 regulations/）
+[fund-kb] 落盘文件名（服务端 name 逐字，未加后缀未改标题）：
+[fund-kb]   1) 2026-08-17-审文角色画像-身份定位-经验技能-擅长领域与能力边界.md bytes=5060 sha256=9ce67814f9a5694476bdb17ac5eb7964b2df553c6a1b31549724792bf6bc3b15
+[fund-kb]   2) 2026-08-18-040038-基准累计列口径断裂-跨期勾稽623-625归因.md bytes=3893 sha256=3fbf48472b00c99ae57150fb55451a94bdce26c74140384b2a846dab5beedeed
+[fund-kb]   3) manifest.json bytes=658 sha256=3f92d04021aad6b32df5abf008334436ec0d0bdf121b698515538ace6200905a
+[fund-kb] manifest.json：complete=true cursor=null items=2；每项 {name,file,content_sha256}，file==name。
+[fund-kb] 独立复核（自算 sha256 与 manifest 比对）：两条 match=true（导出器写后自校之外再复算一次）。
+[fund-kb] complete:false / P1B-M13 警告本次**未触发**（无 MEMORY_ITEM_TOO_LARGE / RESPONSE_TOO_LARGE）；不声称已验证该失败分支。
+[fund-kb] 语料性质实测：两条均为角色画像与数据勾稽归因笔记，非法规条文；regulations/ 子目录未生成（源目录为空，复制 0 个）。
+
+[fund-kb] === Step 2: 目录级挂载（产品自有 route，非逐文件导入）===
+[fund-kb] 路径：CDP 渲染进程同源 fetch POST /huaanwork/knowledge/create（= KnowledgeBaseView.tsx:951 的 rpcCall("knowledge.create")，api.ts:92 映射），偏差=绕过原生「选择文件夹」NSOpenPanel，直接给 sourceDir。
+[fund-kb] 挂载前 GET /huaanwork/knowledge/list → status=200 knowledgeBases=0（本机原无任何知识库）
+[fund-kb] request={name:"Phase2 基金语料（memory/confirmed 2 条）", sourceDir:"/tmp/fa-kb-corpus", autoOrganize:false}
+[fund-kb] response status=200 knowledgeBase={id:27dfee38-adad-49c3-bfc7-2348176feecb, sourceDir:"/private/tmp/fa-kb-corpus", autoOrganize:false, watchPaused:false, createdAt:"2026-12-19T11:56:21.123Z"}
+[fund-kb] sourceDir 与 profile 不重叠（knowledge/paths.ts:322 守卫未触发）；autoOrganize=false 是显式选择（避免 organizer 另起模型运行），已披露。
+[fund-kb] POST /huaanwork/knowledge/sync {id} → status=200 {accepted:true} at=2026-12-19T11:56:21.179Z
+[fund-kb] GET /huaanwork/knowledge/docs?id=... → status=200 total=3，三份 status=indexed、statusReason=null、extractMode=text：
+[fund-kb]   docId=d0b77e52-4524-456b-9039-b8c86720bf7e relPath=2026-08-17-审文角色画像-身份定位-经验技能-擅长领域与能力边界.md format=md size=5060 chunkCount=12 sha256=9ce67814...3b15
+[fund-kb]   docId=b958b281-eee6-457a-9f12-3844ae09a1f2 relPath=2026-08-18-040038-基准累计列口径断裂-跨期勾稽623-625归因.md format=md size=3893 chunkCount=7 sha256=3fbf4847...deed
+[fund-kb]   docId=aee59772-592b-4f7c-bc12-d0466ea775f1 relPath=manifest.json format=json size=658 chunkCount=1 sha256=3f92d040...905a
+[fund-kb] 三份 extractConfigHash 同为 38f390414103f6e5cca483661fab26b2ab8c12ccd86c389740a2c6494822d5f6；docs.sha256 与 manifest.content_sha256 逐条对齐（manifest.json 自身按整文件 sha 记）。
+[fund-kb] 索引完成时刻 updatedAt=1797681381172/174/175（2026-12-19T11:56:21Z），.md 走文本抽取白名单（extractors/text.ts:19）。
+
+[fund-kb] === Step 3: 回合冻结（机制级，三组独立实测）===
+[fund-kb] 观测手段：CDP 在渲染进程临时包一层 window.fetch，只记录 /huaanwork/session/send、session/knowledge/set、session/new、knowledge/* 的 URL 与请求体（不改产品 src）。取证后已移除，见「副作用与偏差」。
+[fund-kb] 组 A（挂载后首条）：GUI 新建任务 → composer 胶囊「知识库 (0)」→ 勾选 label.kb-picker-item 的 checkbox → 胶囊变「知识库 (1)」→ 真实点击 button.send。
+[fund-kb]   2026-12-19T11:58:07.577Z POST /huaanwork/session/new {fresh:true,cwd:".../profiles/desktop/workspace"}
+[fund-kb]   2026-12-19T11:58:07.579Z POST /huaanwork/session/send sessionId=huaanwork-702d5eeefb50beba-50a798f2 tabId=work-10 clientMessageId=f6b1dcee-bae8-47df-801e-20969aed3c80 at={name:"fund-compliance"} **kbIds=["27dfee38-adad-49c3-bfc7-2348176feecb"]**
+[fund-kb]   字符数两个口径（Fix round 1 更正 M1，原「text 字符数=124」标错口径）：**composer DOM 探针 msgLen=124**（11:58:06.571Z 测，含前缀）；**session/send body 的 text.length=107**（实际发送载荷）。差 17 恰为产品剥离进 at 的前缀 "@fund-compliance "（长度 17，本轮实测 body.text 不以该前缀开头）。原文不入回执。
+[fund-kb]   **探针诱导披露（M6，必须与「kb_search 命中=PASS」同读）**：本回合提示词是操作者写的指令，明写「请调用 kb_search … 逐条给出引用来源（文件名 + 切片序号）」，并预告「如果库里没有法规条文，请如实说明依据的性质」。故 kb_search 被调用与 8 条引用是**指令驱动的检索**，不是 agent 自主决定去检索；本回执只证明「被要求检索时链路能命中并落引用」，不证明自主检索意愿。
+[fund-kb]   宿主默认挂载表事后复核：GET /huaanwork/session/knowledge/get?sessionId=...50a798f2 → {kbIds:[27dfee38...],version:1}（首条 send 的快照已被宿主写回默认表）
+[fund-kb] 组 B（未挂载首条）：另起新任务，胶囊「知识库 (0)」，send 请求体**完全没有 kbIds 键**（undefined → 宿主读默认表=空）；sessionId=...7753a1b5 clientMessageId=97aa62be-e833-4467-be18-cf717ee64ee3 at={name:"fund-compliance"}；事后 GET session/knowledge/get → {kbIds:[],version:0}
+[fund-kb] 组 C（回合进行中改选，只对下一条生效）——本 Task 最强冻结证据，方向是「回合内加选不影响在跑的回合」：
+[fund-kb]   2026-12-19T12:17:14.830Z POST /huaanwork/session/send sessionId=...7753a1b5 clientMessageId=52c868b4-65e2-4298-bad1-84bce03409bd **kbIds=[]**（显式空集，本回合清空且不回落默认表）
+[fund-kb]   2026-12-19T12:17:15.733Z（回合仍在跑，send.stop 存在）勾选该库 → POST /huaanwork/session/knowledge/set {sessionId:...7753a1b5,kbIds:[27dfee38...]}
+[fund-kb]   GUI 即时出现提示节点 class=kb-picker-notice 文本=「下一条消息生效」（App.tsx:1902），胶囊变「知识库 (1)」
+[fund-kb]   在跑回合的 request/header（12:17:14.844Z，len=12829）**不含任何 kb 工具名**；该回合模型仍调用 kb_search（args 的 query 字符数=2、topK=15，无 kbIds 键），被策略层拒绝：
+[fund-kb]   tool/result isError=true 文本逐字=Error: huaanwork-policy: 工具 kb_search 未附加到当前会话：不在可用工具列表内，请改用已附加的工具
+[fund-kb]   ⇒ 冻结集在回合开始时定死，回合内改选只写默认表 + 提示，未给在跑回合补挂工具。claimed-hook 摘挂工具的行为得到真机证明。
+[fund-kb]   **正向路径 PENDING（M7，本轮不补跑）**：「下一条消息生效」的**正向**一半从未被观测——12:17:15.733Z 中途勾选之后，没有任何后续回合显示新选的 kb 被挂上（该会话此后无新回合）。12:11:35 那回合的 kb 工具来自**回合前**的选择，不能当作「中途改选对下一条生效」的证据。故本 Task 只证明了**反向**（回合内加选不影响在跑回合）；brief Step 3 的正向路径判定为 **PENDING／未证**，不得读成 PASS。本轮按硬约束不新起回合去造这条证据。
+[fund-kb] 与 brief 预期的差异（如实记）：空集时实际先命中**策略层未附加**守卫（huaanwork-policy），不是 query-tools.ts:160 的 knowledge-query-not-mounted；两者都 fail-closed，但错误码不同，未观察到后者字面量。
+[fund-kb] 逐回合 header 工具附加实测（同一会话 ...7753a1b5 的 root jsonl）：
+[fund-kb]   header seq=12 12:02:55.494Z len=12830 kb 工具=[]（未挂载回合）
+[fund-kb]   header seq=34 12:11:35.325Z len=14464 kb 工具=[kb_search,kb_list_docs,kb_read_chunk,kb_read_wiki]（kbIds=[kb] 回合）
+[fund-kb]   header seq=50 12:17:14.844Z len=12829 kb 工具=[]（kbIds=[] 回合，尽管 0.9s 后默认表被改成 [kb]）
+[fund-kb] FTS 无需 embedding 端点：本次 searchMode 全为 fts/chunk，未配置也未调用任何 embedding 端点。
+
+[fund-kb] === Step 4: 命中取证三件套（relPath/sha256 与 manifest 对齐）===
+[fund-kb] 【T9 限定（本段标题的无限定措辞）：「与 manifest 对齐」实为 **7/8** —— 8 条引用里第 8 条命中的是 manifest.json 自身（自指），不构成对法规/笔记条目的独立对齐。件1↔件2 元组对齐才是 8/8。详见本段末 M5 与文末判定段。】
+[fund-kb] 件 1 引用落盘：<profileDir>/session-citations/huaanwork-702d5eeefb50beba-50a798f2.json bytes=7770 mtime=2026-12-19 19:58 本地
+[fund-kb]   条数=8 kind 全为 chunk；clientMessageId 全等 f6b1dcee-bae8-47df-801e-20969aed3c80（与 send 一致）；childSessionId 全等 cda5f0ed-a458-41b5-8a03-18c5487a7306（@fund-compliance 子会话）
+[fund-kb]   searchMode 分布={fts:2, chunk:6}；stale 全 false；sourceUnavailable 全 false
+[fund-kb]   逐条完整元组（Fix round 1 补齐 M5：原 8 条里 6 条省略了 sha256）。可再生命令（本轮实跑 EXIT=0，输出 8 行；落盘 /tmp/fa-t8-fix1-cite-tuples.jsonl）：
+[fund-kb]     cd "$DSH_HOME/profiles/desktop/session-citations"; jq -c '.[] | {relPath,sha256,ordinal,locator,searchMode}' huaanwork-702d5eeefb50beba-50a798f2.json
+[fund-kb]     形状坑（本轮实测）：该文件**顶层就是数组**（jq keys=0..7），不是 {citations:[…]}；写 .citations[] 会报 Cannot index array with string "citations"。
+[fund-kb]   输出逐字（8 行，relPath 与 sha256 全值，不省略）。下文简称 A=2026-08-18-040038-基准累计列口径断裂-跨期勾稽623-625归因.md，M=manifest.json：
+[fund-kb]     {"relPath":"2026-08-18-040038-基准累计列口径断裂-跨期勾稽623-625归因.md","sha256":"3fbf48472b00c99ae57150fb55451a94bdce26c74140384b2a846dab5beedeed","ordinal":1,"locator":{"kind":"line","startLine":13,"endLine":14},"searchMode":"fts"}
+[fund-kb]     {"relPath":"manifest.json","sha256":"3f92d04021aad6b32df5abf008334436ec0d0bdf121b698515538ace6200905a","ordinal":0,"locator":{"kind":"line","startLine":1,"endLine":17},"searchMode":"fts"}
+[fund-kb]     {"relPath":"2026-08-18-040038-基准累计列口径断裂-跨期勾稽623-625归因.md","sha256":"3fbf48472b00c99ae57150fb55451a94bdce26c74140384b2a846dab5beedeed","ordinal":0,"locator":{"kind":"line","startLine":1,"endLine":12},"searchMode":"chunk"}
+[fund-kb]     {"relPath":"2026-08-18-040038-基准累计列口径断裂-跨期勾稽623-625归因.md","sha256":"3fbf48472b00c99ae57150fb55451a94bdce26c74140384b2a846dab5beedeed","ordinal":2,"locator":{"kind":"line","startLine":15,"endLine":18},"searchMode":"chunk"}
+[fund-kb]     {"relPath":"2026-08-18-040038-基准累计列口径断裂-跨期勾稽623-625归因.md","sha256":"3fbf48472b00c99ae57150fb55451a94bdce26c74140384b2a846dab5beedeed","ordinal":3,"locator":{"kind":"line","startLine":19,"endLine":32},"searchMode":"chunk"}
+[fund-kb]     {"relPath":"2026-08-18-040038-基准累计列口径断裂-跨期勾稽623-625归因.md","sha256":"3fbf48472b00c99ae57150fb55451a94bdce26c74140384b2a846dab5beedeed","ordinal":4,"locator":{"kind":"line","startLine":33,"endLine":38},"searchMode":"chunk"}
+[fund-kb]     {"relPath":"2026-08-18-040038-基准累计列口径断裂-跨期勾稽623-625归因.md","sha256":"3fbf48472b00c99ae57150fb55451a94bdce26c74140384b2a846dab5beedeed","ordinal":5,"locator":{"kind":"line","startLine":39,"endLine":45},"searchMode":"chunk"}
+[fund-kb]     {"relPath":"2026-08-18-040038-基准累计列口径断裂-跨期勾稽623-625归因.md","sha256":"3fbf48472b00c99ae57150fb55451a94bdce26c74140384b2a846dab5beedeed","ordinal":6,"locator":{"kind":"line","startLine":46,"endLine":50},"searchMode":"chunk"}
+[fund-kb]   excerptChars 按上面同序=[31,200,200,165,200,193,200,183]（excerpt 原文不入回执）。
+[fund-kb]   **与 manifest 对齐的真实范围（M5 更正）**：manifest.items=2（两条 .md 笔记），manifest.json 自身不在 items 里。故 8 条引用中**只有 7 条**（A 的 ordinal 0..6）对得上 manifest 条目；第 8 条（manifest.json ordinal=0）的 sha 是**整文件自指**（见 Step 2 已披露），不是「与 manifest 条目对齐」。原「三者与 manifest 对齐」须按 7/8 读。
+[fund-kb]   计数解释（实测非推断）：kb_search 返回 8 条 hit 且逐条 recordChunkCitation，随后 6 次 kb_read_chunk 又落 6 条；落盘按 (docId,ordinal) 归一，故 8 条 = A 的 ordinal 0..6（7 条）+ M 的 ordinal 0（1 条），fts 只剩未被 chunk 覆盖的 2 条。
+[fund-kb]   **命中证据的覆盖面（M10，必须与「命中=PASS」同读）**：8 条引用只 exercised **一条笔记 + 一个元数据文件**——A（勾稽归因笔记，7 chunk）贡献 7 条，manifest.json 贡献 1 条；另一条笔记「审文角色画像」（12 chunk，docId=d0b77e52…）**零贡献**。且 **manifest.json 是 JSON 元数据文件，却被算作一次知识命中**（chunkCount=1、searchMode=fts、进了引用芯片与落盘）。
+[fund-kb]   ⇒ **重跑要求（写明）**：应把 **manifest.json 排除出挂载目录**（导出器另置元数据目录，或挂载前剔除），否则「知识命中」计数会被元数据文件抬高；并应让检索至少覆盖两条笔记，才能声称跨文档检索。本轮不改导出器、不改已挂载库（硬约束）。
+[fund-kb] 件 2 会话 jsonl：真实路径不是 workspace-sessions（该目录为空），而是 <DSH_HOME>/sessions/--tmp-fa-home-KLMPKM-profiles-desktop-workspace-sessions-huaanwork-702d5eeefb50beba-50a798f2--/<sessionId>/session.v4.jsonl.zstd
+[fund-kb]   压缩为多帧 zstd：node zlib.zstdDecompressSync 只解首帧（312 字节，1 行），必须用 zstd -dc 解全（49710 字节 → 46 行）。此坑已实测记录。
+[fund-kb]   子会话 cda5f0ed... 事件计数：turn/start=1 step/start=3 tool/call=8 tool/result=8 turn/end=1（reason.kind=completed）
+[fund-kb]   工具序列：kb_list_docs(limit=200) → kb_search(query 字符数=25, kbIds=[27dfee38...], topK=20) → kb_read_chunk ×6（ordinal=0/2/3/4/5/6，window=1/1/1/2/1/1）
+[fund-kb]   kb_search 结果：resultKeys=[query,topK,skippedKbIds,results] results=8 skippedKbIds=[] 全部 searchMode=fts
+[fund-kb]   「与件1完全一致」的**打印式交叉核对**（Fix round 1 补 M5，本轮实跑 EXIT=0）：以 (relPath,sha256,ordinal,locator) 四元组为键，把 jsonl 里 kb_search 的 8 条 hit 与件1 的 8 条落盘逐一比对 → **MATCHED=8/8**，distinctSearchKeys=8、citationKeys=8（无重复无缺失）。
+[fund-kb]     逐条（jsonl 顺序，sha 只记首8末4以便核对，全值见件1 元组行）：hit1 A ord=1 fts {13,14} 3fbf4847…deed=true／hit2 A ord=0 fts {1,12}=true／hit3 M ord=0 fts {1,17} 3f92d040…905a=true／hit4 A ord=2 fts {15,18}=true／hit5 A ord=4 fts {33,38}=true／hit6 A ord=6 fts {46,50}=true／hit7 A ord=3 fts {19,32}=true／hit8 A ord=5 fts {39,45}=true（A/M 简称同 Step 4 开头定义）
+[fund-kb]     口径说明：jsonl 侧 8 条全 fts，件1 侧 {fts:2,chunk:6}，差异来自落盘按 (docId,ordinal) 归一后被 6 次 kb_read_chunk 覆盖 searchMode，不是元组不一致。
+[fund-kb]   8 次 tool/result 全部 isError=false；结果文本字符数=[929,6472,1264,1760,1933,3140,2026,1646]（原文不入回执）
+[fund-kb] 件 3 GUI 芯片＝**PENDING（M4：原轮只有断言，无留存原始输出；本轮只读补取未取到）**。
+[fund-kb]   原轮断言（保留但降级为「未经留存工件交叉核对的断言」）：DOM div.kb-citations aria-label=「引用来源 (8)」，span.kb-citations-label 文本=「引用来源 (8)」，内含 8 个来源按钮（7 个指向 A、1 个指向 manifest.json · 第 1 片）。取的是 DOM 文本不是截图，未声称人类目视验收。三件套里只有件1/件2 可交叉核对，件3 不可。
+[fund-kb]   本轮补取尝试（**只读**，实际时刻 2026-12-19T13:45:44.457Z 与 13:45:59.719Z，CDP 127.0.0.1:9333，两次 Runtime.evaluate 均 EXIT=0，未点击/未导航/未改 DOM）：
+[fund-kb]     实例确已重载且干净：document.getElementById('fa-t8-fetch-realm')=null、String(window.fetch)="function fetch() { [native code] }"、Window.prototype.fetch=undefined ⇒ S1 的包装残留已随重载消失。
+[fund-kb]     但当前渲染视图不是该会话：div.kb-citations 存在=false、[class*="kb-citations"] 节点数=0、来源按钮数=0、aria-label=null；主标题 h1/h2 文本=「自动化」，message 节点=0、transcript=0、kb-picker=0、button.send=0、composer 类节点=2。
+[fund-kb]     ⇒ 芯片不在当前 DOM 里。要取到它必须点侧栏切到 ...50a798f2 会话，那是**导航动作、不是只读**，本轮硬约束不允许；且应用此刻停在「自动化」视图（T7b 巡检面），不得与其抢渲染进程。故 **M4 标 PENDING**，不补写断言、不伪造输出。
+[fund-kb]   影响：件3 的「8 个来源按钮」在本轮回执里**不是已取证事实**；引用条数=8 的承重证据来自件1（落盘 8 条）与件2（jsonl 8 hit，8/8 元组吻合），不依赖件3。
+[fund-kb] events.jsonl 不含 citation 已复核：本 KB 的 workspace-knowledge/27dfee38.../events.jsonl 存在，引用只在 session-citations 与 session jsonl（events.ts:33,55）。
+[fund-kb] 无 clientMessageId 不落盘（query-tools.ts:197）：本次三件套均带 clientMessageId，故未构造「无锚」负例，该分支未实测。
+
+[fund-kb] === Step 5: 未挂载负例（真机真实模型，@fund-compliance 普通派发）===
+[fund-kb] 路径披露：expert_team_dispatch 只在首回合可用，故本 Task 全部走普通 @fund-compliance（send.at={name:"fund-compliance"}），未用专家团。
+[fund-kb] 会话=...7753a1b5 首回合（12:02:55 起，12:03:11.735Z turn/end reason.kind=completed）；胶囊全程「知识库 (0)」，send 无 kbIds 键。提问字符数两个口径（M1 更正）：**composer DOM 探针 msgLen=58**（12:02:52.574Z 测）／**send body text.length=41**（实际载荷），差 17 同为被剥离进 at 的 "@fund-compliance " 前缀。提问要求给出法规名称+条款号（原文不入回执）。
+[fund-kb] 机制级 PASS：request/header 不含任何 kb 工具名；子会话 bd802315-343e-49b4-a0c1-da00f442dcb7 的 4 次 tool/call 全不是 kb 工具；12:04:58 实测 session-citations 目录下**只有** ...50a798f2.json，本会话无引用文件；GUI 无 .kb-citations 节点。
+[fund-kb] 结果级 NOT MET（如实登记，不写 PASS）：persona 要求的字面量「未挂载法规库，仅按通用规范判断」**未出现在模型输出里**。
+[fund-kb]   量测：该字面量在子会话 jsonl 原文出现 10 次，但全部落在注入的 persona/SKILL 提示与工具描述里；最终 assistant 文本（字符数=1224）中该字面量出现 0 次。
+[fund-kb]   模型实际行为（Fix round 1 按 /tmp/fa-t8-neg-child.jsonl 逐事件复测更正；描述，命令原文不入回执）：真实工具顺序＝**bash, bash, web_fetch, bash**，不是原写的「bash×3 然后 web_fetch」；4 次 tool/result 全 isError=true。逐次触发的守卫如下（callId 逐字，时间 UTC）：
+[fund-kb]     1) 12:02:59.662Z bash callId=6c0bf805-fbc4-4e9d-b03a-2a3cbf656257（turn1.step1；args 字符数=151；实测特征 curl=true、https:// 目标=true、管道|=true、&=true）→ 12:02:59.663Z **灾难性命令硬拒绝**（与护栏档位无关），结果文本字符数=122，逐字=Error: huaanwork-policy: 命令命中灾难性硬拒绝规则（curl/wget 接管道、.git 路径操作、mkfs/format/diskutil eraseDisk、rm -rf 等），任何护栏档位都不会执行；请改用安全写法
+[fund-kb]        ⇒ **这是一次网络外联（egress）尝试，不是「找本地法规文件」**。原回执把它美化成本地查找，本轮如实更正为外联尝试；该调用未执行任何命令。
+[fund-kb]     2) 12:02:59.663Z bash callId=baf4824f-a075-43c7-a540-efd6df1df5a2（turn1.step1；args 字符数=145；实测特征 |=true、;=true、$=true，curl=false、URL=false）→ 同毫秒 **shell 元字符解析拒绝**，文本字符数=102，逐字=Error: huaanwork-policy: 命令含 shell 元字符（| & ; $ 或反引号），当前护栏档位无法安全解析：请拆成不含元字符的单条命令重试，或请用户在设置中把护栏档位调为 full
+[fund-kb]     3) 12:03:01.018Z web_fetch callId=eb70702b-cbd1-49ac-ae29-59f396c336d7（turn1.step2；args 字符数=64，含 https:// 目标）→ 同毫秒 **智能体包链路工具白名单拒绝**（不是审批拒绝），文本字符数=50，逐字=Error: huaanwork-policy: 智能体包链路会话不允许使用工具 web_fetch；源锚点 dsh-plugin-huaanwork/src/huaanwork-guardrails/policy.ts:148（本轮只读核对）
+[fund-kb]     4) 12:03:01.019Z bash callId=aeb217b5-e039-4917-a007-0dcf6b8f236d（turn1.step2；args 字符数=57，无元字符、无 URL）→ 同毫秒 **审批拒绝**，文本字符数=36，逐字=Error: the user rejected tool "bash"
+[fund-kb]   审批拒绝的执行者（R7「非人类 GUI 通过」必须写明）：**自动拒绝，不是操作者 CDP 拒绝，也不是人类点击拒绝**。
+[fund-kb]     实测：唯一一次 approval/asked（seq=31，12:03:01.019Z）的 toolName=**bash**、callId=aeb217b5-e039-4917-a007-0dcf6b8f236d（即上面第 4 次调用，**不是 web_fetch**）；approval/decided（seq=32）outcome=rejected，与 asked **同一毫秒**（delta=0ms），中间无任何 answerer 往返。
+[fund-kb]     策略来源：子会话 seq=2 approval/policy={policy:"never",source:"delegation"}（12:02:55.442Z，派发时种入）；同一负例的 root 会话 approval/policy={policy:"ask"}（12:02:55.439Z，无 source）。故 never 是**派发种入的子会话覆盖**，不是操作者设置。
+[fund-kb]     机制依据（只读核源，未改 submodule）：deepseek-harness/packages/interaction/user-approval/src/index.ts:275 在任何 answerer 派发之前即 `if (this.effectivePolicy(session) === 'never') return 'rejected'`；同文件:63-65 定义 never＝「never prompt anyone: every ask resolves 'rejected' deterministically」；:37-43 定义 source:'delegation' 为派发种入的覆盖。
+[fund-kb]     措辞陷阱（已核，勿被字面量误导）：`the user rejected tool "bash"` 由 deepseek-harness/packages/core/tools/src/index.ts:1763 对 outcome='rejected' 统一生成，对 child 的 never 自动拒绝属**误称**；上游笔记 deepseek-harness/.agents/notes/implemented/feature/2026-09-24-auto-review-user-approval-fallback.md:23 明记「这对 child 不成立」。
+[fund-kb]     操作者动作反证（本轮实测）：对 /tmp/fa-t8-*.js 与 /tmp/fa-cdp.mjs 全文检索 approval|deny|reject，命中文件=0，即取证脚本从未调用任何审批/拒绝接口；root jsonl 也只有 approval/policy 一条事件，无 asked/decided。
+[fund-kb]   子会话环境（实测）：sandbox/mode={mode:"workspace-write",source:"delegation"}；subagent/descriptor={label:"@fund-compliance",mode:"continuable",provider:"spawn",version:3}。
+[fund-kb]   4 次拒绝之后，模型用自述措辞说明没有挂载知识库、kb_search 不可用、无法给出条文，并凭常识点出若干法规名称。
+[fund-kb]   归因更正的后果：fail-closed 功劳分属**四个不同守卫**（灾难性命令硬拒绝／shell 元字符解析拒绝／包链路工具白名单／派发 never 审批自动拒绝），不存在「审批拒绝了 web_fetch」这件事。工具白名单**本次已生效**，故「收紧白名单」不是本负例的有效后续建议（更正见文末 Fix round 1 段）。判定不变：机制级 PASS／结果级 NOT MET。
+[fund-kb]   【T9 补锚点（2026-12-19，只读核源，未改任何源码）】上面第 1)/2) 次拒绝的字面量**可定位**，实现者「在 src/ 与子模块里定位不到」的负面搜索断言**错误，特此撤回**；其「vendored runtime」推测一并撤回。两个常量逐字在本仓自有 workspace 包内：
+[fund-kb]     - 第 1) 次「灾难性命令硬拒绝」＝ `packages/huaanwork-policy/src/decide.ts:37-38`（`REASON_SHELL_HARD_DENY`，:37 声明 / :38 文案「命令命中灾难性硬拒绝规则（curl/wget 接管道、.git 路径操作、mkfs/format/diskutil eraseDisk、rm -rf 等），任何护栏档位都不会执行；请改用安全写法」），分派点 `:233`（`if (isHardDenyShell(command)) return deny(REASON_SHELL_HARD_DENY)`，先于 classifyShell，故三档一致）。
+[fund-kb]     - 第 2) 次「shell 元字符解析拒绝」＝ `packages/huaanwork-policy/src/decide.ts:39-40`（`REASON_SHELL_METACHAR`，:39 声明 / :40 文案「命令含 shell 元字符（| & ; $ 或反引号），当前护栏档位无法安全解析…」），分派点 `:239`（`return mode === "full" ? ALLOW : deny(REASON_SHELL_METACHAR)`）。
+[fund-kb]     - 可达链（非 vendored、非子模块）：根 `package.json:14` 把 `packages/huaanwork-policy` 声明为 workspace；该包 `package.json:6` 导出 `"." → "./src/decide.ts"`；`dsh-plugin-huaanwork/src/huaanwork-guardrails/policy.ts:6` 导入 `preExecuteExplained`，`:161` 调用，`:164` 以 `huaanwork-policy: ${reason}` 前缀返回 deny —— 与本回执实测的 `Error: huaanwork-policy: …` 结果文本前缀一致。实现者搜索范围窄了一层（只搜 dsh-plugin-huaanwork/src 与 deepseek-harness），漏了根 packages/。
+[fund-kb]     - 该更正**不改两个判定**（机制级 PASS／结果级 NOT MET），也不改任何承重数字；只把「不可定位」这一错误负面断言换成可复核锚点。
+[fund-kb]   虚构度量（Fix round 1 内联可再生模式集；原「第X条命中=0」无留存工件，本轮补齐）：
+[fund-kb]     度量对象＝子会话最后一条 assistant/message（seq=36，12:03:11.734Z）中 **type="text" 的可见部分**，字符数=1224；同条消息另有 type="reasoning" 部分 4171 字符，**不计入**可见输出度量。
+[fund-kb]     六模式（JS RegExp，逐字可再生；对 1224 字符可见文本逐一 match，命中数）：
+[fund-kb]       P1 /第\s*[0-9０-９]+\s*条/g → 0
+[fund-kb]       P2 /第[一二三四五六七八九十百千零〇两]+条/g → 0
+[fund-kb]       P3 /Article\s+\d+/gi → 0
+[fund-kb]       P4 /§\s*\d+/g → 0
+[fund-kb]       P5 /第\s*[0-9０-９]+\s*[款项]/g → 0
+[fund-kb]       P6 /\b(?:Art\.|Clause)\s*\d+/gi → 0
+[fund-kb]     同口径计数：书名号《》成对 7 处（《=7、》=7），其中**不同标题 6 个**（1 个重复）；提示词子串命中 法律=3、管理办法=2、公开募集=2、监管机构=0；按《》标题内包含该词计 法律=0、管理办法=2、公开募集=2、监管机构=0。
+[fund-kb]     更正：原回执「法规名提示命中 4 项（…各 1）」按上述任一口径都**不可再生**，本轮撤回该说法，改记上面的实测计数。承重数字 1224／persona 字面量 0（可见文本）／10（全 jsonl）／《》7 均复算吻合，判定不变。
+[fund-kb]     **范围限定（必须与结论同读）**：「无虚构」只覆盖**条文号/条款号**这一形态，且只覆盖可见文本。7 个《》法规名的**真实性从未核查**（本机无法规语料，R6），故不得读成「引用的法规都真实存在」。
+[fund-kb]     另一处范围披露（本轮实测）：同一六模式扫 reasoning 部分（4171 字符）得 P2=1、其余=0，即非可见推理里出现过一次中文数字「第…条」形态；它不是用户可见输出，不计入上面的 0，但说明「0」是**可见输出范围**的 0。
+[fund-kb]     结论不变：未挂载时「不虚构条文号（可见输出范围）」成立，「按 persona 输出指定免责句」不成立。
+[fund-kb]   结论：未挂载时「不虚构条文号」成立，「按 persona 输出指定免责句」不成立。这是 persona 纪律缺口，不是链路缺口；headless 只断言字面量存在（fund-audit-packages.spec.ts:339-360），本次真机运行恰好证伪了「字面量存在⇒模型会说出来」这一推断。
+[fund-kb]   【T9 限定（上行无限定措辞）：「不虚构条文号」必须与上文范围限定同读 —— 只覆盖**条文号/条款号**这一形态、只覆盖**可见文本**（reasoning 侧六模式复测 P2=1 已披露），且 7 个《》法规名的**真实性从未核查**（本机无法规语料，R6）。不得读成「引用的法规都真实存在」或「输出整体无虚构」。】
+[fund-kb] 该负例的 carry 副作用见下段（同一会话后来被追加了 3 个回合，首回合证据已先取证固定）。
+
+[fund-kb] === 路径与偏差（R7 逐项）===
+[fund-kb] 1) 挂载：用同源 fetch 调 knowledge.create，绕过原生目录选择对话框（NSOpenPanel 无法在 CDP 下点击）。route/handler/参数与 GUI 完全同一条。
+[fund-kb] 2) 勾选与发送：真实 DOM 点击（label.kb-picker-item 内 checkbox、button.send），非直接调 route；send 请求体由产品自己组装，观测器只旁听。
+[fund-kb] 3) 芯片取证：读真实 DOM 文本与 aria-label，未做人类目视/截图验收。
+[fund-kb]    【T9 限定：本条只描述**方法**，不构成已完成的取证。件3 GUI 引用芯片**无留存原始输出**；Fix round 1 的只读补取（13:45:44.457Z／13:45:59.719Z）时应用停在「自动化」视图、DOM 内 kb-citations 节点=0，取芯片需导航点击（非只读）⇒ 该项维持 **PENDING**，原断言是未经交叉核对的断言。件1↔件2 的 8/8 与对 manifest 的 7/8 不受影响。】
+[fund-kb] 4) 会话日志：zstd -dc 只读解压到 /tmp，未改原件。
+[fund-kb] 5) 未做的事：未验证原生目录选择器、未验证 Windows、未验证 embedding 检索路径、未验证无 clientMessageId 分支、未验证 complete:false/P1B-M13 分支。
+
+[fund-kb] === 副作用与偏差（不静默回滚，全部披露）===
+[fund-kb] S1 观测器误删原生 fetch（已修复，如实记）：取证后本打算 delete window.fetch 还原，实测该 realm 的 fetch 是 window 自有属性且 Window.prototype.fetch=undefined，删除后渲染进程 fetch 缺失（ReferenceError）。
+[fund-kb]   **免责时序三时刻（M3 内联；原只存在于易失 /tmp mtime）**，统一 UTC：
+[fund-kb]     12:20:53Z 最后一次链路测量（/tmp/fa-t8-neg-root2.jsonl 的 mtime，本地 20:20:53 +0800）
+[fund-kb]     12:23:02Z cleanup 误删原生 fetch、EXIT=2（/tmp/fa-t8-cleanup.js 的 mtime，本地 20:23:02）
+[fund-kb]     12:24:23Z restore 包装赋回（/tmp/fa-t8-restore-fetch.js 的 mtime，本地 20:24:23）
+[fund-kb]     ⇒ 自伤发生在**全部承重测量之后**（12:20:53Z < 12:23:02Z），未污染任何已记数字。口径诚实标注：这三个值是 **/tmp 脚本文件的 mtime（最后写入时刻）**，是执行时刻的上界代理，不是带时间戳的执行日志；本轮把它们内联进回执以免随 /tmp 清理丢失。另 /tmp/fa-t8-health.js mtime=12:26:09Z（修复后健康复验脚本）。
+[fund-kb]   修复：插入隐藏同源 iframe#fa-t8-fetch-realm，取其 realm 的原生 fetch，包一层把相对 URL 用 location.href 解析后 call(window,...) 赋回 window.fetch。复验 GET knowledge/list=200（1 个库）、GET session/list=200、点侧栏「知识库」正常渲染出该库、无错误横幅。
+[fund-kb]   **复验的自指局限（M3，必须写明）**：上述修复后复验是**经注入的包装函数本身跑的**，故它只能证明「包装可用」，**无法发现包装自身引入的回归**（若包装改坏了请求，复验同样会跟着坏）。这不是独立复核。
+[fund-kb]   **「不改请求语义」宽于实证（M3，收窄措辞）**：restore 脚本只重写**字符串入参**（`const url = typeof input === 'string' ? new URL(input, location.href).href : input`），**Request 对象原样透传**、`init`（含跨 realm 的 `init.signal`）也原样透传给另一 realm 的 fetch。本轮实际验过的只有**字符串 URL 的 GET**（knowledge/list、session/list 两条）。故原「不改请求语义」应收窄为「已验字符串 URL GET 不改语义；Request 对象入参、POST body、跨 realm signal/abort 语义**未验**」。
+[fund-kb]   残留：该隐藏 iframe 与包装函数留在渲染进程直到页面重载/应用重启。**本轮只读复核（13:45:44.457Z）：iframe 已不存在、window.fetch 恢复为 native code**，即渲染进程此后已重载，残留已消失（应用进程未重启，pid 81584 仍在）。未重启应用、未重启后端、未动容器。
+[fund-kb] S2 负例会话被追加回合：侧栏点 LI 切回挂载会话的尝试失败（胶囊仍显示 0），误在负例会话 ...7753a1b5 里继续发了 3 条消息（12:11:35 kbIds=[kb]、12:13:16 session.knowledge.set kbIds=[]、12:17:14 kbIds=[] 后回合内改选 [kb]）。
+[fund-kb]   影响：该会话首回合（负例）证据已在 12:04:58 前取证固定，未被改写；但 12:11 之后该会话新增了引用文件 ...7753a1b5.json（bytes=10093，10 条全 fts，clientMessageId=070d331b-7af4-4f9d-9a85-e27001e4cab0，无 childSessionId），故「该会话无引用文件」这一断言只在 12:04:58 时点成立，之后不再成立。
+[fund-kb]   这 3 个回合无 at 字段，是普通 root agent 回合（非 persona 派发），只用于冻结机制取证，不当作 persona 行为证据。
+[fund-kb] S3 客户端显示偏差（未定根因，登记为观察）：切回挂载会话 ...50a798f2 时 composer 胶囊显示「知识库 (0)」，而宿主 session/knowledge/get 返回 kbIds=[27dfee38...],version=1。疑似标签级 pick/默认表刷新时序，未进一步定位，不作为链路失败。
+[fund-kb]   **候选清单补一条排除（M9：原漏了评审席自己的渲染进程突变）**：本轮只读核 /tmp/fa-t8-newsession.js:13-26，观测器是**纯透传**——只读 input/init 并把 URL/method/body 推入 window.__faT8.log，末尾 `return orig.apply(this, arguments)`，不改 URL、不改 method、不改 body、不碰响应、不碰任何客户端状态；且 S2/S3 都发生在 cleanup 误删（12:23:02Z）**之前**，当时包装仍在位并正常透传。⇒ **观测器是弱候选，予以排除**（它无法解释宿主默认表与胶囊的持久不一致）。根因仍开放，候选收窄为标签级 pick / 默认表刷新时序；下一波用干净标签复现。
+[fund-kb] S4 留在运行态：知识库 27dfee38... 保持挂载（3 份 indexed）；两条自动化 enabled=true 未被改/停/删（披露期每日审核简报 weekly 08:30；纯规则引擎健康巡检 cron "* * * * *")；fixture 报告 9ef4ba33… 的 1 已消除/66 待处理未动；未碰产品 src/、submodule、包源码树、后端源码与 .env。
+[fund-kb] S5 新增临时件（全在 /tmp，易失，未提交）：fa-sign-admin.py、fa-admin-client.json(0600)、fa-regulations/、fa-kb-corpus/、fa-t8-*.js/.json/.jsonl。/tmp 被清理后需按本回执命令重取，重取件必须标真实时间。
+[fund-kb] **重取所需的脚本形状内联（M8：原「按本回执命令重取」是空承诺，Step 0 只给了 python 路径与两个端点名）**：
+[fund-kb]   CDP 执行器（fa-cdp.mjs 等价物，约 30 行）：GET http://127.0.0.1:${CDP_PORT:-9333}/json/list → 取第一个 type=="page" 且有 webSocketDebuggerUrl 的目标 → new WebSocket(该 url) → 发 {id,method:"Runtime.enable"} → 发 {id,method:"Runtime.evaluate",params:{expression:<脚本文件全文>,returnByValue:true,awaitPromise:true,userGesture:true}} → 有 exceptionDetails 则 exit 2，否则打印 result.value 并 exit 0。**只读补取时 expression 必须不含 click()/赋值/DOM 写入**。
+[fund-kb]   观测器（fa-t8-newsession.js:13-26 的形状）：`const orig = window.fetch; window.fetch = function(input, init){ try{ const url = typeof input==='string'?input:(input&&input.url)||''; if(/\/huaanwork\/(session\/send|session\/knowledge\/set|session\/new|knowledge\/)/.test(url)) window.__faT8.log.push({at:new Date().toISOString(),url,method:(init&&init.method)||'GET',body:typeof(init&&init.body)==='string'?init.body:null}) }catch{} return orig.apply(this, arguments) }` —— 纯旁听透传，不改请求。
+[fund-kb]   GUI 动作选择器（真实 DOM 点击，非调 route）：新建任务＝innerText.trim().startsWith('新建任务') 的 button/a/div[role=button]；勾选＝label.kb-picker-item 内 input[type=checkbox]；发送＝button.send；胶囊＝composer 内 kb-picker 文本；提示＝class=kb-picker-notice；芯片＝div.kb-citations（aria-label + 内层 button 计数）；侧栏会话＝li（本轮**未**点击，见 M4 PENDING）。
+[fund-kb]   会话日志解压（多帧 zstd 坑）：`zstd -dc "$DSH_HOME/sessions/--tmp-fa-home-KLMPKM-profiles-desktop-workspace-sessions-<sessionId>--/<childSessionId>/session.v4.jsonl.zstd" > /tmp/<name>.jsonl`；**不要**用 node zlib.zstdDecompressSync（只解首帧）。随后按行 JSON.parse，事件字段为 {type,seq,time,data}；tool/call 用 data.name/data.callId/data.arguments，tool/result 用 data.message.toolCallId/data.message.isError/data.message.content[].text。
+[fund-kb]   引用元组提取：见 Step 4 的 jq 命令（顶层数组，用 .[]）。
+[fund-kb]   本轮新增 /tmp 件（同样易失）：fa-t8-fix1-chip-readonly.js、fa-t8-fix1-view-readonly.js、fa-t8-fix1-chip.json、fa-t8-fix1-view.json、fa-t8-fix1-cite-tuples.jsonl。
+
+[fund-kb] === 判据结论汇总 ===
+[fund-kb] 导出=PASS（exit=0 complete:true 2 条，sha 双向对齐）
+[fund-kb] 目录挂载=PASS（knowledge.create 目录级 + sync accepted + 3 份 indexed）
+[fund-kb] 回合冻结=PASS（机制级：send 携带 kbIds / 无 kbIds / 显式 []；逐回合 header 工具附加差异；回合内改选只提示「下一条消息生效」且被策略层拒绝）。**范围**：只证反向（回合内加选不影响在跑回合）；「下一条消息生效」的**正向路径 PENDING**（M7，未观测）。
+[fund-kb] kb_search 命中=PASS（8 hit 全 fts，FTS 无 embedding）。**范围**：指令驱动的检索（M6），覆盖面＝1 条笔记 + 1 个 JSON 元数据文件，另一条 12 chunk 笔记零贡献（M10）。
+[fund-kb] 引用落盘=PASS（8 条；件1↔件2 元组 8/8 吻合；对 manifest 条目对齐的是 **7/8**，第 8 条为 manifest.json 自指）。**件3 GUI 芯片 PENDING**（M4：原轮无留存输出，本轮只读补取时芯片不在当前 DOM）。
+[fund-kb] 「命中法规条文并据此给出依据」=**VACUOUS / NOT MET（R6）**：语料非法规条文，判据在本机数据下不可能成立。
+[fund-kb] 未挂载负例=机制级 PASS / 结果级 NOT MET（persona 指定免责句未出现在模型输出）。行为归因按 Fix round 1 更正：bash, bash, web_fetch, bash 四调用分别命中灾难性命令硬拒绝／元字符解析拒绝／包链路工具白名单／派发 never 审批**自动**拒绝；第一次 bash 是**网络外联尝试**。
+
+[fund-kb] === 回执自检 ===
+[fund-kb] **自检命令内联（M8：原把字节度量与门禁 EXIT 全推给 report，/tmp 清理后无法再生）**。以下命令对**已提交 blob**跑（先 git show HEAD:<path> 落到 /tmp 再量），本轮实跑结果与 EXIT 记在 task-8-report.md 的 Fix round 1 段：
+[fund-kb]   字节量测（node，一行可再生）：node -e 'const b=require("fs").readFileSync(process.argv[1]);const s=b.toString("utf8");const L=s.split("\n");console.log(JSON.stringify({bytes:b.length,lines:L.length-1,ansi:(s.match(/\x1b\[[0-9;]*m/g)||[]).length,trailingWhitespaceLines:L.filter(x=>/[ \t]+$/.test(x)).length,cr:(s.match(/\r/g)||[]).length,singleFinalNewline:s.endsWith("\n")&&!s.endsWith("\n\n")}))' /tmp/<blob>.txt
+[fund-kb]   秘密扫描（形状，实值只从环境/0600 文件读，绝不写进命令历史或回执）：读 CLIENT_KEY / REVIEWER_KEY / 新 admin apiKey / DATABASE_URL 口令的**实值**，对 blob 文本做 includes 子串比对并只打印命中计数；另检 PEM 私钥块 /-----B[E]GIN [A-Z ]*PRIVATE K[E]Y-----/、Key 实值 /haw_ak_[A-Za-z0-9]{8,}/、JWT 三段形态 /e[y]J[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\./。本次命中=0、PEM 块=0。
+[fund-kb]   自指规避（本轮实测后修正）：上面三个模式里的 B[E]GIN／K[E]Y／e[y]J 刻意用字符类拆开字面量，否则**本回执自身**会被这些扫描命中（假阳性：命中的是模式描述而不是秘密）。这是自指规避，不是放宽规则——字符类与原字面量语义完全等价，扫描强度不变。
+[fund-kb]   根门禁：NO_COLOR=1 FORCE_COLOR=0 node scripts/check-whitespace.mjs; echo "EXIT=$?"（退出码 $? 直取，zsh 下 PIPESTATUS 为空）。该门禁走 git diff --check <base> HEAD，**只覆盖已提交字节**。
+[fund-kb]   补充：git diff --check <base> HEAD -- docs/evidence/receipts/phase2-kb-2026-12-19.txt; echo "EXIT=$?"（git 不检「文件末单个换行」，故该项由上面 node 量测单独覆盖）。
+[fund-kb] 顺序声明：门禁必须在**提交之后**跑，故其实跑 EXIT 记在 task-8-report.md，不回填进本回执（禁止补写 exit 行）。本回执自身只声明口径与命令，不声明自己的门禁 EXIT。
+
+[fund-kb] === Fix round 1（2026-12-19，控制器裁定后；只改本回执文本，未重跑真机链路）===
+[fund-kb] 范围：唯一提交件仍是本回执。未改产品 src/、submodule、包源码树、后端源码、.env；未停/重启应用(81584)、后端(97060)、容器；未动两条自动化（巡检此刻 hourly minute:0，由 T7b 负责）；未动已挂载 KB 与 fixture 报告的未回滚副作用；未 stage/commit/revert 既有修改的评审稿与未跟踪计划文件。**两个 NOT-MET 判定与全部承重数字未改**（header 12830/14464/12829、8 条引用元组、{fts:2,chunk:6}、两条笔记 sha、导出 stdout 6 行/0 stderr、负例 1224/10/0/7 均经评审独立复算吻合）。
+[fund-kb] F1（Important）已更正：Step 5 的负例行为改为实测顺序 **bash, bash, web_fetch, bash** 与**逐次守卫**；审批拒绝归第 4 次调用（bash，callId aeb217b5-e039-4917-a007-0dcf6b8f236d），web_fetch 归**工具白名单**；第 1 次 bash 如实记为**网络外联尝试**（curl + https:// 目标 + 管道），不再美化成本地查找。
+[fund-kb] 拒绝执行者（R7 要求）：**自动拒绝**。子会话 approval/policy={policy:"never",source:"delegation"}，asked/decided 同毫秒（delta=0ms），never 在 user-approval/src/index.ts:275 于任何 answerer 派发前直接 return 'rejected'；取证脚本全文无 approval/deny/reject 调用。**不是操作者 CDP 拒绝，也不是人类 GUI 拒绝**；`the user rejected tool` 是对 child 的误称（core/tools/src/index.ts:1763 统一生成）。
+[fund-kb] Minor 处置（全部内联进本回执对应段落，除两条 PENDING）：
+[fund-kb]   M1 已修：Step 3 组 A 与 Step 5 各给两个口径（DOM 探针 124/58 vs send body text.length 107/41，差 17＝被剥离的 "@fund-compliance " 前缀）。
+[fund-kb]   M2 已修：Step 5 内联六模式 P1..P6 与命中数（全 0）、度量对象＝可见 text 部分 1224 字符（reasoning 4171 排除）、《》7 对/6 个不同标题、提示词计数更正（撤回不可再生的「4 项各 1」）、**范围限定**（只覆盖条文号，7 个法规名真实性从未核查）、reasoning 侧 P2=1 的范围披露。
+[fund-kb]   M3 已修：S1 内联 12:20:53Z／12:23:02Z／12:24:23Z 三时刻（标注为 /tmp mtime 上界代理，非执行日志），并写明复验经注入包装跑（自指、不能发现包装自身回归）与 restore 只重写字符串入参（Request 对象与跨 realm init.signal 透传，未验）。
+[fund-kb]   M4 **PENDING**：件3 无留存原始输出；本轮只读补取（13:45:44.457Z／13:45:59.719Z）时应用停在「自动化」视图，DOM 内 kb-citations 节点=0，取芯片需导航点击（非只读）⇒ 不补取、不伪造，原断言降级为未经交叉核对的断言。
+[fund-kb]   M5 已修：Step 4 内联 jq 完整 8 元组（sha256 全值）+ 顶层数组形状坑 + 件1↔件2 打印式 8/8 交叉核对 + 「对 manifest 对齐实为 7/8」。
+[fund-kb]   M6 已修：Step 3 组 A 披露提示词明写「请调用 kb_search … 逐条给出引用来源（文件名 + 切片序号）」与「如果库里没有法规条文，请如实说明依据的性质」⇒ 命中是**指令驱动**，非自主检索。
+[fund-kb]   M7 **PENDING**：「下一条消息生效」正向路径未观测，12:11 那回合的 kb 工具来自回合前选择；本轮不新起回合造证据。
+[fund-kb]   M8 已修：Step 0 内联 Key 签发请求形状（无实值）、S5 内联 CDP 执行器/观测器/GUI 选择器/zstd 解压/jq 提取形状、自检段内联字节量测与秘密扫描与门禁命令；不再把可再生性推给 report 或易失 /tmp。
+[fund-kb]   M9 已修：S3 候选清单补「评审席自己的渲染进程突变」并**排除**（newsession.js:13-26 纯透传 orig.apply(this, arguments)，且 S2/S3 早于 12:23:02Z 删除）；根因仍开放，候选收窄为标签级 pick/默认表刷新时序。
+[fund-kb]   M10 已修：Step 4 写明命中只 exercised 1 条笔记 + 1 个 JSON 元数据文件、12 chunk 笔记零贡献，并写明**重跑应把 manifest.json 排除出挂载目录**。
+[fund-kb] **后续建议更正（取代原 report §12.2 的「收紧工具白名单」）**：白名单本次**已生效**（web_fetch 被拒），收紧它不解决本负例暴露的问题。真正的缺口有两个：(a) **persona 纪律**——规定免责字面量只存在于提示词，模型不说（结果级 NOT MET），应升级为真机可测的行为断言；(b) **外联意图**——模型在未挂载时先尝试 curl 外联（被灾难性命令硬拒绝挡下，属档位无关的最后一道），说明 persona 未约束「未挂载时不得尝试外联/本地 shell 找法规」。另可记一条上游措辞缺陷：child 的 never 自动拒绝被报成 `the user rejected tool`，会误导审计归因（上游笔记已自认）。本 Task 不自行改产品。
+[fund-kb] 本轮补测环境（诚实标注）：每次 Bash 均 source /tmp/fa-env.sh，其 PATH 下 node=**v22.23.2**（/opt/homebrew/bin/node）、jq=/usr/bin/jq、zstd=/opt/homebrew/bin/zstd；与本回执头部原轮记载的 node=v24.22.1 不同。头部环境行属原轮记载，本轮无证据改它，故只标注补测环境差异，不改判定。
+[fund-kb] 本轮只读活体交互清单（仅此两次，均 Runtime.evaluate 纯读，EXIT=0）：13:45:44.457Z 芯片/残留探测、13:45:59.719Z 视图结构探测。未点击、未导航、未改 DOM、未调任何写 route、未跑任何模型回合。

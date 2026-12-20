@@ -1,0 +1,37 @@
+Fund-report Phase 2 四缺口修复 — 后端全量测试回执（2026-12-20）
+
+生成时刻(UTC): 2026-12-20T03:19:38+00:00
+后端仓 HEAD(运行时): 7ccbbed7452cf33459e0b0eb8e919387bf1a1b19   分支: feat/fund-report-integration
+命令: ./.venv/bin/python -m pytest -p no:cacheprovider --no-header -q --tb=line
+退出码: 1（直取 $?，未经管道；原始日志 /tmp/fa-accept/backend-gate.log，易失）
+
+== 汇总行与失败面（逐字摘自日志）==
+FAILED tests/test_h1_h2_fix.py::TestH1_ArchitectureRefactor::test_reports_router_line_count_reduced
+FAILED tests/test_robot_channel_l_sse.py::test_detail_followup_without_marker_falls_through
+2 failed, 2033 passed, 33 skipped, 4 warnings in 309.17s (0:05:09)
+
+== 两条失败均为既有红，非本次回归（已独立证明）==
+证明方法: git worktree add /tmp/fa-base-check HEAD（base 7ccbbed，不含本次任何改动），
+  以同一 .venv 解释器在该工作树跑同样两条用例 ⇒ 同样 2 failed。工作树已 git worktree remove 清理。
+  1) test_h1_h2_fix.py::TestH1_ArchitectureRefactor::test_reports_router_line_count_reduced
+     base 失败原因逐字: AssertionError: reports.py 仍有 896 行，预期 < 800 行（原 1211 行）；assert 896 < 800
+     性质: 纯静态行数断言，与本次改动的 external_issue_writer / schemas / mcp_tools 无关。
+  2) test_robot_channel_l_sse.py::test_detail_followup_without_marker_falls_through
+     base 失败原因逐字: psycopg2.errors.ForeignKeyViolation: insert or update on table "robot_chat_message"
+       violates foreign key constraint "fk_robot_chat_message_user_id"（继而 PendingRollbackError）
+     性质: 该用例走真实 postgres 与真实 LLM（日志含 401 authentication_error），属环境依赖。
+
+== 本次改动带来的新增用例（4 条，均先 RED 后 GREEN）==
+  test_stale_row_whose_quote_is_still_in_the_section_text_is_not_eliminated  RED: assert 1 == 0（数据丢失路径在单测复现）
+  test_stale_row_whose_quote_left_the_section_text_is_eliminated             RED: AttributeError preserved_stale
+  test_stale_row_without_a_verifiable_quote_is_preserved                     RED: assert 1 == 0（fail-closed 未实现）
+  test_audit_log_records_preserved_stale                                     RED: KeyError preserved_stale
+  三条既有用例的旧行夹具改为「引用确已离开正文」(RESOLVED_QUOTE)，保住各自原判据意图（trim/原子性/复活保护）。
+
+== 定向套件（改动后重跑）==
+  test_phase1a_external_issue_writer + test_phase1b_mcp_server + test_phase1a_integration_audit + test_phase1b_sections_issues
+  ⇒ 130 passed（含新增审计日志用例）。
+
+== 口径 ==
+本回执不声称后端全绿。判决＝2 条既有红 + 2033 passed / 33 skipped；既有红未修，属另行 triage。
+真机守卫探针结论见 phase2-guard-probe-2026-12-20.txt 与控制器独立复跑 recheck 回执。

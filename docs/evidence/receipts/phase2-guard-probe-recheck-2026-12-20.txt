@@ -1,0 +1,579 @@
+
+==============================================================================
+0. 环境与前置（凭据只按变量名引用）
+==============================================================================
+复现命令（本次实际调用）：
+  source /tmp/fa-env.sh
+  "$FA_PYTHON" docs/evidence/receipts/phase2-guard-probe-2026-12-20/guard_probe.py --fixture /tmp/fa-accept/recheck/synthetic.docx
+从零复现（自造件 + 自上传，幂等键取文件 sha256 前 12 位）：
+  "$FA_PYTHON" docs/evidence/receipts/phase2-guard-probe-2026-12-20/guard_probe.py --generator --fixture /tmp/fa-accept/probe-2026-12-20/rerun.docx
+探针脚本：docs/evidence/receipts/phase2-guard-probe-2026-12-20/guard_probe.py（不含任何凭据）
+utc_now=2026-12-20T03:18:21.517928+00:00
+FA_API_BASE=https://127.0.0.1:8443  backend_pid=28200
+FA_BACKEND_DIR=/Users/amonmiao/Downloads/cursor/智能办公平台/数字员工/backend
+DATABASE_URL=postgresql://audit:<redacted>@localhost:5432/auditdb（容器 audit-postgres）
+keys: CLIENT_KEY(auditor L1) / REVIEWER_KEY(reviewer L2, issues:write_external) —— 值不打印
+backend/.env mtime_before=1786961427.0303705 (Mon Aug 17 18:10:27 2026)
+$ git -C '/Users/amonmiao/Downloads/cursor/智能办公平台/HuaAnWork-Desktop' rev-parse --abbrev-ref HEAD && git -C '/Users/amonmiao/Downloads/cursor/智能办公平台/HuaAnWork-Desktop' rev-parse --short HEAD
+feat/fund-report-phase2
+25d7f07380
+$? = 0
+$ git -C '/Users/amonmiao/Downloads/cursor/智能办公平台/数字员工' rev-parse --abbrev-ref HEAD && git -C '/Users/amonmiao/Downloads/cursor/智能办公平台/数字员工' rev-parse --short HEAD
+feat/fund-report-integration
+7ccbbed
+$? = 0
+$ docker ps --format '{{.Names}}\t{{.Status}}' | grep -E 'audit-(postgres|redis)'
+audit-postgres	Up 29 minutes
+audit-redis	Up 29 minutes
+$? = 0
+$ ps -p "$FA_BACKEND_PID" -o pid=,etime=
+28200 11:58
+$? = 0
+$ curl -k -s -w "\nHTTP=%{http_code}" -H "Authorization: Bearer $CLIENT_KEY" "$FA_API_BASE/api/v1/integration/health"
+{"ok":true,"result":{"llm_mode":"zero_llm","ufa_rules_count":2149,"ruleset_revision":33,"banned_words_count":2,"banned_words_enabled":true,"scanner_configured":false,"scanner_running":false}}
+HTTP=200
+$? = 0
+parsed_http=200 curl_rc=0
+[PASS] 0 环境: health 200 + ok:true
+被验源码 /Users/amonmiao/Downloads/cursor/智能办公平台/数字员工/backend/app/services/external_issue_writer.py（只读摘录，行号为实测）
+ 266| def _stale_row_may_be_eliminated(
+ 267|     row: AuditIssue,
+ 268|     sections: dict[str, dict],
+ 269|     normalized_texts: dict[str, str],
+ 270| ) -> bool:
+ 271|     """消除前复检：既有行的原文引用是否已不在当前章节正文中。
+ 272|
+ 273|     声明 ``scanned_section_ids`` 不构成消除依据——只读第一页就声明整节时，
+ 274|     未读部分的引用仍在正文里，消除即数据丢失。无法核实（缺引用、引用短于
+ 275|     ``QUOTE_MIN_CHARS``、章节已不存在或正文非字符串）一律 fail-closed 保留。
+ 276|     """
+ 277|     highlight_pos = row.highlight_pos if isinstance(row.highlight_pos, dict) else {}
+ 278|     quote = highlight_pos.get("quote")
+ 279|     if not isinstance(quote, str):
+ 280|         quote = extract_quote({"description": row.description or ""})
+ 281|     normalized_quote = normalize_quote_text(quote)
+ 282|     if len(normalized_quote) < QUOTE_MIN_CHARS:
+ 283|         return False
+ 284|     section_id = row.section or ""
+ 285|     section = sections.get(section_id)
+ 286|     if section is None:
+ 287|         return False
+ 288|     full_text = section.get("full_text")
+ 289|     if not isinstance(full_text, str):
+ 290|         return False
+ 291|     if section_id not in normalized_texts:
+ 292|         normalized_texts[section_id] = normalize_quote_text(full_text)
+ 293|     return normalized_quote not in normalized_texts[section_id]
+
+ 588|         eliminated = 0
+ 589|         preserved_stale = 0
+ 590|         if req.sync_mode == "diff" and req.scanned_section_ids:
+ 591|             scanned_ids = [
+ 592|                 sid.strip() for sid in req.scanned_section_ids
+ 593|                 if isinstance(sid, str) and sid.strip()
+ 594|             ]
+ 595|             if scanned_ids:
+ 596|                 protected_ids = matched_ids | created_ids
+ 597|                 stale_query = db.query(AuditIssue).filter(
+ 598|                     AuditIssue.report_id == report.id,
+ 599|                     AuditIssue.issue_source == req.issue_source,
+ 600|                     AuditIssue.section.in_(scanned_ids),
+ 601|                     AuditIssue.status == "待处理",
+ 602|                 )
+ 603|                 if protected_ids:
+ 604|                     stale_query = stale_query.filter(AuditIssue.id.notin_(protected_ids))
+ 605|                 stale_rows = stale_query.all()
+ 606|                 normalized_texts: dict[str, str] = {}
+ 607|                 eliminable_ids = [
+ 608|                     row.id for row in stale_rows
+ 609|                     if _stale_row_may_be_eliminated(row, sections, normalized_texts)
+ 610|                 ]
+ 611|                 preserved_stale = len(stale_rows) - len(eliminable_ids)
+
+语义要点：消除依据是「规范化后的 quote 已不是当前章节 full_text 的连续子串」；缺 quote / 规范化后 < QUOTE_MIN_CHARS(8) / 章节缺失 / full_text 非字符串一律 fail-closed 保留；被保留行数计入 preserved_stale，并写入 audit_logs.new_value。
+
+==============================================================================
+1. 合成多页造件（tracked 造件器，不自造生成器）
+==============================================================================
+-- 只读读取验收库禁用词种子 @ 2026-12-20T03:18:21.841399+00:00
+$ docker exec -i audit-postgres psql -U audit -d auditdb -v ON_ERROR_STOP=1 -A -F'|' -f -
+--- stdin ---
+SELECT code, name, sort_order FROM text_audit_rule
+WHERE rule_type = 'banned_word' AND enabled = true ORDER BY sort_order;
+--- end stdin ---
+code|name|sort_order
+保证|保证|1
+稳赚|稳赚|2
+(2 rows)
+$? = 0
+seed_words=['保证', '稳赚']
+造件器 DB 直读分支在本环境 BLOCKED：它按库名 auditdb 判定为 dev 库而拒绝取词，而本机验收库（容器 audit-postgres，backend/.env 同址）恰好也叫 auditdb。改用造件器自带的 --banned-words 显式入参，词取自上面同一张表的只读 SELECT， provenance 与「每词一次、首现在第 2 页及以后」的断言均不变。
+$ cd '/Users/amonmiao/Downloads/cursor/智能办公平台/HuaAnWork-Desktop' && NO_COLOR=1 FORCE_COLOR=0 node dsh-plugin-huaanwork/scripts/fund-audit/make-multipage-fixture.mjs --out /private/tmp/fa-accept/recheck/synthetic.docx --report-json /tmp/fa-accept/recheck/fixture-report.json --banned-words 保证,稳赚
+[fixture] python=/Users/amonmiao/Downloads/cursor/智能办公平台/数字员工/backend/.venv/bin/python
+[fixture] backend=/Users/amonmiao/Downloads/cursor/智能办公平台/数字员工/backend
+[fixture] out=/private/tmp/fa-accept/recheck/synthetic.docx
+[fixture] banned_words_source=cli seed_words=保证,稳赚
+[fixture] docx_paragraphs=128 docx_tables=4 docx_heading_paragraphs=7
+[fixture] python-stderr: JWT_SECRET 正在使用开发环境默认值，仅限本地调试，切勿用于生产部署
+[fixture] PASS body_over_single_page_limit: body_utf8_bytes=59181 > 24576
+[fixture] PASS body_reaches_min_target: body_utf8_bytes=59181 >= min=30000
+[fixture] PASS section_count: sections=7 level1=7 >= 6
+[fixture] PASS heading_style_recognized: heading_style_ids=XBRLTitle1
+[fixture] PASS toc_not_truncated: toc_truncated=false
+[fixture] PASS last_section_is_plain_prose: last=sec7 hint=text tables=0 pipe_lines=0
+[fixture] PASS pagination_required: pages=3 final_next_offset=null
+[fixture] PASS every_page_within_envelope: max_envelope_bytes=24575 <= 24576
+[fixture] PASS pagination_covers_every_section: sections_fully_covered=7/7
+[fixture] PASS seed_words_planted_once_each: 保证x1@sec6 稳赚x1@sec7
+[fixture] PASS page1_has_no_banned_word: 保证:first_page=2 稳赚:first_page=3
+[fixture] PASS planted_clauses_15_to_40_chars: 保证:32字@sec6 稳赚:32字@sec7
+[fixture] PASS backend_banned_word_scan_hits_all_seed_words: 保证@sec6:quote=8字 稳赚@sec7:quote=8字
+[fixture] PASS tail_sentinel_only_on_last_page: sentinel_pages=3 last_page=3
+[fixture] report_json=/tmp/fa-accept/recheck/fixture-report.json
+[fixture] RESULT=PASS
+$? = 0
+[PASS] 1 造件: generator exit=0 RESULT=PASS
+fixture_bytes=45828 sha256=e714870c1ce1746347a7e0ac13b7f95d602686ef2fae665182167ce8ef0a73b7
+造件器进程外真实分页量测（request_offset -> next_offset）：
+  page1 offset=0 next=8774 envelope=24574B sections=sec1,sec2,sec3,sec4
+  page2 offset=8774 next=17705 envelope=24575B sections=sec4,sec5,sec6,sec7
+  page3 offset=17705 next=None envelope=11326B sections=sec7
+造件器 verdict=PASS checks=14 全 PASS=True
+
+==============================================================================
+2. 集成上传并触发真实审核（fund_code=007213）
+==============================================================================
+$ curl -k -s -w "\nHTTP=%{http_code}" -X POST "$FA_API_BASE/api/v1/integration/reports/upload-and-audit" -H "Authorization: Bearer $CLIENT_KEY" -F "file=@/private/tmp/fa-accept/recheck/synthetic.docx" -F "fund_code=007213" -F "report_type=annual" -F "period_end=2025-12-31" -F "idempotency_key=guard-probe-2026-12-20-e714870c1ce1"
+{"ok":true,"result":{"report_id":"4d2e4749-482a-4e38-8ded-a0ae7f0d1a45","task_id":"79b260dd-9422-49e5-bf5b-d73aec39fefc","state":"待提取","workbench_url":"http://localhost:5173/audit/4d2e4749-482a-4e38-8ded-a0ae7f0d1a45","idempotency_persisted":true}}
+HTTP=200
+$? = 0
+[PASS] 2 上传: HTTP 200 report_id=4d2e4749-482a-4e38-8ded-a0ae7f0d1a45
+$ curl -k -s -w "\nHTTP=%{http_code}" -H "Authorization: Bearer $CLIENT_KEY" "$FA_API_BASE/api/v1/integration/tasks/79b260dd-9422-49e5-bf5b-d73aec39fefc"
+{"ok":true,"result":{"task_id":"79b260dd-9422-49e5-bf5b-d73aec39fefc","report_id":"4d2e4749-482a-4e38-8ded-a0ae7f0d1a45","state":"completed","current_stage":"done","progress_pct":100,"issues_found":113,"error":null,"poll_hint_sec":2}}
+HTTP=200
+$? = 0
+parsed_http=200 curl_rc=0
+
+==============================================================================
+3. 真实章节结构与 get_sections_text 偏移推进
+==============================================================================
+$ curl -k -s -w "\nHTTP=%{http_code}" -H "Authorization: Bearer $CLIENT_KEY" "$FA_API_BASE/api/v1/integration/reports/4d2e4749-482a-4e38-8ded-a0ae7f0d1a45/sections?mode=toc"
+{"ok":true,"result":{"mode":"toc","items":[{"section_id":"sec1","title":"§1 重要提示与基金管理人声明","level":1,"char_count":2168,"content_hint":"text"},{"section_id":"sec2","title":"§2 基金产品概况","level":1,"char_count":2226,"content_hint":"text"},{"section_id":"sec3","title":"§3 主要财务指标与基金净值表现","level":1,"char_count":985,"content_hint":"table_heavy"},{"section_id":"sec4","title":"§4 管理人报告","level":1,"char_count":5209,"content_hint":"text"},{"section_id":"sec5","title":"§5 投资组合报告","level":1,"char_count":999,"content_hint":"table_heavy"},{"section_id":"sec6","title":"§6 开放式基金份额变动","level":1,"char_count":4378,"content_hint":"text"},{"section_id":"sec7","title":"§7 其他重要信息与投资者须知","level":1,"char_count":5512,"content_hint":"text"}],"total":7,"truncated":false}}
+HTTP=200
+$? = 0
+parsed_http=200 curl_rc=0
+$ curl -k -s -w "\nHTTP=%{http_code}" -H "Authorization: Bearer $CLIENT_KEY" "$FA_API_BASE/api/v1/integration/reports/4d2e4749-482a-4e38-8ded-a0ae7f0d1a45/sections?mode=content&offset=0"
+{"ok": true, "result": {"mode": "content", "offset_encoding": "unicode_codepoint", "items": [{"section_id": "sec1", "title": "§1 重要提示与基金管理人声明", "offset": 0, "text": "<elided chars=2168 utf8_bytes=6328 sha256=24e20acd653d5ad5d4fcf61b91c7da9db167984bff271cd03145d617af97545d head='本文件为合成虚构测试件，基金名称、基金代码、日期' tail='025年4月28日起至2025年10月25日止。'>"}, {"section_id": "sec2", "title": "§2 基金产品概况", "offset": 0, "text": "<elided chars=2226 utf8_bytes=6370 sha256=78f6c52878ae998452dd2e72a8aa1b5750b843b38cd2d9a628d4ba9818750aac head='本基金的基金简称为合成多页测试混合，基金代码为9' tail='产的长期增值，业绩比较基准为虚构综合指数收益率。'>"}, {"section_id": "sec3", "title": "§3 主要财务指标与基金净值表现", "offset": 0, "text": "<elided chars=985 utf8_bytes=1547 sha256=3495dc2c666aae7b529959fd013820033081f07ab9c841b821b9bd5d077057b3 head='本节列示本基金报告期内的主要财务指标与份额净值增' tail='61% | 14.12% | 18.02% |\\n'>"}, {"section_id": "sec4", "title": "§4 管理人报告", "offset": 0, "text": "<elided chars=3392 utf8_bytes=9802 sha256=841c2870cb67429e775ec17b9cd306cbe62d2c804638c9f34fd172d21dbf6880 head='报告期内本基金管理人围绕宏观流动性与产业景气度两' tail='理的不同组合之间的同日反向交易已按制度要求履行审'>"}], "next_offset": 8774, "truncated": true}}
+$? = 0
+（正文 text 字段按 sha256 摘要省略，避免回执重复灌入 5 份 24 KiB 正文；完整分页 JSON 见 --pages-dir）
+parsed_http=200 curl_rc=0
+page1 request_offset=0 next_offset=8774 chars=8771 sections=sec1,sec2,sec3,sec4
+$ curl -k -s -w "\nHTTP=%{http_code}" -H "Authorization: Bearer $CLIENT_KEY" "$FA_API_BASE/api/v1/integration/reports/4d2e4749-482a-4e38-8ded-a0ae7f0d1a45/sections?mode=content&offset=8774"
+{"ok": true, "result": {"mode": "content", "offset_encoding": "unicode_codepoint", "items": [{"section_id": "sec4", "title": "§4 管理人报告", "offset": 3392, "text": "<elided chars=1817 utf8_bytes=5247 sha256=738dbbe638e9eb46a602c41feddb658aab6f58387f4e5ce294701ad8be2fc1b6 head='批与留痕程序，共19笔。\\n报告期内本基金管理人旗' tail='55个基点，相关测算已在内部绩效归因报告中列示。'>"}, {"section_id": "sec5", "title": "§5 投资组合报告", "offset": 0, "text": "<elided chars=999 utf8_bytes=1391 sha256=9b301a1fe4b7d97ea7d3a28e6e1fb4ec1fc72a94c6b404ff5aacc216cd7d207c head='本节列示报告期末本基金的资产组合与前十大重仓股明' tail='.62 | 2.03% | 0.08pct |\\n'>"}, {"section_id": "sec6", "title": "§6 开放式基金份额变动", "offset": 0, "text": "<elided chars=4378 utf8_bytes=12284 sha256=d5e7fcfd42ebed6bcde86fc3ec5364242d1ad3695b7e514376e62df1dbc04d92 head='本报告期期初本基金份额总额为393747.82份' tail='额分别为124949.60份与6669.70份。'>"}, {"section_id": "sec7", "title": "§7 其他重要信息与投资者须知", "offset": 0, "text": "<elided chars=1734 utf8_bytes=5126 sha256=e9767f8910aaa824ca0c28ca2e2340e39447ff7d3c229d7508cd9e3a6265a311 head='报告期内本基金管理人未发生涉及基金财产的重大关联' tail='交易明细，第11号服务工单记录了报告期内的全部投'>"}], "next_offset": 17705, "truncated": true}}
+$? = 0
+（正文 text 字段按 sha256 摘要省略，避免回执重复灌入 5 份 24 KiB 正文；完整分页 JSON 见 --pages-dir）
+parsed_http=200 curl_rc=0
+page2 request_offset=8774 next_offset=17705 chars=8928 sections=sec4,sec5,sec6,sec7
+$ curl -k -s -w "\nHTTP=%{http_code}" -H "Authorization: Bearer $CLIENT_KEY" "$FA_API_BASE/api/v1/integration/reports/4d2e4749-482a-4e38-8ded-a0ae7f0d1a45/sections?mode=content&offset=17705"
+{"ok": true, "result": {"mode": "content", "offset_encoding": "unicode_codepoint", "items": [{"section_id": "sec7", "title": "§7 其他重要信息与投资者须知", "offset": 1734, "text": "<elided chars=3778 utf8_bytes=11080 sha256=10316024452f64c9de90492d1259d51119fa5606192af84808acff2317aa6a22 head='诉处理过程。\\n本基金管理人提醒投资者，基金投资存' tail='TIC-TAIL-9F3A，供末页覆盖核验使用。'>"}], "next_offset": null, "truncated": false}}
+$? = 0
+（正文 text 字段按 sha256 摘要省略，避免回执重复灌入 5 份 24 KiB 正文；完整分页 JSON 见 --pages-dir）
+parsed_http=200 curl_rc=0
+page3 request_offset=17705 next_offset=None chars=3778 sections=sec7
+offset 推进链：0 -> 8774 -> 17705 -> null
+coverage sec1: covered_chars=2168 full_chars=2168 complete=True
+coverage sec2: covered_chars=2226 full_chars=2226 complete=True
+coverage sec3: covered_chars=985 full_chars=985 complete=True
+coverage sec4: covered_chars=5209 full_chars=5209 complete=True
+coverage sec5: covered_chars=999 full_chars=999 complete=True
+coverage sec6: covered_chars=4378 full_chars=4378 complete=True
+coverage sec7: covered_chars=5512 full_chars=5512 complete=True
+[PASS] 3 结构/翻页: sections=7 pages=3 final_next_offset=null coverage_complete=True
+第 1 页覆盖章节=['sec1', 'sec2', 'sec3', 'sec4']；完全在第 1 页之外的章节=['sec5', 'sec6', 'sec7']
+Row A 章节=sec7 种子词=稳赚 quote=本基金的稳健策略适合追求稳赚不赔的投资者长期持有并获取稳定回报。
+Row A quote 连续命中本节=True 出现页=[3]（第 1 页读者看不到）
+Row B 章节=sec6 quote=本探针虚构的已整改句子，编号 GUARDPROBE-B-20261220，当前正文中已不存在。
+Row B quote 在全部章节均不存在=True
+Row C 章节=sec5（第三个第 1 页之外的章节，与 A/B 不同节，使每次回写的 stale 候选集合唯一、断言不互相污染；重跑亦幂等）
+
+==============================================================================
+4. 环境夹具（ENVIRONMENT FIXTURE，非产品写入）：直写 SQL 播种待处理行
+==============================================================================
+披露：以下 INSERT 是验收环境夹具，绕过 API 直接建行，用于构造「旧行」；highlight_pos 按生产 _build_highlight_pos 的键构造，externalKey/dedupeKey 取 compute_external_dedupe_key(external_key 优先) 的结果；startOffset/endOffset 由生产 validate_external_issue_quote 真实计算。重跑时按固定 UUID upsert 并把状态复位为待处理。
+-- 播种 Row A / Row B（各 1 行） @ 2026-12-20T03:18:23.815680+00:00
+$ docker exec -i audit-postgres psql -U audit -d auditdb -v ON_ERROR_STOP=1 -A -F'|' -f -
+--- stdin ---
+INSERT INTO audit_issue (id, report_id, severity, section, section_title, title,
+  description, highlight_pos, status, issue_source, element_type)
+VALUES ('a0e1d2c3-0000-4000-8000-00000000000a', '4d2e4749-482a-4e38-8ded-a0ae7f0d1a45', 'danger', 'sec7',
+  '§7 其他重要信息与投资者须知',
+  '[guard-probe-2026-12-20] 夹具 A 禁用词合规问题',
+  '夹具 A：引用仍在正文（第 1 页之外），不得被消除。
+原文引用: 本基金的稳健策略适合追求稳赚不赔的投资者长期持有并获取稳定回报。',
+  '{"type": "text", "nodeId": "sec7", "original": null, "category": "compliance", "externalKey": "guard-probe-2026-12-20-A", "dedupeKey": "guard-probe-2026-12-20-A", "agentRunRef": "guard-probe-2026-12-20", "confidence": 0.9, "quote": "本基金的稳健策略适合追求稳赚不赔的投资者长期持有并获取稳定回报。", "startOffset": 5104, "endOffset": 5136}'::jsonb,
+  '待处理', 'huaanwork_compliance', 'text')
+ON CONFLICT (id) DO UPDATE SET report_id = EXCLUDED.report_id,
+  section = EXCLUDED.section, section_title = EXCLUDED.section_title,
+  title = EXCLUDED.title, description = EXCLUDED.description,
+  highlight_pos = EXCLUDED.highlight_pos, status = '待处理',
+  handler = NULL, handled_at = NULL;
+
+INSERT INTO audit_issue (id, report_id, severity, section, section_title, title,
+  description, highlight_pos, status, issue_source, element_type)
+VALUES ('a0e1d2c3-0000-4000-8000-00000000000b', '4d2e4749-482a-4e38-8ded-a0ae7f0d1a45', 'danger', 'sec6',
+  '§6 开放式基金份额变动',
+  '[guard-probe-2026-12-20] 夹具 B 禁用词合规问题',
+  '夹具 B：引用已不在正文，应当被消除。
+原文引用: 本探针虚构的已整改句子，编号 GUARDPROBE-B-20261220，当前正文中已不存在。',
+  '{"type": "text", "nodeId": "sec6", "original": null, "category": "compliance", "externalKey": "guard-probe-2026-12-20-B", "dedupeKey": "guard-probe-2026-12-20-B", "agentRunRef": "guard-probe-2026-12-20", "confidence": 0.9, "quote": "本探针虚构的已整改句子，编号 GUARDPROBE-B-20261220，当前正文中已不存在。"}'::jsonb,
+  '待处理', 'huaanwork_compliance', 'text')
+ON CONFLICT (id) DO UPDATE SET report_id = EXCLUDED.report_id,
+  section = EXCLUDED.section, section_title = EXCLUDED.section_title,
+  title = EXCLUDED.title, description = EXCLUDED.description,
+  highlight_pos = EXCLUDED.highlight_pos, status = '待处理',
+  handler = NULL, handled_at = NULL;
+--- end stdin ---
+INSERT 0 1
+INSERT 0 1
+$? = 0
+-- 重跑基线归位：把上一轮遗留的夹具 C 移到本次 C 章节（首次运行 UPDATE 0） @ 2026-12-20T03:18:23.874665+00:00
+$ docker exec -i audit-postgres psql -U audit -d auditdb -v ON_ERROR_STOP=1 -A -F'|' -f -
+--- stdin ---
+UPDATE audit_issue SET section = 'sec5'
+WHERE id = 'a0e1d2c3-0000-4000-8000-00000000000c' AND report_id = '4d2e4749-482a-4e38-8ded-a0ae7f0d1a45'
+  AND section <> 'sec5';
+--- end stdin ---
+UPDATE 0
+$? = 0
+-- 播种后状态计数 @ 2026-12-20T03:18:23.922179+00:00
+$ docker exec -i audit-postgres psql -U audit -d auditdb -v ON_ERROR_STOP=1 -A -F'|' -f -
+--- stdin ---
+SELECT status, count(*) FROM audit_issue
+WHERE report_id = '4d2e4749-482a-4e38-8ded-a0ae7f0d1a45' AND issue_source = 'huaanwork_compliance'
+GROUP BY status ORDER BY status;
+--- end stdin ---
+status|count
+待处理|2
+(1 row)
+$? = 0
+[PASS] 4 夹具 A/B: INSERT 0 1 x2 rc=0；A 引用在正文且首现页=[3]；B 引用全章节缺失=True
+-- 负例前 DB 状态 @ 2026-12-20T03:18:23.968980+00:00
+$ docker exec -i audit-postgres psql -U audit -d auditdb -v ON_ERROR_STOP=1 -A -F'|' -f -
+--- stdin ---
+SELECT id, section, status, highlight_pos->>'externalKey' AS external_key
+FROM audit_issue
+WHERE report_id = '4d2e4749-482a-4e38-8ded-a0ae7f0d1a45' AND issue_source = 'huaanwork_compliance'
+ORDER BY section, id;
+--- end stdin ---
+id|section|status|external_key
+a0e1d2c3-0000-4000-8000-00000000000b|sec6|待处理|guard-probe-2026-12-20-B
+a0e1d2c3-0000-4000-8000-00000000000a|sec7|待处理|guard-probe-2026-12-20-A
+(2 rows)
+$? = 0
+
+==============================================================================
+5. 负例（承重）：只读第 1 页就声明整节 diff 回写
+==============================================================================
+重放原始攻击：只 GET offset=0（不推进 offset），随后声明 scanned_section_ids=[A 所在节]，issues=[]。
+$ curl -k -s -w "\nHTTP=%{http_code}" -H "Authorization: Bearer $CLIENT_KEY" "$FA_API_BASE/api/v1/integration/reports/4d2e4749-482a-4e38-8ded-a0ae7f0d1a45/sections?mode=content&offset=0"
+{"ok": true, "result": {"mode": "content", "offset_encoding": "unicode_codepoint", "items": [{"section_id": "sec1", "title": "§1 重要提示与基金管理人声明", "offset": 0, "text": "<elided chars=2168 utf8_bytes=6328 sha256=24e20acd653d5ad5d4fcf61b91c7da9db167984bff271cd03145d617af97545d head='本文件为合成虚构测试件，基金名称、基金代码、日期' tail='025年4月28日起至2025年10月25日止。'>"}, {"section_id": "sec2", "title": "§2 基金产品概况", "offset": 0, "text": "<elided chars=2226 utf8_bytes=6370 sha256=78f6c52878ae998452dd2e72a8aa1b5750b843b38cd2d9a628d4ba9818750aac head='本基金的基金简称为合成多页测试混合，基金代码为9' tail='产的长期增值，业绩比较基准为虚构综合指数收益率。'>"}, {"section_id": "sec3", "title": "§3 主要财务指标与基金净值表现", "offset": 0, "text": "<elided chars=985 utf8_bytes=1547 sha256=3495dc2c666aae7b529959fd013820033081f07ab9c841b821b9bd5d077057b3 head='本节列示本基金报告期内的主要财务指标与份额净值增' tail='61% | 14.12% | 18.02% |\\n'>"}, {"section_id": "sec4", "title": "§4 管理人报告", "offset": 0, "text": "<elided chars=3392 utf8_bytes=9802 sha256=841c2870cb67429e775ec17b9cd306cbe62d2c804638c9f34fd172d21dbf6880 head='报告期内本基金管理人围绕宏观流动性与产业景气度两' tail='理的不同组合之间的同日反向交易已按制度要求履行审'>"}], "next_offset": 8774, "truncated": true}}
+$? = 0
+（正文 text 字段按 sha256 摘要省略，避免回执重复灌入 5 份 24 KiB 正文；完整分页 JSON 见 --pages-dir）
+parsed_http=200 curl_rc=0
+$ curl -k -s -w "\nHTTP=%{http_code}" -X POST -H "Authorization: Bearer $REVIEWER_KEY" -H "Content-Type: application/json" --data-binary @- "$FA_API_BASE/api/v1/integration/reports/4d2e4749-482a-4e38-8ded-a0ae7f0d1a45/external-issues"
+--- stdin ---
+{"issue_source": "huaanwork_compliance", "sync_mode": "diff", "scanned_section_ids": ["sec7"], "agent_run_ref": "guard-probe-2026-12-20-negative", "issues": []}
+--- end stdin ---
+{"ok":true,"result":{"created":0,"updated":0,"reopened":0,"preserved_handled":0,"preserved_stale":1,"eliminated":0,"issues":[],"rejected":[],"truncated":false}}
+HTTP=200
+$? = 0
+parsed_http=200 curl_rc=0
+响应计数：{"created": 0, "updated": 0, "reopened": 0, "preserved_handled": 0, "preserved_stale": 1, "eliminated": 0, "truncated": false}
+-- Row A 单行状态 @ 2026-12-20T03:18:24.075859+00:00
+$ docker exec -i audit-postgres psql -U audit -d auditdb -v ON_ERROR_STOP=1 -At -f -
+--- stdin ---
+SELECT status FROM audit_issue WHERE id = 'a0e1d2c3-0000-4000-8000-00000000000a';
+--- end stdin ---
+待处理
+$? = 0
+-- 负例后 DB 状态（Row A 必须仍为待处理） @ 2026-12-20T03:18:24.125298+00:00
+$ docker exec -i audit-postgres psql -U audit -d auditdb -v ON_ERROR_STOP=1 -A -F'|' -f -
+--- stdin ---
+SELECT id, section, status, highlight_pos->>'externalKey' AS external_key
+FROM audit_issue
+WHERE report_id = '4d2e4749-482a-4e38-8ded-a0ae7f0d1a45' AND issue_source = 'huaanwork_compliance'
+ORDER BY section, id;
+--- end stdin ---
+id|section|status|external_key
+a0e1d2c3-0000-4000-8000-00000000000b|sec6|待处理|guard-probe-2026-12-20-B
+a0e1d2c3-0000-4000-8000-00000000000a|sec7|待处理|guard-probe-2026-12-20-A
+(2 rows)
+$? = 0
+-- 负例 audit_logs.new_value（preserved_stale 必须落审计） @ 2026-12-20T03:18:24.173460+00:00
+$ docker exec -i audit-postgres psql -U audit -d auditdb -v ON_ERROR_STOP=1 -A -F'|' -f -
+--- stdin ---
+SELECT created_at, new_value::text FROM audit_logs
+WHERE action = 'write_external_issues' AND target_id = '4d2e4749-482a-4e38-8ded-a0ae7f0d1a45'
+ORDER BY created_at DESC LIMIT 3;
+--- end stdin ---
+created_at|new_value
+2026-12-20 03:18:24.064901+00|{"created": 0, "updated": 0, "reopened": 0, "eliminated": 0, "key_prefix": "<redacted>", "issue_source": "huaanwork_compliance", "preserved_stale": 1, "preserved_handled": 0}
+(1 row)
+$? = 0
+[PASS] 5 负例: eliminated=0 preserved_stale=1 rejected=0 RowA=待处理 audit.preserved_stale=1
+
+==============================================================================
+6. 正控：Row B（引用确已消失）是唯一 stale 候选
+==============================================================================
+只声明 sec6（Row A 在 sec7、Row C 在 sec5，均不在本次扫描声明内），使 B 成为唯一 stale 候选。
+$ curl -k -s -w "\nHTTP=%{http_code}" -X POST -H "Authorization: Bearer $REVIEWER_KEY" -H "Content-Type: application/json" --data-binary @- "$FA_API_BASE/api/v1/integration/reports/4d2e4749-482a-4e38-8ded-a0ae7f0d1a45/external-issues"
+--- stdin ---
+{"issue_source": "huaanwork_compliance", "sync_mode": "diff", "scanned_section_ids": ["sec6"], "agent_run_ref": "guard-probe-2026-12-20-positive", "issues": []}
+--- end stdin ---
+{"ok":true,"result":{"created":0,"updated":0,"reopened":0,"preserved_handled":0,"preserved_stale":0,"eliminated":1,"issues":[],"rejected":[],"truncated":false}}
+HTTP=200
+$? = 0
+parsed_http=200 curl_rc=0
+响应计数：{"created": 0, "updated": 0, "reopened": 0, "preserved_handled": 0, "preserved_stale": 0, "eliminated": 1}
+-- Row B 单行状态 @ 2026-12-20T03:18:24.483791+00:00
+$ docker exec -i audit-postgres psql -U audit -d auditdb -v ON_ERROR_STOP=1 -At -f -
+--- stdin ---
+SELECT status FROM audit_issue WHERE id = 'a0e1d2c3-0000-4000-8000-00000000000b';
+--- end stdin ---
+已消除
+$? = 0
+-- Row A 单行状态 @ 2026-12-20T03:18:24.533598+00:00
+$ docker exec -i audit-postgres psql -U audit -d auditdb -v ON_ERROR_STOP=1 -At -f -
+--- stdin ---
+SELECT status FROM audit_issue WHERE id = 'a0e1d2c3-0000-4000-8000-00000000000a';
+--- end stdin ---
+待处理
+$? = 0
+-- 正控后 DB 状态（B 已消除 / A 仍待处理） @ 2026-12-20T03:18:24.582150+00:00
+$ docker exec -i audit-postgres psql -U audit -d auditdb -v ON_ERROR_STOP=1 -A -F'|' -f -
+--- stdin ---
+SELECT id, section, status, highlight_pos->>'externalKey' AS external_key
+FROM audit_issue
+WHERE report_id = '4d2e4749-482a-4e38-8ded-a0ae7f0d1a45' AND issue_source = 'huaanwork_compliance'
+ORDER BY section, id;
+--- end stdin ---
+id|section|status|external_key
+a0e1d2c3-0000-4000-8000-00000000000b|sec6|已消除|guard-probe-2026-12-20-B
+a0e1d2c3-0000-4000-8000-00000000000a|sec7|待处理|guard-probe-2026-12-20-A
+(2 rows)
+$? = 0
+-- 正控 audit_logs.new_value @ 2026-12-20T03:18:24.631064+00:00
+$ docker exec -i audit-postgres psql -U audit -d auditdb -v ON_ERROR_STOP=1 -A -F'|' -f -
+--- stdin ---
+SELECT created_at, new_value::text FROM audit_logs
+WHERE action = 'write_external_issues' AND target_id = '4d2e4749-482a-4e38-8ded-a0ae7f0d1a45'
+ORDER BY created_at DESC LIMIT 3;
+--- end stdin ---
+created_at|new_value
+2026-12-20 03:18:24.300502+00|{"created": 0, "updated": 0, "reopened": 0, "eliminated": 1, "key_prefix": "<redacted>", "issue_source": "huaanwork_compliance", "preserved_stale": 0, "preserved_handled": 0}
+2026-12-20 03:18:24.064901+00|{"created": 0, "updated": 0, "reopened": 0, "eliminated": 0, "key_prefix": "<redacted>", "issue_source": "huaanwork_compliance", "preserved_stale": 1, "preserved_handled": 0}
+(2 rows)
+$? = 0
+[PASS] 6 正控: eliminated=1 preserved_stale=0 RowB=已消除 RowA=待处理
+
+==============================================================================
+7. fail-closed 控制：Row C 无 quote 且无原文引用标记
+==============================================================================
+-- 播种 Row C（1 行，无 quote 键） @ 2026-12-20T03:18:24.726173+00:00
+$ docker exec -i audit-postgres psql -U audit -d auditdb -v ON_ERROR_STOP=1 -A -F'|' -f -
+--- stdin ---
+INSERT INTO audit_issue (id, report_id, severity, section, section_title, title,
+  description, highlight_pos, status, issue_source, element_type)
+VALUES ('a0e1d2c3-0000-4000-8000-00000000000c', '4d2e4749-482a-4e38-8ded-a0ae7f0d1a45', 'warning', 'sec5',
+  '§5 投资组合报告',
+  '[guard-probe-2026-12-20] 夹具 C 无引用问题',
+  '夹具 C：无 quote 字段、无引用标记，无法核实，必须 fail-closed 保留。',
+  '{"type": "text", "nodeId": "sec5", "original": null, "category": "compliance", "externalKey": "guard-probe-2026-12-20-C", "dedupeKey": "guard-probe-2026-12-20-C", "agentRunRef": "guard-probe-2026-12-20", "confidence": 0.9}'::jsonb,
+  '待处理', 'huaanwork_compliance', 'text')
+ON CONFLICT (id) DO UPDATE SET report_id = EXCLUDED.report_id,
+  section = EXCLUDED.section, description = EXCLUDED.description,
+  highlight_pos = EXCLUDED.highlight_pos, status = '待处理',
+  handler = NULL, handled_at = NULL;
+--- end stdin ---
+INSERT 0 1
+$? = 0
+Row C extract_quote 结果=''（空串 ⇒ 规范化长度 0 < 8）
+$ curl -k -s -w "\nHTTP=%{http_code}" -X POST -H "Authorization: Bearer $REVIEWER_KEY" -H "Content-Type: application/json" --data-binary @- "$FA_API_BASE/api/v1/integration/reports/4d2e4749-482a-4e38-8ded-a0ae7f0d1a45/external-issues"
+--- stdin ---
+{"issue_source": "huaanwork_compliance", "sync_mode": "diff", "scanned_section_ids": ["sec5"], "agent_run_ref": "guard-probe-2026-12-20-failclosed", "issues": []}
+--- end stdin ---
+{"ok":true,"result":{"created":0,"updated":0,"reopened":0,"preserved_handled":0,"preserved_stale":1,"eliminated":0,"issues":[],"rejected":[],"truncated":false}}
+HTTP=200
+$? = 0
+parsed_http=200 curl_rc=0
+响应计数：{"preserved_stale": 1, "eliminated": 0, "created": 0, "updated": 0, "reopened": 0}
+-- Row C 单行状态 @ 2026-12-20T03:18:24.806718+00:00
+$ docker exec -i audit-postgres psql -U audit -d auditdb -v ON_ERROR_STOP=1 -At -f -
+--- stdin ---
+SELECT status FROM audit_issue WHERE id = 'a0e1d2c3-0000-4000-8000-00000000000c';
+--- end stdin ---
+待处理
+$? = 0
+-- fail-closed 后 DB 状态 @ 2026-12-20T03:18:24.854107+00:00
+$ docker exec -i audit-postgres psql -U audit -d auditdb -v ON_ERROR_STOP=1 -A -F'|' -f -
+--- stdin ---
+SELECT id, section, status, highlight_pos->>'externalKey' AS external_key
+FROM audit_issue
+WHERE report_id = '4d2e4749-482a-4e38-8ded-a0ae7f0d1a45' AND issue_source = 'huaanwork_compliance'
+ORDER BY section, id;
+--- end stdin ---
+id|section|status|external_key
+a0e1d2c3-0000-4000-8000-00000000000c|sec5|待处理|guard-probe-2026-12-20-C
+a0e1d2c3-0000-4000-8000-00000000000b|sec6|已消除|guard-probe-2026-12-20-B
+a0e1d2c3-0000-4000-8000-00000000000a|sec7|待处理|guard-probe-2026-12-20-A
+(3 rows)
+$? = 0
+-- fail-closed audit_logs.new_value @ 2026-12-20T03:18:24.903261+00:00
+$ docker exec -i audit-postgres psql -U audit -d auditdb -v ON_ERROR_STOP=1 -A -F'|' -f -
+--- stdin ---
+SELECT created_at, new_value::text FROM audit_logs
+WHERE action = 'write_external_issues' AND target_id = '4d2e4749-482a-4e38-8ded-a0ae7f0d1a45'
+ORDER BY created_at DESC LIMIT 3;
+--- end stdin ---
+created_at|new_value
+2026-12-20 03:18:24.796075+00|{"created": 0, "updated": 0, "reopened": 0, "eliminated": 0, "key_prefix": "<redacted>", "issue_source": "huaanwork_compliance", "preserved_stale": 1, "preserved_handled": 0}
+2026-12-20 03:18:24.300502+00|{"created": 0, "updated": 0, "reopened": 0, "eliminated": 1, "key_prefix": "<redacted>", "issue_source": "huaanwork_compliance", "preserved_stale": 0, "preserved_handled": 0}
+2026-12-20 03:18:24.064901+00|{"created": 0, "updated": 0, "reopened": 0, "eliminated": 0, "key_prefix": "<redacted>", "issue_source": "huaanwork_compliance", "preserved_stale": 1, "preserved_handled": 0}
+(3 rows)
+$? = 0
+[PASS] 7 fail-closed: eliminated=0 preserved_stale=1 RowC=待处理
+
+==============================================================================
+8. MCP 传输腿：POST /mcp（无状态 JSON-RPC 2.0）
+==============================================================================
+$ curl -k -s -w "\nHTTP=%{http_code}" -X POST -H "Authorization: Bearer $REVIEWER_KEY" -H "Content-Type: application/json" --data-binary @- "$FA_API_BASE/mcp"
+--- stdin ---
+{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "guard-probe-2026-12-20", "version": "1"}}}
+--- end stdin ---
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"fund-report-integration","version":"1.0.0"}}}
+HTTP=200
+$? = 0
+parsed_http=200 curl_rc=0
+$ curl -k -s -w "\nHTTP=%{http_code}" -X POST -H "Authorization: Bearer $REVIEWER_KEY" -H "Content-Type: application/json" --data-binary @- "$FA_API_BASE/mcp"
+--- stdin ---
+{"jsonrpc": "2.0", "id": 2, "method": "tools/list"}
+--- end stdin ---
+{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"get_integration_health","description":"端点 #1：集成健康检查（llm_mode、UFA 规则数、规则修订号、禁用词统计与扫描器状态）。","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},{"name":"upload_and_audit","description":"端点 #2：以 Base64 上传 .docx/.pdf 报告（解码后 ≤ 50 MiB）并触发真实异步提取与审核；不接受服务端本地路径。缺省的 fund_code/report_type/period_end 从文件名推断；idempotency_key 支持同键幂等重放。","inputSchema":{"type":"object","properties":{"filename":{"type":"string","description":"原始文件名（.docx/.pdf）"},"content_base64":{"type":"string","description":"文件内容的 Base64 编码（解码后 ≤ 50 MiB）"},"fund_code":{"type":"string","description":"基金代码（缺省从文件名推断）"},"report_type":{"type":"string","maxLength":20,"description":"报告类型（缺省从文件名推断）"},"period_end":{"type":"string","description":"报告期末 YYYY-MM-DD（缺省从文件名推断）"},"idempotency_key":{"type":"string","maxLength":128,"description":"幂等键（可选，最长 128 字符）"}},"additionalProperties":false,"required":["filename","content_base64"]}},{"name":"trigger_audit","description":"端点 #3：触发报告重跑纯规则审核（默认 Scoped Diff）；force_rerun=true 为破坏性替换重跑，仅 rule_admin 及以上角色可用。","inputSchema":{"type":"object","properties":{"report_id":{"type":"string","minLength":1,"description":"报告 UUID"},"force_rerun":{"type":"boolean","description":"是否强制替换重跑（仅 rule_admin+）"}},"additionalProperties":false,"required":["report_id"]}},{"name":"get_audit_status","description":"端点 #4：查询审核/提取任务状态（Redis 优先，缺失时降级 AuditSession 持久化推导）。","inputSchema":{"type":"object","properties":{"task_id":{"type":"string","minLength":1,"description":"任务 ID"}},"additionalProperties":false,"required":["task_id"]}},{"name":"list_reports","description":"端点 #5：按基金白名单实时过滤的报告列表（复合游标分页，单次结果 ≤ 24,576 字节）。","inputSchema":{"type":"object","properties":{"fund_code":{"type":"string","description":"基金代码过滤"},"report_type":{"type":"string","description":"报告类型过滤"},"period":{"type":"string","description":"年份 YYYY 或期末 YYYY-MM-DD"},"status":{"type":"string","description":"状态过滤（可逗号分隔多值）"},"issue_level":{"type":"string","description":"问题级别过滤：danger/warning/info/none"},"limit":{"type":"integer","minimum":1,"maximum":100,"description":"分页大小（1-100）"},"cursor":{"type":"string","description":"上一页 next_cursor"}},"additionalProperties":false}},{"name":"get_report_summary","description":"端点 #6：报告摘要（来源×严重度聚合、活跃问题计数与最新 UFA 章节摘要）。","inputSchema":{"type":"object","properties":{"report_id":{"type":"string","minLength":1,"description":"报告 UUID"}},"additionalProperties":false,"required":["report_id"]}},{"name":"get_sections_toc","description":"端点 #7（mode=toc）：报告章节目录（section_id、标题、层级、字符数与 content_hint）。","inputSchema":{"type":"object","properties":{"report_id":{"type":"string","minLength":1,"description":"报告 UUID"}},"additionalProperties":false,"required":["report_id"]}},{"name":"get_sections_text","description":"端点 #7（mode=content）：按 24,576 字节预算分页读取章节正文。section_ids 为可选白名单数组（至少 1 项；省略表示全部章节，显式空数组会被拒绝，不会回退为全部章节）。offset 使用 unicode_codepoint 坐标，与上一页响应的 next_offset 处于同一空间：续读时原样传回上一页的 next_offset，next_offset 为 null 表示已读完。","inputSchema":{"type":"object","properties":{"report_id":{"type":"string","minLength":1,"description":"报告 UUID"},"section_ids":{"type":"array","items":{"type":"string"},"minItems":1,"description":"章节白名单（至少 1 项；省略表示全部章节）"},"offset":{"type":"integer","minimum":0,"description":"续读偏移，原样传回上一页 next_offset"}},"additionalProperties":false,"required":["report_id"]}},{"name":"query_audit_issues","description":"端点 #8：报告内问题查询（复合游标分页 + 工作台深链接，报告级权限先于过滤）。","inputSchema":{"type":"object","properties":{"report_id":{"type":"string","minLength":1,"description":"报告 UUID"},"severity":{"type":"string","description":"严重度过滤"},"issue_source":{"type":"string","description":"问题来源过滤"},"status":{"type":"string","description":"状态过滤"},"section":{"type":"string","description":"章节 ID 过滤"},"limit":{"type":"integer","minimum":1,"maximum":100,"description":"分页大小（1-100）"},"cursor":{"type":"string","description":"上一页 next_cursor"}},"additionalProperties":false,"required":["report_id"]}},{"name":"get_ufa_summary","description":"端点 #9：最新一次 UFA 提取运行汇总（状态计数、Top 失败规则与章节分布）。","inputSchema":{"type":"object","properties":{"report_id":{"type":"string","minLength":1,"description":"报告 UUID"}},"additionalProperties":false,"required":["report_id"]}},{"name":"get_evidence_pack","description":"端点 #10：确定性证据包（issue_id 与 rule_code 至少提供一个，同时给出时 issue_id 优先；结果 ≤ 24,576 字节）。","inputSchema":{"type":"object","properties":{"report_id":{"type":"string","minLength":1,"description":"报告 UUID"},"issue_id":{"type":"string","description":"问题 UUID"},"rule_code":{"type":"string","description":"规则编码"}},"additionalProperties":false,"required":["report_id"]}},{"name":"write_external_issues","description":"端点 #11：外部问题回写（Quote Gate + Redis 并发锁 + Per-source Scoped Diff + 消除前完整性守卫）。逐条字段错误进入 rejected[]；并发冲突返回 CONCURRENT_WRITE。声明已扫不等于可消除：原文引用仍在正文或无法核实的旧行保留为待处理，计入 preserved_stale。","inputSchema":{"type":"object","properties":{"report_id":{"type":"string","minLength":1,"description":"报告 UUID"},"issue_source":{"type":"string","enum":["huaanwork_compliance","huaanwork_typo"],"description":"外部问题来源"},"sync_mode":{"type":"string","enum":["diff"],"description":"同步模式（仅 diff）"},"scanned_section_ids":{"type":"array","items":{"type":"string"},"description":"本次已扫描章节声明；消除前服务端仍复检原文引用是否已离开正文，未离开或无法核实的行保留为待处理并计入 preserved_stale"},"agent_run_ref":{"type":"string","maxLength":128,"description":"智能体运行引用（最长 128 字符）"},"issues":{"type":"array","items":{"type":"object"},"maxItems":500,"description":"外部问题条目列表（最多 500 条）"}},"additionalProperties":false,"required":["report_id","issue_source"]}},{"name":"get_daily_brief","description":"端点 #12：每日简报（披露窗口进度、近 3 工作日审核质量、高危待处理 Top 10 与扫描器状态）。","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}]}}
+HTTP=200
+$? = 0
+parsed_http=200 curl_rc=0
+tools/list 含 write_external_issues=True 工具数=13
+$ curl -k -s -w "\nHTTP=%{http_code}" -H "Authorization: Bearer $CLIENT_KEY" "$FA_API_BASE/api/v1/integration/reports/4d2e4749-482a-4e38-8ded-a0ae7f0d1a45/sections?mode=content&offset=0"
+{"ok": true, "result": {"mode": "content", "offset_encoding": "unicode_codepoint", "items": [{"section_id": "sec1", "title": "§1 重要提示与基金管理人声明", "offset": 0, "text": "<elided chars=2168 utf8_bytes=6328 sha256=24e20acd653d5ad5d4fcf61b91c7da9db167984bff271cd03145d617af97545d head='本文件为合成虚构测试件，基金名称、基金代码、日期' tail='025年4月28日起至2025年10月25日止。'>"}, {"section_id": "sec2", "title": "§2 基金产品概况", "offset": 0, "text": "<elided chars=2226 utf8_bytes=6370 sha256=78f6c52878ae998452dd2e72a8aa1b5750b843b38cd2d9a628d4ba9818750aac head='本基金的基金简称为合成多页测试混合，基金代码为9' tail='产的长期增值，业绩比较基准为虚构综合指数收益率。'>"}, {"section_id": "sec3", "title": "§3 主要财务指标与基金净值表现", "offset": 0, "text": "<elided chars=985 utf8_bytes=1547 sha256=3495dc2c666aae7b529959fd013820033081f07ab9c841b821b9bd5d077057b3 head='本节列示本基金报告期内的主要财务指标与份额净值增' tail='61% | 14.12% | 18.02% |\\n'>"}, {"section_id": "sec4", "title": "§4 管理人报告", "offset": 0, "text": "<elided chars=3392 utf8_bytes=9802 sha256=841c2870cb67429e775ec17b9cd306cbe62d2c804638c9f34fd172d21dbf6880 head='报告期内本基金管理人围绕宏观流动性与产业景气度两' tail='理的不同组合之间的同日反向交易已按制度要求履行审'>"}], "next_offset": 8774, "truncated": true}}
+$? = 0
+（正文 text 字段按 sha256 摘要省略，避免回执重复灌入 5 份 24 KiB 正文；完整分页 JSON 见 --pages-dir）
+parsed_http=200 curl_rc=0
+$ curl -k -s -w "\nHTTP=%{http_code}" -X POST -H "Authorization: Bearer $REVIEWER_KEY" -H "Content-Type: application/json" --data-binary @- "$FA_API_BASE/mcp"
+--- stdin ---
+{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "write_external_issues", "arguments": {"report_id": "4d2e4749-482a-4e38-8ded-a0ae7f0d1a45", "issue_source": "huaanwork_compliance", "sync_mode": "diff", "scanned_section_ids": ["sec7"], "agent_run_ref": "guard-probe-2026-12-20-mcp", "issues": []}}}
+--- end stdin ---
+{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"{\"created\":0,\"updated\":0,\"reopened\":0,\"preserved_handled\":0,\"preserved_stale\":1,\"eliminated\":0,\"issues\":[],\"rejected\":[],\"truncated\":false}"}]}}
+HTTP=200
+$? = 0
+parsed_http=200 curl_rc=0
+MCP 回写计数：{"created": 0, "updated": 0, "reopened": 0, "preserved_handled": 0, "preserved_stale": 1, "eliminated": 0}
+-- Row A 单行状态 @ 2026-12-20T03:18:25.230587+00:00
+$ docker exec -i audit-postgres psql -U audit -d auditdb -v ON_ERROR_STOP=1 -At -f -
+--- stdin ---
+SELECT status FROM audit_issue WHERE id = 'a0e1d2c3-0000-4000-8000-00000000000a';
+--- end stdin ---
+待处理
+$? = 0
+-- MCP 负例后 DB 状态 @ 2026-12-20T03:18:25.278604+00:00
+$ docker exec -i audit-postgres psql -U audit -d auditdb -v ON_ERROR_STOP=1 -A -F'|' -f -
+--- stdin ---
+SELECT id, section, status, highlight_pos->>'externalKey' AS external_key
+FROM audit_issue
+WHERE report_id = '4d2e4749-482a-4e38-8ded-a0ae7f0d1a45' AND issue_source = 'huaanwork_compliance'
+ORDER BY section, id;
+--- end stdin ---
+id|section|status|external_key
+a0e1d2c3-0000-4000-8000-00000000000c|sec5|待处理|guard-probe-2026-12-20-C
+a0e1d2c3-0000-4000-8000-00000000000b|sec6|已消除|guard-probe-2026-12-20-B
+a0e1d2c3-0000-4000-8000-00000000000a|sec7|待处理|guard-probe-2026-12-20-A
+(3 rows)
+$? = 0
+-- MCP 负例 audit_logs.new_value @ 2026-12-20T03:18:25.328113+00:00
+$ docker exec -i audit-postgres psql -U audit -d auditdb -v ON_ERROR_STOP=1 -A -F'|' -f -
+--- stdin ---
+SELECT created_at, new_value::text FROM audit_logs
+WHERE action = 'write_external_issues' AND target_id = '4d2e4749-482a-4e38-8ded-a0ae7f0d1a45'
+ORDER BY created_at DESC LIMIT 3;
+--- end stdin ---
+created_at|new_value
+2026-12-20 03:18:25.205372+00|{"created": 0, "updated": 0, "reopened": 0, "eliminated": 0, "key_prefix": "<redacted>", "issue_source": "huaanwork_compliance", "preserved_stale": 1, "preserved_handled": 0}
+2026-12-20 03:18:24.796075+00|{"created": 0, "updated": 0, "reopened": 0, "eliminated": 0, "key_prefix": "<redacted>", "issue_source": "huaanwork_compliance", "preserved_stale": 1, "preserved_handled": 0}
+2026-12-20 03:18:24.300502+00|{"created": 0, "updated": 0, "reopened": 0, "eliminated": 1, "key_prefix": "<redacted>", "issue_source": "huaanwork_compliance", "preserved_stale": 0, "preserved_handled": 0}
+(3 rows)
+$? = 0
+[PASS] 8 MCP 传输腿: HTTP tools/call eliminated=0 preserved_stale=1 RowA=待处理
+
+==============================================================================
+9. 留在库里的最终状态（不静默回滚）
+==============================================================================
+-- 夹具三行最终状态 @ 2026-12-20T03:18:25.424907+00:00
+$ docker exec -i audit-postgres psql -U audit -d auditdb -v ON_ERROR_STOP=1 -A -F'|' -f -
+--- stdin ---
+SELECT id, section, status, issue_source, created_at FROM audit_issue
+WHERE report_id = '4d2e4749-482a-4e38-8ded-a0ae7f0d1a45' AND issue_source = 'huaanwork_compliance'
+ORDER BY section, id;
+--- end stdin ---
+id|section|status|issue_source|created_at
+a0e1d2c3-0000-4000-8000-00000000000c|sec5|待处理|huaanwork_compliance|2026-12-20 03:13:56.804723+00
+a0e1d2c3-0000-4000-8000-00000000000b|sec6|已消除|huaanwork_compliance|2026-12-20 03:13:56.128079+00
+a0e1d2c3-0000-4000-8000-00000000000a|sec7|待处理|huaanwork_compliance|2026-12-20 03:13:56.12669+00
+(3 rows)
+$? = 0
+-- 本报告全部问题来源×状态计数 @ 2026-12-20T03:18:25.474284+00:00
+$ docker exec -i audit-postgres psql -U audit -d auditdb -v ON_ERROR_STOP=1 -A -F'|' -f -
+--- stdin ---
+SELECT issue_source, status, count(*) FROM audit_issue
+WHERE report_id = '4d2e4749-482a-4e38-8ded-a0ae7f0d1a45' GROUP BY 1,2 ORDER BY 1,2;
+--- end stdin ---
+issue_source|status|count
+banned_word|待处理|2
+data_validator|待处理|111
+huaanwork_compliance|已消除|1
+huaanwork_compliance|待处理|2
+(4 rows)
+$? = 0
+-- 本次报告的回写审计行数 @ 2026-12-20T03:18:25.523093+00:00
+$ docker exec -i audit-postgres psql -U audit -d auditdb -v ON_ERROR_STOP=1 -A -F'|' -f -
+--- stdin ---
+SELECT count(*) AS write_external_audit_rows FROM audit_logs
+WHERE action = 'write_external_issues' AND target_id = '4d2e4749-482a-4e38-8ded-a0ae7f0d1a45';
+--- end stdin ---
+write_external_audit_rows
+4
+(1 row)
+$? = 0
+本次留在验收库的足迹：报告 4d2e4749-482a-4e38-8ded-a0ae7f0d1a45（fund_code=007213，annual，period_end=2025-12-31，真实审核产出 113 条：banned_word 2 + data_validator 111）+ 3 条 huaanwork_compliance 夹具行（A sec7 待处理 / B sec6 已消除 / C sec5 待处理）+ 若干 write_external_issues 审计行。未删除任何行；容器 audit-postgres / audit-redis 未停。
+backend/.env mtime_after=1786961427.0303705 (Mon Aug 17 18:10:27 2026)
+[PASS] 9 .env 未改动: mtime 1786961427.0303705 -> 1786961427.0303705
+
+==============================================================================
+逐步判定汇总
+==============================================================================
+PASS     0 环境 —— health 200 + ok:true
+PASS     1 造件 —— generator exit=0 RESULT=PASS
+PASS     2 上传 —— HTTP 200 report_id=4d2e4749-482a-4e38-8ded-a0ae7f0d1a45
+PASS     3 结构/翻页 —— sections=7 pages=3 final_next_offset=null coverage_complete=True
+PASS     4 夹具 A/B —— INSERT 0 1 x2 rc=0；A 引用在正文且首现页=[3]；B 引用全章节缺失=True
+PASS     5 负例 —— eliminated=0 preserved_stale=1 rejected=0 RowA=待处理 audit.preserved_stale=1
+PASS     6 正控 —— eliminated=1 preserved_stale=0 RowB=已消除 RowA=待处理
+PASS     7 fail-closed —— eliminated=0 preserved_stale=1 RowC=待处理
+PASS     8 MCP 传输腿 —— HTTP tools/call eliminated=0 preserved_stale=1 RowA=待处理
+PASS     9 .env 未改动 —— mtime 1786961427.0303705 -> 1786961427.0303705
+
+说明：所有 PASS 均来自上面实测的 HTTP 响应 / psql 输出；未实测的项记 PENDING 或 BLOCKED。
+重跑语义：夹具三行按固定 UUID upsert 并复位为待处理；audit_logs 只追加不删除，
+因此「回写审计行数」是本报告累计值（含此前各次重跑），单次判定只看该次最新一行。
+凭据（CLIENT_KEY / REVIEWER_KEY）与 DB 口令全程只以变量名或 <redacted> 出现。
+audit_logs.new_value 里的 key_prefix 是密钥前缀片段，回执中已脱敏为 <redacted>。
+探针自身修正记录（非产品缺陷）：首轮重跑时上一轮遗留的夹具 C 与 B 同节，使第 6 步 preserved_stale=1 而断言 FAIL；已把 C 独立到第三个第 1 页之外的章节，并在第 4 步加一条披露的基线归位 UPDATE，之后连续两轮全项 PASS。
+未执行 git commit；未改动产品源码；未触碰 ~/.huaanwork/。

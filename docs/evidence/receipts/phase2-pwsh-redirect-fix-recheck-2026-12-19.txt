@@ -1,0 +1,189 @@
+Task 1b 修复环 1 回执：回执规范化后复跑聚焦规格（重定向诊断修复仍成立）
+日期：2026-12-19
+分支：feat/fund-report-phase2（复跑时 HEAD=faa7d9b51e；本轮提交 SHA 见任务报告 Fix round 1）
+环境：macOS arm64（darwin 27.0.1）／pwsh 7.7.1 Core／Node v22.23.2／Yarn 4.18.0／vitest 4.1.8
+规格：dsh-plugin-huaanwork/tests/huaanwork-host/fund-audit-automations.spec.ts
+被复检的修复提交：f5fdfd3361（fix: report redirect rejection correctly in PowerShell fund audit scripts）
+配套旧回执：docs/evidence/receipts/phase2-pwsh-redirect-fix-2026-12-19.txt
+
+================================================================================
+1. 本轮范围（只规范化回执字节，不动产品与测试）
+================================================================================
+
+控制器验证发现：`node scripts/check-whitespace.mjs` 在 HEAD=faa7d9b51e 上 EXIT=1，
+44 处 trailing whitespace 全部落在旧回执 phase2-pwsh-redirect-fix-2026-12-19.txt。
+该门禁是根 `check` 的第一步（package.json:766,768），实现为
+`git diff --check <merge-base origin/master HEAD> HEAD`（scripts/check-whitespace.mjs:38-44），
+扫描整条分支而非单个任务。
+
+本轮只做两件事：
+- 剥掉旧回执各行末尾的空格/制表符（44 行纯空白行变为空行）；
+- 全新复跑聚焦规格，落本回执。
+
+未改：两份 .ps1、规格文件、产品 src/、deepseek-harness/ 子模块；
+未削弱门禁、未为 receipts 加排除、未向旧回执追加任何说明性文字。
+
+================================================================================
+2. 复跑聚焦规格（全新捕获，非回填）
+================================================================================
+
+命令：
+    FORCE_COLOR=0 NO_COLOR=1 corepack yarn workspace dsh-plugin-huaanwork vitest run \
+      tests/huaanwork-host/fund-audit-automations.spec.ts > /tmp/t1b-recheck-clean.txt 2>&1
+    echo "EXIT=$?" >> /tmp/t1b-recheck-clean.txt
+
+实跑输出（完整、逐字嵌入；本次运行本就无 ANSI，故未做任何去色码处理；
+EXIT 行由 $? 直接捕获，zsh 下 PIPESTATUS 为空）：
+
+
+ RUN  v4.1.8 /Users/amonmiao/Downloads/cursor/智能办公平台/HuaAnWork-Desktop/dsh-plugin-huaanwork
+
+ ✓ tests/huaanwork-host/fund-audit-automations.spec.ts (42 tests) 11222ms
+       ✓ prefers FUND_AUDIT_CLIENT_CONFIG over .profile-root and fails closed when it is missing  375ms
+       ✓ rejects 302 redirects without following in PowerShell  669ms
+       ✓ rejects 302 redirects without following in PowerShell daily brief  673ms
+       ✓ passes healthy envelopes and rejects unhealthy envelopes in PowerShell  2075ms
+       ✓ renders daily brief envelopes in PowerShell  1415ms
+       ✓ rejects octal, shorthand, integer, hex, and trailing-dot numeric hosts in both shell scripts before curl runs  1260ms
+       ✓ unwraps only top-level result in shell scripts and rejects 302 redirects without following  569ms
+
+ Test Files  1 passed (1)
+      Tests  42 passed (42)
+   Start at  15:25:28
+   Duration  11.65s (transform 91ms, setup 0ms, import 337ms, tests 11.22s, environment 0ms)
+
+EXIT=0
+
+结果：EXIT=0，42 passed / 0 skipped（Test Files 1 passed）。两条 PowerShell 302 用例
+（health 与 daily brief）均真实执行并通过，规范化未削弱修复。
+
+色码机制（本机实测，非推断）：
+- 首次仅用 FORCE_COLOR=0 的实跑同样 EXIT=0 / 42 passed (42)，但日志仍含 100 个 ANSI
+  转义序列（该次原始日志 sha256=43800b020643669882710986fa837936b3e0d1bd893c2d721246d08c9ad0c958）。
+  原因：vitest 依赖 tinyrainbow ^3.1.0，其判定为 `"FORCE_COLOR" in env`——只看变量是否存在，
+  不解析其值，故 FORCE_COLOR=0 反而开色。证据：
+  dsh-plugin-huaanwork/node_modules/tinyrainbow/dist/index.js:61。
+  yarn 未改写该变量（子进程实测 FORCE_COLOR="0"）。
+- 同一行判定里 `"NO_COLOR" in env` 即关色，故本回执以 FORCE_COLOR=0 叠加 NO_COLOR=1 生成，
+  实测 ANSI 转义 0 个、行尾空白 0 行、无 CR。
+- 旧回执的 44 处空白填充正是「带色日志去 ANSI 后残留的对齐空格」，与控制器判断一致。
+
+================================================================================
+3. 旧回执规范化前后的语义不变量比对（控制器裁定第 4 项）
+================================================================================
+
+规范化方式：按 \n 切分后逐行 replace(/[ \t]+$/, '')，再以 \n 拼回；不重排、不重新折行、
+不删行、不动行内内容。实测：文件无 CR、无制表符、无 ANSI、末尾换行保留。
+
+字节与行数（wc -lc / Buffer.byteLength 实测）：
+    规范化前：431 行 / 25845 字节
+    规范化后：431 行 / 25669 字节
+    差值：176 字节，全部为行尾 0x20 空格
+
+逐行比对（node 全量比对，非抽样）：
+    变更行数=44
+    变更行号=52,54,98,100,103,106,110,118,120,123,126,130,138,140,141,146,182,184,
+             193,198,218,220,264,266,269,272,276,284,286,289,292,296,304,306,307,
+             312,331,333,342,347,405,407,409,414
+    每一处均满足「变更前 /^[ ]+$/ 且变更后 === ''」
+    非纯空白变更=0（nonPureWhitespaceChanges=[]）
+    规范化后残留行尾空白=0
+    判定=ONLY_INVISIBLE_TRAILING_BYTES_REMOVED
+
+git 侧交叉验证：
+    git diff --ignore-all-space -- docs/evidence/receipts/phase2-pwsh-redirect-fix-2026-12-19.txt
+      → 输出 0 字节，EXIT=0（证明只有空白变化）
+    git diff --numstat -- 同文件 → 44  44（44 行空白行改写为空行，无净增删）
+
+语义不变量清单比对：
+    grep -nE "Tests |Test Files |EXIT=|[0-9a-f]{64}|×|FAIL |MUTATION-PROOF-TEMP|AssertionError"
+    规范化前 44 行 / 规范化后 44 行；diff 两份清单 → 输出 0 字节，DIFF_EXIT=0
+    即：四态计数、全部 EXIT 行、两份脚本 SHA-256、两条失败用例标记与断言文案逐字未变。
+
+规范化后清单（逐字取自上述 grep，行号与规范化前一致）：
+
+26:    EXIT=0
+48:    echo "EXIT=$?" >> /tmp/t1b-red.txt
+85:           × rejects 302 redirects without following in PowerShell 637ms
+86:           × rejects 302 redirects without following in PowerShell daily brief 745ms
+99:    ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+101:     FAIL  tests/huaanwork-host/fund-audit-automations.spec.ts > fund audit automation scripts > shell and PowerShell fallbacks > rejects 302 redirects without following in PowerShell
+102:    AssertionError: expected '基金规则引擎巡检异常：无法连接基金审核服务：Operation is no…' to contain '重定向'
+121:     FAIL  tests/huaanwork-host/fund-audit-automations.spec.ts > fund audit automation scripts > shell and PowerShell fallbacks > rejects 302 redirects without following in PowerShell daily brief
+122:    AssertionError: expected '披露期每日审核简报异常：无法连接基金审核服务：Operation is n…' to contain '重定向'
+142:     Test Files  1 failed (1)
+143:          Tests  2 failed | 13 passed | 27 skipped (42)
+147:    EXIT=1
+149:预期符合：EXIT=1；health 与 daily-brief 两条 302 用例均因 stderr 不含「重定向」而 FAIL，
+178:    echo "EXIT=$?" >> /tmp/t1b-green.txt
+194:     Test Files  1 passed (1)
+195:          Tests  42 passed (42)
+199:    EXIT=0
+201:预期符合：EXIT=0，42 passed / 0 skipped（原 41 + 新增 1），输出无杂音（无 warning／无 skipped）。
+208:    （标记 # MUTATION-PROOF-TEMP），两层旧分支原样保留。
+214:    echo "EXIT=$?" >> /tmp/t1b-mutation.txt
+251:           × rejects 302 redirects without following in PowerShell 644ms
+252:           × rejects 302 redirects without following in PowerShell daily brief 634ms
+265:    ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+267:     FAIL  tests/huaanwork-host/fund-audit-automations.spec.ts > fund audit automation scripts > shell and PowerShell fallbacks > rejects 302 redirects without following in PowerShell
+268:    AssertionError: expected '基金规则引擎巡检异常：无法连接基金审核服务：Operation is no…' to contain '重定向'
+287:     FAIL  tests/huaanwork-host/fund-audit-automations.spec.ts > fund audit automation scripts > shell and PowerShell fallbacks > rejects 302 redirects without following in PowerShell daily brief
+288:    AssertionError: expected '披露期每日审核简报异常：无法连接基金审核服务：Operation is n…' to contain '重定向'
+308:     Test Files  1 failed (1)
+309:          Tests  2 failed | 40 skipped (42)
+313:    EXIT=1
+321:    11dd4babbda878ccac824c140717248fabc37977948d9d7d9119c0ebe5f00e5f  fund-audit-health-check.ps1
+322:    7adfae0c2e368ff188886a1025dbdb86311769c2cbf5cf72e30f1e6026779d47  fund-audit-daily-brief.ps1
+323:    grep -rn "MUTATION-PROOF-TEMP" dsh-plugin-huaanwork/scripts/fund-audit/
+329:    echo "EXIT=$?" >> /tmp/t1b-restore-green.txt
+343:     Test Files  1 passed (1)
+344:          Tests  42 passed (42)
+348:    EXIT=0
+350:结果：EXIT=0，42 passed / 0 skipped。红→绿→变异红→还原绿，四态齐全。
+377:    EXIT=0
+403:    echo "EXIT=$?" >> /tmp/t1b-installer.txt
+410:     Test Files  1 passed (1)
+411:          Tests  46 passed (46)
+415:    EXIT=0
+417:结果：EXIT=0，46 passed。全量根门禁仍由 Task 9 负责，本任务未跑。
+
+两份脚本 SHA-256 与回执记载一致（本轮只读复核，未改脚本）：
+    shasum -a 256 dsh-plugin-huaanwork/scripts/fund-audit/fund-audit-health-check.ps1 \
+                  dsh-plugin-huaanwork/scripts/fund-audit/fund-audit-daily-brief.ps1
+    11dd4babbda878ccac824c140717248fabc37977948d9d7d9119c0ebe5f00e5f  fund-audit-health-check.ps1
+    7adfae0c2e368ff188886a1025dbdb86311769c2cbf5cf72e30f1e6026779d47  fund-audit-daily-brief.ps1
+
+四态仍齐全（计数取自上方清单，未重跑四态——控制器与独立评审已另行验证）：
+    RED    2 failed | 13 passed | 27 skipped (42)  EXIT=1
+    GREEN  42 passed (42)                        EXIT=0
+    变异红 2 failed | 40 skipped (42)             EXIT=1
+    还原绿 42 passed (42)                        EXIT=0
+
+================================================================================
+4. 空白门禁校验（本轮实跑；EXIT 均由 $? 直接捕获，zsh 下 PIPESTATUS 为空）
+================================================================================
+
+规范化前基线（HEAD=faa7d9b51e）：
+    node scripts/check-whitespace.mjs > /tmp/t1b-fix-ws-before.txt 2>&1
+    echo "EXIT=$?" >> /tmp/t1b-fix-ws-before.txt
+    → EXIT=1；44 处 trailing whitespace，被点名文件唯一：
+      docs/evidence/receipts/phase2-pwsh-redirect-fix-2026-12-19.txt
+
+本回执正文（§1–§3，本节追加之前）洁净度实测：
+    ANSI 转义=0；ESC 字符=无；行尾空白行=0；无 CR；无制表符；末尾换行保留
+    git diff --check --no-index /dev/null \
+      docs/evidence/receipts/phase2-pwsh-redirect-fix-recheck-2026-12-19.txt → EXIT=1，输出 0 字节
+      说明：--no-index 蕴含 --exit-code，1 表示「有差异但无空白错误」，非空白报错。
+    对照组（同一命令指向规范化前的旧回执副本 /tmp/t1b-receipt-prefix.txt）
+      → EXIT=3，88 行报错（44 处 × 2 行），证明该命令确实能抓到空白错误。
+
+两份回执暂存后（git add 只含这两个文件）：
+    git diff --cached --check bbe8026ca965bd9320980403b1a6113c10398b16
+      → 输出 0 字节，EXIT=0
+      作用域：本回执 §1–§3 正文 + 规范化后的旧回执（本节追加后已重跑，见任务报告）
+      base 为 git merge-base origin/master HEAD 的实测值。
+
+提交后的整分支门禁 node scripts/check-whitespace.mjs 的 EXIT、以及追加本节后重跑的
+暂存态校验结果，记于任务报告
+.superpowers/sdd/2026-12-19-fund-report-phase2-acceptance-execution/task-1b-report.md
+的 Fix round 1 节（该目录被 .git/info/exclude 排除，不入库），并由控制器 ledger 登记。

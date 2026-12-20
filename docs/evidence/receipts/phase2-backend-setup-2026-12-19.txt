@@ -1,0 +1,223 @@
+[fund-env] Task 4 真机环境底座（后端 TLS + 双 Key + 隔离 profile + 模型）2026-12-19
+[fund-env] 口径 R1：隔离签名 PASS ≠ 生产上架验收。本回执只证明本机验收底座可用，不构成生产发布验收。
+[fund-env] 口径 R3（Owner 显式 override，非合规）：Owner 批准使用既有外部模型（deepseek/kimi，allow_network=true）与 test folder/ 真实季报，显式覆盖 spec Global Constraint 第 31 行「不得把真实报告或私钥发送到外部服务」。本任务只落配置，未向任何外部服务发送报告或私钥。
+[fund-env] 口径 R5：无 Windows 机器，本回执一切结论仅限本机 macOS（darwin arm64），不声称跨机验收。
+[fund-env] 安全口径：两把 Scoped Key 明文只存 /tmp/fa-env.sh（0600）与安装器两份 0600 配置；本回执与提交不含任何 Key/token/私钥/模型响应。DATABASE_URL 口令在本回执中一律以 <redacted> 呈现。
+[fund-env] 环境：platform=darwin arm64 node=v22.23.2 backend-venv-python=3.12 uvicorn=0.51.0
+[fund-env] 后端仓 = /Users/amonmiao/Downloads/cursor/智能办公平台/数字员工 branch=feat/fund-report-integration（只运行，未改源码）
+[fund-env] 桌面仓 = /Users/amonmiao/Downloads/cursor/智能办公平台/HuaAnWork-Desktop branch=feat/fund-report-phase2
+
+[fund-env] === Step 1: DB 与独立库 ===
+[fund-env] cmd: docker start audit-postgres audit-redis
+[fund-env] exit=0
+[fund-env] audit-postgres Up 0.0.0.0:5432->5432/tcp, [::]:5432->5432/tcp
+[fund-env] audit-redis Up 0.0.0.0:6379->6379/tcp, [::]:6379->6379/tcp
+[fund-env] cmd: umask 077; cat > /tmp/fa-env.sh <<'EOF' ... EOF; chmod 600 /tmp/fa-env.sh; source /tmp/fa-env.sh
+[fund-env] exit=0（write=0 source=0）
+[fund-env] /tmp/fa-env.sh 内容（口令脱敏）：
+[fund-env]   export DATABASE_URL=postgresql://audit:<redacted>@localhost:5432/phase2_acceptance
+[fund-env]   export DSH_HOME=/tmp/fa-home-KLMPKM
+[fund-env]   export WORKSPACE=/tmp/fa-ws-lqq7DI
+[fund-env]   export FA_API_BASE=https://127.0.0.1:8443
+[fund-env] 偏差 D1（必要修正，已记录）：brief 的 heredoc 用 <<'EOF' 引号形式，文件里保留 $(mktemp -d ...) 字面量，每次 source 都会新建目录，跨步骤不持久。做法：先按 brief 原文写入并 source 一次（创建 /tmp/fa-home-KLMPKM 与 /tmp/fa-ws-lqq7DI），随后把这两个表达式原地替换为已创建的实际路径，使后续每次 source 幂等。DATABASE_URL 与 FA_API_BASE 取值与 brief 逐字一致。
+[fund-env] cmd: source /tmp/fa-env.sh; source /tmp/fa-env.sh（幂等复验）
+[fund-env] DSH_HOME 两次一致=/tmp/fa-home-KLMPKM WORKSPACE 两次一致=/tmp/fa-ws-lqq7DI
+[fund-env] WORKSPACE 非 $HOME 子路径=true DSH_HOME 非 $HOME 子路径=true
+[fund-env] cmd: docker exec audit-postgres psql -U audit -d postgres -Atc "select datname from pg_database order by 1"
+[fund-env] exit=0 起始库列表=auditdb,phase1b_acceptance,postgres,template0,template1（phase2_acceptance 不存在）
+[fund-env] cmd: docker exec audit-postgres createdb -U audit phase2_acceptance
+[fund-env] exit=0 建库后库列表=auditdb,phase1b_acceptance,phase2_acceptance,postgres,template0,template1
+[fund-env] cmd: ./.venv/bin/python -m alembic upgrade head（FORCE_COLOR=0 NO_COLOR=1，DATABASE_URL 由 env 覆盖）
+[fund-env] exit=0
+[fund-env] cmd: ./.venv/bin/python -m alembic current
+[fund-env] exit=0 head=c7e3b9a1d402 (head)
+[fund-env] cmd: ./.venv/bin/python -m app.seed
+[fund-env] exit=0 摘要=Users: 4, Funds: 5, Reports: 2, Rules: 3, Issues: 3 / RuleCategories: 21, UnifiedRules: 0
+[fund-env] 未覆写 数字员工/backend/.env：全程只用环境变量覆盖（DATABASE_URL / SERVER_ZERO_LLM_MODE / SCAN_WATCH_DIR / SCAN_TARGET_DIR）。
+[fund-env] 未使用 dev auditdb：迁移、种子、后端、Key 签发全部落在 phase2_acceptance。
+[fund-env] cmd: docker exec audit-postgres psql -U audit -d phase2_acceptance -Atc "select username, role, is_active from users order by username"
+[fund-env] exit=0 acct1|fund_accountant|t / admin|admin|t / auditor1|auditor|t / reviewer1|reviewer|t
+
+[fund-env] === Step 1b: UFA 规则装载（补充步骤，非 brief 原文）===
+[fund-env] 理由：app.seed 后 recon_current_rule/recon_cross_rule/unified_rule 均为 0 行，health.ufa_rules_count 会是 0，而安装器落盘的 fund-audit-health-check.mjs:12 对 ufa_rules_count===0 直接判失败。为让 Task 7 巡检有真实前置，运行后端自带脚本装载规则（只写 phase2_acceptance，未改后端源码）。
+[fund-env] cmd: ./.venv/bin/python scripts/ensure_ufa_rules_db.py
+[fund-env] exit=0
+[fund-env] categories: 21 nodes / classification: imported=15 updated=0 skipped=0
+[fund-env] 脚本自报非阻塞跳过：python migration skipped (non-blocking): 'PythonRuleMigrationResult' object has no attribute 'updated'（后端脚本既有缺陷，本任务未修）
+[fund-env] Reload UFA snapshot: loaded=True reconciliation_current=468 reconciliation_cross=616 reconciliation_audit_report=150 reconciliation_accounting=915 extraction_tables=115 fund_count=285 formulas_cached=2054 parse_errors=[] warnings=[] success=True
+
+[fund-env] === Step 2: 自签证书 + TLS 起后端 ===
+[fund-env] cmd: openssl req -x509 -newkey rsa:2048 -nodes -days 2 -keyout /tmp/fa-key.pem -out /tmp/fa-cert.pem -subj "/CN=127.0.0.1" -addext "subjectAltName=IP:127.0.0.1,IP:::1,DNS:localhost"
+[fund-env] exit=0
+[fund-env] cmd: openssl x509 -in /tmp/fa-cert.pem -noout -subject -dates -ext subjectAltName
+[fund-env] exit=0 subject=CN=127.0.0.1 notBefore=Dec 19 08:17:51 2026 GMT notAfter=Dec 21 08:17:51 2026 GMT
+[fund-env] SAN=IP Address:127.0.0.1, IP Address:0:0:0:0:0:0:0:1, DNS:localhost
+[fund-env] /tmp/fa-key.pem 权限 0600（umask 077）；私钥不入库、不入回执。
+[fund-env] cmd: lsof -nP -iTCP:8443 -sTCP:LISTEN（起服务前）
+[fund-env] exit=1（无监听，端口空闲）
+[fund-env] cmd: SERVER_ZERO_LLM_MODE=true DATABASE_URL="$DATABASE_URL" SCAN_WATCH_DIR= SCAN_TARGET_DIR= nohup ./.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8443 --ssl-keyfile /tmp/fa-key.pem --ssl-certfile /tmp/fa-cert.pem > /tmp/fa-backend.log 2>&1 &
+[fund-env] exit=0 pid=71949（pid 落 /tmp/fa-backend.pid，日志 /tmp/fa-backend.log）
+[fund-env] 偏差 D2（安全取舍，已记录）：额外用 env 置空 SCAN_WATCH_DIR/SCAN_TARGET_DIR。.env 里两者指向 /Users/amonmiao/Desktop/报告中心，若沿用会在验收进程里自动扫描并搬运 Owner 真实桌面文件、并向验收库灌入不可控报告。置空后 health.scanner_configured=false，巡检脚本 fund-audit-health-check.mjs:13 只在 configured===true 时才要求 running，故不影响 Task 7。
+[fund-env] 未加任何 80→443 跳转；uvicorn 只在 127.0.0.1:8443 上做 TLS 终结。
+[fund-env] 就绪等待：curl 轮询 1s 后 ready
+[fund-env] cmd: lsof -nP -iTCP:8443 -sTCP:LISTEN
+[fund-env] exit=0 python3.1 71949 TCP 127.0.0.1:8443 (LISTEN)
+[fund-env] 启动标记：[startup] Database connection: OK / Page config modules registry seeded. / UFA rules loaded from DB: current_rules=468, parse_errors=0, extract_pipeline=refactored / Rules reload listener started / Resumed interrupted pipelines: extract=1 audit=0 / Page config cleanup loop started / Application startup complete. / Uvicorn running on https://127.0.0.1:8443
+[fund-env] 观察 O1：种子报告未关联文件，启动重投触发 [Extraction] 信息提取失败: 报告未关联文件（RuntimeError，extraction_pipeline.py:349）。属种子数据形状，不影响服务与新上传；未修。
+
+[fund-env] === Step 3: 健康端点与 zero_llm ===
+[fund-env] cmd（brief 原文）: curl -sk https://127.0.0.1:8443/api/v1/integration/health | python3 -m json.tool
+[fund-env] HTTP=401 响应={"ok": false, "code": "NOT_AUTHENTICATED", "error": "缺少认证凭据"}
+[fund-env] 偏差 D3（brief 命令缺凭据，已记录，未改期望）：integration.py:60-66 的 health 挂 require_scope("metrics:read")，security.py:116-121 无凭据即 401，故 brief 的匿名 curl 不可能打出 llm_mode。Step 4 签出 Key 后带凭据复验，实测 llm_mode=zero_llm（下方）。
+[fund-env] cmd: curl -sk -H "Authorization: Bearer $CLIENT_KEY" "$FA_API_BASE/api/v1/integration/health"
+[fund-env] exit=0 HTTP=200
+[fund-env] 响应={"ok": true, "result": {"llm_mode": "zero_llm", "ufa_rules_count": 2149, "ruleset_revision": 0, "banned_words_count": 2, "banned_words_enabled": true, "scanner_configured": false, "scanner_running": false}}
+[fund-env] cmd: curl -sk -H "Authorization: Bearer $REVIEWER_KEY" "$FA_API_BASE/api/v1/integration/health"
+[fund-env] exit=0 HTTP=200 ok=true llm_mode=zero_llm
+[fund-env] cmd: curl -skv "$FA_API_BASE/api/v1/integration/health"（握手取证）
+[fund-env] SSL connection using TLSv1.3 / AEAD-AES256-GCM-SHA384；subject: CN=127.0.0.1；issuer: CN=127.0.0.1（自签）
+
+[fund-env] === Step 4: 两把 Scoped Key ===
+[fund-env] cmd: python3 /tmp/fa-sign-keys.py（admin 登录取 JWT → POST /api/admin/api-keys ×2；明文只追加进 /tmp/fa-env.sh）
+[fund-env] exit=0
+[fund-env] LOGIN_HTTP=200 admin role=admin
+[fund-env] ISSUE_CLIENT_KEY_HTTP=200 id=261bd712-601b-4675-85b8-9944dce4a140 username=auditor1 name=phase2-acceptance-client
+[fund-env]   scopes=["metrics:read","reports:audit","reports:read","evidence:read"] created_at=2026-12-19T08:18:32.240295+00:00 expires_at=2027-03-19T08:18:32.245420+00:00（expires_in_days 缺省 90）revoked_at=null
+[fund-env] ISSUE_REVIEWER_KEY_HTTP=200 id=b167f135-41fb-4d03-b1fa-ec245c0de8be username=reviewer1 name=phase2-acceptance-reviewer
+[fund-env]   scopes=["metrics:read","reports:audit","reports:read","evidence:read","issues:write_external"] created_at=2026-12-19T08:18:32.264750+00:00 expires_at=2027-01-18T08:18:32.270798+00:00（expires_in_days=30）revoked_at=null
+[fund-env] scope 等级门核对：api_key_service.py:34-37 issues:write_external>=2；rbac.py:12-18 reviewer=2 auditor=1，故 reviewer1 可拿回写 scope、auditor1 不可。
+[fund-env] 负向对照 cmd: curl -sk -X POST -H "Authorization: Bearer $CLIENT_KEY" -d '{"issues":[]}' "$FA_API_BASE/api/v1/integration/reports/20000000-0000-0000-0000-000000000001/external-issues"
+[fund-env] exit=0 HTTP=403 {"ok":false,"code":"FORBIDDEN_SCOPE","error":"缺少所需集成权限: issues:write_external"}
+[fund-env] 正向对照 cmd: 同上换 $REVIEWER_KEY
+[fund-env] exit=0 HTTP=422 {"ok":false,"code":"INVALID_REQUEST","error":"请求字段或格式不正确"}（过 scope 门、止于字段校验，空载荷未写任何数据）
+[fund-env] Key 明文与 key_prefix 一律不入本回执；/tmp/fa-env.sh 权限复验 0600。
+
+[fund-env] === Step 5: 隔离 profile + 既有模型 ===
+[fund-env] cmd: mkdir -p "$DSH_HOME/profiles/desktop"
+[fund-env] exit=0
+[fund-env] cmd: python3（读 ~/.huaanwork/profiles/desktop/huaanwork-settings.json → 写隔离 profile，chmod 0600）
+[fund-env] exit=0 stdout=copied models: ['deepseek', 'kimi'] allow_network: True
+[fund-env] 只打印模型名与 allow_network，未打印任何 key。源 profile 只读，未改写。
+
+[fund-env] === Step 5b: T3 已签名四包复制进隔离 profile ===
+[fund-env] SRC=/tmp/fund-m2-state-2026-12-19-fix1/consumer DST=$DSH_HOME/profiles/desktop
+[fund-env] cmd: cp -R "$SRC/agents" "$DST/" → exit=0
+[fund-env] cmd: cp "$SRC/agents-state.json" "$DST/" → exit=0
+[fund-env] cmd: cp "$SRC/agent-catalog-keyring.json" "$DST/" → exit=0
+[fund-env] cmd: chmod 600 "$DST/agent-catalog-keyring.json" → exit=0
+[fund-env] cmd: ls "$DST/agents" → exit=0 = fund-compliance fund-recon fund-reviewer fund-typo
+[fund-env] cmd: diff -r "$SRC/agents" "$DST/agents" → exit=0（逐字节一致）
+[fund-env] cmd: diff "$SRC/agents-state.json" "$DST/agents-state.json" → exit=0
+[fund-env] cmd: diff "$SRC/agent-catalog-keyring.json" "$DST/agent-catalog-keyring.json" → exit=0
+[fund-env] agents-state.json：catalog:fund-recon / catalog:fund-compliance / catalog:fund-typo / catalog:fund-reviewer 四条 source=catalog enabled=true installedVersion=1.0.0 publishStatus=installed
+[fund-env] 逐文件 sha256 复验（package-digest.json.files 对实际字节）：fund-compliance files=4、fund-recon files=4、fund-reviewer files=4、fund-typo files=5，hashMismatch=NONE，ALL_FILE_HASHES_MATCH=True；文件数与 T3 回执 digestFiles 4/4/5/4 一致。
+[fund-env] 每包 .signature/ 双件齐全：package-digest.json + signature.json（signature.json 字段 algorithm/keyId/signature/signedAt/slot/version）。
+[fund-env] keyring 只含 schemaVersion=1 与 keys[1]{keyId,publicKeyHex,slot=1}，无 token；T3 三 token 未持久化，若需重开 catalog 必须自铸新 token（T3 F9）。本次未重开 catalog。
+
+[fund-env] === Step 6: 装凭证与脚本 ===
+[fund-env] cmd: FUND_AUDIT_API_KEY="$CLIENT_KEY" FUND_AUDIT_REVIEWER_API_KEY="$REVIEWER_KEY" node dsh-plugin-huaanwork/scripts/fund-audit/init-fund-audit-client.mjs --profile-dir "$DSH_HOME/profiles/desktop" --role reviewer --api-base-url https://127.0.0.1:8443 --allow-self-signed-tls > /tmp/fa-installer-stdout.txt 2> /tmp/fa-installer-stderr.txt
+[fund-env] exit=0 stderr 字节=0
+[fund-env] 偏差 D4（取证手段，已记录）：用重定向替代 brief 的 `| tee`，因为 zsh 下管道后的 $? 是 tee 的退出码；重定向后 $? 即 node 自身退出码。stdout 内容与 tee 等价，落 /tmp/fa-installer-stdout.txt 供 Task 7 照抄。
+[fund-env] stdout 要点：两条自动化注册参数（daily-brief: kind=script schedule=weekly days:[1,2,3,4,5] time:"08:30"；health-check: kind=script schedule=hourly minute:0）+ KB 语料导出命令（export-kb-corpus.mjs，需 admin/rule_admin 独立配置）+ 三技能 + 专家团模板（enabled:false）
+[fund-env] 双 Key 配置权限：fund-audit-client.json 0600、fund-audit-reviewer.json 0600（两份内容不同，client 持 CLIENT_KEY、reviewer 持 REVIEWER_KEY，已程序核对）
+[fund-env] cmd: test -e "$DST/automations.json" → exit=1（未写 automations.json，符合期望）
+[fund-env] 参考件 fund-audit-automations.reference.json 0644（模板形状，宿主不读）
+[fund-env] stdout 泄漏扫描：haw_ak_ 命中=0、PEM 块=0、env 值命中仅 DSH_HOME 路径（非秘密）
+[fund-env] 底座冒烟（只读 GET，非 Task 7 验收）cmd: node "$DSH_HOME/profiles/desktop/scripts/fund-audit/fund-audit-health-check.mjs"
+[fund-env] exit=0 stdout=正在请求基金审核服务… / 基金规则引擎巡检正常
+
+[fund-env] === 落盘清单与权限位（stat -f '%Sp %z %N'）===
+drwxr-xr-x 96 /tmp/fa-home-KLMPKM/profiles
+drwxr-xr-x 384 /tmp/fa-home-KLMPKM/profiles/desktop
+-rw------- 243 /tmp/fa-home-KLMPKM/profiles/desktop/agent-catalog-keyring.json
+drwxr-xr-x 192 /tmp/fa-home-KLMPKM/profiles/desktop/agents
+-rw-r--r-- 582 /tmp/fa-home-KLMPKM/profiles/desktop/agents-state.json
+drwxr-xr-x 224 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-compliance
+drwxr-xr-x 128 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-compliance/.signature
+-rw-r--r-- 610 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-compliance/.signature/package-digest.json
+-rw-r--r-- 260 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-compliance/.signature/signature.json
+-rw-r--r-- 631 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-compliance/agent.json
+-rw-r--r-- 3265 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-compliance/persona.md
+drwxr-xr-x 96 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-compliance/skill
+-rw-r--r-- 3469 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-compliance/skill/SKILL.md
+drwxr-xr-x 96 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-compliance/tools
+drwxr-xr-x 96 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-compliance/tools/mcp
+-rw-r--r-- 25469 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-compliance/tools/mcp/server.mjs
+drwxr-xr-x 224 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-recon
+drwxr-xr-x 128 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-recon/.signature
+-rw-r--r-- 605 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-recon/.signature/package-digest.json
+-rw-r--r-- 260 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-recon/.signature/signature.json
+-rw-r--r-- 594 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-recon/agent.json
+-rw-r--r-- 3047 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-recon/persona.md
+drwxr-xr-x 96 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-recon/skill
+-rw-r--r-- 2811 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-recon/skill/SKILL.md
+drwxr-xr-x 96 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-recon/tools
+drwxr-xr-x 96 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-recon/tools/mcp
+-rw-r--r-- 25469 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-recon/tools/mcp/server.mjs
+drwxr-xr-x 224 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-reviewer
+drwxr-xr-x 128 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-reviewer/.signature
+-rw-r--r-- 608 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-reviewer/.signature/package-digest.json
+-rw-r--r-- 260 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-reviewer/.signature/signature.json
+-rw-r--r-- 645 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-reviewer/agent.json
+-rw-r--r-- 5606 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-reviewer/persona.md
+drwxr-xr-x 96 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-reviewer/skill
+-rw-r--r-- 5068 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-reviewer/skill/SKILL.md
+drwxr-xr-x 96 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-reviewer/tools
+drwxr-xr-x 96 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-reviewer/tools/mcp
+-rw-r--r-- 25469 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-reviewer/tools/mcp/server.mjs
+drwxr-xr-x 256 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-typo
+drwxr-xr-x 128 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-typo/.signature
+-rw-r--r-- 718 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-typo/.signature/package-digest.json
+-rw-r--r-- 260 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-typo/.signature/signature.json
+-rw-r--r-- 2957 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-typo/RULES_SYNC.md
+-rw-r--r-- 616 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-typo/agent.json
+-rw-r--r-- 3498 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-typo/persona.md
+drwxr-xr-x 96 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-typo/skill
+-rw-r--r-- 13895 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-typo/skill/SKILL.md
+drwxr-xr-x 96 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-typo/tools
+drwxr-xr-x 96 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-typo/tools/mcp
+-rw-r--r-- 25469 /tmp/fa-home-KLMPKM/profiles/desktop/agents/fund-typo/tools/mcp/server.mjs
+drwxr-xr-x 96 /tmp/fa-home-KLMPKM/profiles/desktop/expert-teams
+-rw-r--r-- 2290 /tmp/fa-home-KLMPKM/profiles/desktop/expert-teams/00000000-0000-4000-8000-000000000210.json
+-rw-r--r-- 675 /tmp/fa-home-KLMPKM/profiles/desktop/fund-audit-automations.reference.json
+-rw------- 236 /tmp/fa-home-KLMPKM/profiles/desktop/fund-audit-client.json
+-rw------- 236 /tmp/fa-home-KLMPKM/profiles/desktop/fund-audit-reviewer.json
+-rw------- 1093 /tmp/fa-home-KLMPKM/profiles/desktop/huaanwork-settings.json
+drwx------ 96 /tmp/fa-home-KLMPKM/profiles/desktop/scripts
+drwx------ 320 /tmp/fa-home-KLMPKM/profiles/desktop/scripts/fund-audit
+-rw-r--r-- 45 /tmp/fa-home-KLMPKM/profiles/desktop/scripts/fund-audit/.profile-root
+-rw-r--r-- 539 /tmp/fa-home-KLMPKM/profiles/desktop/scripts/fund-audit/fund-audit-daily-brief.mjs
+-rw-r--r-- 10975 /tmp/fa-home-KLMPKM/profiles/desktop/scripts/fund-audit/fund-audit-daily-brief.ps1
+-rw-r--r-- 17312 /tmp/fa-home-KLMPKM/profiles/desktop/scripts/fund-audit/fund-audit-daily-brief.sh
+-rw-r--r-- 1099 /tmp/fa-home-KLMPKM/profiles/desktop/scripts/fund-audit/fund-audit-health-check.mjs
+-rw-r--r-- 8749 /tmp/fa-home-KLMPKM/profiles/desktop/scripts/fund-audit/fund-audit-health-check.ps1
+-rw-r--r-- 14369 /tmp/fa-home-KLMPKM/profiles/desktop/scripts/fund-audit/fund-audit-health-check.sh
+-rw-r--r-- 20350 /tmp/fa-home-KLMPKM/profiles/desktop/scripts/fund-audit/fund-audit-script-common.mjs
+drwxr-xr-x 160 /tmp/fa-home-KLMPKM/profiles/desktop/skills
+drwxr-xr-x 96 /tmp/fa-home-KLMPKM/profiles/desktop/skills/fund-compliance-spec
+-rw-r--r-- 995 /tmp/fa-home-KLMPKM/profiles/desktop/skills/fund-compliance-spec/SKILL.md
+drwxr-xr-x 96 /tmp/fa-home-KLMPKM/profiles/desktop/skills/fund-disclosure-precheck
+-rw-r--r-- 1062 /tmp/fa-home-KLMPKM/profiles/desktop/skills/fund-disclosure-precheck/SKILL.md
+drwxr-xr-x 96 /tmp/fa-home-KLMPKM/profiles/desktop/skills/fund-recon-triage-playbook
+-rw-r--r-- 1047 /tmp/fa-home-KLMPKM/profiles/desktop/skills/fund-recon-triage-playbook/SKILL.md
+[fund-env] 清单共 73 项（find "$DSH_HOME" -mindepth 1 | sort，exit=0）
+[fund-env] /tmp/fa-env.sh 0600；/tmp/fa-key.pem 0600；/tmp/fa-cert.pem 0600
+
+[fund-env] === 交接（Task 5-8）===
+[fund-env] 每次 Bash 调用先 `source /tmp/fa-env.sh`（0600，含 DATABASE_URL / DSH_HOME / WORKSPACE / FA_API_BASE / CLIENT_KEY / REVIEWER_KEY）。变量不跨调用持久。
+[fund-env] 端点 https://127.0.0.1:8443（自签，curl 用 -k；脚本配置 allowSelfSignedTls=true）
+[fund-env] 隔离 profile /tmp/fa-home-KLMPKM/profiles/desktop；工作区 /tmp/fa-ws-lqq7DI（非 $HOME）
+[fund-env] 安装器 stdout /tmp/fa-installer-stdout.txt（Task 7 照抄两条自动化注册参数与 KB 导出命令）
+[fund-env] 真实季报（R3 override）/Users/amonmiao/Downloads/cursor/智能办公平台/test folder/ 共 9 份 .docx（两仓的上一级目录，不在任一仓内）
+[fund-env] 后端 pid 71949（/tmp/fa-backend.pid），日志 /tmp/fa-backend.log；停服务命令留 Task 9
+[fund-env] 留活：audit-postgres、audit-redis、uvicorn 8443 全部运行中，本任务不做任何拆除
+[fund-env] 未改动：产品 src/、deepseek-harness/ 子模块、四包源树、后端源码、backend/.env、生产 profile ~/.huaanwork
+[fund-env] 风险 C1：隔离 profile 与证书都在 /tmp，macOS 会定期清理；证书有效期 2 天（至 2026-12-21T08:17:51Z）。跨天验收需重新确认证书与目录仍在。
+[fund-env] 风险 C2：UPLOAD_DIR 沿用 .env 的 /Users/amonmiao/.audit-uploads（与 dev 共用持久目录），未改；上传源文件不与 dev 库记录冲突，但目录是共享的。
+[fund-env] 风险 C3：JWT_SECRET 沿用 .env 开发默认值（APP_DEBUG=true），仅限本机验收，不得用于生产。
+
+[fund-env] === Step 7: 回执自检 ===
+[fund-env] cmd: FORCE_COLOR=0 NO_COLOR=1 corepack yarn check:whitespace
+[fund-env] exit=0（node --test 7 pass / 0 fail，随后 check-whitespace.mjs CLI 亦 exit 0）
+[fund-env] 本回执自检：ANSI 转义=0、行尾空白行=0、CR=0、单换行结尾=true；API Key 明文命中=0、haw_ak_ 命中=0、PEM 块=0、DB 口令命中=0、TLS 私钥体命中=0
+EXIT=0

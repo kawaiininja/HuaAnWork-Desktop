@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "slug": "fund-reviewer",
+  "displayName": "定期报告终审质检",
+  "description": "独立核验三路审校产出、抽检原文引用并回写工作台，无写回权限时降级交付完整终审。用 @fund-reviewer 调用。",
+  "version": "1.0.0",
+  "draftId": "00000000-0000-4000-8000-000000000204",
+  "createdAt": "2026-12-13T00:00:00.000Z",
+  "updatedAt": "2026-12-13T00:00:00.000Z",
+  "persona": "persona.md",
+  "skill": { "entry": "skill/SKILL.md", "summary": "定期报告终审质检与工作台回写" },
+  "tools": { "mode": "mcp", "mcp": { "entry": "tools/mcp/server.mjs" } },
+  "allowSkills": []
+}

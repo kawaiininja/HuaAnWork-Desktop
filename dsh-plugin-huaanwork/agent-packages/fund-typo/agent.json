@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "slug": "fund-typo",
+  "displayName": "定期报告错别字检测",
+  "description": "对定期报告章节做双盲错别字检测并输出带原文句段的候选问题。用 @fund-typo 调用。",
+  "version": "1.0.0",
+  "draftId": "00000000-0000-4000-8000-000000000203",
+  "createdAt": "2026-12-13T00:00:00.000Z",
+  "updatedAt": "2026-12-13T00:00:00.000Z",
+  "persona": "persona.md",
+  "skill": { "entry": "skill/SKILL.md", "summary": "定期报告七类错别字双盲检测与仲裁" },
+  "tools": { "mode": "mcp", "mcp": { "entry": "tools/mcp/server.mjs" } },
+  "allowSkills": []
+}

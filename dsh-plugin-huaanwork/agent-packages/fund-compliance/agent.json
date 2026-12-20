@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "slug": "fund-compliance",
+  "displayName": "定期报告合规审校",
+  "description": "读取定期报告章节正文，按五维审校文字合规并输出可回写的问题清单。用 @fund-compliance 调用。",
+  "version": "1.0.0",
+  "draftId": "00000000-0000-4000-8000-000000000202",
+  "createdAt": "2026-12-13T00:00:00.000Z",
+  "updatedAt": "2026-12-13T00:00:00.000Z",
+  "persona": "persona.md",
+  "skill": { "entry": "skill/SKILL.md", "summary": "定期报告五维合规审校与法规检索" },
+  "tools": { "mode": "mcp", "mcp": { "entry": "tools/mcp/server.mjs" } },
+  "allowSkills": []
+}
