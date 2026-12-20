@@ -59,6 +59,9 @@ const SHARED_PAGINATION_CONTRACT = [
 
 const TOC_CONSUMERS = ['fund-compliance', 'fund-typo'] as const
 
+// 挂载目录工具的包。fund-reviewer 的输出契约是终审 envelope，不属于 TOC_CONSUMERS。
+const TOC_MOUNTED = ['fund-compliance', 'fund-typo', 'fund-reviewer'] as const
+
 const MULTI_ISSUE_OUTPUT_CONTRACT = [
   '只输出 JSON，不输出 Markdown 代码围栏',
   '"report_id": "服务端报告 ID"',
@@ -93,6 +96,8 @@ const REVIEWER_OUTPUT_CONTRACT = [
   '"huaanwork_compliance": {',
   '"huaanwork_typo": {',
   '"eliminated_explanations": []',
+  '"preserved_stale": 0',
+  '`preserved_stale` 非 0 时逐条说明',
   '"rejected": []',
   '[VERDICT: PASS]',
   '[VERDICT: REVISE]',
@@ -262,7 +267,7 @@ describe('fund audit agent packages', () => {
       expect(persona).toContain('next_offset')
       expect(persona).toContain('24,576')
     }
-    for (const slug of TOC_CONSUMERS) {
+    for (const slug of TOC_MOUNTED) {
       expect(personaOf(slug)).toContain('`get_sections_toc` 的 `truncated === true` 表示目录本身被按条收缩、不完整，且**目录没有续页游标**')
     }
     expect(personaOf('fund-typo')).toContain('maxDepth')
@@ -271,21 +276,21 @@ describe('fund audit agent packages', () => {
     expect(reviewer).toContain('scanned_section_ids')
     expect(reviewer).toContain('已消除')
     expect(reviewer).toContain('toc_truncated === true')
-    expect(reviewer).not.toContain('get_sections_toc')
+    expect(reviewer).toContain('get_sections_toc')
   })
 
-  it('repeats the pagination contract in the three content-consuming skills and keeps get_sections_toc off fund-reviewer', () => {
+  it('repeats the pagination contract in the three content-consuming skills and mounts get_sections_toc on fund-reviewer', () => {
     for (const slug of CONTENT_CONSUMERS) {
       const skill = skillOf(slug)
       for (const literal of ['get_sections_text', 'next_offset', '24,576', 'unicode_codepoint', '目录不完整']) {
         expect(skill).toContain(literal)
       }
     }
-    for (const slug of TOC_CONSUMERS) {
+    for (const slug of TOC_MOUNTED) {
       expect(skillOf(slug)).toContain('get_sections_toc')
     }
     expect(skillOf('fund-reviewer')).toContain('toc_truncated === true')
-    expect(skillOf('fund-reviewer')).not.toContain('get_sections_toc')
+    expect(skillOf('fund-reviewer')).toContain('get_sections_toc')
   })
 
   it('embeds multi-issue and final-review JSON envelope contracts in the three text-audit prompts', () => {
@@ -391,6 +396,25 @@ describe('fund audit agent packages', () => {
       '未发现确定错误',
       '单条简单命令',
     ]) expect(skill).toContain(literal)
+  })
+
+  it('makes the dual-blind lanes text-only reviewers fed inline by the member session', () => {
+    const persona = personaOf('fund-typo')
+    const skill = skillOf('fund-typo')
+    for (const literal of [
+      '主会话已翻页读全的目标章节正文（逐字内联）',
+      'lane 是纯文本审查员',
+      '不得调用任何 MCP 工具',
+      '不得自行派 subagent',
+      '正文不足',
+    ]) expect(skill).toContain(literal)
+    expect(skill).not.toContain('或本地 txt 路径')
+    expect(skill).toContain('主会话必须读到 `next_offset === null` 后才把正文内联交给双 lane')
+    for (const literal of [
+      '再把正文逐字内联交给双 lane',
+      'lane 不挂 MCP 工具',
+    ]) expect(persona).toContain(literal)
+    expect(persona).not.toContain('双 lane 各自都必须读到')
   })
 
   it('keeps RULES_SYNC.md as the manual parity checklist with source anchors and alignment dates', () => {

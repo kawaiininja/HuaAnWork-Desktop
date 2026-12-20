@@ -346,6 +346,7 @@ it('exposes the frozen four-package tool map', async () => {
   expect([...core.PACKAGE_TOOLS['fund-recon']]).toHaveLength(8)
   expect([...core.PACKAGE_TOOLS['fund-typo']]).toEqual(['get_sections_toc', 'get_sections_text'])
   expect([...core.PACKAGE_TOOLS['fund-reviewer']]).toContain('write_external_issues')
+  expect([...core.PACKAGE_TOOLS['fund-reviewer']]).toContain('get_sections_toc')
 })
 
 it('keeps localhost aliases out of the default LAN policy while keeping CIDR boundaries exact', async () => {
@@ -1526,6 +1527,7 @@ describe('Task 2: MCP static schema, tool routes, and single-core build', () => 
     expect(definitions.write_external_issues.inputSchema.properties.agent_run_ref.maxLength).toBe(128)
     expect(definitions.write_external_issues.inputSchema.properties.issues.maxItems).toBe(500)
     expect(definitions.write_external_issues.inputSchema.properties.scanned_section_ids.maxItems).toBe(500)
+    expect(definitions.write_external_issues.outputSchema.properties.preserved_stale).toMatchObject({ type: 'integer' })
     const issueItem = definitions.write_external_issues.inputSchema.properties.issues.items
     expect(issueItem.type).toBe('object')
     expect(issueItem.additionalProperties).toBe(false)

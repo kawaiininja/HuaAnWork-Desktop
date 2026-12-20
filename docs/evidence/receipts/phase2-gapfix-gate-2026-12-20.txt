@@ -1,0 +1,109 @@
+Fund-report Phase 2 四缺口修复 — 桌面全量 headless 门禁回执（2026-12-20）
+
+生成时刻(UTC): 2026-12-20T03:13:46+00:00
+仓库 HEAD(运行时，早于承载本回执的提交): 25d7f07380f4e69959e2039ba29fc840d75dfc15
+分支: feat/fund-report-phase2   Node: v22.23.2   平台: darwin arm64
+命令: env -u ELECTRON_RUN_AS_NODE -u NODE_OPTIONS NO_COLOR=1 FORCE_COLOR=0 corepack yarn check
+退出码: 0（直取 $?，未经管道；原始日志 /tmp/fa-accept/gate.log，易失）
+
+== vitest 各包汇总行（逐字摘自门禁日志）==
+ Test Files  13 passed (13)
+      Tests  303 passed (303)
+ Test Files  373 passed | 4 skipped (377)
+      Tests  6199 passed | 14 skipped (6213)
+ Test Files  14 passed (14)
+      Tests  244 passed (244)
+ Test Files  5 passed (5)
+      Tests  88 passed (88)
+ Test Files  7 passed (7)
+      Tests  112 passed (112)
+
+== node --test 计数行（16 个块，全部 fail 0）==
+# tests 7
+# pass 7
+# fail 0
+# skipped 0
+# tests 6
+# pass 6
+# fail 0
+# skipped 0
+# tests 15
+# pass 15
+# fail 0
+# skipped 0
+# tests 4
+# pass 4
+# fail 0
+# skipped 0
+# tests 25
+# pass 25
+# fail 0
+# skipped 0
+# tests 3
+# pass 3
+# fail 0
+# skipped 0
+# tests 6
+# pass 6
+# fail 0
+# skipped 0
+# tests 3
+# pass 3
+# fail 0
+# skipped 0
+# tests 4
+# pass 4
+# fail 0
+# skipped 0
+# tests 11
+# pass 11
+# fail 0
+# skipped 0
+# tests 62
+# pass 62
+# fail 0
+# skipped 0
+# tests 5
+# pass 5
+# fail 0
+# skipped 0
+# tests 13
+# pass 13
+# fail 0
+# skipped 0
+# tests 35
+# pass 35
+# fail 0
+# skipped 0
+# tests 50
+# pass 50
+# fail 0
+# skipped 0
+# tests 15
+# pass 15
+# fail 0
+# skipped 0
+
+== 四包单核分发校验 ==
+命令: node --experimental-strip-types dsh-plugin-huaanwork/scripts/build-fund-audit-packages.mjs --check
+退出码: 0
+fund-audit bridge verified: 4 packages, sha256=d5d7962f4557b3619f89ab5c7735213c57d8498a0f094cf9633977b32d69b0ea, bytes=25506
+
+== 口径 ==
+本回执只证明 headless 门禁绿。M2 隔离签名 PASS ≠ 生产上架验收（R1）；
+真机/真模型探针结论另见 phase2-guard-probe 与 phase2-gap134-probe 回执，未回填前不得声称真机已验证。
+后端全量为 2 failed / 2032 passed / 33 skipped，两条既有红已在 base HEAD 7ccbbed 独立 worktree 复现，非本次回归。
+
+== 文档改完后的第二次全量复跑（最终判决依据）==
+命令: env -u ELECTRON_RUN_AS_NODE -u NODE_OPTIONS NO_COLOR=1 FORCE_COLOR=0 corepack yarn check
+退出码: 0（直取 $?，未经管道；原始日志 /tmp/fa-accept/gate2.log，易失）
+触发: 规格 D9/包表/验收行、计划 mandate 与第 3/9 项、AGENTS.md 债表四行、证据 §7.3 就地注与 §7.13 追加、
+      以及 gap134 探针回执落盘之后重跑，确认文档改动未破 bilingual-docs/architecture/whitespace 等门禁。
+汇总行（逐字）:
+  Test Files  13 passed (13) / Tests  303 passed (303)
+  Test Files  373 passed | 4 skipped (377) / Tests  6199 passed | 14 skipped (6213)
+  Test Files  14 passed (14) / Tests  244 passed (244)
+  Test Files  5 passed (5) / Tests  88 passed (88)
+  Test Files  7 passed (7) / Tests  112 passed (112)
+与第一次完全同值 ⇒ 无 flake、无文档门禁回归。
+另: node scripts/check-whitespace.mjs 直取退出码 0（覆盖本轮新增的未跟踪回执文件，git diff --check 不覆盖未跟踪件）。

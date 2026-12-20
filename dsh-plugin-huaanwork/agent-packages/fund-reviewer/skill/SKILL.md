@@ -9,15 +9,15 @@ description: 独立终审定期报告审计结果、抽检原文引用并回写�
 
 ## 工具
 
-只使用本包已挂载的 MCP 工具：`get_report_summary`、`get_sections_text`、`query_audit_issues`、`get_ufa_summary`、`write_external_issues`。写回凭证由 MCP 桥接进程在沙箱外读取（reviewer 优先 `{profileDir}/fund-audit-reviewer.json`，缺失回退 `fund-audit-client.json`）；智能体不得访问 `{profileDir}`，不得读取/打印任何 `fund-audit-*.json`。
+只使用本包已挂载的 MCP 工具：`get_sections_toc`、`get_sections_text`、`get_report_summary`、`query_audit_issues`、`get_ufa_summary`、`write_external_issues`。写回凭证由 MCP 桥接进程在沙箱外读取（reviewer 优先 `{profileDir}/fund-audit-reviewer.json`，缺失回退 `fund-audit-client.json`）；智能体不得访问 `{profileDir}`，不得读取/打印任何 `fund-audit-*.json`。
 
 ## 终审流程
 
 1. **核对统计**：用 `get_report_summary`、`get_ufa_summary`、`query_audit_issues` 核对 `fund-recon`/`fund-compliance`/`fund-typo` 的统计与问题总数；`get_ufa_summary` 的 `available:false` 须如实写「无 UFA 运行」，不得渲染成「通过 0 / 失败 0」。
-2. **抽检 quote（翻页读完整正文）**：用 `get_sections_text` 读正文时，同受 **24,576 UTF-8 字节包络**约束；出参 `next_offset` 非 `null` 表示未读完，必须携带上一次的 `next_offset` 作为 `offset` 继续调用，直至 `next_offset === null` 才算读完该章节集合。抽检同样要按翻页读完整正文，不能只读第一页就断言 quote 不存在；`offset` 是 `unicode_codepoint` 计数不是字节。本包不挂载目录工具；若上游报告 `toc_truncated === true`，须如实告知「目录不完整」。
+2. **抽检 quote（翻页读完整正文）**：用 `get_sections_text` 读正文时，同受 **24,576 UTF-8 字节包络**约束；出参 `next_offset` 非 `null` 表示未读完，必须携带上一次的 `next_offset` 作为 `offset` 继续调用，直至 `next_offset === null` 才算读完该章节集合。抽检同样要按翻页读完整正文，不能只读第一页就断言 quote 不存在；`offset` 是 `unicode_codepoint` 计数不是字节。`get_sections_toc` 的 `truncated === true` 表示目录本身被按条收缩、不完整，且**目录没有续页游标**，须如实告知用户「目录不完整」；上游报告 `toc_truncated === true` 时同样须如实转告。
 3. **去除与 banned_word 重复项**：去重键是服务端 `title` 以 **`禁用词：`** 开头（`result_aggregator.py`/`text_banned_word_hits.py` 的 `title=f"禁用词：{word.name}"`）；命中该前缀的条目直接去除，不得自造匹配规则。
-4. **回写前完整性前置**：`write_external_issues` 分 `huaanwork_compliance`、`huaanwork_typo` 两次提交（`issue_source` 分别取值，`sync_mode: "diff"`，`report_id` 用于定位，另带 `scanned_section_ids`、`agent_run_ref`、`issues[]`）。**`scanned_section_ids` 只允许列入已按 `next_offset` 读到 `null` 的章节**；未读完的章节一律不列入，否则服务端 diff 会把该章节既有「待处理」问题置为「已消除」，造成数据丢失。
-5. **回报与复核**：回写后必须回报 `created`/`updated`/`reopened`/`preserved_handled`/`eliminated` 与 `rejected[]` 明细；`eliminated` 非 0 时逐条说明被消除的问题为何本批未命中。
+4. **回写前完整性前置**：先调用 `get_sections_toc`（`report_id`）取得权威章节 id 全集与每节 `char_count`，据此核对已读集合——正文分页只返回有正文的章节，空章节不出现在 `items` 里，只有目录能给出全集，**不得凭记忆或推断补 id**。`write_external_issues` 分 `huaanwork_compliance`、`huaanwork_typo` 两次提交（`issue_source` 分别取值，`sync_mode: "diff"`，`report_id` 用于定位，另带 `scanned_section_ids`、`agent_run_ref`、`issues[]`）。**`scanned_section_ids` 只允许列入已按 `next_offset` 读到 `null` 的章节**；未读完的章节一律不列入，否则服务端 diff 会把该章节既有「待处理」问题置为「已消除」，造成数据丢失。
+5. **回报与复核**：回写后必须回报 `created`/`updated`/`reopened`/`preserved_handled`/`preserved_stale`/`eliminated` 与 `rejected[]` 明细；`eliminated` 非 0 时逐条说明被消除的问题为何本批未命中；`preserved_stale` 非 0 时逐条说明服务端为何拒绝消除（该问题的原文引用仍在当前章节正文中，或无法核实），不得把它渲染成「已消除」或「本批无遗留」。
 6. **无权限降级**：无 reviewer 配置或服务端返回 403 时，保留完整终审 JSON，并输出原文「当前账号未开通工作台回写权限，已跳过回写，请联系管理员为复核账号签发写回 Key」。
 7. **输出**：输出终审 JSON，不输出 Markdown 代码围栏：
 {
@@ -54,6 +54,7 @@ description: 独立终审定期报告审计结果、抽检原文引用并回写�
         "updated": 0,
         "reopened": 0,
         "preserved_handled": 0,
+        "preserved_stale": 0,
         "eliminated": 0,
         "eliminated_explanations": [],
         "rejected": []
@@ -64,6 +65,7 @@ description: 独立终审定期报告审计结果、抽检原文引用并回写�
         "updated": 0,
         "reopened": 0,
         "preserved_handled": 0,
+        "preserved_stale": 0,
         "eliminated": 0,
         "eliminated_explanations": [],
         "rejected": []

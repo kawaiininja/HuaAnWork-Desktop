@@ -266,6 +266,71 @@
 
 - **push / PR / 向上合并（main、父分支）未授权、未执行**，止于本地提交。
 - 工作树仍只余上一会话遗留的 `2026-12-19-fund-report-phase2-code-review.md` §十二 未提交改动（+63/−1）与本执行计划未跟踪文件，**全程未纳入任何提交**。
-- 四个结构性缺口**未修产品代码**；修法方向待 Owner 裁定。
+- 四个结构性缺口**未修产品代码**；修法方向待 Owner 裁定。（**2026-12-20 就地更新：本行已过期——Owner 已裁定并落地修复，见 §十。本行保留为 2026-12-19 当时的状态记录。**）
 - `deepseek-harness` 子模块零改动（porcelain 空，pin `1600d8a1e1`）；核心 `src/` 除既有 C4/policy 设计外未被本计划触碰。
 - 容器 `audit-postgres`/`audit-redis` 已 `docker stop` 恢复；app pid 81584 与后端 pid 97060 按指示留运行。
+
+## 十、2026-12-20 四缺口修复（Owner 裁定后落地）
+
+> 触发：Owner 携外部模型（Grok）对四个缺口的处理意见要求「看看是否合适，如果合适，采纳并修复」。控制器逐条对源码核实后采纳，并对两处归因做了校准、对一条方案做了反证。本节记录裁定、改动与校准；**真机复验结论另见 §10.4**。
+
+### 10.1 新增 Owner 裁定
+
+- **R8（缺口 2 机制）**：服务端完整性守卫采用**内容型**——消除前复检旧行原文引用是否仍在当前章节正文，仍在或无法核实则拒绝消除并计入新字段 `preserved_stale`。**不采用**状态型读全追踪（读侧零写入、读写可合法用不同 Key、`agent_run_ref` 只在写请求、MCP 无状态 ⇒ 需新建 run 关联与读侧持久化，代价高一个量级），**不采用**读全回执令牌（改线上契约、挤占同一 24,576 B 包络、单页起始 `offset>0` 时回执不健全）。
+- **R9（缺口 4 方向）**：采用**方案 B**——成员自己翻页读全正文后逐字内联给两个 lane，lane 为纯文本审查员。**C4 不动**，血缘安全面不扩。
+- **R10（探针范围）**：**重建底座并跑全部探针**（`/tmp/fa-*` 已全删、app/后端进程已不在、Docker daemon 曾未运行）。
+- 缺口 1 采用评审 `P2C-M1` 原文给出的**另一分支**（挂 TOC），缺口 3 采用「不做工具级门 + 改述规格 + 补独立探针」。
+
+### 10.2 对 Grok 意见的校准与反证（均经源码逐字核实）
+
+1. **缺口 1 的措辞校准（部分采纳）**：Grok 指出「省略 `section_ids` 时 `get_sections_text` 返回全部章节，模型并非绝对拿不到 id」——**前半句属实**（bridge 入参 required 只有 `report_id`；`integration_sections.normalize_section_ids(None) → None → selected = list(sections)`）。**但 `_content_payload` 只在 `lo < hi` 时产出 item ⇒ 空章节永不出现在正文 items 里**，故「章节 id 全集」仍不可得，评审原句对「全集」成立。该事实**加强**而非削弱挂 TOC 的必要性。
+2. **缺口 1 不构成推翻既有裁定**：`P2C-M1` 的修复方向原文是「从 reviewer 提示词删掉 TOC 句，**或**把 `get_sections_toc` 加入 reviewer 工具集」，实现者选了删除分支，其降级理由「`scanned_section_ids` 的完整性前置也不依赖 TOC 工具」**已被 2026-12-19 真机证伪**（声明 50 实读 36、含不存在的 `sec50`）。本次取另一分支。
+3. **缺口 3 的归因：控制器先前的校准过强，现已按真机实测撤回**。成立的一半：上游对**每个被派发子会话**一律钉死 `approval/policy=never`（`deepseek-harness/packages/subagent/subagent/src/child-agent.ts:253`，注释逐字「the approval policy is pinned to `'never'` regardless of the parent's own policy」；`packages/interaction/user-approval/src/index.ts:275` 在任何 answerer 之前确定性返回 `rejected`），桌面侧 `src/` 内 `permissionPresets` 0 命中、不设会话级 sandbox override ⇒ **钉死本身与 `guard_mode` 无关**。**被证伪的一半**：控制器据此推断「可观测的拒绝与档位无关、D9『仅在 smart/full 档可用』结构上可疑」——**过度外推，撤回**。三档真机实测（§10.4）表明：钉死只拒「ask」，而**是否 raise ask 才由档位决定**。ask 档 bash 会 `approval/asked` → 同毫秒 `decided:rejected`；smart/full 档 bash 根本不 raise ask，`textutil` 真跑成功（smart 档 `wc` 得 380 行 / 15,656 B）。故 **D9 原文「仅在 smart/full 档可用」在效果上成立**，评审原句「不是产品 ask 档门控」也不够准确——它确实是档位相关的拒绝，只是实现为「审批钉死 + 档位决定是否 raise ask」，而非 DOCX 专属工具门。另 smart 档仍拒 shell 元字符（桌面 `huaanwork-policy` 自己的护栏，与上游审批是两层），full 档放行。
+   **Grok 第 3 条的剩余前提也被证伪**：「即使 bash 被放行，persona 仍拒绝」——smart/full 档 bash 放行后模型**并未拒绝**，而是照常 `textutil` 本地提取并审校。persona 的拒绝提示是**档位条件的**，不存在独立于档位门的第二层 persona 拒绝。因此「补一次独立探针证明 persona 级拒绝」这个目标本身不成立，应改为登记「persona 提示随档位降级、不是独立防线」。
+4. **缺口 4 的首选方案反证（不采纳「收到 depth-1」）**：C4 分支条件是「未命中包请求与 legacy + 父会话在血缘表」（`skills.ts:1159-1164`），**不按数字深度判定**；附件只在包分支挂（`skills.ts:1106-1117`、`agent-package/host.ts:1738-1741`/`:1170`）。根会话派出的**普通** subagent 同样没有包附件 ⇒ 单纯把 lane 移到 depth-1 仍是 0 个 `mcp__*`。要真拿到 MCP 只能把 lane 变成团队成员（改 roster + 编排 + 结果引用回传，受成员上限 8 / 单成员信号量 1 / maxParallel 2 约束，并破 `fund-audit-team.spec.ts:178-201`）。另核实：双盲 fan-out **本就是提示词驱动**（`fund-typo/skill/SKILL.md:24`），产品 TS 无 lane 实现；lane prompt **无长度上限**（32/64 KiB 上限只管 persona）；`NO_ACTION` 是**模型流层守卫**（`model.ts:319-341`：两次尝试后仍无工具调用且正文 ≤40 字），与 findings 是否为空无关。
+
+### 10.3 已落地改动（代码 + 规格 + 测试）
+
+| 缺口 | 改动 | 门禁 |
+| --- | --- | --- |
+| 1 | `bridge-core.mjs` reviewer 白名单加 `get_sections_toc`；persona/skill 改为「先 TOC 取权威 id 全集与 `char_count`，再据此核对已读集合，不得凭记忆补 id」；四份 `server.mjs` 重分发；计划 :480 mandate 与两条钉死断言翻转（新增 `TOC_MOUNTED` 常量，避免误把 reviewer 并入多问题 envelope 判据） | 7 个 fund-audit 套件 **228 passed**；内核 **25,506 B** < 25,600 |
+| 2 | 后端 `_stale_row_may_be_eliminated` + eliminate 块改为逐行复检；`ExternalIssuesWriteResult.preserved_stale`；`_cap_write_result` 与 `audit_logs.new_value` 同步带该字段；MCP 工具描述与 `scanned_section_ids` 描述改述；bridge outputSchema 加 `preserved_stale:i`；reviewer persona/skill 回报契约加该字段与「非 0 时逐条说明」 | 后端 writer/MCP/HTTP/envelope 四套件 **130 passed**；TDD 四态（RED 3 条 → GREEN → 审计日志 RED `KeyError` → GREEN） |
+| 3 | 设计规格 D9、`fund-typo` 包表行、验收第 3 项、设计验收行全部改述为派发级钉死口径；`smart/full` 可用性标 PENDING | 文档改动，无代码 |
+| 4 | `fund-typo` persona/skill 改为成员读全后内联、lane 纯文本审查员（禁 MCP/禁本地派生物/禁自派 subagent）；`RULES_SYNC.md` 新增「刻意偏离，不同步」行并对齐日期改 2026-12-20；计划 :483 与验收第 9 项判据改述 | 新增 B 契约断言先 RED 后 GREEN；内置 `typo-check` **零改动**（`git status` 该目录空） |
+
+**桌面全量门禁（改动后亲跑）**：`env -u ELECTRON_RUN_AS_NODE -u NODE_OPTIONS NO_COLOR=1 FORCE_COLOR=0 corepack yarn check` **EXIT=0**（直取 `$?`）。汇总行集合：market 13 文件/303、huaanwork **373 文件 passed | 4 skipped (377)**、**6199 passed | 14 skipped (6213)**、market-server 14/244、update-server 5/88、catalog-server 7/112；16 个 `node --test` 块全部 `# fail 0`。较 T9 的 6198/6212 恰 **+1**，即新增的 B 契约用例。`build-fund-audit-packages.mjs --check` EXIT=0，四包同 SHA-256 `d5d7962f…78ec22`、**25,506 B** < 25,600。子模块 pin `1600d8a1e1` 未动。耐久回执：`docs/evidence/receipts/phase2-gapfix-gate-2026-12-20.txt`。**文档与探针回执全部落盘后已第二次全量复跑，`GATE2_EXIT=0` 且五个包计数与第一次完全同值**（无 flake、无文档门禁回归）；`node scripts/check-whitespace.mjs` 直取退出码 0（覆盖本轮新增的未跟踪回执，`git diff --check` 不覆盖未跟踪件）。
+
+**既有红（非本次回归，已在 base HEAD `7ccbbed` 的独立 worktree 复现证明）**：后端全量 **EXIT=1**，`2 failed, 2033 passed, 33 skipped`——`test_h1_h2_fix.py::test_reports_router_line_count_reduced`（`reports.py` 896 行，断言 <800，纯静态行数）与 `test_robot_channel_l_sse.py::test_detail_followup_without_marker_falls_through`（`robot_chat_message` 外键违例 + 真 LLM 401，环境依赖）。两条在不含本次任何改动的 base 工作树跑同样用例同样失败，工作树已清理。**不声称后端全绿**；既有红未修，属另行 triage。耐久回执：`docs/evidence/receipts/phase2-gapfix-backend-gate-2026-12-20.txt`。**注意：后台管道通知的 exit 0 是 `tail` 的退出码，不是 pytest 的；判决以直取的 `$?` 与汇总行为准。**
+
+**内容型守卫的已知语义后果（刻意接受，非缺陷）**：
+- 它**不验证「是否读全」**，只验证「消除的语义前提是否成立」。若某旧行的引用确已离开正文，即使调用方谎报已扫，消除仍会发生——但此时消除本身是正当的，故不构成数据丢失。反之，引用仍在正文时一律拒绝消除，这正是已实测负例的封死点。
+- **合法消除会被收窄**：若某问题靠「别处新增披露」等方式解决、而原引用句仍逐字留在正文中，本守卫会拒绝自动消除，须由人工在工作台处置。这是保守方向的刻意取舍（宁可留待处理，不可误消除）。
+- **无法核实一律 fail-closed**：缺引用、引用短于 8 字、章节已不存在、`full_text` 非字符串 ⇒ 保留。历史上由本 writer 写入的行都带 ≥8 字 quote（写入侧 Quote Gate 强制），故该分支主要影响手工种子行与历史遗留行。
+- 重提取会**原位重建同一 Report 行**的 `parsed_structure`，故「引用消失」可能只是重解析产物；本守卫只把它用作**拒绝消除**的依据方向之外的放行条件，不用它证明问题已解决，方向是保守的。
+
+### 10.4 真机复验（R10）
+
+底座已重建：Docker daemon 起、`audit-postgres`/`audit-redis` Up、alembic 升至 head `c7e3b9a1d402`、`ensure_ufa_rules_db.py` 跑过（UFA 2149）、新铸 `fa_auditor`/`fa_reviewer` 两把 Key（**level 1 不能持有 `issues:write_external`，回写必须用 REVIEWER_KEY**）、后端 pid **28200**（TLS `https://127.0.0.1:8443`，无 `--reload`，改代码后已显式重启）、健康 200 且 `llm_mode=zero_llm`/`scanner_configured=false`。四包以**新 persona/skill 字节**重签名 **verdict=PASS**（4/4 `digestMatch` 与 `sourceDigestMatch` 均真，keyId `033e58c1…`，consumer 已启用）。隔离 profile 组装于 `/tmp/fa-accept/dsh-home/profiles/desktop/`，`guard_mode:"ask"`，模型沿用既有外部模型（**R3 override 继续适用**）。app 以 CDP 9333 起，page target 就绪。
+
+**环境 fixture（非产品自然行为，须登记）**：新增两个验收用户 `fa_auditor`/`fa_reviewer`；`fa_auditor.allowed_fund_codes` 追加 `007213`（UPDATE 1）；`fund` 表 `007213` 原已存在故未插入；真实季报副本已 `cp -p` 进 `$WORKSPACE`（sha256 与原件一致，原件未动）。
+
+**残余风险（沿用 T4 口径，未消除）**：`UPLOAD_DIR` 仍指向 owner 真实上传目录（`.env` 不可改）；`/tmp` 易失；证书 7 天有效。
+
+**探针 verdict**：
+
+- **缺口 2（内容型守卫）＝PASS，HTTP 与 MCP 两条真实传输均已实测**。回执 `docs/evidence/receipts/phase2-guard-probe-2026-12-20.txt`（588 行）+ 可重跑脚本 `phase2-guard-probe-2026-12-20/guard_probe.py`；**控制器独立复跑**另落 `phase2-guard-probe-recheck-2026-12-20.txt`（579 行，新造件、新 `report_id=4d2e4749-482a-4e38-8ded-a0ae7f0d1a45`，非重复读数），10 项全 PASS：
+  - 造件器 exit 0 / `RESULT=PASS`，正文 59,181 B、7 章、**3 页**，偏移链 `0 → 8774 → 17705 → null`，第 1 页只含 sec1–sec4；
+  - **负例**：只读第一页却声明 sec7 ⇒ `eliminated=0`、`preserved_stale=1`、`rejected=[]`，Row A 仍「待处理」，`audit_logs.new_value.preserved_stale=1`；
+  - **正控（使负例非空跑）**：引用确已离开正文的 Row B ⇒ `eliminated=1`、`preserved_stale=0`、B 转「已消除」而 A 仍「待处理」；
+  - **fail-closed 控**：无 quote 无「原文引用:」标记的 Row C ⇒ `preserved_stale=1`、`eliminated=0`、C 仍「待处理」；
+  - **MCP 传输腿**：真实 `POST /mcp` initialize + tools/list（13 工具）+ tools/call ⇒ 同判定，**非 PENDING**；
+  - `backend/.env` mtime 前后一致 `1786961427.0303705`。
+- **缺口 1（reviewer 挂 TOC）＝PASS，且为自主行为**。回执 `docs/evidence/receipts/phase2-gap134-probe-2026-12-20.txt` §2。提示词逐字只有「@fund-reviewer 报告 ID：001d77cf-…」，**未指令调 TOC、未给章节数或 id 列表**。子会话 `c0998783`（depth=1）自主调 `get_sections_toc` 1 次；TOC **50 节（37 有正文 / 13 空）**与 12-19 查库结论一致；正文翻页 4 次全部到 `next_offset=null`、实读 37 节；两次回写各声明 **37 个 id，恰等于 TOC 非空集且等于实读集**，虚构 0 / 过度声明 0 / 漏声明 0。与修复前「声明 50 实读 36、含不存在的 `sec50`、漏 `sec_front_matter`」直接对照 ⇒ 缺口 1 已封死。
+- **缺口 4（双盲方案 B）＝ESTABLISHED（按改述后的判据）**。回执 §3。成员 `951943e1`（depth=1，ask 档，`@fund-typo` + report_id）派 2 条 lane：`b3f5892a` / `c315c0e5` 均 depth=2，prompt 各 **10,314 / 10,375 字符且 37/37 节正文全内联**，各自 `request/header` 的 `mcp_count=0`（**方案 B 下为预期，非降级**），各自 `turn/end completed`，各自产出覆盖 `responsibility_range ["1","37"]` / `lines_checked=37` 的结构化 JSON（reasoning 13,392 / 5,453 字符）⇒ 两侧都真的扫了同一份成员取回的正文且互不可见。成员终稿 `scanned_section_ids` 恰为 37 个非空 id、`issues:[]`、`notes:"未发现确定错误"`。与修复前「10 lane 0 个 `mcp__*`、0 次 bridge、9 条 `NO_ACTION`」根本不同。
+  **诚实限定**：两侧 `findings` 均为 `[]`，是真实季报的合法零发现，**不得声称双盲检出了错别字**；判据是「各自独立产出覆盖内联范围的结构化裁定」。非空发现的正控来自**另一条路径**（smart 档本地 DOCX 运行的 lane `152982ca` 产出 line 371「备查文件目录」重复标题的真实 finding），只用于排除「lane 结构性无法产出发现」，不是同一次运行。lane 模型面仍广告 22 个工具而执行期会拒，本波未收窄（独立产品改动，未授权）。
+- **缺口 3（DOCX 档位机制）＝三档全部实测，结论与控制器先前校准相反**。回执 §4。三档 depth-1 子会话都带 `sandbox/mode=workspace-write(delegation)` 与 `approval/policy=never(delegation)`；**ask 档** bash raise `approval/asked` → 同毫秒 `decided:rejected` → `isError=True`「the user rejected tool "bash"」，模型终稿 `issues=[]` 且 notes 给出「档位降级…请切换 smart 档…或先上传拿 report_id」；**smart 档** bash 不 raise ask，`ls -la`/`mkdir`/`textutil -convert txt`/`wc` 全部真跑成功（`wc` = 380 行 / 15,656 B），但含 `;` 的命令仍被桌面 `huaanwork-policy` 元字符护栏拒；**full 档** 连 `; | 2>&1` 也放行，`textutil` 与 `perl` 扫描均真跑。⇒ **D9「仅在 smart/full 档可用」在效果上成立**，控制器「结构上可疑」的推断撤回（见 §10.2 第 3 条）。**Grok「即使 bash 被放行 persona 仍拒绝」被证伪**：smart/full 档模型照常本地提取审校，persona 拒绝提示是档位条件的，不是独立第二层防线。
+- **探针执行方式披露**：首个探针代理在 **150 轮上限处被截断**，未产出回执。控制器 salvage 其已落盘的 25 个探针/提取脚本与活体会话日志，**亲自重跑提取器**重建回执，不是转述代理自报。代理遗留 `guard_mode=full` 与重启过的 app（pid 49537）；控制器已复位为 `ask` 并以相同 args/env 重启（新 pid **61980**），**活体读回经产品自身路由 `GET /huaanwork/settings` HTTP 200 证明 `guard_mode=ask`**，非只改文件。
+
+**探针自身的两处偏差（已披露，非产品缺陷）**：① 造件器的 DB 直读分支在本环境 **BLOCKED**——它按库名 `auditdb` 判为 dev 库拒绝取词，而本机验收库恰好也叫 `auditdb`（这正是 T5 延期 Minor「`?dbname=` 可绕 dev 库拦截」的同一处守卫）；改用造件器自带 `--banned-words`，词仍来自同一张 `text_audit_rule` 的只读 SELECT（保证/稳赚），「每词一次、首现第 2 页及以后」断言不变，未自造生成器。② 首轮重跑因上一轮遗留夹具 C 与 B 同节导致第 6 步 FAIL，属**探针夹具排序缺陷**，已把 C 独立到第三个第 1 页之外的章节并加一条披露的基线归位 UPDATE，之后连续两轮全项 PASS。
+
+**本轮新增环境副作用（全部披露，未静默回滚）**：合成报告 `aa98441d-60bf-4351-8469-8232c34c43fb`（探针）与 `4d2e4749-482a-4e38-8ded-a0ae7f0d1a45`（控制器复跑），各含审核产出 113 条 + 夹具 3 行（固定 UUID `a0e1d2c3-…-000a/000b/000c`，按固定 UUID upsert 并复位为待处理）；终态 A「待处理」/ B「已消除」/ C「待处理」；`write_external_issues` 审计行只追加不删除，故「回写审计行数」是累计值，单次判定只看该次最新一行。

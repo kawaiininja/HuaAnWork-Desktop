@@ -4,7 +4,7 @@
 
 - 同步源：`agent-packages/typo-check/skill/SKILL.md`（以及同目录 `persona.md`、`agent.json`）
 - 同步目标：`agent-packages/fund-typo/skill/SKILL.md`（以及同目录 `persona.md`）
-- 本次人工对齐日期：2026-12-18
+- 本次人工对齐日期：2026-12-20
 
 | 同步项 | 源锚点（`agent-packages/typo-check/skill/SKILL.md`） | fund-typo 对齐位置 | 人工对齐日期 |
 | --- | --- | --- | --- |
@@ -21,3 +21,4 @@
 | R8 深度降级 | 「边界与降级声明」的 `**深度降级（R8）**` 与第 4 步 `**深度依赖（R8）**` | 同名段（补充 `subagent.maxDepth` 须为 2、报「深度不足」） | 2026-12-18 |
 | R9 档位降级 | 「边界与降级声明」的 `**档位降级（R9）**` 与第 2 步 `**命令约束（R9）**` | 同名段（明确主路径 `ask` 可用、本地 DOCX 仅 `smart/full`） | 2026-12-18 |
 | Windows pwsh 提取处方 | 第 2 步 Windows 段：`pwsh -EncodedCommand <base64>`、UTF-16LE base64、`System.IO.Compression` 脚本块 | 「本地 DOCX 回退（仅 `smart/full` 档）」完整保留脚本块 | 2026-12-18 |
+| lane 取数方式（**刻意偏离，不同步**） | 第 4 步给 lane 的是「目标 txt 路径」，lane 自行读本地文件 | 第 4 步改为「主会话已翻页读全的目标章节正文（逐字内联）」；lane 是纯文本审查员，禁 MCP、禁读本地派生物、禁自派 subagent。原因：C4 v1 不给孙代挂包运行时附件，depth-2 lane 实测 0 个 `mcp__*`、0 次 bridge 调用、9/10 `NO_ACTION`，双盲不成立；改为成员取数后内联，两 lane 才真正各自扫描同一份正文。**内置 `typo-check` 保持字节不变，本行不回灌。** | 2026-12-20 |

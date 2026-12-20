@@ -10,7 +10,7 @@ export const PACKAGE_TOOLS=Object.freeze({
 
   'fund-compliance': Object.freeze(['get_sections_toc','get_sections_text','get_report_summary','query_audit_issues']),
   'fund-typo': Object.freeze(['get_sections_toc','get_sections_text']),
-  'fund-reviewer': Object.freeze(['get_report_summary','get_sections_text','query_audit_issues','get_ufa_summary','write_external_issues']),
+  'fund-reviewer': Object.freeze(['get_sections_toc','get_report_summary','get_sections_text','query_audit_issues','get_ufa_summary','write_external_issues']),
 })
 const CLIENT_FILE='fund-audit-client.json'
 const REVIEWER_FILE='fund-audit-reviewer.json'
@@ -340,7 +340,7 @@ const DF=[
 ['正文 unicode_codepoint next_offset',o({report_id:s,section_ids:ar(se({minLength:1}),{minItems:1}),offset:{type:'integer',minimum:0}},['report_id']),ov({mode:s,offset_encoding:s,items:ar(ov({section_id:s,title:s,offset:i,text:s})),next_offset:{type:['integer','null']},truncated:b})],
 ['问题',o({report_id:s,severity:s,issue_source:s,status:s,section:s,limit:lim,cursor:s},['report_id']),page],
 ['UFA',rq,ov({available:b,extract_run_id:sn,rules_total:i,rules_passed:i,rules_failed:i,rules_skipped:i,status_counts:any,top_failed_rules:oarr,chapter_distribution:oarr,truncated:b})],
-['证据 issue_id|rule_code 至少一',o({report_id:s,issue_id:se({format:'uuid'}),rule_code:s},['report_id'],{anyOf:[{required:['issue_id']},{required:['rule_code']}]}),ov({rule:any,recon_results:ar(any,{maxItems:10}),field_values:ar(any,{maxItems:20}),missing:ar(s)})],['回写 rejected[] eliminated',o({report_id:s,issue_source:se({enum:['huaanwork_compliance','huaanwork_typo']}),sync_mode:se({enum:['diff']}),scanned_section_ids:ar(s,{maxItems:500}),agent_run_ref:se({maxLength:128}),issues:ar(iss,{maxItems:500})},['report_id','issue_source','scanned_section_ids','agent_run_ref','issues']),ov({created:i,updated:i,reopened:i,preserved_handled:i,eliminated:i,issues:oarr,rejected:ar(ov({index:i,reason:s})),truncated:b})],
+['证据 issue_id|rule_code 至少一',o({report_id:s,issue_id:se({format:'uuid'}),rule_code:s},['report_id'],{anyOf:[{required:['issue_id']},{required:['rule_code']}]}),ov({rule:any,recon_results:ar(any,{maxItems:10}),field_values:ar(any,{maxItems:20}),missing:ar(s)})],['回写 rejected[] eliminated',o({report_id:s,issue_source:se({enum:['huaanwork_compliance','huaanwork_typo']}),sync_mode:se({enum:['diff']}),scanned_section_ids:ar(s,{maxItems:500}),agent_run_ref:se({maxLength:128}),issues:ar(iss,{maxItems:500})},['report_id','issue_source','scanned_section_ids','agent_run_ref','issues']),ov({created:i,updated:i,reopened:i,preserved_handled:i,preserved_stale:i,eliminated:i,issues:oarr,rejected:ar(ov({index:i,reason:s})),truncated:b})],
 ]
 function isO(v){return v!==null&&typeof v==='object'&&!Array.isArray(v)}
 function ok(c,v){
