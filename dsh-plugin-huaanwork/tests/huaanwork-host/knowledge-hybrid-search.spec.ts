@@ -214,10 +214,14 @@ async function createHybridFixture(opts: HybridFixtureOptions = {}): Promise<Hyb
   mkdirSync(sourceDir, { recursive: true })
 
   const server = await startFakeEmbeddingServer()
+  // 夹具装配期间保持停用：否则 create 的 G4-I3 补偿 scheduleEmbedding（host.ts:490
+  // 同步检查 enabled）会在 upsertDocument 与 seedAllEmbeddings 之间抢跑补跑，
+  // 在 Linux CI 时序下污染覆盖率/调用计数断言；装配完成后再按 opts.enabled 恢复
+  // （不调用 notifySettingsChanged，待用例自身触发 search/sync/notifySettingsChanged）。
   const settings = structuredClone({
     ...defaultSettings,
     knowledge_embedding: {
-      enabled: opts.enabled ?? true,
+      enabled: false,
       base_url: server.baseUrl,
       model: MODEL,
       api_key: '',
@@ -228,6 +232,7 @@ async function createHybridFixture(opts: HybridFixtureOptions = {}): Promise<Hyb
   let closeKbCalls = 0
   let holdPut = false
   let putGate: Deferred<void> | null = null
+  let emptyBackfillSettled: Deferred<void> | null = null
   /** 每次重启拉起新的 Storage Worker；计数器与挂起门闩跨重启保留。 */
   const buildStorage = (): KnowledgeStorageClient => {
     const raw = rawStorage
@@ -236,6 +241,15 @@ async function createHybridFixture(opts: HybridFixtureOptions = {}): Promise<Hyb
       closeKb: async (kbId: string): Promise<void> => {
         closeKbCalls += 1
         await raw.closeKb(kbId)
+      },
+      listChunksMissingEmbedding: async (kbId, modelKey, limit) => {
+        const missing = await raw.listChunksMissingEmbedding(kbId, modelKey, limit)
+        if (emptyBackfillSettled !== null && missing.length === 0) {
+          const gate = emptyBackfillSettled
+          emptyBackfillSettled = null
+          gate.resolve()
+        }
+        return missing
       },
       putEmbeddingsBatch: async (kbId, items, updatedAt) => {
         if (holdPut) {
@@ -267,6 +281,20 @@ async function createHybridFixture(opts: HybridFixtureOptions = {}): Promise<Hyb
   const record = await host.create({ name: '混合检索库', sourceDir, autoOrganize: false })
   await host.sync(record.id)
   await host.update(record.id, { watchPaused: true })
+
+  if (opts.enabled ?? true) {
+    // 在 0 切片状态下启用并触发 notifySettingsChanged，让 backfiller.updateConfig()
+    // 刷新快照且完成唯一一次空库检查（missing=[]、零网络请求），再直写合成切片，
+    // 彻底消除 G4-I3 补偿排期与 upsertDocument / seedAllEmbeddings 的竞态。
+    emptyBackfillSettled = deferred<void>()
+    settings.knowledge_embedding = {
+      ...settings.knowledge_embedding,
+      enabled: true,
+    }
+    host.notifySettingsChanged()
+    await emptyBackfillSettled.promise
+    await new Promise<void>((resolve) => setImmediate(resolve))
+  }
 
   const chunkCount = opts.chunkCount ?? opts.contents?.length ?? 25
   const contents = opts.contents ?? Array.from(
@@ -1139,17 +1167,10 @@ describe('knowledge hybrid search: embeddingFetch test seam', () => {
       { length: 4 },
       (_, index) => `第 ${String(index)} 号切片：资产盘点记录与固定资产编号`,
     )
-    // 停用启动：否则 create 的 G4-I3 补偿排期会让 backfill 泵在直写切片后、
-    // seedAllEmbeddings 前抢跑调一次 embeddingFetch（Linux CI 时序下 listMissing
-    // 晚于 upsertDocument），把合法补跑流量误计入查询路径调用数（同 §610 口径）。
-    const fixture = await createHybridFixture({ enabled: false, contents, embeddingFetch })
+    const fixture = await createHybridFixture({ contents, embeddingFetch })
     try {
       const kbId = await firstKbId(fixture)
       await seedAllEmbeddings(fixture)
-      fixture.settings.knowledge_embedding = {
-        ...fixture.settings.knowledge_embedding,
-        enabled: true,
-      }
       // 查询词与文档零字面重叠：命中只能来自注入缝返回的向量臂。
       expect(await fixture.storage.searchFts(kbId, '混合检索库', '旅行报销指引', 60)).toEqual([])
       const hits = await fixture.host.search({ kbIds: [kbId], query: '旅行报销指引' })
