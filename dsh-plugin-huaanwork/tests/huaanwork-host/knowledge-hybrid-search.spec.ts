@@ -1139,10 +1139,17 @@ describe('knowledge hybrid search: embeddingFetch test seam', () => {
       { length: 4 },
       (_, index) => `第 ${String(index)} 号切片：资产盘点记录与固定资产编号`,
     )
-    const fixture = await createHybridFixture({ contents, embeddingFetch })
+    // 停用启动：否则 create 的 G4-I3 补偿排期会让 backfill 泵在直写切片后、
+    // seedAllEmbeddings 前抢跑调一次 embeddingFetch（Linux CI 时序下 listMissing
+    // 晚于 upsertDocument），把合法补跑流量误计入查询路径调用数（同 §610 口径）。
+    const fixture = await createHybridFixture({ enabled: false, contents, embeddingFetch })
     try {
       const kbId = await firstKbId(fixture)
       await seedAllEmbeddings(fixture)
+      fixture.settings.knowledge_embedding = {
+        ...fixture.settings.knowledge_embedding,
+        enabled: true,
+      }
       // 查询词与文档零字面重叠：命中只能来自注入缝返回的向量臂。
       expect(await fixture.storage.searchFts(kbId, '混合检索库', '旅行报销指引', 60)).toEqual([])
       const hits = await fixture.host.search({ kbIds: [kbId], query: '旅行报销指引' })
