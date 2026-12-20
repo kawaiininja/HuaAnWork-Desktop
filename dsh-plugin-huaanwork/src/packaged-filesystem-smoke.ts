@@ -3,7 +3,43 @@ import { Context } from '@deepseek-ai/cordis'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import SkillRegistry from '@deepseek-ai/dsh-skill'
 import * as SkillFileSystem from '@deepseek-ai/dsh-skill-filesystem'
+import { rmSync, type RmOptions } from 'node:fs'
 import { dirname, join } from 'node:path'
+
+const WIN32_TRANSIENT_CLEANUP_CODES = new Set(['EPERM', 'EBUSY', 'ENOTEMPTY'])
+
+export interface CleanupSmokeTempDirOptions {
+  readonly maxRetries?: number
+  readonly retryDelay?: number
+  readonly platform?: NodeJS.Platform
+  readonly remove?: (path: string, options: RmOptions) => void
+  readonly warn?: (message: string) => void
+}
+
+/**
+ * Remove a temporary directory created by packaged runtime smoke checks.
+ *
+ * Retries transient handle release races (especially Windows Defender / SQLite
+ * worker teardown) and, on Windows only, downgrades exhausted EPERM/EBUSY/ENOTEMPTY
+ * cleanup failures to stderr warnings so the smoke stdout marker stays pure.
+ */
+export function cleanupSmokeTempDir(dir: string, options: CleanupSmokeTempDirOptions = {}): void {
+  const maxRetries = options.maxRetries ?? 10
+  const retryDelay = options.retryDelay ?? 100
+  const platform = options.platform ?? process.platform
+  const remove = options.remove ?? rmSync
+  const warn = options.warn ?? ((message: string) => { process.stderr.write(`${message}\n`) })
+  try {
+    remove(dir, { recursive: true, force: true, maxRetries, retryDelay })
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | null)?.code
+    if (platform === 'win32' && code !== undefined && WIN32_TRANSIENT_CLEANUP_CODES.has(code)) {
+      warn(`[packaged-smoke] temp cleanup skipped after ${String(maxRetries)} retries (${code}): ${dir}`)
+      return
+    }
+    throw error
+  }
+}
 
 export async function verifyBundledSkills(applicationRoot: string): Promise<void> {
   const skillsRoot = join(applicationRoot, 'node_modules', '@deepseek-ai', 'dsh-agent-preset', 'skills')

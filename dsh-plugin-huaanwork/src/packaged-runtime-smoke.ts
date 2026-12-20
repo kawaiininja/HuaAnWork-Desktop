@@ -9,7 +9,6 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
-  rmSync,
   writeFileSync,
 } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -17,7 +16,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import type {} from '@deepseek-ai/dsh-session-persistence'
-import { verifyBundledSkills } from './packaged-filesystem-smoke.ts'
+import { cleanupSmokeTempDir, verifyBundledSkills } from './packaged-filesystem-smoke.ts'
 import { rgPath } from '@vscode/ripgrep'
 import AdmZip from 'adm-zip'
 import { exportDiagnosticsZip } from './diagnostic-export.ts'
@@ -95,7 +94,7 @@ async function smokeSessionMigration(): Promise<void> {
     assert(readFileSync(join(directory, 'session.v2.jsonl'), 'utf8') === source, 'changed the original V2 session log')
   } finally {
     await ctx.fiber.dispose()
-    rmSync(root, { recursive: true, force: true })
+    cleanupSmokeTempDir(root)
   }
 }
 
@@ -123,7 +122,7 @@ async function smokeDiagnosticExportWorker(): Promise<void> {
       `diagnostic Worker omitted ${crashEntry}`,
     )
   } finally {
-    rmSync(root, { recursive: true, force: true })
+    cleanupSmokeTempDir(root)
   }
 }
 
@@ -517,7 +516,7 @@ export async function smokeKnowledgeWorkers(): Promise<void> {
     const disposeStart = performance.now()
     disposeResults = await Promise.allSettled([storage.dispose(), pool.dispose()])
     disposeMs = performance.now() - disposeStart
-    rmSync(root, { recursive: true, force: true })
+    cleanupSmokeTempDir(root)
   }
   const disposeFailures = disposeResults
     .filter((result): result is PromiseRejectedResult => result.status === 'rejected')
@@ -756,7 +755,7 @@ try {
     releaseResolver()
   }
 } finally {
-  rmSync(root, { recursive: true, force: true })
+  cleanupSmokeTempDir(root)
 }
 
 await verifyBundledSkills(fileURLToPath(new URL('./', installAnchor)))
