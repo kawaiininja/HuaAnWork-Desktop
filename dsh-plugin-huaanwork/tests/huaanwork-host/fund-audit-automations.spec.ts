@@ -22,6 +22,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 const INSTALLER = fileURLToPath(new URL('../../scripts/fund-audit/init-fund-audit-client.mjs', import.meta.url))
 const STATUS_LINE = '正在请求基金审核服务…'
 const HAS_PWSH = spawnSync('pwsh', ['-NoLogo', '-Command', 'exit 0'], { stdio: 'ignore' }).status === 0
+/** PowerShell 子进程用例会拉起 Node 安装器与 pwsh（最多 3 组），高负载 Linux CI 上易超默认 5s。 */
+const PWSH_TEST_TIMEOUT_MS = 30_000
 
 interface LookupRecord {
   readonly address: string
@@ -943,7 +945,7 @@ describe('fund audit automation scripts', () => {
       } finally {
         await mock.close()
       }
-    })
+    }, PWSH_TEST_TIMEOUT_MS)
 
     it.runIf(HAS_PWSH)('rejects 302 redirects without following in PowerShell daily brief', async () => {
       const mock = await startMock((_req, res) => {
@@ -964,7 +966,7 @@ describe('fund audit automation scripts', () => {
       } finally {
         await mock.close()
       }
-    })
+    }, PWSH_TEST_TIMEOUT_MS)
 
     it.runIf(HAS_PWSH)('passes healthy envelopes and rejects unhealthy envelopes in PowerShell', async () => {
       const healthy = await makeInstalledProfile(healthyHandler)
@@ -1000,7 +1002,7 @@ describe('fund audit automation scripts', () => {
       } finally {
         await standardMode.close()
       }
-    })
+    }, PWSH_TEST_TIMEOUT_MS)
 
     it.runIf(HAS_PWSH)('renders daily brief envelopes in PowerShell', async () => {
       const outOfWindow = await makeInstalledProfile((_req, res) => {
@@ -1049,7 +1051,7 @@ describe('fund audit automation scripts', () => {
       } finally {
         await truncated.close()
       }
-    })
+    }, PWSH_TEST_TIMEOUT_MS)
 
     it('keeps Node automation sources compatible with Node 18', async () => {
       const common = await loadCommon()
