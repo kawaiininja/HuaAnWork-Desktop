@@ -533,3 +533,33 @@ docker stop audit-postgres audit-redis   # EXIT=0
 **仍未做 / 边界**：未跑专家团整链（探针 B 走单独 `@fund-typo`，深度结构与团队路径一致）；未收窄 lane 的模型面工具广告（独立产品改动，未授权）；Windows 全部分支按 R5 未验证；**不声称生产上架验收（R1）**；**R3 override 继续适用，生产上架前必须复核**。
 
 **本节不改动 §0–§6 与 §7.0–§7.12 的历史记录**；§7.3 只加了就地指向注。
+
+### 7.14 2026-12-20 路线 A：R6 真实法规语料 KB 与 `@team:fund-report-audit` 整链 UI 实测
+
+**范围与前置提交**：分支 `feat/fund-report-release-readiness`（基于 `master` `d8fa84be7e` / PR #46；伴生后端仓库 `数字员工` `main` `fd9241a3e5` / PR #10，`.venv` 已按 `requirements-lock.txt` 同步）。前置提交 `d8ef88ecaf`（阶段 1：四包 MCP 生产种包脚本 `seed-fund-audit-packages.mjs` + 6 单测 + 中文发布/联调 Runbook `docs/huaanwork-fund-audit-packages-release.md`）与 `9098881c1f`（阶段 2 前半：`export-kb-corpus.mjs` 扩展 `.docx` 白名单、`docs/regulations/` 加入 `.gitignore`、测试与 Runbook 同步）。**R5（Windows 办公机实测）按 Owner 明确指令跳过，继续保持未验证。**
+
+**R6 真实法规导出与挂载**（详见 [`receipts/phase2-r6-team-live-2026-12-20.txt`](receipts/phase2-r6-team-live-2026-12-20.txt) §1）：
+- 本地真实法规目录 `docs/regulations/`（已 `.gitignore`，共 13 份：10 `.pdf` + 3 `.docx`）经 `export-kb-corpus.mjs` 导出（EXIT=0，stderr 0 B，`manifest.complete=true`），外加 2 份 `memory/confirmed` 笔记；**挂载前已删除 `manifest.json`**（0 切片）。
+- 隔离 KB `8a07ca8f-62bc-4ddd-a7f4-26ef657fac29`（`R6 基金真实法规语料库`，`autoOrganize=false`）在只读 `index.sqlite` 核实：**15/15 文档入库、1,052 总切片（1,033 法规 + 19 记忆）**；其中 **14 `indexed`**（含全部 **3/3 `.docx` = 55 切片**：`166-3` 11、`166-8` 11、`中华人民共和国证券投资基金法` 33；以及 9/10 `.pdf`）、**1 `partial`**（`附件4` `.pdf`，32/33 页，41 切片，`status_reason=partial-needs-vision`）。
+
+**`@team:fund-report-audit` 整链 UI 实测（自主检索）**（回执 §3）：
+- 隔离环境：`DSH_HOME=/tmp/fa-stage2/dsh-home`、隔离 M2 签名（`isolated-local-only`、`productionTouched=false`、`keyId=10c1b6c0…`、4/4 `digestMatch`/`sourceDigestMatch` 为真）、TLS `https://127.0.0.1:8443`（`zero_llm`、`APP_DEBUG=false`、UFA 2,149 规则、alembic head `c7e3b9a1d402`）；在 R3 显式 override 下使用 `test folder/` 真实季报副本（SHA-256 `2589b6e7…`）从 UI composer 发送 `@team:fund-report-audit ./007213_华安安平定开2026年第1季度报告.docx`（`ask` 档、`deepseek`、`知识库 (1)` 勾选）。
+- 根会话 `huaanwork-a34d0d5d54c7dc69-14ace7c7` 第 1 回合（`clientMessageId=9a62f416-5673-4c44-ac32-9e3d3747f8b7`）完成：`turn/end seq=65 reason.kind=completed`（`turn/start → turn/end` 约 **405 s**），`report_id=041a6313-c834-410d-b12a-0421930e79b6`，`task_id=bb9142b9-b386-4c43-a95e-454af1eda154`。
+- **调度顺序（诚实披露）**：4/4 成员全部完成，但本次编排为**串行**（`recon → compliance → typo → reviewer`），未像 2026-12-19 波 1a 那样并行派发 `compliance` 与 `typo`。根会话 `bash` ×1 由 UI 批准卡拒绝；`reviewer` 尾部 `bash` ×1 被委派策略拒绝。
+- **KB 继承与自主命中**：全部 5 个会话（root + 4 成员）及 3 条 depth-2 lane 均继承 `[kb_list_docs, kb_read_chunk, kb_read_wiki, kb_search]`。共发起 **20 次自主 `kb_search`**（root×2、recon×1、compliance×4、typo×10、reviewer×3，全 `isError=false`）。`session-citations` 第 1 回合记录 **25 条引用**：**25/25 命中 `regulations/` 下 7 份 `.pdf` 法规**（0 `manifest.json`、0 记忆笔记、0 自主 `.docx`），**`RAW_SHA_MATCH=25/25`**、**`EXACT_TUPLE_MATCH=25/25`**（对成员 `tool/result` JSON 解压核对）、全部 `searchMode=fts` / `stale=false` / `sourceUnavailable=false`。按 `session-store.ts:450-484` 去重尾移语义（上限 200 条 / 256 KiB），全部 25 个唯一元组均保留。
+- **缺口 1 / 2 复验（`fund-reviewer` `48a7c9b0`）**：自主调用 `get_sections_toc`（50/37/13）与 `get_sections_text`（37 节，`next_offset=null`）；两次 `write_external_issues`（`huaanwork_compliance` `issues_len=3`、`huaanwork_typo` `issues_len=1`）均核实 `scanned_section_ids` 长度/去重 **37/37**（等于 TOC 非空集且等于实读集），返回 `created=3`/`1`、`preserved_stale=0`、`eliminated=0`、`rejected=[]`、`truncated=false`。
+- **缺口 4 方案 B 双盲（`fund-typo` `5f07dcba`）**：成员翻页读全 37 节后派 3 条 depth-2 lane（均 `mcp_count=0`，符合方案 B 预期）：A 路 `52f32d38` 完成（1 条 `sec_front_matter`、`high`），B 路 `5a97a642` 首试触发 `NO_ACTION`（仅思考无输出），B 路重试 `281c1df6` 完成（1 条 `sec14`、`medium`）。为防真实报告正文入仓，回执未摘录具体引文。
+- **对账诊断（`59df73c3`）**：`get_report_summary` 报告 `007213` / `2026-03-31` / `待复核` / `banned_word`×2 + `data_validator`×1；`get_ufa_summary` 为 `rules_total=356, rules_passed=0, rules_failed=0, rules_skipped=356`（`status_counts={evaluation_failed:1, skipped:355}`）；4 次 `get_evidence_pack` 中 1 次（`UFA-EXTRACT-002`）返回确定性错误 `EVIDENCE_NOT_FOUND`。
+- **主 Markdown Artifact**：`f9ce8bf1-5472-417f-92bf-b5ba7dbb3e1d`（`13,305 B`，SHA-256 `a5acdb2a…`），含 8 个服务端绝对 `https://127.0.0.1:8443/audit/041a6313-…` URL（1 根页 + 7 `?issueId=…`），0 个 Markdown 相对链接。先前分析器打印的 `rel_links=1` 为正则误报（命中正文中「无相对 `/audit/` 链接」一句）。
+
+**`.docx` OOXML 检索对照（指令触发，与自主第 1 回合严格区分）**（回执 §4）：
+- 只读 `index.sqlite` 核实全部 3/3 `.docx` 均提取出正常中文法规正文（`166-3` 8,121 字符、`166-8` 8,189 字符、`中华人民共和国证券投资基金法` 24,494 字符），FTS5 bigram 短语查询均命中 `.docx`。
+- 同一根会话续发 `@fund-compliance` 指令检索回合（未匹配新建会话按钮，第 1 回合 `cmid=9a62f416…` 未受影响；根第 2/3 回合完成，`cmid=f7dbfb0c-b23b-42e4-b279-2fd8aca0ed70`，子会话 `b89b245a-2d90-4280-871a-d519481ecc20`）：执行 5 次 `kb_search`（0 MCP / 0 bash / 0 批准请求），产生 **34 条引用**（9 份法规、`RAW_SHA_MATCH=34/34`、全 `fts` / `stale=0` / `sourceUnavailable=0`），**命中全部 3/3 `.docx`（共 11 切片**：`166-8` ×6、`166-3` ×4、`中华人民共和国证券投资基金法` ×1），另命中 `附件4`（`partial`）4 切片。
+
+**清理与副作用披露**（回执 §2 / §5）：
+- 夹具副作用：`reviewer1.allowed_fund_codes` 由 `[]` 追加为 `["007213"]`（未静默回滚）；先前因程序化发送缺少批准弹窗而中止的 `4af60808` / `f02a87bf` 与空会话 `3bf3dff9` 均已排除在指标外。
+- 后台进程 `task-285`（uvicorn :8443）与 `task-308`（Electron CDP :9333）已终止且无残留；`audit-postgres` 与 `audit-redis` 已 `docker stop`（`buzz-*` 未动）；`数字员工/backend/.env` mtime 前后一致 `1786961427.0303705`；`~/.huaanwork/` 未改动；`/tmp/fa-stage2/{keys.sh,admin-client.json,env.sh,key.pem}` 已删除。
+
+**仍保留的诚实边界**：R1（仅隔离 M2 签名，非生产签发上架）；R3（真实季报出网属 Owner 显式 override，非合规，生产上架前须复核）；R5（Windows 办公机实测跳过，未验证）；R6 残余（`附件4` 为 `partial-needs-vision` 32/33、第 1 回合自主检索未命中 `.docx`、法规目录仅在本地 `.gitignore`、2026-12-19 未挂载 KB 负例未重跑）；R7（UI 经 Electron CDP 驱动，未重跑原生通知横幅与安装包 smoke）。
+
+**本节不改动 §0–§6 与 §7.0–§7.13 的历史记录。**

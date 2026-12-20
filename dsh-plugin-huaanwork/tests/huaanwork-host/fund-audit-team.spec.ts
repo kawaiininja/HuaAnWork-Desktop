@@ -834,7 +834,7 @@ describe('fund audit KB corpus exporter', () => {
     }
   })
 
-  it('accepts a rule_admin config, copies only .md/.txt/.pdf regulations read-only, and keeps apiKey out of the corpus', async () => {
+  it('accepts a rule_admin config, copies only .md/.txt/.pdf/.docx regulations read-only, and keeps apiKey out of the corpus', async () => {
     const handler: MockHandler = (_req, res) => {
       sendEnvelope(res, 200, {
         ok: true,
@@ -848,6 +848,7 @@ describe('fund audit KB corpus exporter', () => {
         'reg.md': '# 法规\n',
         'rule.txt': '规则说明\n',
         'policy.pdf': '%PDF-1.4 synthetic\n',
+        'law.docx': 'PK\x03\x04 synthetic docx\n',
         'nested/detail.md': '# 嵌套法规\n',
       }
       for (const [relativePath, content] of Object.entries(regulationFiles)) {
@@ -855,7 +856,7 @@ describe('fund audit KB corpus exporter', () => {
         mkdirSync(join(filePath, '..'), { recursive: true })
         writeFileSync(filePath, content)
       }
-      writeFileSync(join(env.regulations, 'ignored.docx'), 'not a regulation')
+      writeFileSync(join(env.regulations, 'ignored.xlsx'), 'not a regulation')
       writeFileSync(join(env.regulations, 'secret.key'), 'not a regulation')
 
       const result = await runExporter(env.args)
@@ -891,9 +892,9 @@ describe('fund audit KB corpus exporter', () => {
           expect(statSync(copiedPath).mode & 0o222).toBe(0)
         }
       }
-      expect(existsSync(join(regulationRoot, 'ignored.docx'))).toBe(false)
+      expect(existsSync(join(regulationRoot, 'ignored.xlsx'))).toBe(false)
       expect(existsSync(join(regulationRoot, 'secret.key'))).toBe(false)
-      expect(copied.some(path => path.endsWith('ignored.docx') || path.endsWith('secret.key'))).toBe(false)
+      expect(copied.some(path => path.endsWith('ignored.xlsx') || path.endsWith('secret.key'))).toBe(false)
 
       for (const filePath of copied) {
         expect(readFileSync(filePath, 'utf8')).not.toContain('haw_ak_rule_admin_secret')

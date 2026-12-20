@@ -20,7 +20,7 @@
 //   already-written files stay, manifest.json records complete:false with the
 //   cursor carried by the triggering request, stderr prints a Chinese warning
 //   referencing server defect P1B-M13, and the process exits 1.
-// - Only .md/.txt/.pdf regulations are copied read-only; output-dir must not
+// - Only .md/.txt/.pdf/.docx regulations are copied read-only; output-dir must not
 //   be inside regulations-dir (avoids recursive copying).
 // - The apiKey is never written into the corpus.
 import fs from 'node:fs'
@@ -32,7 +32,7 @@ const EXPORT_ROUTE = '/api/v1/integration/memory/export'
 const PAGE_LIMIT = 100
 const MANIFEST_FILE = 'manifest.json'
 const REGULATIONS_SUBDIR = 'regulations'
-const ALLOWED_REGULATION_EXTENSIONS = new Set(['.md', '.txt', '.pdf'])
+const ALLOWED_REGULATION_EXTENSIONS = new Set(['.md', '.txt', '.pdf', '.docx'])
 const REVIEWER_CONFIG_NAME = 'fund-audit-reviewer.json'
 const ADMIN_ROLES = new Set(['admin', 'rule_admin'])
 const P1B_M13_WARNING = '服务端存在已登记的单条超限阻塞（P1B-M13），需管理员先处置该条记忆，导出器无法自行绕过'
@@ -407,7 +407,7 @@ async function main() {
     `配置目录：${profileReal}`,
     `输出目录：${options.outputDir}`,
     `记忆文件：${entries.length} 条（manifest.json；complete:true）`,
-    `法规文件：${regulationsCopied} 个（仅 .md/.txt/.pdf，只读复制到 ${REGULATIONS_SUBDIR}/）`,
+    `法规文件：${regulationsCopied} 个（仅 .md/.txt/.pdf/.docx，只读复制到 ${REGULATIONS_SUBDIR}/）`,
     '提示：把输出目录挂载为 HuaAnWork 知识库是操作者动作（使用既有知识库功能导入）；导出器不会自动挂载或改写知识库状态。',
   ]
   process.stdout.write(`${lines.join('\n')}\n`)

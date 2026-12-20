@@ -1,0 +1,188 @@
+Phase 2 Track A Stage 2 Receipt - R6 Real Regulation KB & Full Team Live Run
+Date: 2026-12-20
+Repo: HuaAnWork-Desktop
+Branch: feat/fund-report-release-readiness
+Commits preceding this receipt: d8ef88ecaf (Stage 1 seeder/runbook), 9098881c1f (Stage 2 .docx whitelist & .gitignore)
+Sibling backend repo: 数字员工 main @ fd9241a3e5 (PR #10, .venv synced to requirements-lock.txt)
+Scope: Isolated local runtime (DSH_HOME=/tmp/fa-stage2/dsh-home) with real regulation corpus (docs/regulations/, .gitignored)
+       and real quarterly report copy under existing owner ruling R3 explicit override (deepseek/kimi, allow_network=true).
+Redaction: Zero real API keys, tokens, passwords, PEM headers, JWTs, or verbatim quarterly report body text.
+           (Generic prose names are used instead of secret-prefix literals to avoid scanner false positives.)
+
+=== 1. R6 Export & Knowledge Base Mount ===
+KB ID: 8a07ca8f-62bc-4ddd-a7f4-26ef657fac29
+KB Name: R6 基金真实法规语料库 (autoOrganize=false)
+Export: export-kb-corpus.mjs exit=0, stderr=0B, manifest.complete=true, cursor=null
+Mounted dir: /tmp/fa-stage2/kb-corpus-mounted (manifest.json deleted before mount -> 0 manifest chunks)
+Indexed totals (index.sqlite read-only): 15/15 docs, 1,052 chunks (1,033 regulation + 19 memory)
+Status split: 14 indexed (incl. 3/3 .docx = 55 chunks and 9/10 .pdf), 1 partial (附件4 .pdf, 32/33 pages, status_reason=partial-needs-vision, 41 chunks)
+
+Document Inventory (from index.sqlite):
+  - [indexed] fmt=md mode=text size=5060B chunks=12 chars=2227 pages=n/a reason=none sha256=9ce67814f9a5694476bdb17ac5eb7964b2df553c6a1b31549724792bf6bc3b15 path=2026-08-17-审文角色画像-身份定位-经验技能-擅长领域与能力边界.md
+  - [indexed] fmt=md mode=text size=3893B chunks=7 chars=2182 pages=n/a reason=none sha256=3fbf48472b00c99ae57150fb55451a94bdce26c74140384b2a846dab5beedeed path=2026-08-18-040038-基准累计列口径断裂-跨期勾稽623-625归因.md
+  - [indexed] fmt=docx mode=text size=49526B chunks=11 chars=8121 pages=n/a reason=none sha256=f07c5699b3a8c1f78e287ab0a2cfe64ddfe84c1a04f39b6988309d3886ac4a44 path=regulations/166-3《证券公司和证券投资基金管理公司合规》.docx
+  - [indexed] fmt=docx mode=text size=52422B chunks=11 chars=8189 pages=n/a reason=none sha256=7a7fabc36ffdcadd95cc3971551272bb07fbd117f65b5e9a25fdf6da4d9b9164 path=regulations/166-8《公开募集证券投资基金信息披露管理办法》.docx
+  - [indexed] fmt=pdf mode=text size=2537469B chunks=436 chars=285464 pages=436/436 reason=none sha256=b5aa909ba4ffa0900cd10a9cb0fe917991047b2e05142c51cd00457a255822de path=regulations/《中华人民共和国证券投资基金法》全国人大官方网站释义.pdf
+  - [indexed] fmt=docx mode=text size=47578B chunks=33 chars=24494 pages=n/a reason=none sha256=3fe28c65f6b6e8cfb64605e1ae9a06e6ca6dbbe40cc46b2b7925304bab040ffa path=regulations/中华人民共和国证券投资基金法.docx
+  - [indexed] fmt=pdf mode=text size=623000B chunks=87 chars=43707 pages=73/73 reason=none sha256=9255466941640ee751384f4e0ba053497cc5291c7d5f8baa1c2c250d69844345 path=regulations/附件1-1：公开募集证券投资基金信息披露 XBRL 模板第1 号《季度报告》.pdf
+  - [indexed] fmt=pdf mode=text size=305041B chunks=23 chars=12763 pages=22/22 reason=none sha256=e71622e14bf304a7805ba5a263e8edebc7a7a00caad4d39bd07a26bd2090b902 path=regulations/附件1-2：公开募集证券投资基金信息披露 XBRL 模板第1 号《季度报告》（REITs部分）.pdf
+  - [indexed] fmt=pdf mode=text size=210818B chunks=10 chars=4754 pages=10/10 reason=none sha256=50d686ac0f280bc38149ab41b42baccb91d453204b0b9686d59393ce6907fb4c path=regulations/附件1：公开募集证券投资基金信息披露内容与格式准则第2号—定期报告的内容与格式.pdf
+  - [indexed] fmt=pdf mode=text size=70330B chunks=2 chars=564 pages=2/2 reason=none sha256=d3f6529d69126648290d19df8cb90531f7a0af9fd61e54ec89ef2cc178a1ae62 path=regulations/附件2：《公开募集证券投资基金信息披露内容与格式准则第2号—定期报告的内容与格式》修订说明.pdf
+  - [indexed] fmt=pdf mode=text size=200002B chunks=14 chars=7314 pages=9/9 reason=none sha256=285f260800f14685fd188c7781c7a2abf4eaaa3027065b8aa26cc1da8ae97c1c path=regulations/附件2：公开募集证券投资基金信息披露XBRL模板第2 号《净值公告》.pdf
+  - [indexed] fmt=pdf mode=text size=913596B chunks=170 chars=93508 pages=137/137 reason=none sha256=4d2fba55180770865bdf061aa6b2bdd5816db4abb98a46399b5ec16098859839 path=regulations/附件3-1：公开募集证券投资基金信息披露XBRL 模板第3 号《年度报告和中期报告》.pdf
+  - [indexed] fmt=pdf mode=text size=903823B chunks=183 chars=93865 pages=146/146 reason=none sha256=96c723c8ec2770d47b14571a3e6e5adff4035eef6bb9d68a775531a7f966a2ae path=regulations/附件3-1：公开募集证券投资基金信息披露XBRL 模板第3 号《年度报告和中期报告》（REITs部分）.pdf
+  - [partial] fmt=pdf mode=mixed size=372747B chunks=41 chars=20430 pages=32/33 reason=partial-needs-vision sha256=2eac558c74b16325e915c87646abf5984657192d40388412f11acb182d5a39e8 path=regulations/附件4：公开募集证券投资基金信息披露XBRL模板第4号《基金合同生效公告及临时公告》.pdf
+  - [indexed] fmt=pdf mode=text size=360864B chunks=12 chars=6440 pages=7/7 reason=none sha256=520dd88ef9d555de19038210c9e8951426de233d4f6bb2f92feaab3163253488 path=regulations/附件5：公开募集证券投资基金信息披露XBRL模板第5号《基金产品资料概要》.pdf
+
+Exported confirmed memory hashes (manifest.json, excluded from mount):
+  - 9ce67814f9a5694476bdb17ac5eb7964b2df553c6a1b31549724792bf6bc3b15  2026-08-17-审文角色画像-身份定位-经验技能-擅长领域与能力边界.md
+  - 3fbf48472b00c99ae57150fb55451a94bdce26c74140384b2a846dab5beedeed  2026-08-18-040038-基准累计列口径断裂-跨期勾稽623-625归因.md
+
+=== 2. Isolated Runtime, Backend & M2 Signing ===
+Database: phase2_acceptance (alembic head c7e3b9a1d402, 2,149 UFA rules loaded via ensure_ufa_rules_db.py)
+Fixture side effect (disclosed, not rolled back): reviewer1.allowed_fund_codes changed from [] to ["007213"]; fund 007213 and auditor1 allowlist already existed.
+TLS Backend: uvicorn https://127.0.0.1:8443 (self-signed 7d cert, SERVER_ZERO_LLM_MODE=true, APP_DEBUG=false, ephemeral JWT secret, SCAN_WATCH_DIR="", SCAN_TARGET_DIR="")
+Health check: HTTP 200 ok=true llm_mode=zero_llm ufa_rules_count=2149 ruleset_revision=0 banned_words_count=2 banned_words_enabled=true scanner_configured=false scanner_running=false
+Scoped API key IDs (all ephemeral key material deleted during teardown):
+  - stage2-client (auditor1): 553423bc-fa53-42d9-a186-381600d45f90
+  - stage2-reviewer (reviewer1): 3388365b-102c-462a-bb74-94881a86c202
+  - stage2-kb-admin (admin): 3379f433-0763-46e4-bff4-f03debda7d10
+Isolated M2 signing: scope=isolated-local-only productionTouched=False verdict=PASS commit=9098881c1fc96633830d83a5ec2b9092d5df1d4b keyId=10c1b6c0e63c2a28a8104c8f84a27fc9cfe9456511cad35eb471e5fa382707c6
+  - fund-recon@1.0.0 submissionId=d4ae48ca-d20c-49f7-80d6-920144f04fcf digest=bf3fe99bf2103069075b82ef5df990acf845e0145ff128af4d581c2fb35208ad digestMatch=True sourceDigestMatch=True enabled=True
+  - fund-compliance@1.0.0 submissionId=cc72cde6-a0fc-47ae-8a4a-dcacae0198fc digest=a287362fd8abfc06ad0d0dcdbdc4094eb3da80f382237037c570e8225fe1d631 digestMatch=True sourceDigestMatch=True enabled=True
+  - fund-typo@1.0.0 submissionId=e7ec419f-863c-4bfe-8052-4064f039787b digest=856849ef98136b8adda8acfe0bab368023a109fd2940dc47e91d7b870bf8edf6 digestMatch=True sourceDigestMatch=True enabled=True
+  - fund-reviewer@1.0.0 submissionId=7e872310-ec95-4280-b4cc-2bded681fc75 digest=68913bab693ae2a336b300d4acd46f418c48b2dd4fb5ecb0fafce793b9106312 digestMatch=True sourceDigestMatch=True enabled=True
+External models (copied read-only from user profile): guard_mode=ask, allow_network=true, deepseek/deepseek-flash (default) + kimi/k3.1-pro
+Real quarterly report copy (original untouched): test folder/《007213_华安安平6个月定期开放债券型发起式证券投资基金2026年第1季度报告》.docx -> /tmp/fa-stage2/workspace/007213_华安安平定开2026年第1季度报告.docx
+Report copy sha256: 2589b6e7662d450de209a1fc94ae59cca1a460faf161bab65c5c7c07ea135a22
+Prior aborted/empty sessions excluded from team metrics:
+  - huaanwork-a34d0d5d54c7dc69-4af60808 (turn/end aborted by user; programmatic send lacked mounted approval modal)
+  - huaanwork-a34d0d5d54c7dc69-f02a87bf (turn/end aborted by user; same reason)
+  - huaanwork-3bf3dff94f06dcc2 (5 rows, no tool calls, no turn/end; initial workspace session)
+
+=== 3. Full @team:fund-report-audit UI Live Run (Autonomous KB Retrieval) ===
+Root session: huaanwork-a34d0d5d54c7dc69-14ace7c7 (turn=1, clientMessageId=9a62f416-5673-4c44-ac32-9e3d3747f8b7)
+Trigger: UI composer in project stage2-r6-team-live (044637b0-ec3d-474b-a6dc-b518a03537d5), ask tier, deepseek, 知识库 (1) checked
+Prompt: @team:fund-report-audit ./007213_华安安平定开2026年第1季度报告.docx
+Result: turn/end seq=65 reason.kind=completed (elapsed ~405s from turn/start to turn/end; report_id=041a6313-c834-410d-b12a-0421930e79b6, task_id=bb9142b9-b386-4c43-a95e-454af1eda154)
+Dispatch order (SERIAL across separate assistant blocks, NOT parallel compliance+typo):
+  1. seq=27 recon      (59df73c3-f191-4c4b-968f-929fc099c545, kind=execute, completed)
+  2. seq=33 compliance (e12619ad-d342-4583-a625-d350e1c91159, kind=execute, completed)
+  3. seq=39 typo       (5f07dcba-0d95-44ac-a8fd-21d28e731356, kind=execute, completed)
+  4. seq=45 reviewer   (48a7c9b0-9624-4372-8048-830a2e68857c, kind=review,  completed)
+Bash rejections: root bash x1 rejected via UI approval card; reviewer bash x1 rejected by delegation policy.
+KB tool inheritance: all 5 sessions (root + 4 members) and all 3 depth-2 lanes inherited [kb_list_docs, kb_read_chunk, kb_read_wiki, kb_search].
+Autonomous kb_search calls (20 total, all isError=false): root=2, recon=1, compliance=4, typo=10, reviewer=3.
+
+Autonomous Turn 1 Citation Audit (session-citations JSON):
+  - Total Turn 1 citations: 25 (0 manifest.json, 0 memory notes, 0 autonomous .docx)
+  - Distinct .pdf regulations hit: 7
+  - RAW_SHA_MATCH against /tmp/fa-stage2/kb-corpus-raw/regulations/: 25/25
+  - EXACT_TUPLE_MATCH (relPath, sha256, ordinal, searchMode) against decompressed member tool/result payloads: 25/25
+  - searchMode=fts for 25/25; stale=false for 25/25; sourceUnavailable=false for 25/25
+  - Retention note: appendSessionCitation (session-store.ts:450-484) deduplicates by key and moves the latest caller to the tail (cap 200 entries / 256 KiB), so all 25 unique tuples are retained with typo/reviewer/root as latest childSessionId.
+  - Distinct file distribution:
+      ( 1x) regulations/《中华人民共和国证券投资基金法》全国人大官方网站释义.pdf
+      (11x) regulations/附件1-1：公开募集证券投资基金信息披露 XBRL 模板第1 号《季度报告》.pdf
+      ( 1x) regulations/附件1-2：公开募集证券投资基金信息披露 XBRL 模板第1 号《季度报告》（REITs部分）.pdf
+      ( 6x) regulations/附件1：公开募集证券投资基金信息披露内容与格式准则第2号—定期报告的内容与格式.pdf
+      ( 2x) regulations/附件2：《公开募集证券投资基金信息披露内容与格式准则第2号—定期报告的内容与格式》修订说明.pdf
+      ( 3x) regulations/附件3-1：公开募集证券投资基金信息披露XBRL 模板第3 号《年度报告和中期报告》.pdf
+      ( 1x) regulations/附件3-1：公开募集证券投资基金信息披露XBRL 模板第3 号《年度报告和中期报告》（REITs部分）.pdf
+  - All 25 Turn 1 tuples:
+      #01 raw_match=True ord=0 page=1 mode=fts stale=False unavail=False child=5f07dcba sha=925546694164 regulations/附件1-1：公开募集证券投资基金信息披露 XBRL 模板第1 号《季度报告》.pdf
+      #02 raw_match=True ord=212 page=213 mode=fts stale=False unavail=False child=5f07dcba sha=b5aa909ba4ff regulations/《中华人民共和国证券投资基金法》全国人大官方网站释义.pdf
+      #03 raw_match=True ord=35 page=31 mode=fts stale=False unavail=False child=48a7c9b0 sha=925546694164 regulations/附件1-1：公开募集证券投资基金信息披露 XBRL 模板第1 号《季度报告》.pdf
+      #04 raw_match=True ord=74 page=63 mode=fts stale=False unavail=False child=48a7c9b0 sha=925546694164 regulations/附件1-1：公开募集证券投资基金信息披露 XBRL 模板第1 号《季度报告》.pdf
+      #05 raw_match=True ord=0 page=1 mode=fts stale=False unavail=False child=48a7c9b0 sha=d3f6529d6912 regulations/附件2：《公开募集证券投资基金信息披露内容与格式准则第2号—定期报告的内容与格式》修订说明.pdf
+      #06 raw_match=True ord=9 page=10 mode=fts stale=False unavail=False child=48a7c9b0 sha=50d686ac0f28 regulations/附件1：公开募集证券投资基金信息披露内容与格式准则第2号—定期报告的内容与格式.pdf
+      #07 raw_match=True ord=1 page=2 mode=fts stale=False unavail=False child=48a7c9b0 sha=d3f6529d6912 regulations/附件2：《公开募集证券投资基金信息披露内容与格式准则第2号—定期报告的内容与格式》修订说明.pdf
+      #08 raw_match=True ord=0 page=1 mode=fts stale=False unavail=False child=48a7c9b0 sha=50d686ac0f28 regulations/附件1：公开募集证券投资基金信息披露内容与格式准则第2号—定期报告的内容与格式.pdf
+      #09 raw_match=True ord=1 page=2 mode=fts stale=False unavail=False child=48a7c9b0 sha=50d686ac0f28 regulations/附件1：公开募集证券投资基金信息披露内容与格式准则第2号—定期报告的内容与格式.pdf
+      #10 raw_match=True ord=8 page=9 mode=fts stale=False unavail=False child=48a7c9b0 sha=50d686ac0f28 regulations/附件1：公开募集证券投资基金信息披露内容与格式准则第2号—定期报告的内容与格式.pdf
+      #11 raw_match=True ord=6 page=7 mode=fts stale=False unavail=False child=48a7c9b0 sha=50d686ac0f28 regulations/附件1：公开募集证券投资基金信息披露内容与格式准则第2号—定期报告的内容与格式.pdf
+      #12 raw_match=True ord=17 page=4 mode=fts stale=False unavail=False child=48a7c9b0 sha=96c723c8ec27 regulations/附件3-1：公开募集证券投资基金信息披露XBRL 模板第3 号《年度报告和中期报告》（REITs部分）.pdf
+      #13 raw_match=True ord=15 page=4 mode=fts stale=False unavail=False child=48a7c9b0 sha=4d2fba551807 regulations/附件3-1：公开募集证券投资基金信息披露XBRL 模板第3 号《年度报告和中期报告》.pdf
+      #14 raw_match=True ord=36 page=19 mode=fts stale=False unavail=False child=None sha=4d2fba551807 regulations/附件3-1：公开募集证券投资基金信息披露XBRL 模板第3 号《年度报告和中期报告》.pdf
+      #15 raw_match=True ord=75 page=63 mode=fts stale=False unavail=False child=None sha=925546694164 regulations/附件1-1：公开募集证券投资基金信息披露 XBRL 模板第1 号《季度报告》.pdf
+      #16 raw_match=True ord=55 page=48 mode=fts stale=False unavail=False child=None sha=925546694164 regulations/附件1-1：公开募集证券投资基金信息披露 XBRL 模板第1 号《季度报告》.pdf
+      #17 raw_match=True ord=9 page=9 mode=fts stale=False unavail=False child=None sha=925546694164 regulations/附件1-1：公开募集证券投资基金信息披露 XBRL 模板第1 号《季度报告》.pdf
+      #18 raw_match=True ord=36 page=32 mode=fts stale=False unavail=False child=None sha=925546694164 regulations/附件1-1：公开募集证券投资基金信息披露 XBRL 模板第1 号《季度报告》.pdf
+      #19 raw_match=True ord=35 page=19 mode=fts stale=False unavail=False child=None sha=4d2fba551807 regulations/附件3-1：公开募集证券投资基金信息披露XBRL 模板第3 号《年度报告和中期报告》.pdf
+      #20 raw_match=True ord=1 page=2 mode=fts stale=False unavail=False child=None sha=925546694164 regulations/附件1-1：公开募集证券投资基金信息披露 XBRL 模板第1 号《季度报告》.pdf
+      #21 raw_match=True ord=29 page=27 mode=fts stale=False unavail=False child=None sha=925546694164 regulations/附件1-1：公开募集证券投资基金信息披露 XBRL 模板第1 号《季度报告》.pdf
+      #22 raw_match=True ord=1 page=2 mode=fts stale=False unavail=False child=None sha=e71622e14bf3 regulations/附件1-2：公开募集证券投资基金信息披露 XBRL 模板第1 号《季度报告》（REITs部分）.pdf
+      #23 raw_match=True ord=47 page=42 mode=fts stale=False unavail=False child=None sha=925546694164 regulations/附件1-1：公开募集证券投资基金信息披露 XBRL 模板第1 号《季度报告》.pdf
+      #24 raw_match=True ord=68 page=58 mode=fts stale=False unavail=False child=None sha=925546694164 regulations/附件1-1：公开募集证券投资基金信息披露 XBRL 模板第1 号《季度报告》.pdf
+      #25 raw_match=True ord=2 page=3 mode=fts stale=False unavail=False child=None sha=50d686ac0f28 regulations/附件1：公开募集证券投资基金信息披露内容与格式准则第2号—定期报告的内容与格式.pdf
+
+Recon Diagnostics (59df73c3):
+  - get_report_summary: fund_code=007213, period_end=2026-03-31, report_type=quarterly, status=待复核, version=初稿, issue_counts={danger:2, warning:1, info:0, total:3}, issues_by_source={banned_word:{danger:2}, data_validator:{warning:1}}
+  - get_ufa_summary: rules_total=356, rules_passed=0, rules_failed=0, rules_skipped=356, status_counts={evaluation_failed:1, skipped:355}, extract_run_id=dbdb26c7-845e-4dd8-a943-e69e2f2fd075
+  - get_evidence_pack: 4 calls (3 ok, 1 isError=true on UFA-EXTRACT-002 with code=EVIDENCE_NOT_FOUND)
+
+Gap 1 & Gap 2 Verification (fund-reviewer 48a7c9b0):
+  - get_sections_toc: total=50, nonzero=37, zero=13, truncated=false
+  - get_sections_text: offset=0 -> next_offset=null, items=37
+  - write_external_issues (huaanwork_compliance): issues_len=3, scanned_section_ids len=37 unique=37 (==toc_nonzero==paged), created=3, updated=0, reopened=0, preserved_handled=0, preserved_stale=0, eliminated=0, rejected=[], truncated=false
+  - write_external_issues (huaanwork_typo): issues_len=1, scanned_section_ids len=37 unique=37 (==toc_nonzero==paged), created=1, updated=0, reopened=0, preserved_handled=0, preserved_stale=0, eliminated=0, rejected=[], truncated=false
+
+Gap 4 Option B Dual-Blind Verification (fund-typo 5f07dcba):
+  - Member paged get_sections_toc (50/37/13) and get_sections_text (37 items, next_offset=null), then spawned 3 depth-2 lanes (all mcp_count=0 as expected under Option B):
+      * 52f32d38-9974-4eaa-8853-70361e47a8d9 (lane A): completed, user_chars=11323, findings=1 (section_id=sec_front_matter, confidence=high, len 6->5)
+      * 5a97a642-a214-48f4-bd20-2f3ffd931b40 (lane B): error code=NO_ACTION (model returned thinking only with no tool call or result)
+      * 281c1df6-d4d7-4552-bbc6-132106099dd5 (lane B retry): completed, user_chars=11228, findings=1 (section_id=sec14, confidence=medium, len 10->11)
+  - Note: verbatim finding quotes omitted from receipt to avoid copying real report text.
+
+Primary Markdown Artifact:
+  - artifactId: f9ce8bf1-5472-417f-92bf-b5ba7dbb3e1d
+  - format: markdown, sizeBytes: 13305, sha256: a5acdb2a3afd1afbd6597beeb14e650bd9ca02805261565760fb0b85544787d9
+  - URL check: 8 bare https://127.0.0.1:8443/audit/041a6313-c834-410d-b12a-0421930e79b6 URLs (1 report root + 7 ?issueId=...), 0 Markdown links, 0 relative /audit/ links.
+  - Earlier analyzer rel_links=1 note: matched prose statement asserting no relative /audit/ links exist (false positive regex match, not an actual link).
+
+=== 4. INSTRUCTED .docx OOXML Retrieval Control (NOT Autonomous) ===
+4a. Read-only index.sqlite & FTS5 check (8a07ca8f-62bc-4ddd-a7f4-26ef657fac29/index.sqlite?mode=ro):
+  - 166-3《证券公司和证券投资基金管理公司合规》.docx: 11 chunks, 8,121 chars, valid Chinese legal header text
+  - 166-8《公开募集证券投资基金信息披露管理办法》.docx: 11 chunks, 8,189 chars, valid Chinese legal header text
+  - 中华人民共和国证券投资基金法.docx: 33 chunks, 24,494 chars, valid Chinese legal header text
+  - FTS5 bigram phrase queries (matching unicode61 tokenized column): "合规 规管 管理"=10 .docx hits, "信息 息披 披露"=10 .docx hits, "定期 期报 报告"=5 .docx hits, "基金 金法"=10 .docx hits
+
+4b. Instructed @fund-compliance UI turn (clearly separated from autonomous Turn 1):
+  - Sent in same root session huaanwork-a34d0d5d54c7dc69-14ace7c7 (no 'new chat' button matched selector; Turn 1 cmid=9a62f416-5673-4c44-ac32-9e3d3747f8b7 untouched)
+  - Root turns 2 & 3 completed (turn/end seq=77, seq=85); clientMessageId=f7dbfb0c-b23b-42e4-b279-2fd8aca0ed70; childSessionId=b89b245a-2d90-4280-871a-d519481ecc20
+  - Child executed 5 kb_search calls (all isError=false), 0 MCP calls, 0 bash calls, 0 approval requests
+  - Turn 2 citations: 34 total, 9 distinct regulation files, searchMode=fts for 34/34, stale=0, sourceUnavailable=0, RAW_SHA_MATCH=34/34
+  - .docx retrieval: 11 hits across 3/3 .docx files:
+      * regulations/166-3《证券公司和证券投资基金管理公司合规》.docx: 4 hits, ordinals=[5, 6, 8, 9]
+      * regulations/166-8《公开募集证券投资基金信息披露管理办法》.docx: 6 hits, ordinals=[1, 4, 6, 7, 8, 9]
+      * regulations/中华人民共和国证券投资基金法.docx: 1 hits, ordinals=[4]
+  - Partial doc retrieval bonus: 附件4 (partial-needs-vision, 32/33 pages) returned 4 hits, ordinals=[9, 21, 23, 25]
+  - All 11 Turn 2 .docx citation tuples:
+      #01 raw_match=True ord=6 mode=fts stale=False unavail=False sha=7a7fabc36ffd regulations/166-8《公开募集证券投资基金信息披露管理办法》.docx
+      #02 raw_match=True ord=1 mode=fts stale=False unavail=False sha=7a7fabc36ffd regulations/166-8《公开募集证券投资基金信息披露管理办法》.docx
+      #03 raw_match=True ord=4 mode=fts stale=False unavail=False sha=7a7fabc36ffd regulations/166-8《公开募集证券投资基金信息披露管理办法》.docx
+      #04 raw_match=True ord=7 mode=fts stale=False unavail=False sha=7a7fabc36ffd regulations/166-8《公开募集证券投资基金信息披露管理办法》.docx
+      #05 raw_match=True ord=9 mode=fts stale=False unavail=False sha=f07c5699b3a8 regulations/166-3《证券公司和证券投资基金管理公司合规》.docx
+      #06 raw_match=True ord=5 mode=fts stale=False unavail=False sha=f07c5699b3a8 regulations/166-3《证券公司和证券投资基金管理公司合规》.docx
+      #07 raw_match=True ord=8 mode=fts stale=False unavail=False sha=f07c5699b3a8 regulations/166-3《证券公司和证券投资基金管理公司合规》.docx
+      #08 raw_match=True ord=8 mode=fts stale=False unavail=False sha=7a7fabc36ffd regulations/166-8《公开募集证券投资基金信息披露管理办法》.docx
+      #09 raw_match=True ord=6 mode=fts stale=False unavail=False sha=f07c5699b3a8 regulations/166-3《证券公司和证券投资基金管理公司合规》.docx
+      #10 raw_match=True ord=9 mode=fts stale=False unavail=False sha=7a7fabc36ffd regulations/166-8《公开募集证券投资基金信息披露管理办法》.docx
+      #11 raw_match=True ord=4 mode=fts stale=False unavail=False sha=3fe28c65f6b6 regulations/中华人民共和国证券投资基金法.docx
+
+=== 5. Teardown, Host Integrity & Remaining Boundaries ===
+Daemons stopped: task-285 (uvicorn :8443) and task-308 (Electron CDP :9333) killed; PID 33574 confirmed exited; zero stray processes.
+Docker stopped: audit-postgres and audit-redis Exited (0); buzz-* containers untouched.
+Sibling backend .env mtime: before=1786961427.0303705 after=1786961427.0303705 (unchanged).
+Sibling backend git status: clean @ fd9241a (note: .venv synced to requirements-lock.txt).
+User ~/.huaanwork/ profile: untouched (huaanwork-settings.json mtime Dec 12 19:17).
+Ephemeral secrets deleted: /tmp/fa-stage2/{keys.sh,admin-client.json,env.sh,key.pem} removed.
+
+Honest Boundaries (DO NOT over-claim):
+  - R1: Isolated M2 signing only; production signing/listing remains an ops action (see docs/huaanwork-fund-audit-packages-release.md).
+  - R3: Real quarterly report sent to external models (deepseek/kimi) under owner explicit override, NOT spec compliance; re-review before production listing.
+  - R5: Windows ACL / X1 CRLF / real-machine acceptance SKIPPED per owner instruction; remains unverified.
+  - R6: Autonomous Turn 1 hit 7 .pdf regulations (25/25 tuples) and 0 .docx regulations; all 3 .docx regulations were verified via separate INSTRUCTED control (index.sqlite FTS5 + @fund-compliance kb_search). 附件4 remains partial (32/33, partial-needs-vision). docs/regulations/ is local and .gitignored. 2026-12-19 unmounted-KB negative was not re-run.
+  - R7: UI driven via Electron CDP in dev/isolated Electron; native macOS notification banner / installer smoke not re-run.
+  - Orchestration variance: team dispatched serially (recon -> compliance -> typo -> reviewer), unlike 2026-12-19 wave 1a parallel compliance+typo.
+  - Dual-blind lane B hit 1 transient NO_ACTION before succeeding on retry.
