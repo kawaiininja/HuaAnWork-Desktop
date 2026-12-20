@@ -2,7 +2,7 @@
 
 > 本文件是**独立评审文档**，供 Owner 后续处理。它不替代任何既有评审：代码侧判决基线仍是 [`2026-12-19-fund-report-phase2-code-review.md`](./2026-12-19-fund-report-phase2-code-review.md) §十二；本文件记录的是**验收执行阶段**（T1–T9）新发现的结构性产品缺口、全部控制器裁定、以及延期清单 triage。
 >
-> 与既有文档的关系：验收事实与逐场景判据在 [`../evidence/fund-report-phase2.md`](../evidence/fund-report-phase2.md) §7（§0–§6 冻结）；债务登记在 `AGENTS.md` 债表；本文件是**缺口与裁定的可处理清单**。
+> 与既有文档的关系：验收事实与逐场景判据在 [`../../evidence/fund-report-phase2.md`](../../evidence/fund-report-phase2.md) §7（§0–§6 冻结）；债务登记在 `AGENTS.md` 债表；本文件是**缺口与裁定的可处理清单**。
 
 ## 抬头与评审对象定版
 

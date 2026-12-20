@@ -4,7 +4,7 @@
 >
 > 本轮发现编号使用 `P2C-I*` / `P2C-M*`，与同目录 Plan Review 的 `P2-I*` / `P2-N*`、Phase 1b Code Review 的 `P1B-I*` / `P1B-M*` 相互独立。
 >
-> **最新复核见 §十一（2026-12-19，评审对象为已提交 HEAD `d044565d84`）：代码侧 `Request changes`；新增 `P2C-I6`、`P2C-I7` 两项 Important 与 `P2C-M7`、`P2C-M8` 两项 Minor。** §一至 §九是对已提交 HEAD `5689698596` 的初评，§十是对当时工作区未提交修复的复核，均保留原文，后续复核不覆盖历史。§八的合并前置勾选以初评时点为准，当前结论以 §十一为准。
+> **最新复核见 §十二（2026-12-19，评审对象为已提交 HEAD `e2736737f4`）：三模型对抗裁决 `Approve with comments`，质检通过；`P2C-I6`、`P2C-I7`、`P2C-M7`、`P2C-M8`、`P2C-M6` 全部关闭，新增 X1（Minor）与 N-1（Nit）均为非阻断后续项。** §一至 §九是对已提交 HEAD `5689698596` 的初评，§十是对当时工作区未提交修复的复核，§十一是对已提交 HEAD `d044565d84` 的复审，均保留原文，后续复核不覆盖历史。§八的合并前置勾选以初评时点为准，当前结论以 §十二为准。
 
 ## 抬头与评审对象定版
 
@@ -403,3 +403,65 @@ Phase 2 完成判据没有因此变成 PASS。M2 签名、隔离 profile 真机�
 - M2 离线签名、真实隔离 profile 与真实 DOCX/模型全链、真实多页正文回写负例、GUI 两条任务及 `trigger=schedule`、KB 目录挂载、Windows ACL/PowerShell 真跑仍按证据保持 `BLOCKED` / `PENDING`。
 - 无 Node 回退的同次 DNS 钉死差距仍是已登记残余；本轮只在当前 Node 22 下检查 Node 18 兼容性，未使用真实 Node 18 运行时。`smart/full` 下同用户 shell 读取凭据的风险仍在，生产继续使用 `ask`，提示词本身不构成安全边界。
 - 本节仅补录评审发现，未修改产品代码、测试或验收证据，未创建 git commit。
+
+---
+
+## 十二、Gemini 修复波三模型复核（2026-12-19）
+
+### 12.1 评审对象与最终裁决
+
+| 项 | 值 |
+| --- | --- |
+| 分支 | `feat/fund-report-phase2` |
+| 修复范围 | `d044565d848871e0da17815b8bf5cb8fb681d360..e2736737f4b37414f36796409a90cf243a177a59` |
+| 修复提交 | `e2736737f4`（`fix: close fund audit phase2 section 11 review findings`），单提交、8 文件、+463 / −18 |
+| 方法 | `code-review-primary` 初评 → `code-review-calibrator` 逐条校准 → `code-review-adversary` 对抗裁决；三阶段严格串行，报告原文逐字传递 |
+| 执行边界 | 三阶段均只读，未修改产品代码、测试或文档，未提交、未安装依赖；评审结束后、补录本节前工作树干净 |
+
+**最终裁决：`Approve with comments`，质检通过，代码侧复核通过、可合并。** §十一的 `P2C-I6`、`P2C-I7`、`P2C-M7`、`P2C-M8` 与遗留的 `P2C-M6` 均有关闭证据；未发现新的 Critical / Important，也未发现新的安全绕过或安装器部分写入。对抗阶段新增 **X1（Minor）**，校准阶段登记 **N-1（Nit）**，两者均为非阻断后续项，因此不能写成“零发现”。
+
+**Phase 2 整体验收仍为 `BLOCKED` / `PENDING`，未完成。** 本次放行只针对 `d044565d84..e2736737f4` 的代码修复波，不把 headless 测试、静态 PowerShell 审查或历史全链记录升级为 M2、真机、GUI、KB、Windows 或 Node 18 验收通过。
+
+### 12.2 上轮发现逐项关闭
+
+| 编号 | 复核结论 | 承重证据 |
+| --- | --- | --- |
+| `P2C-I6` | **已关闭** | 两份 `.sh` 的 `validate_api_base_url` 逐字节一致；严格 `parse_ipv4` 拒绝前导零、超长与非四段形式，`is_numeric_host` 在 `.local` / `allowLanHostname` 放行前拦截八进制、十六进制、缩写、单整数、尾点及数字 TLD，IPv4-mapped IPv6 同步收紧。真实 TCP 代理回归测试以 `proxySeen=[]` 证明负例零触网，并用 `123.internal:8443` 的 `CONNECT` 正例证明代理有效。校准探针 70 例全部符合预期；对抗阶段另以 15 种形式做 base/fixed 变异对照，base 全部触达 curl，fixed 全部在校验层拒绝 |
+| `P2C-I7` | **已关闭** | `init-fund-audit-client.mjs:243-251` 的 `hasExistingPath()` 使用 `lstatSync`，仅 `ENOENT` 视为不存在，其余异常 fail-closed；低权限角色检查 `:470-474` 早于全部写操作（首批 `mkdirSync` 在 `:497`）。测试覆盖全部 6 种 reviewer/rule_admin/admin → auditor/fund_accountant 组合及无 `--force` 残留，断言旧文件不变、错误不含 Key；Bridge 读取旧 reviewer Key 与删除后回退新 client Key 的前后对照成立 |
+| `P2C-M7` | **已关闭（覆盖结构修复；pwsh 行为仍未实跑）** | 原单条 PowerShell 用例拆为 302、健康/异常包络、每日简报三条（`fund-audit-automations.spec.ts:928`、`:948`、`:984`），名称、可达分支与断言一致。本机无 `pwsh`，3 条均如实跳过；此处关闭的是上一轮“只有 302 却声称健康覆盖”的缺陷，不是宣称 Windows/pwsh 行为通过 |
+| `P2C-M8` | **已关闭** | `docs/evidence/fund-report-phase2.md:143-166` 纯追加修复波复验记录，明确 §0–§5 历史原文保留。六个规格 222 passed / 3 skipped、全插件 6192 passed / 18 skipped、Bridge SHA/25,469 B、typecheck、whitespace 等均获独立复现。提交自身 SHA 无法在提交内自引用，不以 evidence 未出现 `e2736737f4` 字面量为由保持本条开放 |
+| `P2C-M6` | **已关闭（状态口径对齐）** | `2026-12-18-fund-report-phase2-plan-review.md` 文首新增最新状态引用块，明确“修订已落盘，待独立对抗复评（不是 GO）”及抬头为初评历史结论，与 §15.5 一致；初评原文未改写。本关闭不表示计划评审自身已被改写成 GO |
+
+核心 `src/`、根/插件 `package.json` 与 `deepseek-harness` 子模块相对 `6bbdf341a3` 仍零差异；四份 Bridge 与核心仍为同一 SHA-256 `7988aca6736541cf567312325455101afa025e2904a24ecc35ff519ff0766f86`、25,469 B。本轮功能侧收紧会拒绝 `10.0.0.1.`、展开式 IPv4-mapped IPv6 和非 ASCII/IDN 主机名，均按 fail-closed 预期处理，不记为新缺陷。
+
+### 12.3 非阻断后续项
+
+#### X1 · 新增 PowerShell 用例的首行断言未归一化 CRLF（Minor）
+
+- **位置**：`dsh-plugin-huaanwork/tests/huaanwork-host/fund-audit-automations.spec.ts:953`、`:1001`；`firstLine` helper `:133`。
+- **对抗判定**：两条新增用例使用 `firstLine(result.stdout) === STATUS_LINE`，而 `firstLine` 只按 `\n` 切分。在 Windows + `pwsh` 目标环境中，stdout 若为 CRLF，首行会残留 `\r` 并使断言失败；`lastLine` 因 `trimEnd()` 不受影响。这是按设计可能失败的测试健壮性问题，不是产品代码安全回归，也不构成假通过。
+- **证据边界与处置**：本机无 `pwsh`，本条为静态判定，需 Windows/pwsh 实跑确认；不阻塞当前代码合并。后续在 `firstLine` / `lastLine` 统一归一化 `\r\n`，或使用等价的 `trim` / `\r?\n` 处理，再运行对应三条 PowerShell 用例。
+
+#### N-1 · 安装器告警路径的极低可达性写后异常（Nit）
+
+- **位置**：`dsh-plugin-huaanwork/scripts/fund-audit/init-fund-audit-client.mjs:572`。
+- **判定**：`canWriteBack && !reviewerKey` 的告警路径复用 `hasExistingPath`；若此处 `lstatSync` 抛非 `ENOENT` 异常，可能在此前配置写入后以失败退出，与“仅告警”语义不完全一致。可达性要求同一目录在此前写入成功后发生并发权限或命名空间异常，实际极低；校准与对抗均维持 Nit，不升级、不在本波顺手修改。
+
+### 12.4 三阶段实际复验与未验证项
+
+| 命令 / 检查 | 复核结果 |
+| --- | --- |
+| 六个 `fund-audit-*.spec.ts` 定向 Vitest | 6 files passed；222 passed / 3 skipped（225） |
+| `corepack yarn workspace dsh-plugin-huaanwork test` | 372 files passed / 4 skipped（376）；6192 passed / 18 skipped（6210） |
+| `node --experimental-strip-types dsh-plugin-huaanwork/scripts/build-fund-audit-packages.mjs --check` | 退出 0；四包一致，`7988aca6…f0766f86`，25,469 B |
+| `corepack yarn workspace dsh-plugin-huaanwork typecheck` | 退出 0，无诊断输出 |
+| `corepack yarn check:whitespace`、`corepack yarn check:layout` | 7/7 通过；退出 0 |
+| `.mjs` 的 `node --check`、两份 `.sh` 的 `bash -n`、`git diff --check d044565d84..e2736737f4` | 全部退出 0 |
+| Shell 真实脚本边界探针、本地 TCP 代理、base/fixed 变异对照 | 数值主机负例全部在校验层拒绝；合法内网/域名对照正常进入连接阶段；代理正例证实 `CONNECT` 有效 |
+| 临时 profile 的安装器角色降级、dangling symlink / 目录探针 | 写前拒绝、旧文件不变、stderr 不泄 Key；干净 profile 对照可正常安装 |
+
+本轮**未独立复跑完整 `corepack yarn check`**。`docs/evidence/fund-report-phase2.md:164` 的 3m32s 全链 PASS 及首次偶发竞态记录属于 Gemini 的执行记录；本轮只独立复现上表中的测试、类型、空白、布局和探针分量，不把该历史全链记录写成本轮亲跑。
+
+仍未验证：3 条 PowerShell 用例的 Windows/pwsh 真跑（含 X1 确认）、真实 Node 18 运行时、M2 离线签名、隔离 profile 与真实 DOCX/模型全链、真实多页正文回写负例、GUI 两条任务与 `trigger=schedule`、KB 挂载与 `kb_search`、Windows ACL、第二台机器及系统通知权限。以上继续按证据保持 `BLOCKED` / `PENDING` / 未验证。
+
+本节是在三模型复核通过后应要求更新的评审文档；未修改产品代码、测试、evidence 或计划评审，未创建 git commit。
