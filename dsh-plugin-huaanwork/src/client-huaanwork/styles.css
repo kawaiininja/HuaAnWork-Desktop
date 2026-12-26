@@ -5372,6 +5372,19 @@ button {
   margin-top: -8px;
 }
 
+/* ---- 只读历史详情披露行 ---- */
+.session-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.session-detail .thinking-panel + .thinking-panel,
+.session-detail .tool-panel + .tool-panel,
+.session-detail .thinking-panel + .tool-panel,
+.session-detail .tool-panel + .thinking-panel {
+  margin-top: -4px;
+}
+
 /* ---- 知识库维护页（M1-3 Task 7）：左栏库列表 + 右栏三标签 ---- */
 
 .kb-empty {
