@@ -3,6 +3,7 @@ import type { TodoEntry } from "@huaanwork/policy/todo";
 import type { RpcEvent, SessionDetailRecord } from "../rpc-types.ts";
 import { sendOpensTurn } from "./concurrentTurn.ts";
 import { goalRoundLabel } from "./goalRound.ts";
+import type { ToolSummaryFields } from "./toolSummary.ts";
 
 /**
  * 自动化运行会话 id 前缀。
@@ -134,6 +135,7 @@ export type HistoryChatItem =
       callId?: string;
       args?: string;
       command?: string;
+      summaryFields?: ToolSummaryFields;
       // 可选字段显式接受 `undefined`:历史归并会用「设为 undefined」清掉上一状态
       // (例如中断标记),宿主侧 tsconfig.tests.json 的 exactOptionalPropertyTypes 需要此声明。
       output?: string | undefined;

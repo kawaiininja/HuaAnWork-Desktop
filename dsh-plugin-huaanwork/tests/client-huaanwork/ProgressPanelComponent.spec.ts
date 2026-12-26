@@ -37,7 +37,7 @@ const ACTIVITY: ToolPanelView = {
   anchorId: 7,
   count: 1,
   status: "running",
-  title: "工具 · 正在执行 · 1 项调用",
+  title: "读取文件 · read_file",
   expanded: false,
   panelToggled: null,
   tools: [
@@ -46,6 +46,7 @@ const ACTIVITY: ToolPanelView = {
       key: "call-1",
       name: "read_file",
       description: "正在读取文件",
+      summary: { verb: "读取文件", secondary: "read_file", text: "读取文件 · read_file", category: "read" },
       status: "running",
       statusText: "进行中",
       result: "",

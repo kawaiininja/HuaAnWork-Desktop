@@ -2483,11 +2483,13 @@ function turnWithQueuedMessage(): Parameters<typeof AppModule.appendToken>[0] {
 test("a queued user message does not split the running turn", () => {
   const items = turnWithQueuedMessage();
 
-  // 工具面板：B 不终结 A 的段，运行中的面板保持展开。
+  // 工具面板：B 不终结 A 的段，A 仍为运行中且未切段（单工具默认收起）。
   const rows = projectToolPanels(items, { contentItems: [], connectionLost: false });
   const panels = rows.filter((row) => row.kind === "panel");
   assert.equal(panels.length, 1, "one running turn projects one panel");
-  assert.equal(panels[0]?.kind === "panel" ? panels[0].panel.expanded : false, true);
+  assert.equal(panels[0]?.kind === "panel" ? panels[0].panel.expanded : true, false);
+  assert.equal(panels[0]?.kind === "panel" ? panels[0].panel.status : undefined, "running");
+  assert.equal(panels[0]?.kind === "panel" ? panels[0].segmentFinal : true, false);
   assert.ok(rows.some((row) => row.kind === "item" && row.item.kind === "user" && row.item.id === 3), "the queued message still renders");
 
   // 正文：A 的流式 token 写回 A 的回合，不新开在 B 后面。
@@ -2547,11 +2549,13 @@ test("a just-inserted user message stays inside the running turn's append window
   assert.equal(isUnstartedUserItem(insertedMessage), true);
   assert.equal(latestUserItemId(items), 1);
 
-  // 工具面板不为它切段：A 的面板仍是运行中、展开。
+  // 工具面板不为它切段：A 的面板仍是运行中、未切段（单工具默认收起）。
   const panels = projectToolPanels(items, { contentItems: [], connectionLost: false })
     .filter((row) => row.kind === "panel");
   assert.equal(panels.length, 1, "the inserted message does not cut the running turn's panel");
-  assert.equal(panels[0]?.kind === "panel" ? panels[0].panel.expanded : false, true);
+  assert.equal(panels[0]?.kind === "panel" ? panels[0].panel.expanded : true, false);
+  assert.equal(panels[0]?.kind === "panel" ? panels[0].panel.status : undefined, "running");
+  assert.equal(panels[0]?.kind === "panel" ? panels[0].segmentFinal : true, false);
 
   // 流式正文、思考、待办、计划卡与工具行都写回 A，不落到 B 后面。
   const streamed = AppModule.appendToken(items, "输出", () => 90);
@@ -3720,4 +3724,28 @@ test("App wires sole usePluginMarket controller, MarketView/Settings entries, an
     /if \(document\.querySelector\('\[role="dialog"\]\[aria-modal="true"\]'\)\) return;/,
   );
   assert.doesNotMatch(APP_SOURCE, /PLUGIN_APPLY_FAIL|禁用后装插件并重启/);
+});
+
+test("live tool/start summaryFields land on the ToolCard and survive projection with long truncated args", () => {
+  const updates: ReturnType<typeof AppModule.insertTurnItem>[] = [];
+  const setItems = (updater: (prev: Parameters<typeof AppModule.insertTurnItem>[0]) => Parameters<typeof AppModule.insertTurnItem>[0]) => {
+    updates.push(updater([{ id: 1, kind: "user", text: "问" }]));
+  };
+  AppModule.handleEvent(
+    {
+      event: "tool/start",
+      name: "write",
+      callId: "w1",
+      args: `{"content":"${"x".repeat(200)}…`,
+      summaryFields: { path: "/repo/src/deep/App.tsx" },
+    } as never,
+    () => 2, () => undefined, setItems, () => undefined, () => undefined,
+    async () => undefined, { current: false }, false, false, false,
+  );
+  const items = updates[0] ?? [];
+  const card = items[1]?.kind === "tool" ? items[1].card : undefined;
+  assert.deepEqual(card?.summaryFields, { path: "/repo/src/deep/App.tsx" });
+  const rows = projectToolPanels(items, { contentItems: items, connectionLost: false, cwd: "/repo" });
+  const panel = rows.find((row) => row.kind === "panel");
+  assert.equal(panel?.kind === "panel" ? panel.panel.tools[0]?.summary.text : "", "修改 App.tsx · src/deep");
 });

@@ -1,6 +1,14 @@
 import { isUnstartedUserItem } from "./concurrentTurn.ts";
 import type { GoalPhase, GoalTurnAction } from "./goalRound.ts";
 import { resolveThinking } from "./thinkingPanel.ts";
+import {
+  STATUS_TEXT,
+  toolBoardTitle,
+  toolCallSummary,
+  type ToolCallSummary,
+  type ToolStatus,
+  type ToolSummaryFields,
+} from "./toolSummary.ts";
 
 export type PanelToggle = "expand" | "collapse";
 
@@ -19,6 +27,7 @@ export type ToolPanelCard = {
   unconfirmed?: boolean;
   resultMissing?: boolean;
   roundKey?: number;
+  summaryFields?: ToolSummaryFields;
 };
 
 export type ToolPanelItem =
@@ -56,7 +65,7 @@ export type ToolPanelItem =
       notStarted?: boolean;
     };
 
-export type ToolEntryStatus = "running" | "done" | "failed" | "interrupted" | "unconfirmed" | "resultMissing";
+export type ToolEntryStatus = ToolStatus;
 
 export function toolPanelCard(item: ToolPanelItem): ToolPanelCard | undefined {
   if (item.kind !== "tool" || item.card === null || typeof item.card !== "object") return undefined;
@@ -343,6 +352,7 @@ export type ToolEntryView = {
   callId?: string;
   roundKey?: number;
   description: string;
+  summary: ToolCallSummary;
   status: ToolEntryStatus;
   statusText: string;
   args?: string;
@@ -361,8 +371,8 @@ export type ToolPanelView = {
 };
 
 export type ToolPanelRow<T extends ToolPanelItem> =
-  | { kind: "item"; index: number; item: Exclude<T, { kind: "tool" }> }
-  | { kind: "panel"; id: number; panel: ToolPanelView };
+  | { kind: "item"; index: number; item: Exclude<T, { kind: "tool" }>; userId?: number; segmentFinal: boolean }
+  | { kind: "panel"; id: number; panel: ToolPanelView; userId?: number; segmentFinal: boolean };
 
 export type ToolPanelContentItem = { id: number; kind: string; text?: string };
 
@@ -389,29 +399,13 @@ const DESCRIPTION_GROUPS: Array<[readonly string[], string]> = [
 ];
 
 const DESCRIPTIONS = new Map(DESCRIPTION_GROUPS.flatMap(([names, description]) => names.map((name) => [name, description] as const)));
-const STATUS_TEXT: Record<ToolEntryStatus, string> = {
-  running: "运行中",
-  done: "完成",
-  failed: "失败",
-  interrupted: "已中断",
-  unconfirmed: "状态未确认",
-  resultMissing: "结果未记录",
-};
-const PANEL_TEXT: Record<ToolEntryStatus, string> = {
-  running: "执行中",
-  done: "已完成",
-  failed: "含失败调用",
-  interrupted: "已中断",
-  unconfirmed: "状态未确认",
-  resultMissing: "结果未记录",
-};
 const STATUS_PRIORITY: readonly ToolEntryStatus[] = ["running", "failed", "interrupted", "unconfirmed", "resultMissing", "done"];
 
 export function toolDescription(name: string): string {
   return DESCRIPTIONS.get(name) ?? "正在执行工具";
 }
 
-function toolEntryView(id: number, card: ToolPanelCard, connectionLost: boolean): ToolEntryView {
+function toolEntryView(id: number, card: ToolPanelCard, connectionLost: boolean, cwd: string | undefined): ToolEntryView {
   const status = toolEntryStatus(card, connectionLost);
   const result = status === "resultMissing"
     ? "历史记录未保存结果"
@@ -429,6 +423,13 @@ function toolEntryView(id: number, card: ToolPanelCard, connectionLost: boolean)
     ...(card.callId === undefined ? {} : { callId: card.callId }),
     ...(card.roundKey === undefined ? {} : { roundKey: card.roundKey }),
     description: toolDescription(card.name),
+    summary: toolCallSummary({
+      name: card.name,
+      ...(card.args === undefined ? {} : { args: card.args }),
+      ...(card.command === undefined ? {} : { command: card.command }),
+      ...(card.summaryFields === undefined ? {} : { summaryFields: card.summaryFields }),
+      ...(cwd === undefined ? {} : { cwd }),
+    }),
     status,
     statusText: STATUS_TEXT[status],
     ...(card.args === undefined ? {} : { args: card.args }),
@@ -444,6 +445,7 @@ export function projectToolPanels<T extends ToolPanelItem>(
     turnFinalByUserId?: Readonly<Record<number, boolean>>;
     turnFinalWithoutUser?: boolean;
     connectionLost: boolean;
+    cwd?: string;
   },
 ): ToolPanelRow<T>[] {
   type Segment = { start: number; end: number; userId?: number; final: boolean };
@@ -482,19 +484,13 @@ export function projectToolPanels<T extends ToolPanelItem>(
         : [],
     ));
     const rounds = splitRounds(items, segment.start, segment.end, visibleAssistantIds);
-    for (let roundIndex = 0; roundIndex < rounds.length; roundIndex += 1) {
-      const round = rounds[roundIndex];
-      if (!round) continue;
+    for (const round of rounds) {
       const toolIndexes: number[] = [];
-      let roundHasVisibleAssistant = false;
       for (let index = round.start; index < round.end; index += 1) {
         const item = items[index];
-        if (!item) continue;
-        if (item.kind === "tool") toolIndexes.push(index);
-        if (visibleAssistantIds.has(item.id)) roundHasVisibleAssistant = true;
+        if (item?.kind === "tool") toolIndexes.push(index);
       }
       const anchorIndex = toolIndexes[0];
-      const isLastRound = roundIndex === rounds.length - 1;
       for (let index = round.start; index < round.end; index += 1) {
         const item = items[index];
         if (!item) continue;
@@ -503,7 +499,7 @@ export function projectToolPanels<T extends ToolPanelItem>(
           const tools = toolIndexes.flatMap((toolIndex) => {
             const source = items[toolIndex];
             const card = source ? toolPanelCard(source) : undefined;
-            return source && card ? [toolEntryView(source.id, card, options.connectionLost)] : [];
+            return source && card ? [toolEntryView(source.id, card, options.connectionLost, options.cwd)] : [];
           });
           const statuses = tools.map((tool) => tool.status);
           const status = STATUS_PRIORITY.find((candidate) => statuses.includes(candidate)) ?? "done";
@@ -511,16 +507,18 @@ export function projectToolPanels<T extends ToolPanelItem>(
           rows.push({
             kind: "panel",
             id: anchor.id,
+            ...(segment.userId === undefined ? {} : { userId: segment.userId }),
+            segmentFinal: segment.final,
             panel: {
               anchorId: anchor.id,
               count: tools.length,
               status,
-              title: `工具 · ${PANEL_TEXT[status]} · ${tools.length} 项调用`,
+              title: toolBoardTitle({ count: tools.length, status, tools }),
               expanded: panelToggled === "expand"
                 ? true
                 : panelToggled === "collapse"
                   ? false
-                  : !segment.final && isLastRound && !roundHasVisibleAssistant,
+                  : tools.length >= 2 && !segment.final && tools.some((tool) => tool.status === "running"),
               panelToggled,
               tools,
             },
@@ -528,7 +526,13 @@ export function projectToolPanels<T extends ToolPanelItem>(
           continue;
         }
         if (item.kind === "tool") continue;
-        rows.push({ kind: "item", index, item: item as Exclude<T, { kind: "tool" }> });
+        rows.push({
+          kind: "item",
+          index,
+          item: item as Exclude<T, { kind: "tool" }>,
+          ...(segment.userId === undefined ? {} : { userId: segment.userId }),
+          segmentFinal: segment.final,
+        });
       }
     }
   }

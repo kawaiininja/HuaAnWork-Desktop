@@ -150,10 +150,10 @@ it("never points aria-controls at an element that is not rendered", async () => 
 it("scopes DOM ids with idPrefix so the same anchor can mount twice", async () => {
   const view = await mount(
     createElement("div", null, [
-      createElement(ToolPanel, { key: "main", panel: panelFor([START_READ]), onToggle: () => undefined }),
+      createElement(ToolPanel, { key: "main", panel: panelFor([START_READ], "expand"), onToggle: () => undefined }),
       createElement(ToolPanel, {
         key: "rail",
-        panel: panelFor([START_READ]),
+        panel: panelFor([START_READ], "expand"),
         onToggle: () => undefined,
         idPrefix: "progress",
       }),
@@ -195,12 +195,12 @@ it("keeps one status region and announces only title transitions", async () => {
   expect(region.textContent).toBe("");
   await rerender(createElement(TransitionHarness, { status: "done" }));
   expect(statusRegion(view)).toBe(region);
-  expect(region.textContent).toBe("工具 · 已完成 · 1 项调用");
+  expect(region.textContent).toBe("读取文件 · read");
   await rerender(createElement(TransitionHarness, { status: "done" }));
-  expect(region.textContent).toBe("工具 · 已完成 · 1 项调用");
+  expect(region.textContent).toBe("读取文件 · read");
   await rerender(createElement(TransitionHarness, { status: "done", count: 2 }));
-  expect(buttonByClass(view, "tool-panel-title").textContent).toBe("工具 · 已完成 · 2 项调用");
-  expect(region.textContent, "a count-only change is not a new status announcement").toBe("工具 · 已完成 · 1 项调用");
+  expect(buttonByClass(view, "tool-panel-title").textContent).toBe("读取 2 个文件");
+  expect(region.textContent, "a count-only change is not a new status announcement").toBe("读取文件 · read");
 });
 
 function ruleBlock(css: string, selector: string): string {

@@ -212,6 +212,7 @@ import {
   type PanelToggle,
   type TurnFinalEvent,
 } from "./logic/toolPanel.ts";
+import type { ToolSummaryFields } from "./logic/toolSummary.ts";
 import {
   answerApprovalInTabs,
   askCardWaitsForClick,
@@ -344,6 +345,8 @@ type ToolCard = {
   /** 历史恢复时只有调用记录、没有可配对结果记录。 */
   resultMissing?: boolean;
   roundKey?: number;
+  /** 宿主截断前提取的轻量摘要字段（规格 §3.2）；长参数 args 不可解析时折叠行仍显示文件名。 */
+  summaryFields?: ToolSummaryFields;
 };
 
 /** 审批卡 = 逻辑层展示形状（answered/autoContinue/actionable）+ App 侧的原因、摘要与调用标识。 */
@@ -1240,13 +1243,22 @@ export default function App() {
   const items = activeChat.items;
   const pendingInput = latestOpenInput(items);
   const contentView = useMemo(() => contentItems(items), [items]);
+  /** 摘要相对化 cwd：会话列表/铸造 ref → 标签项目根 → 前台工作区（规格 §5.3.2，R4-I6）。 */
+  const activeProjectRoot = activeChat.projectId === null
+    ? undefined
+    : projects.find((project) => project.id === activeChat.projectId)?.root;
+  const summaryCwd = lookupSessionCwd(activeChat.sessionId, sessions, sessionCwdRef.current)
+    ?? activeProjectRoot
+    ?? workspace
+    ?? undefined;
   /** 最终消息区把平铺工具行投影成每回合一个面板；扁平 `items` 仍是执行与核对的唯一来源。 */
   const toolRows = useMemo(() => projectToolPanels(items, {
     contentItems: contentView,
     turnFinalByUserId: activeChat.turnFinalByUserId,
     turnFinalWithoutUser: activeChat.turnFinalWithoutUser,
     connectionLost: sidecarDead,
-  }), [items, contentView, activeChat.turnFinalByUserId, activeChat.turnFinalWithoutUser, sidecarDead]);
+    ...(summaryCwd === undefined ? {} : { cwd: summaryCwd }),
+  }), [items, contentView, activeChat.turnFinalByUserId, activeChat.turnFinalWithoutUser, sidecarDead, summaryCwd]);
   /**
    * 右栏进度只读当前回合：最后一条已启动用户条目的 `clientMessageId` 是唯一权威锚点，
    * 终态沿用标签自己的 `turnFinalByUserId` / `turnFinalWithoutUser` 结算。
@@ -4567,6 +4579,7 @@ export default function App() {
             status: "end",
             ...(item.args === undefined ? {} : { args: item.args }),
             ...(item.command === undefined ? {} : { command: item.command }),
+            ...(item.summaryFields === undefined ? {} : { summaryFields: item.summaryFields }),
             ...(item.output === undefined ? {} : { output: item.output }),
             hasResult: item.hasResult,
             ...(item.resultMissing === true ? { resultMissing: true } : {}),
@@ -5903,6 +5916,7 @@ export function handleEvent(
             ...(event.roundKey === undefined ? {} : { roundKey: event.roundKey }),
             ...(event.args === undefined ? {} : { args: event.args }),
             ...(event.command === undefined ? {} : { command: event.command }),
+            ...(event.summaryFields === undefined ? {} : { summaryFields: event.summaryFields }),
           },
         }),
         event.sessionId,
