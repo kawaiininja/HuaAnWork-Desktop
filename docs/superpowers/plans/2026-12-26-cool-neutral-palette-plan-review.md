@@ -12,7 +12,7 @@
 - **工作树边界**：评审时已有未提交改动：校准版规格，以及 5 个与本任务无关的文件（`dsh-plugin-huaanwork/README.md`、`README.zh.md`、`package.json`、`tests/client-huaanwork/knowledgeLogic.spec.ts`、`tests/package.spec.ts`，版本号 `1.0.2` → `1.0.7` 自洽）。计划本身未跟踪。
 - **评审方法**：按 `requesting-code-review` 派发只读 `general-purpose` 子代理，对照校准版规格审核计划全文，并打开计划引用的源文件与测试文件核对锚点。控制器随后独立反证全部承重结论：用 WCAG 2.1 公式复算规格 §5 的 37 项对比度；在当前基线实跑计划点名的回归测试；逐条核对 `file:line`；并校准子代理的严重度与个别过宽表述。未修改计划、规格或实现文件，未创建提交。
 - **首轮判定（2026-12-26）**：**`ITERATE`（未达到可实施质量基准，暂不按 Task 1→6 执行）。** 阻断 **1** 项（`B-1`）/ 同轮应补 **2** 项（`I-1`、`I-2`）/ 不阻断 **7** 项（`N-1`～`N-7`）/ 待 Owner 拍板 **2** 项（`R-1`、`R-2`）。**0** 项要求推翻总体方向（非 NO-GO）：冷中性色板、六个新 token、四处主题块同步、原生窗口与工作台同板、兼容控制条只改变量块，这些选择与规格一致；计划给出的色值、替换片段和新增测试主体可执行。问题集中在一处错误行号区间、规格与计划尚未入库，以及收尾核查证明不了「只改颜色」。
-- **当前准入**：**`ITERATE`**。`B-1` 写入计划正文，且 `I-1`、`I-2` 按 §6 出口落地后，再做聚焦复审。`R-1`、`R-2` 不阻止按当前规格色值开工，但阻止按计划 Goal 与 Task 6 清单原文签署验收。
+- **当前准入**：**`GO`**（2026-12-26 §9 聚焦复审通过，首轮 `ITERATE` 全部出口条件已闭合）。该 `GO` 仅代表计划达到可实施质量，不代表代码实现、测试、构建产物或真机视觉验收已通过。
 
 严重度口径（沿用本仓库计划评审先例，按本轮「只改颜色」的范围改写）：
 
@@ -250,3 +250,22 @@
 - 未运行 `gen:styles`、workspace `build` 或根目录 `check`。
 - 未做真机视觉核验。
 - 未在内存里重放 Tailwind 编译；`N-4` 只依据「未注册工具类不会生成规则」这一构建行为，实施时仍须用产物检索取证。
+
+## 9. 修订后聚焦复审与最终准入（2026-12-26）
+
+- **复审基线**：外层仓库 `HEAD` `315c22f3cb087b7989b4205719b44adaf0be59a4`（`master`，Task 0 显式入库 3 份文档，5 个无关既改文件未受污染）。
+- **复审方法**：派发独立只读子代理（`Focused Plan Re-Reviewer`，`af020615-06ff-4188-8b14-947db30665bf`）对照 §2–§6 出口条件逐项核验 `HEAD` 上的规格、计划及对应源码/测试/产物；控制器随后交叉实盘反证关键新发现（`src/main.ts:1653`、`src/bin.ts:48-137`、`src/desktop-channel-home.ts:71`、`spec:56`）。
+- **首轮意见闭合核验**：
+  - **`B-1`（闭合）**：`.auth-gate button[type="submit"]` 锚点已修正为 `2690-2699`，明确保留 `:disabled`（`2701-2704`）与 `.auth-sidecar`（`2706-2710`），补齐对应静态护栏断言（在现 `styles.css` 上唯一命中），并改为按选择器定位编辑。
+  - **`I-1`（闭合）**：校准版规格、计划与首轮评审已按显式路径入库 `315c22f3cb`；状态行已更新为「已确认，进入实施」，无关文件未被污染。
+  - **`I-2`（闭合）**：Task 6 Step 3 补齐 `tests/auxiliary-window-options.spec.ts`、`tests/electron-runtime.spec.ts`、全部真实读 `styles.css` 的单测及全量 workspace `test`；Step 4 改为基于 `$BASE..HEAD` 的 12 文件精确白名单（经核对与 Task 1–5 `git add` 并集 1:1 吻合）、9 条非目标路径（含 `auxiliary-window-options.ts` 与 `build/`）、`git diff --check`、`git diff --word-diff` 颜色-only 核查及 `build/` 图标环境漂移还原指引。
+  - **`R-1`（选项 A，闭合）** 与 **`R-2`（选项 A，闭合）**：规格 §3.3、§4、§5 与计划 Goal、Task 0、Task 6 Step 5 措辞已同步收口，彼此无矛盾。
+  - **`N-1` / `N-2` / `N-4` / `N-6` / `N-7`（闭合）**：26 token / 7 条测试计数、`AutomationsView.tsx:91-97`（保第 90 行 JSDoc）、`compatibility-chrome/style.css` 第 32 行与第 25–31 行保护、worktree 前置、规格 `2.73:1` 勘误均已准确落地；Task 6 Step 1 Tailwind 产物校验脚本经语法检查并按 `vite.client.config.ts` / `vite.native-ui.config.ts` 与真实产物转义格式核验无假阳/假阴性。
+  - **`N-3`（主体闭合，残余见下 `N-new-1` / `N-new-4a`）**：已改为不触发 `market:prepare` 的启动方式，补充切换 macOS 系统外观、插件市场、设置浮层、兼容浅色 `#FFFFFF` 浮层、`.auth-gate` hover/disabled 与证据路径 `docs/evidence/cool-neutral-palette/acceptance.md`。
+- **聚焦复审新发现的 4 项非阻断微瑕（0 B / 0 I / 4 N，均已在计划正文同步收口）**：
+  1. **`N-new-1`**：原 Task 6 Step 5 误写 `start:isolated` 可隔离生产/日常 host 状态。控制器核验 `src/main.ts:1653`（默认即 `DSH_DESKTOP_ISOLATED_HOST !== '0'`）、`src/bin.ts:48-137`（不透传未知参数）与 `src/desktop-channel-home.ts:71`（支持 `DSH_HOME`）确认两者共用默认 `DSH_HOME` 与 `userData`。计划已更正为：常规核验先退出日常实例运行 `start`；需真隔离配置/触发向导或未登录门时使用 `DSH_HOME=<tmp>` + Electron `--user-data-dir=<tmp>`。
+  2. **`N-new-2`**：Global Constraints 第 18 行残留「待 Task 0 入库」时态，已改为「已在 Task 0 入库」。
+  3. **`N-new-3`**：Task 6 Step 4 补充跨 shell / 子代理分步执行时先显式赋值 `BASE=<Task 0 文档基线 SHA>`（变量为空时 git 会 fail-closed 报错）。
+  4. **`N-new-4`**：补充 `docs/evidence/cool-neutral-palette/acceptance.md` 落在 Step 4 白名单核查之后且如需入库应单独显式提交；修正 Task 0 引用的 N-7 实际行号（`spec:56`）；精修 Task 3 Step 1 描述为「规格 §4 14 组冷中性变量〔浅色 18 个含 `--radius` / 深色 17 个〕」。
+- **最终计划准入**：**`GO`**。首轮 `ITERATE` 出口条件全部闭合，修订后无阻断或同轮应补项，可按 Task 1 → Task 6 启动实施。
+- **复审边界声明**：本轮复审未修改规格或产品代码，未运行 `build`、`gen:styles` 或全量单测，未重算首轮 §1 已复算的 37 项对比度，未做真机视觉核验；Windows 原生窗口无真机时继续如实记为 `PENDING / BLOCKED`。

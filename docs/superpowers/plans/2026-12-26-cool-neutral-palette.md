@@ -15,7 +15,7 @@
 ## Global Constraints & 执行前卫生
 
 - **源码基线**：`32b3194707d736747fa23c460b3da0c5a0de11fe`（`32b3194707..2b1f1d2af4` 仅含首版规格文档，源码一致）。文内行号仅作该基线的核对锚点，**所有样式编辑均按选择器/上下文匹配定位**，禁止按行号做机械区间替换。
-- **工作区卫生**：当前工作区存在 5 个与本任务无关的已修改文件（`dsh-plugin-huaanwork/README.md`、`README.zh.md`、`package.json`、`tests/client-huaanwork/knowledgeLogic.spec.ts`、`tests/package.spec.ts`）以及待 Task 0 入库的校准版规格与本计划。实施期间**禁止**使用 `git add -A`、`git add .`、`git restore .` 或 `git clean`；所有提交必须按显式文件路径 `git add`。
+- **工作区卫生**：当前工作区存在 5 个与本任务无关的已修改文件（`dsh-plugin-huaanwork/README.md`、`README.zh.md`、`package.json`、`tests/client-huaanwork/knowledgeLogic.spec.ts`、`tests/package.spec.ts`）；校准版规格、本计划与评审记录已在 Task 0 入库。实施期间**禁止**使用 `git add -A`、`git add .`、`git restore .` 或 `git clean`；所有提交必须按显式文件路径 `git add`。
 - **若使用独立 worktree（`superpowers:using-git-worktrees`）**：先确保 Task 0 文档提交已包含在分支基线中（或先同步最新规格与计划），再按 `AGENTS.md` 执行 `git submodule update --init --recursive` 与 `corepack yarn install --immutable`，并在跑 workspace `typecheck`/`build` 前确认内部依赖包产物已就绪；在当前主工作树实施则不必重复初始化。
 - **范围硬边界（D1–D8、§2.2、§6）**：
   - 不修改 `deepseek-harness/`、兼容模式官方客户端 viewport、`build/tray-icon.svg` 及由其生成的托盘 PNG、应用图标（`build/app-icon*.png`、`build/app-icon.ico`）。
@@ -38,7 +38,7 @@
 三项裁定均已落地至规格文件 [2026-12-26-cool-neutral-palette-design.md](../specs/2026-12-26-cool-neutral-palette-design.md)：
 1. **R-1（选项 A）**：浅色 `--warning` 维持 `#C2410C`，在 §3.3 明确其与 `--error` `#B3382C` 色相接近，依赖行内显式中文状态标签（「已错过」/「超时」vs「失败」）区分，不单靠颜色传递语义。
 2. **R-2（选项 A）**：已收窄规格 §4 与 §5 表述——表内 37 项关键及最差底色组合（含深色实心语义按钮与深色开关滑块等关键 UI 边界 >= 3:1）满足所列阈值；既有未选中 `Switch` / `RadioGroupItem` 外框与轨道维持发丝边形态，`--input` 与 `--border` 分离以避免与卡片同色融合，不承诺 3:1。
-3. **N-7（已修正）**：规格 §3 第 57 行深色 `--error` 白字对比度已由 `3.29:1` 勘误为 `2.73:1`（不影响 `--error-fill: #C53E31`）。
+3. **N-7（已修正）**：规格 §3 第 56 行深色 `--error` 白字对比度已由 `3.29:1` 勘误为 `2.73:1`（不影响 `--error-fill: #C53E31`）。
 4. 规格状态行已更新为「已确认，进入实施」。
 
 - [x] **Step 2: 按显式路径单独提交文档**
@@ -609,7 +609,7 @@ git commit -m "style(automations): use --warning token for missed and timeout st
 
 - [ ] **Step 1: 在 `native-ui-frame.spec.ts` 中编写失败测试**
 
-在 `dsh-plugin-huaanwork/tests/native-ui-frame.spec.ts` 中补充读取 `button.tsx` 与 `onboarding.css`，并追加测试断言（校验 `theme.css` 浅/深色 14 个冷中性 token、深色 `--secondary`/`--muted: #2A2A2A` 与 `--card: #1F1F1F` 分离、`--input` 与 `--border` 分离、`button.tsx` 悬停/危险态、`onboarding.css` 纯宿主别名零 hex）：
+在 `dsh-plugin-huaanwork/tests/native-ui-frame.spec.ts` 中补充读取 `button.tsx` 与 `onboarding.css`，并追加测试断言（校验 `theme.css` 规格 §4 14 组冷中性变量〔浅色 18 个含 `--radius` / 深色 17 个〕、深色 `--secondary`/`--muted: #2A2A2A` 与 `--card: #1F1F1F` 分离、`--input` 与 `--border` 分离、`button.tsx` 悬停/危险态、`onboarding.css` 纯宿主别名零 hex）：
 
 ```ts
 const buttonSource = readFileSync(new URL('../src/native-ui/components/ui/button.tsx', import.meta.url), 'utf8')
@@ -1174,7 +1174,7 @@ Expected: 定向列表与全量 workspace 单测全部 PASS（覆盖托盘单色
 
 - [ ] **Step 4: 基于 `$BASE..HEAD` 的提交范围、非目标边界与「只改颜色」核查**
 
-在 Task 1–5 全部提交且记录了 Task 0 的 `$BASE` 后执行：
+在 Task 1–5 全部提交后执行（若跨 shell 或由子代理分步执行，先显式赋值 `BASE=<Task 0 文档基线 SHA>`，不可留空）：
 
 ```sh
 # 1. 允许改动文件白名单精确核对（结果应恰好为 Task 1-5 的目标源码与测试文件）
@@ -1230,15 +1230,18 @@ Expected:
 - [ ] **Step 5: 本机真机视觉核验与证据落盘（对照 Spec §7 第 1–9 条）**
 
 **启动方式（不触发根 `market:prepare`）：**
-在 Step 1 已完成 workspace `build` 后，通过 workspace 命令启动（如需隔离现有生产/日常 host 状态，优先用 `start:isolated`）：
+在 Step 1 已完成 workspace `build` 后启动。注意：`dsh-plugin-huaanwork` 默认即以独立子进程 Host 启动（`src/main.ts:1653`），`start` 与 `start:isolated` 行为等价、共用默认 `DSH_HOME` 与 `userData`（启动前需退出正在运行的日常实例）；若需真正隔离配置/会话或触发未登录 `.auth-gate` 与安装向导，请显式指定临时 `DSH_HOME` 与 Electron `--user-data-dir`：
 ```sh
-env -u ELECTRON_RUN_AS_NODE corepack yarn workspace dsh-plugin-huaanwork start:isolated
-# 或（使用本机既有配置/会话进行核验时）：
+# 1. 使用本机既有配置/会话核验（先退出日常实例）：
 env -u ELECTRON_RUN_AS_NODE corepack yarn workspace dsh-plugin-huaanwork start
+# 2. 使用隔离的临时目录核验（不碰本机配置，可用于安装向导 / 未登录门）：
+env -u ELECTRON_RUN_AS_NODE DSH_HOME=/tmp/huaanwork-palette-home \
+  ./node_modules/.bin/electron dsh-plugin-huaanwork/lib/main.js \
+  --user-data-dir=/tmp/huaanwork-palette-userdata
 ```
 注意：**原生窗口（设置确认框、安装向导、恢复模式、Profile 窗口）与兼容控制条只跟随系统 `prefers-color-scheme`**，核验它们的浅/深色时必须切换 macOS 系统外观，不能只切工作台内的主题开关。
 
-按以下清单逐项核对，并将结论（含启动方式、实际核验的表面、截图/观察要点）写入 `docs/evidence/cool-neutral-palette/acceptance.md`；macOS 已实测项记 `REAL`，未触达表面（如已登录环境下未经过的登录门）或 Windows 项诚实记 `PENDING / BLOCKED`：
+按以下清单逐项核对，并将结论（含启动方式、实际核验的表面、截图/观察要点）写入 `docs/evidence/cool-neutral-palette/acceptance.md`（本文件在 Step 4 代码白名单核查通过之后生成，如需入库则按显式路径单独提交，不混入 Task 1–5 代码提交）；macOS 已实测项记 `REAL`，未触达表面或 Windows 项诚实记 `PENDING / BLOCKED`：
 
 1. **浅色对话工作台（含插件市场与设置浮层）**：主底 `#FCFCFC`、侧栏 `#F3F3F3`、卡片与设置浮层 `#FFFFFF`（无 `#FAFAF8` / `#F4F3EF` 暖黄纸面）；发送钮、主按钮、`.theme-seg` 选中态、开关开启态（含插件市场开关）为 `#3A4ED0` 白字实心，hover 变深为 `#2C3DA8`；`.btn-dark` 保持中性反相；审批卡琥珀语义独立；自动化运行记录 `missed` / `timeout` 显示 `--warning`（浅色 `#C2410C`，按 R-1 选项 A 确认），通过状态文案标签与失败红（`#B3382C`）和审批琥珀（`#8A5A10`）清晰区分。
 2. **深色对话工作台（含插件市场与设置浮层）**：主底 `#181818`、侧栏 `#141414`、卡片与设置浮层 `#1F1F1F`；发送钮/主按钮/分段选中态/开关开启态为 `#4F63E8` 白字（hover `#4356D6`）；开关关闭滑块 `#E8E8EA` 在 `#141414` 轨道清晰可见、开启滑块 `#FFFFFF`；`.btn.approve`（`#9A6610` 白字）与 `.btn.danger` / `.send.stop`（`#C53E31` 白字）可读且相对卡片有清晰边界；自动化 `missed` / `timeout` 显示 `#FB923C`。
