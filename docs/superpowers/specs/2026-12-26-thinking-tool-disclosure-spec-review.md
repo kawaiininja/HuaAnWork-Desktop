@@ -4,6 +4,8 @@
 - 评审对象：[2026-12-26-thinking-tool-disclosure-design.md](./2026-12-26-thinking-tool-disclosure-design.md)（工作区当前版本；相对 `HEAD = ac8cd9cd7b` 有未提交改动，约 676 行 diff）
 - 评审方式：逐节对照 `dsh-plugin-huaanwork/` 当前源码；未运行测试与类型检查
 - 结论：**需修订后再进入实施计划**。Critical 0 项，Important 5 项，Minor 9 项。
+- 第四轮评审对象：已提交修订稿（`HEAD = cbaf59f4f97d931a530ef7c2a1714f51377bb5e4`）。§1–§6 为第三轮原文，不改写。
+- 第四轮结论：见 §7。**需修订后再进入实施计划**。Critical 0 项，Important 9 项，Minor 8 项。
 
 ## 1. 已核对属实的前提
 
@@ -124,3 +126,203 @@
 **Owner 裁定（2026-12-26）**：I-5 方案 A（回合终结/待决卡才收拢，旁白不触发，D8）；I-2 确认有意变更并迁移旧测试（D9）；M-6 只剥 URL userinfo、保留 query/fragment（D10）；I-1 行附带 `userId`/`segmentFinal`（D11）。
 
 **门禁**：规格修订后 `node scripts/check-whitespace.mjs` 通过（EXIT=0）。源码未改，源码基线 `ac8cd9cd7b` 不变；设计稿与本评审稿待提交。
+
+## 7. 第四轮规格评审（针对 `cbaf59f4` 修订稿，2026-12-26）
+
+- 评审对象：[2026-12-26-thinking-tool-disclosure-design.md](./2026-12-26-thinking-tool-disclosure-design.md) 已提交修订稿（`HEAD = cbaf59f4f97d931a530ef7c2a1714f51377bb5e4`）
+- 评审方式：独立对照 `dsh-plugin-huaanwork/` 当前源码复核修订稿；未运行测试与类型检查。不把设计稿 §13 的自评当作闭合证据。
+- 源码基线：`dsh-plugin-huaanwork/` 相对 `ac8cd9cd7b` 未改；本轮 git 范围只新增本评审稿与设计稿。
+- 结论：**需修订后再进入实施计划**。Critical 0 项，Important 9 项（`R4-I1`–`R4-I9`），Minor 8 项（`R4-M1`–`R4-M8`）。
+
+### 7.1 已核对属实的前提
+
+| 规格断言 | 源码依据 |
+| --- | --- |
+| `resolveThinkingContext` 必须扫原始 `items` | `contentItems` 剔除 `subagent-run` / `expert-team-run`（`App.tsx:6496-6497`），确认/成功卡映射成空 note（`App.tsx:6503-6504`） |
+| 实时与历史链路在 200 字处截断 `args` | `commandOutcome.ts` 的 `TOOL_LABEL_MAX_CHARS = 200` 与 `formatToolArguments`；`huaanwork-guardrails/bridge.ts:507-518` 的 `startDetail`、`session-view.ts:266-270` 的 `tool/call` 均调用它 |
+| `RESULT_PRESENT_TOOL` 不提取参数 | `bridge.ts:509` 返回 `{}`；`session-view.ts:269-270` 对结果页工具不下发 `args` / `command` |
+| 宿主与客户端可共用 `logic/` 纯模块 | `bridge.ts` 与 `session-view.ts` 已导入 `client-huaanwork/logic/commandOutcome.ts` |
+| 客户端不得导入 `@deepseek-ai/*` | `vite.client.config.ts:39` 将 `@deepseek-ai/` 全部外部化；上游 `PLATFORM_MODULES` 共 11 项（`deepseek-harness/packages/client/web/src/platform.ts:8-15`），不含 workspace-path 工具包 |
+| 双 tsconfig 约束 | `tsconfig.json` 开启 `exactOptionalPropertyTypes` 与 `noUncheckedIndexedAccess`，`tsconfig.client.json` 均关闭 |
+| D11 不改变右栏输入契约 | `selectProgressPanelModel` 只读 `row.kind` 与 `row.panel.anchorId`（`progressPanel.ts:105-108`），行上多余字段可被忽略 |
+| 现有 `HistoryDetailPane` 不做配对 | `HistoryDetailPane.tsx:94-97` 按记录逐条渲染 |
+| `HistoryRecord = SessionDetailRecord` | `sessionChannel.ts:102` |
+| 现有外层滚动会抢位置 | `App.tsx:3183-3187` 在 `items` 变化时无条件 `scrollIntoView`，依赖 `[items, activeTab]` |
+| D8 / D9 / D10 产品裁定方向正确 | 旁白不中途收拢、收尾契约标为有意变更、只剥 URL userinfo，均已写入修订稿 |
+
+### 7.2 第三轮闭合情况
+
+| 项 | 状态 | 证据 |
+| --- | --- | --- |
+| I-1 签名与回合终结 | 部分闭合 | §3.5 已补类型，D11 已要求行上附带 `userId` / `segmentFinal`。残留见 `R4-I1`–`R4-I4`：`groupProcessRows` 仍算不出思考 `live`，`MainChatRow` 丢掉 `index`，虚拟思考行放不进 `run`，回合绑定规则未写 |
+| I-2 收尾契约变更 | 已闭合 | §4.3 与 D9 已标有意变更，迁移清单覆盖 `hasAssistantTextAfter`、`thinkingChrome`、`contentItems`、`ChatRow` 与旧测试 |
+| I-3 外层跟随滚动 | 部分闭合 | §4.4 已改 `onScroll` 粘底 ref、开合不跳底、收拢不抢滚动。残留见 `R4-I8`：内容增长信号仍只是举例 |
+| I-4 历史配对两份实现 | 部分闭合 | 已要求共用核心与 parity 测试。残留见 `R4-I5`：核心无签名，§7.3.4 写错当前 `todo_write` 吸收规则 |
+| I-5 收拢时机 | 已闭合 | D8 / §6.3 已改方案 A；§6.4 已写收拢重挂载的状态取舍 |
+| M-1 行号引用 | 已闭合 | §10.1 已改符号名 |
+| M-2 基线与未提交改动 | 已闭合 | 规格已声明 SHA 锚定源码状态 |
+| M-3 详情参数仍 200 字截断 | 已闭合 | §9 记为已接受限制 |
+| M-4 `home` 缺省 | 已闭合 | §5.3 写明本波传 `undefined`、不做 `~` 缩写 |
+| M-5 超长 path 保留尾部 | 已闭合 | `ToolSummaryFields.path` 超 1024 字符保留尾部 |
+| M-6 摘要脱敏 | 已闭合为 Owner 裁定 | D10 只剥 URL userinfo。解析契约残留见 `R4-I7` |
+| M-7 `count` 1→2 切换 | 已闭合 | §5.2 与 §10.1 已补说明和测试 |
+| M-8 未映射工具 | 部分闭合 | 兜底文案安全。清单与 HuaAnWork profile 不符，见 `R4-M1` |
+| M-9 `failed` 看板打断过程组 | 已闭合 | §6.2 已记诚实优先取舍；`bridge.ts:522-527` 的 `toolFailed` + `resultTextFailed` 仍成立 |
+| M-10 虚拟行 React key | 已闭合 | 已规定 `${assistantId}:think` |
+
+设计稿 §13 写「I-1–I-5 全部成立并已修订」，与当前文本不符：I-1、I-3、I-4 仍有实施时必须补齐的契约空洞。
+
+### 7.3 Important（实施计划前必须解决）
+
+#### R4-I1 `groupProcessRows` 的输入不够判定思考是否已结束
+
+**问题**
+- 设计稿 `:151-164` 把 `groupProcessRows` 定为 `(toolRows, { connectionLost })`，注释写「context 只需连接态；回合终结直接读 `row.segmentFinal`」。
+- `:376-377` 要求思考行按 §4.3 判定 `live === false` 才可归并。§4.3 的 `live` 依赖后续原始条目、`historical`、`interrupted`、`connectionLost` 与回合终结。
+- D11 的 `segmentFinal` 只覆盖条件 4。D8 允许审批卡在回合尚未 `final` 时触发收拢，这时分组函数必须能看出前面的思考已经结束。
+- `toolRows` 里虽然有后续条目，规格没有写分组函数应扫描这些行来重算 `live`，也没有把 `live` 打到思考行上。实施者按签名字面实现时，只能自行猜测。
+
+**建议**
+- 给 `groupProcessRows` 传入与 `resolveThinkingContext` 相同的上下文，或在前序投影里把 `live` / `interrupted` 打到思考行与内联 `<think>` 的 `assistant` 行上。
+- 写明 `segmentFinal === true` 会结束该回合内的思考。
+
+#### R4-I2 `MainChatRow` 丢掉了 `index`，现有渲染还靠它抑制内联思考
+
+**问题**
+- 现有 `ToolPanelRow` 的 item 行带 `index`（`toolPanel.ts:363-365`）。
+- `ChatRow` 用 `thinkingBefore(items, row.index)` 取原生 `reasoning`（`App.tsx:5201`）；`thinkingBefore` 按原始 `items` 下标向前找同轮 `thinking`（`App.tsx:6860-6870`）。
+- 设计稿 `:153` 的 `MainChatRow` item 行只保留 `item` 与可选 `suppressInlineThinking`。§4.3 说要改 `thinkingBefore` 调用点，但没写改完后如何找回原始下标。
+
+**建议**
+- `MainChatRow` 的 item 行保留 `index`；或写明用 `items.findIndex(item => item.id === row.item.id)`，并给出迁移后的 `ChatRow` props（`reasoning`、`live`、`suppressInlineThinking`）。
+
+#### R4-I3 末步吸收的虚拟 `<think>` 行放不进 `run: ToolPanelRow<ChatItem>[]`
+
+**问题**
+- 设计稿 `:155-156` 把过程组 `run` 定为 `ToolPanelRow<ChatItem>[]`。
+- `:381-382` 要求把已完结内联 `<think>` 作为虚拟已完结思考行并入 `run` 尾部。虚拟行不是真实 `ChatItem`；若把原 `assistant` 塞进 `run`，答案气泡会进入过程组。
+
+**建议**
+- 给 `run` 增加 `{ kind: "virtual-thinking"; assistantId: number; thought: string; userToggled?: "expand" | "collapse" }`。
+- 顶层 `assistant` 行继续带 `suppressInlineThinking: true`，只渲染可见正文。
+
+#### R4-I4 `resolveThinkingContext` 没写如何绑定所属用户回合
+
+**问题**
+- 设计稿 `:142-148` 的签名含 `turnFinalByUserId` 与 `turnFinalWithoutUser`，`:209` 的条件 4 要求所属用户回合已终结。
+- 规格没有写从 `index` 向前找到已启动 `user`、跳过 `isUnstartedUserItem`，也没有写无 user 时使用 `turnFinalWithoutUser`。
+- 现有切段规则在 `toolPanel.ts:452-468`；`hasAssistantTextAfter` 同样跳过未启动用户消息（`thinkingPanel.ts:146`）。若误用当前标签最新回合的终结标志，屏幕上更早的回合会被判错。
+
+**建议**
+- 写明与 `projectToolPanels` 相同的 governing-user 查找，覆盖排队、`sendRejected`、`notStarted`。
+
+#### R4-I5 历史配对核心仍是散文，且 §7.3.4 与现实现不一致
+
+**问题**
+- 设计稿 `:111`、`:424-430`、`:495` 要求共用配对核心，但只出现「共用配对核心」与 `pairHistoryDetailRecords`，没有函数签名和中间结果类型。
+- `:430` 写 `todo_write` 按 `callId` 集合与无 `callId` 计数器双路吸收。当前实现只在 `callId !== undefined` 时记入 `todoCallIds`（`sessionChannel.ts:426`），吸收也只走该集合（`:443`）。无 `callId` 计数器只用于 `result_present`（`:384`、`:447-449`）。
+- 对话流会丢掉配不上的成功孤儿结果（`:501-504` 只为真实失败结果补 note）；设计稿 §7.3.6 要求详情页保留真实孤儿结果。共用核心必须留下未配对结果，两条投影再分叉。
+
+**建议**
+- 给核心函数命名，例如 `pairSessionDetailRecords(records) -> PairingResult`，列出吸收、跳过、孤儿记录。
+- 写明「无 `callId` 的 `todo_write` 保持今日行为」，或声明这是有意变更。
+- parity 测试按当前 `historyItemsFromRecords` 行为断言，避免新核心擅自给待办补计数器。
+
+#### R4-I6 会话 `cwd` 接线与现有 App 状态不符
+
+**问题**
+- 设计稿 `:302` 写 `session.new` / `session.send` 返回时同步写入响应式 `sessionCwds` 状态表。
+- `session.new` 确实返回 `{ sessionId, cwd }`，并由 `rememberMinted` 写入 `sessionCwdRef`（`App.tsx:891-895`）。
+- `SessionSendResult` 没有 `cwd`（`App.tsx:474-480`）。
+- 现有查找是 `lookupSessionCwd(sessionId, sessions, sessionCwdRef)`（`outcomeCheck.ts:208-218`），再回退项目根 / 工作区。`sessionCwdRef` 不是响应式状态；只从 ref 计算摘要时，铸造完成后界面不会自动刷新。
+
+**建议**
+- 复用 `lookupSessionCwd` 与项目根 / `workspaceRoot` 回退。
+- 若摘要必须在铸造后立刻从绝对路径变成相对路径，再把 minted map 提升为 state。
+- 删掉 `session.send` 返回 `cwd` 的说法。
+
+#### R4-I7 URL userinfo 剥离写成了字符串形态，没有解析契约
+
+**问题**
+- D10 要求剥除 `user:pass@`。设计稿 `:89` 写的是 `scheme://user:pass@host`，`:476` 的测试也只覆盖这一种。
+- 未规定使用 URL 解析器，也未覆盖 `http://user@host`、编码凭据、IPv6（`http://user:pass@[::1]/`）、协议相对 `//user:pass@host`、非 URL 字符串。
+- 折叠行与悬停 `title` 会一直露出该目标。只匹配 `scheme://user:pass@` 的正则会漏掉常见凭据形态。
+
+**建议**
+- 能 `new URL` 时，若 `username` 或 `password` 非空，输出不含 userinfo 的 `origin + pathname + search + hash`。
+- 解析失败则原样保留。
+- 补 IPv6、仅用户名、编码凭据、协议相对 URL 的夹具。
+
+#### R4-I8 外层滚动的「内容增长」信号仍无法唯一实现或测试
+
+**问题**
+- 设计稿 `:239-241` 把增长信号写成「如内容签名或增长计数」。
+- 未规定 `tool/end`、思考 token 追加、卡片插入、纯状态更新算不算增长。
+- `:496` 的滚动测试因此没有唯一 oracle：一种实现仍可能在面板状态变化时跳底，另一种实现可能在单次超过 48px 的卡片插入时不跟随。
+
+**建议**
+- 定义单调计数器，只在转录内容追加、流式更新或替换时递增。
+- 列出排除项：`userToggled` / `panelToggled` / `groupToggled`，以及过程组收拢。
+
+#### R4-I9 §10.1 漏了会被新标题、默认展开和播报改掉的现有断言
+
+**问题**
+- 设计稿 `:483-505` 更新了思考、默认展开与两份 CDP 脚本，但没有列出这些现有断言：
+  - 旧标题 `工具 · {状态} · N 项调用`（`toolPanel.spec.ts:128`、`:170-174`、`:282`）；
+  - 运行中单工具默认展开（`toolPanel.spec.ts:181`）；
+  - 组件播报等于 `panel.title`（`ToolPanel.tsx:23`，`ToolPanelComponent.spec.ts:198-203`）；
+  - 右栏夹具标题 `工具 · 正在执行 · 1 项调用`（`ProgressPanelComponent.spec.ts:40`）；
+  - CDP `FACTS` 仍从标题解析 `N 项调用`（`huaanwork-accept-per-step-board.mjs:14`）。设计稿已要求改读 `data-tool-count`，但 §10.1 第 5 条没有点名这处 `counts` 解析。
+- 不列入迁移清单时，`corepack yarn test` 会失败，或实施者会在没有规格 oracle 的情况下改测试。
+
+**建议**
+- 把上述文件与新的 title / announcement / `data-tool-count` 断言写入 §10.1 迁移清单。
+
+### 7.4 Minor
+
+| 编号 | 问题 | 建议 |
+| --- | --- | --- |
+| R4-M1 | 设计稿 `:341` 写默认 bundle 发货 `job_output` / `job_list` / `job_kill`、`schedule_*`、`interrupt_agent` / `list_agents` / `send_message`。HuaAnWork profile 已禁用 `jobs` / `tool-jobs`（`profile.ts:1660-1661`）；`list-agents` 保持关闭（`profile.ts:1638`）；默认 allow 不含 `send_message` / `list_agents`（`present-as.cordis.spec.ts:130-131`）；本包源码无 `schedule_create` 等符号。兜底 `执行工具 · {工具名}` 仍然安全 | 按 HuaAnWork 实际暴露面改写「随包发货」清单，避免后续按这些名字补映射 |
+| R4-M2 | §5.3 写路径相对化「语义对齐上游」并兼容 Windows / UNC，但未规定工作区外路径、尾部分隔符、混用分隔符与大小写 | 钉死 POSIX 前缀剥离规则；Windows 本波不作为关闭条件，仍应避免文件名展示漂移 |
+| R4-M3 | 设计稿 `:200` 要求 `historyToChatItems` 给 `thinking` 与 `assistant` 统一打 `historical: true`。当前只给 `thinking` 打标（`App.tsx:4598-4600`），`assistant` 没有该字段。恢复会话通常已被 `historicalTurnFinalByUserId` 判为终结 | 给 `assistant` 补 `historical`，或写明 HistoryDetailPane / 恢复标签如何传入该标志 |
+| R4-M4 | §6.3 `:391` 写「`run` 之后已出现需用户介入的交互卡片」。若读成「紧邻其后」，旁白隔开后再出现 `ask` 时，前序 `run` 会一直等到回合终结才收拢。D8 的表述更宽 | 改成「同一用户回合内、该 `run` 之后的任意位置」 |
+| R4-M5 | 设计稿 `:86-87` 写 `bridge.ts`，实际路径是 `src/huaanwork-guardrails/bridge.ts`。`App.tsx` 的 `ToolCard`（`:325-347`）与早到 `tool/start` 缓冲（`:2287-2293`）也必须透传 `summaryFields` | 补目录与这两处透传点 |
+| R4-M6 | 设计稿 `:191` 把空预览等同于 `shouldRenderThinking === false`。当前谓词是 `thought.trim().length > 0`（`thinkingPanel.ts:86-88`）。只含 Markdown 标记的思考会从「仍渲染面板」变成「不渲染」 | 标成行为变更，并补迁移测试；或保持现谓词，允许空预览 |
+| R4-M7 | §4.2 切行用 `/\r?\n/`，直播规则写「原文含换行符 `\n`」 | 写明直播规则与切行共用同一 splitter |
+| R4-M8 | §5.4 `:347` 已拆开单条异常态的视觉徽标与摘要，但未规定按钮的无障碍名称是 `panel.title`（`失败 · 修改 App.tsx`）还是可见徽标加摘要 | 写明 accessible name 的取值 |
+
+### 7.5 需要 Owner 决策的点
+
+本轮无新的产品分叉。D8 / D9 / D10 / D11 保持不动。`R4-I5` 默认保持今日 `todo_write` 无 `callId` 行为；若要改成双路计数器，需另作裁定。
+
+### 7.6 修订后复核项
+
+- `R4-I1`–`R4-I9` 逐项在规格中有对应改动，且 §10.1 测试清单随之更新。
+- `groupProcessRows` / `resolveThinkingContext` / 历史配对核心的输入足以执行 §4.3 与 §6。
+- `MainChatRow` 能恢复 `thinkingBefore` 所需下标，虚拟思考行有独立类型。
+- §5.3 的 `cwd` 来源与现有 `lookupSessionCwd` 一致。
+- URL 脱敏有解析契约与夹具。
+- 内容增长信号有可测试定义。
+- `R4-M1` 的随包工具清单与 HuaAnWork profile 一致。
+- 规格修订后提交；源码基线 `ac8cd9cd7b` 不变。
+
+## 8. 第四轮校准复核（Qoder 独立核实，2026-12-26）
+
+逐条对照源码与第三轮修订稿核实后，§7 主干采信，已据校准意见修订规格（见设计稿 §14）。判决与证据：
+
+**Important 9 项基本全成立**：
+- R4-I1～I4：§3.5 签名确有契约洞——`groupProcessRows(toolRows,{connectionLost})` 算不出思考 `live`；`MainChatRow` item 行丢 `index`，而 `ChatRow` 靠 `thinkingBefore(items,row.index)`（`App.tsx:5201`、`:6860-6871`）；虚拟行塞不进 `run: ToolPanelRow<ChatItem>[]`；governing-user 绑定未写（切段规则 `toolPanel.ts:452-468`）。
+- R4-I5 事实错误：当前 `todo_write` 吸收只走 callId 集合（`sessionChannel.ts:426`/`:443`），无 callId 计数器只用于 `result_present`（`:384`/`:447-449`）；孤儿结果 `:501-504` 只补失败 note。第三轮 §7.3.4「双路吸收」误述属实。
+- R4-I6 事实错误：`SessionSendResult` 无 cwd（`App.tsx:474-480`），现有 `sessionCwdRef`（ref，`:891`）+ `lookupSessionCwd`（`outcomeCheck.ts:208-218`）；第三轮「session.send 返回 cwd + 响应式 sessionCwds」虚构属实。
+- R4-I9 漏列旧断言全核实：旧标题（`toolPanel.spec.ts:128/170-174/282`）、运行中单工具默认展开（`:181`）、播报=panel.title（`ToolPanel.tsx:23`、`ToolPanelComponent.spec.ts:198-203`）、右栏夹具（`ProgressPanelComponent.spec.ts:40`）、CDP counts 解析（`per-step-board.mjs:14`）。
+- R4-I7/I8 成立（URL 字符串形态无解析契约、增长信号仍举例），列 Important 偏严但合理，不降级。
+
+**Minor 校准**：R4-M1 成立且纠正第三轮自身错误——`jobs`/`tool-jobs` 禁用（`profile.ts:1660-1661`）、list-agents 关闭、默认 allow 不含 `send_message`/`list_agents`（`present-as.cordis.spec.ts:130-131`）、`schedule_*` 不在 ALLOWED_TOOLS；M2/M3（`historical` 只打 thinking，`App.tsx:4598`/`:4600`）/M5（`ToolCard` `App.tsx:325-347` 无 summaryFields）/M6（`shouldRenderThinking=thought.trim().length>0`，`thinkingPanel.ts:86-88`）/M8 成立；M7 trivial；M4 略夸大（§6.3 已写「同一用户回合内 run 之后」，本非紧邻）。
+
+**评审自身小瑕**：§7.1 `PLATFORM_MODULES（platform.ts:8-15）` 行号偏（实跨 8-18），计数 11 正确；M5 buffer 子点冗余（`App.tsx:2287-2293` 整条存 RpcEvent，summaryFields 自动保留，真正缺口在 ToolCard 映射）；M4 措辞本已宽。
+
+**元批评公平**：第三轮 §13「I-1–I-5 全部成立并已修订」过度声称闭合，I-1/I-3/I-4 当时仅方向性修订；已在设计稿 §13.1 撤回、§14 补齐。
+
+**Owner 裁定**：本轮无新产品分叉，D8–D11 不动；R4-I5 默认保持今日 `todo_write` 无 callId 行为（改双路计数器需另裁）。
+
+**门禁**：规格修订后 `node scripts/check-whitespace.mjs` 通过（EXIT=0）。源码未改，基线 `ac8cd9cd7b` 不变；修订后另做独立自审一轮再提交。
