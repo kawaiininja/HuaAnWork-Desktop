@@ -3000,6 +3000,46 @@ button {
 
 /* ---- 自动化 ---- */
 
+.seg {
+  display: flex;
+  gap: 2px;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  border-radius: var(--radius-sm);
+  padding: 2px;
+}
+
+.seg button {
+  appearance: none;
+  border: 0;
+  flex: 1;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: transparent;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.seg button:hover:not(.on) {
+  color: var(--text);
+}
+
+.seg button.on {
+  background: var(--accent-fill);
+  color: #fff;
+}
+
+.seg button.on:hover {
+  background: var(--accent-fill-hover);
+}
+
+.seg button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 .automation-tabs {
   margin-bottom: 0;
   flex: 0 0 auto;

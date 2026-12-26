@@ -250,4 +250,41 @@ describe('冷中性配色色板与实心控件护栏', () => {
     expect(automations).toMatch(/missed:\s*\{\s*label:\s*"已错过",\s*color:\s*"var\(--warning\)"\s*\}/)
     expect(automations).toMatch(/timeout:\s*\{\s*label:\s*"超时",\s*color:\s*"var\(--warning\)"\s*\}/)
   })
+
+  test('.seg 分段控件具备冷中性浅/深样式规则且位于 .automation-tabs 之前', () => {
+    const css = readStyles()
+
+    const segIndex = css.indexOf('\n.seg {')
+    const automationTabsIndex = css.indexOf('\n.automation-tabs {')
+    expect(segIndex).toBeGreaterThan(-1)
+    expect(automationTabsIndex).toBeGreaterThan(segIndex)
+
+    const seg = extractBlock(css, /(?:^|\n)\.seg\s*\{([^}]*)\}/)
+    expect(seg).toMatch(/display:\s*flex;/)
+    expect(seg).toMatch(/gap:\s*2px;/)
+    expect(seg).toMatch(/background:\s*color-mix\(in srgb, var\(--text\) 6%, transparent\);/)
+    expect(seg).toMatch(/border-radius:\s*var\(--radius-sm\);/)
+    expect(seg).toMatch(/padding:\s*2px;/)
+
+    const segButton = extractBlock(css, /(?:^|\n)\.seg button\s*\{([^}]*)\}/)
+    expect(segButton).toMatch(/appearance:\s*none;/)
+    expect(segButton).toMatch(/border:\s*0;/)
+    expect(segButton).toMatch(/color:\s*var\(--text-muted\);/)
+    expect(segButton).toMatch(/background:\s*transparent;/)
+    expect(segButton).toMatch(/white-space:\s*nowrap;/)
+
+    const segButtonHover = extractBlock(css, /(?:^|\n)\.seg button:hover:not\(\.on\)\s*\{([^}]*)\}/)
+    expect(segButtonHover).toMatch(/color:\s*var\(--text\);/)
+
+    const segButtonOn = extractBlock(css, /(?:^|\n)\.seg button\.on\s*\{([^}]*)\}/)
+    expect(segButtonOn).toMatch(/background:\s*var\(--accent-fill\);/)
+    expect(segButtonOn).toMatch(/color:\s*#fff;/i)
+    expect(segButtonOn).not.toMatch(/var\(--accent\);/)
+
+    const segButtonOnHover = extractBlock(css, /(?:^|\n)\.seg button\.on:hover\s*\{([^}]*)\}/)
+    expect(segButtonOnHover).toMatch(/background:\s*var\(--accent-fill-hover\);/)
+
+    const segButtonFocus = extractBlock(css, /(?:^|\n)\.seg button:focus-visible\s*\{([^}]*)\}/)
+    expect(segButtonFocus).toMatch(/outline:\s*2px solid var\(--accent\);/)
+  })
 })
