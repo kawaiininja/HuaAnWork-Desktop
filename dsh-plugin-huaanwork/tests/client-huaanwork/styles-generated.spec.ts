@@ -243,4 +243,11 @@ describe('冷中性配色色板与实心控件护栏', () => {
     )
     expect(extractBlock(css, /\.subagent-run-dot\s*\{([^}]*)\}/)).toMatch(/background:\s*var\(--accent\);/)
   })
+
+  test('AutomationsView 的 missed / timeout 使用独立警示色 var(--warning)，不复用审批琥珀且无硬编码 #B45309', () => {
+    const automations = readFileSync(join(stylesDir, 'AutomationsView.tsx'), 'utf8')
+    expect(automations).not.toContain('#B45309')
+    expect(automations).toMatch(/missed:\s*\{\s*label:\s*"已错过",\s*color:\s*"var\(--warning\)"\s*\}/)
+    expect(automations).toMatch(/timeout:\s*\{\s*label:\s*"超时",\s*color:\s*"var\(--warning\)"\s*\}/)
+  })
 })
