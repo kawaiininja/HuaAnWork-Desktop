@@ -56,4 +56,34 @@ describe('Desktop early-boot recovery injection', () => {
     expect(DESKTOP_BOOT_RECOVERY_STYLE).toContain(':focus-visible')
     expect(DESKTOP_BOOT_RECOVERY_STYLE).toContain('prefers-color-scheme: dark')
   })
+
+  it('aligns light/dark fallback tokens to the cool-neutral palette while preserving --dsw-alias-* precedence', () => {
+    expect(DESKTOP_BOOT_RECOVERY_STYLE).not.toContain('--dsh-boot-label-secondary')
+    expect(DESKTOP_BOOT_RECOVERY_STYLE).not.toContain('--dsh-boot-brand')
+    expect(DESKTOP_BOOT_RECOVERY_STYLE).not.toContain('#5b8def')
+    expect(DESKTOP_BOOT_RECOVERY_STYLE).toContain('outline: 2px solid var(--dsh-recovery-focus-ring);')
+
+    expect(DESKTOP_BOOT_RECOVERY_STYLE).toContain('--dsh-recovery-muted: var(--dsw-alias-label-secondary, #5C6168);')
+    expect(DESKTOP_BOOT_RECOVERY_STYLE).toContain('--dsh-recovery-primary-bg: var(--dsw-alias-button-primary-fill, #3A4ED0);')
+    expect(DESKTOP_BOOT_RECOVERY_STYLE).toContain('--dsh-recovery-primary-hover: var(--dsw-alias-button-primary-hover, #2C3DA8);')
+    expect(DESKTOP_BOOT_RECOVERY_STYLE).toContain('--dsh-recovery-primary-fg: var(--dsw-alias-label-primary-foreground, #FFFFFF);')
+    expect(DESKTOP_BOOT_RECOVERY_STYLE).toContain('--dsh-recovery-focus-ring: var(--dsw-alias-brand-primary, #3A4ED0);')
+
+    const darkAttrBlock = /body\[data-ds-dark-theme\] \[data-dsh-desktop-recovery\]\s*\{([^}]*)\}/.exec(
+      DESKTOP_BOOT_RECOVERY_STYLE,
+    )?.[1]
+    const darkMediaBlock = /@media \(prefers-color-scheme: dark\)\s*\{\s*\[data-dsh-desktop-recovery\]\s*\{([^}]*)\}/.exec(
+      DESKTOP_BOOT_RECOVERY_STYLE,
+    )?.[1]
+    expect(darkAttrBlock).toBeDefined()
+    expect(darkMediaBlock).toBeDefined()
+
+    for (const block of [darkAttrBlock!, darkMediaBlock!]) {
+      expect(block).toContain('--dsh-recovery-muted: var(--dsw-alias-label-secondary, #A0A0A6);')
+      expect(block).toContain('--dsh-recovery-primary-bg: var(--dsw-alias-button-primary-fill, #4F63E8);')
+      expect(block).toContain('--dsh-recovery-primary-hover: var(--dsw-alias-button-primary-hover, #4356D6);')
+      expect(block).toContain('--dsh-recovery-primary-fg: var(--dsw-alias-label-primary-foreground, #FFFFFF);')
+      expect(block).toContain('--dsh-recovery-focus-ring: var(--dsw-alias-brand-primary, #8B9BFF);')
+    }
+  })
 })
