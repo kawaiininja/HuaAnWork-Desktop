@@ -138,7 +138,7 @@ function SessionDetailRow({ record }: { record: SessionDetailRecord }) {
     );
   }
   if (record.kind === "thinking") {
-    return <ThinkingPanel thought={record.text} hasAssistantText={true} interrupted={false} historical />;
+    return <ThinkingPanel thought={record.text} live={false} interrupted={false} historical />;
   }
   if (record.kind === "tool-call") {
     const label = toolArgumentLabel(record);

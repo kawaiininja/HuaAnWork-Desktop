@@ -182,10 +182,10 @@ import { currentSnapshotRoundKey, shouldApplyTodoEvent } from "./logic/todoProje
 import { selectProgressPanelModel } from "./logic/progressPanel.ts";
 import { needsSubtaskOnSend, subtaskNameFromMessage, subtaskRenamesFromTitles } from "./logic/subtaskLogic.ts";
 import {
-  hasAssistantTextAfter,
   interruptTurnItems,
   nextThinkingSteps,
   resolveThinking,
+  resolveThinkingLiveById,
   shouldRenderThinking,
   thinkingStepsText,
   withThinkingToggle,
@@ -372,7 +372,7 @@ export type ChatItem =
       /** 宿主应答 `started: false`，或排队项出队失败/被取消：这条消息没有开启回合。 */
       notStarted?: boolean;
     }
-  | { id: number; kind: "assistant"; text: string; interrupted?: boolean; userToggled?: "expand" | "collapse"; roundKey?: number }
+  | { id: number; kind: "assistant"; text: string; interrupted?: boolean; historical?: boolean; userToggled?: "expand" | "collapse"; roundKey?: number }
   | { id: number; kind: "thinking"; thought: string; interrupted: boolean; historical?: boolean; steps?: ThinkingSteps; userToggled?: "expand" | "collapse"; roundKey?: number }
   | { id: number; kind: "tool"; card: ToolCard; panelToggled?: "expand" | "collapse" }
   | { id: number; kind: "todo"; todos: TodoEntry[]; roundKey?: number; clientMessageId?: string }
@@ -1293,10 +1293,14 @@ export default function App() {
     sidecarDead,
     ready,
   ]);
-  /** 运行卡不进入内容视图,下标会与 `items` 错位;思考收尾判断按 id 取内容视图下标。 */
-  const contentIndexById = useMemo(
-    () => new Map(contentView.map((entry, index) => [entry.id, index] as const)),
-    [contentView],
+  const thinkingLiveById = useMemo(
+    () => resolveThinkingLiveById({
+      items,
+      turnFinalByUserId: activeChat.turnFinalByUserId,
+      turnFinalWithoutUser: activeChat.turnFinalWithoutUser,
+      connectionLost: sidecarDead,
+    }),
+    [items, activeChat.turnFinalByUserId, activeChat.turnFinalWithoutUser, sidecarDead],
   );
   /** 运行卡的渲染输入:共享 now 驱动全部卡片,UI 展开/确认/错误按 runId 另存。 */
   const subagentChat: SubagentChatView = {
@@ -4610,7 +4614,7 @@ export default function App() {
       if (item.kind === "thinking") {
         return { id: allocId(), kind: "thinking", thought: item.text, interrupted: false, historical: true, ...(item.roundKey === undefined ? {} : { roundKey: item.roundKey }) };
       }
-      if (item.kind === "assistant") return { id: allocId(), kind: "assistant", text: item.text, ...(item.roundKey === undefined ? {} : { roundKey: item.roundKey }) };
+      if (item.kind === "assistant") return { id: allocId(), kind: "assistant", text: item.text, historical: true, ...(item.roundKey === undefined ? {} : { roundKey: item.roundKey }) };
       return { id: allocId(), kind: "note", text: item.text };
     });
   }
@@ -5212,9 +5216,9 @@ export default function App() {
                       onSkillCancel={() => void send("取消")}
                       onSkillGoToMine={openMySkills}
                       reasoning={row.item.kind === "assistant" ? (thinkingBefore(items, row.index)?.thought ?? "") : ""}
-                      hasAssistantText={
-                        row.item.kind === "thinking"
-                          ? hasAssistantTextAfter(contentView, contentIndexById.get(row.item.id) ?? -1)
+                      live={
+                        row.item.kind === "thinking" || row.item.kind === "assistant"
+                          ? thinkingLiveById.get(row.item.id) === true
                           : false
                       }
                     />
@@ -6493,15 +6497,13 @@ function withoutKey<T>(record: Record<string, T>, key: string): Record<string, T
 }
 
 /**
- * 回合核对与思考折叠用的对话内容视图：结果附件是折叠后的 JSON 渲染项，
+ * 回合核对用的对话内容视图：结果附件是折叠后的 JSON 渲染项，
  * 在内容视图里等价于一整段助手正文（同 id、同位置，正文取 sourceText）。
- * 创建确认卡与技能确认/成功卡映射成空 note——它们不参与文件/命令核对，也不结束思考；
+ * 创建确认卡与技能确认/成功卡映射成空 note——它们不参与文件/命令核对；
  * 用占位而不是删除，是为了让其余条目的相对顺序与 `thinkingBefore` 的 items 下标保持稳定。
- * 子代理运行卡没有内容和回合语义，直接从内容视图里剔除；`hasAssistantTextAfter`
- * 因此改用 id 映射后的内容视图下标（见调用方），不能再直接用 `items` 下标。
+ * 子代理运行卡没有内容和回合语义，直接从内容视图里剔除。
  *
- * 这直接决定思考面板的收尾状态：`hasAssistantTextAfter` 只认 assistant，
- * 若附件映射成空 note，运行结束后那条思考仍会展开并显示「进行中」。
+ * 思考收尾由 resolveThinkingContext 扫原始 items 判定（规格 §4.3）；内容视图仍供回合核对与 step 看板投影使用。
  * 回合核对只读 user / tool / plan-review，不读 assistant，因此不受影响。
  */
 function contentItems(items: readonly ChatItem[]): ContentChatItem[] {
@@ -6603,7 +6605,7 @@ function ChatRow({
   onOpenArtifact,
   onRetryArtifact,
   reasoning = "",
-  hasAssistantText = false,
+  live = false,
 }: {
   item: Exclude<ChatItem, { kind: "tool" }>;
   blocked: boolean;
@@ -6627,7 +6629,7 @@ function ChatRow({
   /** 技能成功卡：只有点击才切到“我的技能”。 */
   onSkillGoToMine?: () => void;
   reasoning?: string;
-  hasAssistantText?: boolean;
+  live?: boolean;
 }) {
   if (item.kind === "expert-team-run") {
     // 卡片只读团队 reducer 投影;运行已离开投影时容忍空卡,同 teamRunId 重现也不会重复插入。
@@ -6700,7 +6702,7 @@ function ChatRow({
     return (
       <ThinkingPanel
         thought={item.thought}
-        hasAssistantText={hasAssistantText}
+        live={live}
         interrupted={item.interrupted}
         historical={item.historical === true}
         userToggled={item.userToggled ?? null}
@@ -6719,8 +6721,9 @@ function ChatRow({
         {shouldRenderThinking(panelThought) ? (
           <ThinkingPanel
             thought={panelThought}
-            hasAssistantText={answerReady}
+            live={live}
             interrupted={item.interrupted === true}
+            historical={item.historical === true}
             userToggled={item.userToggled ?? null}
             onToggle={onThinkingToggle ? (next) => onThinkingToggle(item.id, next) : undefined}
           />
