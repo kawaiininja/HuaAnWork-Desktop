@@ -19,6 +19,7 @@
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
   --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
   --color-primary-foreground: var(--primary-foreground);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--foreground);
@@ -34,6 +35,7 @@ body:has(.dshDesktopOnboardingContent) {
   --card: var(--dsw-alias-bg-layer-1);
   --popover: var(--dsw-alias-bg-layer-1);
   --primary: var(--dsw-alias-button-primary-fill);
+  --primary-hover: var(--dsw-alias-button-primary-hover, var(--dsw-alias-button-primary-fill));
   --primary-foreground: var(--dsw-alias-label-primary-foreground);
   --secondary: var(--dsw-alias-interactive-bg-active);
   --muted: var(--dsw-alias-bg-layer-2);

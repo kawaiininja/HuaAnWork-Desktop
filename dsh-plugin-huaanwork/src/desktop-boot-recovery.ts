@@ -17,10 +17,11 @@ export const DESKTOP_TERMINAL_OPEN_REQUEST = DESKTOP_RECOVERY_RESTART_REQUEST
 /** Minimal presentation for the early-boot recovery guidance and action. */
 export const DESKTOP_BOOT_RECOVERY_STYLE = `
 [data-dsh-desktop-recovery] {
-  --dsh-recovery-muted: var(--dsw-alias-label-secondary, var(--dsh-boot-label-secondary, #61666b));
-  --dsh-recovery-primary-bg: var(--dsw-alias-button-primary-fill, var(--dsh-boot-brand, #0f1115));
-  --dsh-recovery-primary-hover: var(--dsw-alias-button-primary-hover, #303238);
-  --dsh-recovery-primary-fg: var(--dsw-alias-label-primary-foreground, #fff);
+  --dsh-recovery-muted: var(--dsw-alias-label-secondary, #5C6168);
+  --dsh-recovery-primary-bg: var(--dsw-alias-button-primary-fill, #3A4ED0);
+  --dsh-recovery-primary-hover: var(--dsw-alias-button-primary-hover, #2C3DA8);
+  --dsh-recovery-primary-fg: var(--dsw-alias-label-primary-foreground, #FFFFFF);
+  --dsh-recovery-focus-ring: var(--dsw-alias-brand-primary, #3A4ED0);
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -50,7 +51,7 @@ export const DESKTOP_BOOT_RECOVERY_STYLE = `
   background: var(--dsh-recovery-primary-hover);
 }
 [data-dsh-desktop-recovery] button:focus-visible {
-  outline: 2px solid #5b8def;
+  outline: 2px solid var(--dsh-recovery-focus-ring);
   outline-offset: 2px;
 }
 [data-dsh-desktop-recovery] button:disabled {
@@ -58,17 +59,19 @@ export const DESKTOP_BOOT_RECOVERY_STYLE = `
   opacity: 0.52;
 }
 body[data-ds-dark-theme] [data-dsh-desktop-recovery] {
-  --dsh-recovery-muted: #cfd3d6;
-  --dsh-recovery-primary-bg: #f9fafb;
-  --dsh-recovery-primary-hover: #dfe3e6;
-  --dsh-recovery-primary-fg: #151517;
+  --dsh-recovery-muted: var(--dsw-alias-label-secondary, #A0A0A6);
+  --dsh-recovery-primary-bg: var(--dsw-alias-button-primary-fill, #4F63E8);
+  --dsh-recovery-primary-hover: var(--dsw-alias-button-primary-hover, #4356D6);
+  --dsh-recovery-primary-fg: var(--dsw-alias-label-primary-foreground, #FFFFFF);
+  --dsh-recovery-focus-ring: var(--dsw-alias-brand-primary, #8B9BFF);
 }
 @media (prefers-color-scheme: dark) {
   [data-dsh-desktop-recovery] {
-    --dsh-recovery-muted: #cfd3d6;
-    --dsh-recovery-primary-bg: #f9fafb;
-    --dsh-recovery-primary-hover: #dfe3e6;
-    --dsh-recovery-primary-fg: #151517;
+    --dsh-recovery-muted: var(--dsw-alias-label-secondary, #A0A0A6);
+    --dsh-recovery-primary-bg: var(--dsw-alias-button-primary-fill, #4F63E8);
+    --dsh-recovery-primary-hover: var(--dsw-alias-button-primary-hover, #4356D6);
+    --dsh-recovery-primary-fg: var(--dsw-alias-label-primary-foreground, #FFFFFF);
+    --dsh-recovery-focus-ring: var(--dsw-alias-brand-primary, #8B9BFF);
   }
 }
 @media (max-width: 520px) {

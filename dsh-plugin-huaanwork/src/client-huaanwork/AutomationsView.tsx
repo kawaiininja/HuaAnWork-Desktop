@@ -91,8 +91,8 @@ type RunStatus = NonNullable<RunSummary["status"]>;
 const RUN_STATUS_META: Record<RunStatus, { label: string; className?: "ok" | "err"; color?: string }> = {
   ok: { label: "成功", className: "ok" },
   error: { label: "失败", className: "err" },
-  missed: { label: "已错过", color: "#B45309" },
-  timeout: { label: "超时", color: "#B45309" },
+  missed: { label: "已错过", color: "var(--warning)" },
+  timeout: { label: "超时", color: "var(--warning)" },
   cancelled: { label: "已取消", color: "var(--text-muted)" },
 };
 

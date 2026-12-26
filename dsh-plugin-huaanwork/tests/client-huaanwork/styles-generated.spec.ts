@@ -97,3 +97,194 @@ describe('插件市场响应式网格与开关焦点环', () => {
     expect(css).toMatch(/\.market-sources \.banner:has\(> button\)/)
   })
 })
+
+function parseVars(block: string): Record<string, string> {
+  const vars: Record<string, string> = {}
+  for (const match of block.matchAll(/(--[a-z-]+):\s*([^;]+);/g)) {
+    vars[match[1]!] = match[2]!.trim()
+  }
+  return vars
+}
+
+function extractBlock(css: string, pattern: RegExp): string {
+  const match = pattern.exec(css)
+  expect(match?.[1], `missing CSS block for ${pattern}`).toBeDefined()
+  return match![1]!
+}
+
+const EXPECTED_LIGHT_PALETTE: Record<string, string> = {
+  '--bg': '#FCFCFC',
+  '--surface': '#FFFFFF',
+  '--sidebar-bg': '#F3F3F3',
+  '--text': '#18181B',
+  '--text-muted': '#5C6168',
+  '--text-faint': '#666B73',
+  '--border': '#E6E6E8',
+  '--border-strong': '#D4D4D8',
+  '--accent': '#3A4ED0',
+  '--accent-fill': '#3A4ED0',
+  '--accent-fill-hover': '#2C3DA8',
+  '--accent-soft': '#EEF1FC',
+  '--accent-ink': '#2C3DA8',
+  '--approval': '#8A5A10',
+  '--approval-fill': '#8A5A10',
+  '--approval-bg': '#FBF6EA',
+  '--approval-border': '#E8D7B0',
+  '--success': '#1F7A4D',
+  '--error': '#B3382C',
+  '--error-fill': '#B3382C',
+  '--error-bg': '#FDECEC',
+  '--warning': '#C2410C',
+  '--switch-knob': '#FFFFFF',
+  '--shadow-card': '0 1px 2px rgba(24, 24, 27, 0.04), 0 4px 16px rgba(24, 24, 27, 0.05)',
+  '--shadow-hover': '0 1px 3px rgba(24, 24, 27, 0.06), 0 6px 24px rgba(24, 24, 27, 0.08)',
+  '--shadow-pop': '0 2px 6px rgba(24, 24, 27, 0.06), 0 12px 40px rgba(24, 24, 27, 0.1)',
+}
+
+const EXPECTED_DARK_PALETTE: Record<string, string> = {
+  '--bg': '#181818',
+  '--surface': '#1F1F1F',
+  '--sidebar-bg': '#141414',
+  '--text': '#E8E8EA',
+  '--text-muted': '#A0A0A6',
+  '--text-faint': '#8E8F98',
+  '--border': '#2C2C2C',
+  '--border-strong': '#3A3A3A',
+  '--accent': '#8B9BFF',
+  '--accent-fill': '#4F63E8',
+  '--accent-fill-hover': '#4356D6',
+  '--accent-soft': '#23283A',
+  '--accent-ink': '#C8CDFF',
+  '--approval': '#D9A441',
+  '--approval-fill': '#9A6610',
+  '--approval-bg': '#2A2415',
+  '--approval-border': '#453A1E',
+  '--success': '#5FBE85',
+  '--error': '#EB7D70',
+  '--error-fill': '#C53E31',
+  '--error-bg': '#33201D',
+  '--warning': '#FB923C',
+  '--switch-knob': '#E8E8EA',
+  '--shadow-card': '0 1px 2px rgba(0, 0, 0, 0.2), 0 4px 16px rgba(0, 0, 0, 0.25)',
+  '--shadow-hover': '0 1px 3px rgba(0, 0, 0, 0.25), 0 6px 24px rgba(0, 0, 0, 0.32)',
+  '--shadow-pop': '0 2px 6px rgba(0, 0, 0, 0.3), 0 12px 40px rgba(0, 0, 0, 0.4)',
+}
+
+describe('冷中性配色色板与实心控件护栏', () => {
+  test('四处主题块 token 完整同步，无暖黄纸面或旧阴影残余', () => {
+    const css = readStyles()
+    const rootVars = parseVars(extractBlock(css, /(?:^|\n):root\s*\{([^}]*)\}/))
+    const lightVars = parseVars(extractBlock(css, /html\[data-theme="light"\]\s*\{([^}]*)\}/))
+    const darkMediaVars = parseVars(
+      extractBlock(css, /@media \(prefers-color-scheme: dark\)\s*\{\s*:root:not\(\[data-theme\]\)\s*\{([^}]*)\}/),
+    )
+    const darkVars = parseVars(extractBlock(css, /html\[data-theme="dark"\]\s*\{([^}]*)\}/))
+
+    const rootPaletteSubset = Object.fromEntries(
+      Object.keys(EXPECTED_LIGHT_PALETTE).map((key) => [key, rootVars[key]]),
+    )
+    expect(rootPaletteSubset).toEqual(EXPECTED_LIGHT_PALETTE)
+    expect(lightVars).toEqual(EXPECTED_LIGHT_PALETTE)
+    expect(darkMediaVars).toEqual(EXPECTED_DARK_PALETTE)
+    expect(darkVars).toEqual(EXPECTED_DARK_PALETTE)
+
+    expect(css).not.toContain('#FAFAF8')
+    expect(css).not.toContain('#F4F3EF')
+    expect(css).not.toContain('rgba(27, 27, 31,')
+    expect(css).not.toContain('纸面工作台')
+  })
+
+  test('实心强调/语义按钮、开关滑块与渐变头像使用填充 token，非文字指示器与 .btn-dark 保持原位', () => {
+    const css = readStyles()
+
+    expect(extractBlock(css, /\.btn\.primary\s*\{([^}]*)\}/)).toMatch(/background:\s*var\(--accent-fill\);/)
+    expect(extractBlock(css, /\.btn\.primary:hover\s*\{([^}]*)\}/)).toMatch(/background:\s*var\(--accent-fill-hover\);/)
+    expect(extractBlock(css, /\.send\s*\{([^}]*)\}/)).toMatch(/background:\s*var\(--accent-fill\);/)
+    expect(extractBlock(css, /\.send:hover:not\(:disabled\)\s*\{([^}]*)\}/)).toMatch(/background:\s*var\(--accent-fill-hover\);/)
+    expect(extractBlock(css, /\.auth-gate button\[type="submit"\]\s*\{([^}]*)\}/)).toMatch(/background:\s*var\(--accent-fill\);/)
+    expect(extractBlock(css, /\.auth-gate button\[type="submit"\]:hover:not\(:disabled\)\s*\{([^}]*)\}/)).toMatch(
+      /background:\s*var\(--accent-fill-hover\);/,
+    )
+    const authDisabled = extractBlock(css, /\.auth-gate button\[type="submit"\]:disabled\s*\{([^}]*)\}/)
+    expect(authDisabled).toMatch(/opacity:\s*0\.45;/)
+    expect(authDisabled).toMatch(/cursor:\s*default;/)
+    expect(extractBlock(css, /\.auth-sidecar\s*\{([^}]*)\}/)).toMatch(/color:\s*var\(--text-muted\);/)
+
+    const themeSegOn = extractBlock(css, /\.theme-seg button\.on\s*\{([^}]*)\}/)
+    expect(themeSegOn).toMatch(/background:\s*var\(--accent-fill\);/)
+    expect(themeSegOn).toMatch(/color:\s*#fff;/i)
+
+    expect(extractBlock(css, /\.switch \.knob\s*\{([^}]*)\}/)).toMatch(/background:\s*var\(--switch-knob\);/)
+    expect(extractBlock(css, /\.switch\.on\s*\{([^}]*)\}/)).toMatch(/background:\s*var\(--accent-fill\);/)
+    expect(extractBlock(css, /\.switch\.on \.knob\s*\{([^}]*)\}/)).toMatch(/background:\s*#FFFFFF;/i)
+    expect(extractBlock(css, /\.market-switch::before\s*\{([^}]*)\}/)).toMatch(/background:\s*var\(--switch-knob\);/)
+    expect(extractBlock(css, /\.market-switch:checked\s*\{([^}]*)\}/)).toMatch(/background:\s*var\(--accent-fill\);/)
+    expect(extractBlock(css, /\.market-switch:checked::before\s*\{([^}]*)\}/)).toMatch(/background:\s*#FFFFFF;/i)
+
+    expect(extractBlock(css, /\.btn\.approve\s*\{([^}]*)\}/)).toMatch(/background:\s*var\(--approval-fill\);/)
+    expect(extractBlock(css, /\.btn\.danger\s*\{([^}]*)\}/)).toMatch(/background:\s*var\(--error-fill\);/)
+    const sendStop = extractBlock(css, /\.send\.stop:not\(:disabled\)\s*\{([^}]*)\}/)
+    expect(sendStop).toMatch(/background:\s*var\(--error-fill\);/)
+    expect(sendStop).toMatch(/color:\s*#fff;/i)
+
+    expect(extractBlock(css, /\.user-row \.avatar\s*\{([^}]*)\}/)).toMatch(
+      /linear-gradient\(135deg,\s*var\(--accent-fill\),\s*var\(--accent-fill-hover\)\)/,
+    )
+    expect(extractBlock(css, /\.account-menu-head \.avatar\s*\{([^}]*)\}/)).toMatch(
+      /linear-gradient\(135deg,\s*var\(--accent-fill\),\s*var\(--accent-fill-hover\)\)/,
+    )
+
+    const btnDark = extractBlock(css, /\.btn-dark\s*\{([^}]*)\}/)
+    expect(btnDark).toMatch(/background:\s*var\(--text\);/)
+    expect(btnDark).toMatch(/color:\s*var\(--bg\);/)
+
+    expect(extractBlock(css, /\.progress-total-bar::-webkit-progress-value\s*\{([^}]*)\}/)).toMatch(
+      /background:\s*var\(--accent\);/,
+    )
+    expect(extractBlock(css, /\.subagent-run-dot\s*\{([^}]*)\}/)).toMatch(/background:\s*var\(--accent\);/)
+  })
+
+  test('AutomationsView 的 missed / timeout 使用独立警示色 var(--warning)，不复用审批琥珀且无硬编码 #B45309', () => {
+    const automations = readFileSync(join(stylesDir, 'AutomationsView.tsx'), 'utf8')
+    expect(automations).not.toContain('#B45309')
+    expect(automations).toMatch(/missed:\s*\{\s*label:\s*"已错过",\s*color:\s*"var\(--warning\)"\s*\}/)
+    expect(automations).toMatch(/timeout:\s*\{\s*label:\s*"超时",\s*color:\s*"var\(--warning\)"\s*\}/)
+  })
+
+  test('.seg 分段控件具备冷中性浅/深样式规则且位于 .automation-tabs 之前', () => {
+    const css = readStyles()
+
+    const segIndex = css.indexOf('\n.seg {')
+    const automationTabsIndex = css.indexOf('\n.automation-tabs {')
+    expect(segIndex).toBeGreaterThan(-1)
+    expect(automationTabsIndex).toBeGreaterThan(segIndex)
+
+    const seg = extractBlock(css, /(?:^|\n)\.seg\s*\{([^}]*)\}/)
+    expect(seg).toMatch(/display:\s*flex;/)
+    expect(seg).toMatch(/gap:\s*2px;/)
+    expect(seg).toMatch(/background:\s*color-mix\(in srgb, var\(--text\) 6%, transparent\);/)
+    expect(seg).toMatch(/border-radius:\s*var\(--radius-sm\);/)
+    expect(seg).toMatch(/padding:\s*2px;/)
+
+    const segButton = extractBlock(css, /(?:^|\n)\.seg button\s*\{([^}]*)\}/)
+    expect(segButton).toMatch(/appearance:\s*none;/)
+    expect(segButton).toMatch(/border:\s*0;/)
+    expect(segButton).toMatch(/color:\s*var\(--text-muted\);/)
+    expect(segButton).toMatch(/background:\s*transparent;/)
+    expect(segButton).toMatch(/white-space:\s*nowrap;/)
+
+    const segButtonHover = extractBlock(css, /(?:^|\n)\.seg button:hover:not\(\.on\)\s*\{([^}]*)\}/)
+    expect(segButtonHover).toMatch(/color:\s*var\(--text\);/)
+
+    const segButtonOn = extractBlock(css, /(?:^|\n)\.seg button\.on\s*\{([^}]*)\}/)
+    expect(segButtonOn).toMatch(/background:\s*var\(--accent-fill\);/)
+    expect(segButtonOn).toMatch(/color:\s*#fff;/i)
+    expect(segButtonOn).not.toMatch(/var\(--accent\);/)
+
+    const segButtonOnHover = extractBlock(css, /(?:^|\n)\.seg button\.on:hover\s*\{([^}]*)\}/)
+    expect(segButtonOnHover).toMatch(/background:\s*var\(--accent-fill-hover\);/)
+
+    const segButtonFocus = extractBlock(css, /(?:^|\n)\.seg button:focus-visible\s*\{([^}]*)\}/)
+    expect(segButtonFocus).toMatch(/outline:\s*2px solid var\(--accent\);/)
+  })
+})

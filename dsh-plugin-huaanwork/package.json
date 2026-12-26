@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-huaanwork",
-  "version": "1.0.2",
+  "version": "1.0.7",
   "description": "HuaAnWork: a local code-agent desktop app composed as a DeepSeek Harness Cordis plugin",
   "license": "MIT",
   "publishConfig": {
