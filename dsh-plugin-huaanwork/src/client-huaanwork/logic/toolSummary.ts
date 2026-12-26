@@ -243,3 +243,266 @@ export function extractToolSummaryFields(name: string, rawArguments: unknown, co
   }
   return Object.keys(fields).length > 0 ? fields : undefined;
 }
+
+export type ToolCallSummary = {
+  verb: string;
+  primary?: string;
+  secondary?: string;
+  text: string;
+  title?: string;
+  category: ToolCategory;
+};
+
+export const STATUS_TEXT: Record<ToolStatus, string> = {
+  running: "运行中", done: "完成", failed: "失败",
+  interrupted: "已中断", unconfirmed: "状态未确认", resultMissing: "结果未记录",
+};
+
+export const PANEL_TEXT: Record<ToolStatus, string> = {
+  running: "执行中", done: "已完成", failed: "含失败调用",
+  interrupted: "已中断", unconfirmed: "状态未确认", resultMissing: "结果未记录",
+};
+
+export const ANNOUNCEMENT_TEXT: Record<ToolStatus, string> = {
+  running: "工具执行中", done: "工具已完成", failed: "工具含失败调用",
+  interrupted: "工具已中断", unconfirmed: "工具状态未确认", resultMissing: "工具结果未记录",
+};
+
+const BOARD_PREFIX: Record<ToolStatus, string> = {
+  running: "", done: "", failed: "含失败", interrupted: "已中断",
+  unconfirmed: "状态未确认", resultMissing: "结果未记录",
+};
+
+function capText(text: string): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length <= TOOL_LABEL_MAX_CHARS ? flat : `${flat.slice(0, TOOL_LABEL_MAX_CHARS)}…`;
+}
+
+function assemble(verb: string, primary: string | undefined, secondary: string | undefined): string {
+  const head = primary === undefined ? verb : `${verb} ${primary}`;
+  return capText(secondary === undefined ? head : `${head} · ${secondary}`);
+}
+
+/** 缺字段/未识别工具回退：工具名放 secondary（弱化展示且自然产出 `${verb} · ${name}`，规格 §5.3）。 */
+function fallbackSummary(verb: string, name: string, category: ToolCategory): ToolCallSummary {
+  return { verb, secondary: name, text: assemble(verb, undefined, name), category };
+}
+
+function simple(verb: string, category: ToolCategory, target: string | undefined, fallbackVerb: string | undefined, name: string): ToolCallSummary {
+  if (target !== undefined) {
+    return { verb, primary: target, text: assemble(verb, target, undefined), category };
+  }
+  if (fallbackVerb !== undefined) {
+    return fallbackSummary(fallbackVerb, name, category);
+  }
+  return { verb, text: assemble(verb, undefined, undefined), category };
+}
+
+function displayPathOf(rawPath: string, cwd: string | undefined, home: string | undefined): string {
+  const relative = relativizeDisplayPath(rawPath, cwd);
+  return home === undefined ? relative : abbreviateHomeDisplayPath(relative, home);
+}
+
+function pathSummary(
+  verb: string,
+  category: ToolCategory,
+  rawPath: string | undefined,
+  fallbackVerb: string,
+  name: string,
+  cwd: string | undefined,
+  home: string | undefined,
+): ToolCallSummary {
+  if (rawPath === undefined) {
+    return fallbackSummary(fallbackVerb, name, category);
+  }
+  const displayPath = displayPathOf(rawPath, cwd, home);
+  const { directory, name: fileName } = splitDisplayPath(displayPath);
+  const dir = directory.replace(/[/\\]$/, "");
+  const primary = fileName || displayPath;
+  // 目录条目（name 为空）primary 已含完整 displayPath，抑制冗余 secondary（避免「读取 src/ · src」）。
+  const secondary = fileName === "" ? undefined : (dir || undefined);
+  return {
+    verb,
+    primary,
+    ...(secondary === undefined ? {} : { secondary }),
+    text: assemble(verb, primary, secondary),
+    title: rawPath,
+    category,
+  };
+}
+
+const CATEGORY_ORDER: ReadonlyArray<{ category: ToolCategory; label: (n: number) => string }> = [
+  { category: "read", label: (n) => `读取 ${n} 个文件` },
+  { category: "search", label: (n) => `搜索 ${n} 次` },
+  { category: "edit", label: (n) => `修改 ${n} 个文件` },
+  { category: "command", label: (n) => `运行 ${n} 条命令` },
+  { category: "knowledge", label: (n) => `知识库 ${n} 次` },
+  { category: "git", label: (n) => `Git 操作 ${n} 次` },
+  { category: "web", label: (n) => `网页 ${n} 次` },
+  { category: "other", label: (n) => `其他 ${n} 项` },
+];
+
+export function aggregateCategoryCounts(tools: readonly { summary: ToolCallSummary }[]): string {
+  const counts = new Map<ToolCategory, number>();
+  for (const tool of tools) counts.set(tool.summary.category, (counts.get(tool.summary.category) ?? 0) + 1);
+  return CATEGORY_ORDER.flatMap(({ category, label }) => {
+    const n = counts.get(category) ?? 0;
+    return n > 0 ? [label(n)] : [];
+  }).join("，");
+}
+
+export function toolBoardTitle(panel: {
+  count: number;
+  status: ToolStatus;
+  tools: readonly { status: ToolStatus; summary: ToolCallSummary }[];
+}): string {
+  if (panel.count === 1) {
+    const first = panel.tools[0];
+    if (first === undefined) return PANEL_TEXT[panel.status];
+    return panel.status === "running" || panel.status === "done" ? first.summary.text : `${STATUS_TEXT[panel.status]} · ${first.summary.text}`;
+  }
+  if (panel.status === "running") {
+    if (panel.tools.length === 0) return PANEL_TEXT.running;
+    const lastRunning = [...panel.tools].reverse().find((tool) => tool.status === "running");
+    const ended = panel.tools.filter((tool) => tool.status !== "running").length;
+    return `${lastRunning?.summary.text ?? PANEL_TEXT.running}（${ended}/${panel.tools.length}）`;
+  }
+  const aggregate = aggregateCategoryCounts(panel.tools);
+  if (!aggregate) return PANEL_TEXT[panel.status];
+  const prefix = BOARD_PREFIX[panel.status];
+  return prefix ? `${prefix} · ${aggregate}` : aggregate;
+}
+
+export function toolCallSummary(input: {
+  name: string;
+  args?: string;
+  command?: string;
+  summaryFields?: ToolSummaryFields;
+  cwd?: string;
+  home?: string;
+}): ToolCallSummary {
+  const { name, cwd, home } = input;
+  if (name === RESULT_PRESENT_TOOL) return fallbackSummary("执行工具", name, "other");
+  const fields = input.summaryFields ?? extractToolSummaryFields(name, parseToolArguments(input.args), input.command);
+  const target = fields?.target;
+  const secondaryRaw = fields?.secondary;
+  const withSecondary = (verb: string, primary: string, category: ToolCategory, title?: string): ToolCallSummary => {
+    const secondary = secondaryRaw === undefined ? undefined : displayPathOf(secondaryRaw, cwd, home) || undefined;
+    return {
+      verb,
+      primary,
+      ...(secondary === undefined ? {} : { secondary }),
+      text: assemble(verb, primary, secondary),
+      ...(title === undefined ? {} : { title }),
+      category,
+    };
+  };
+  switch (name) {
+    case "read":
+    case "read_file":
+      return pathSummary("读取", "read", fields?.path, "读取文件", name, cwd, home);
+    case "str_replace_editor":
+      return fields?.subcommand === "view"
+        ? pathSummary("读取", "read", fields?.path, "读取文件", name, cwd, home)
+        : pathSummary("修改", "edit", fields?.path, "修改文件", name, cwd, home);
+    case "edit":
+    case "write":
+      return pathSummary("修改", "edit", fields?.path, "修改文件", name, cwd, home);
+    case "glob":
+    case "grep":
+      return target === undefined
+        ? fallbackSummary("搜索内容", name, "search")
+        : withSecondary("搜索", target, "search");
+    case "bash":
+    case "pwsh":
+      return simple("运行", "command", target, "运行命令", name);
+    case "web_fetch":
+      return target === undefined
+        ? fallbackSummary("读取网页", name, "web")
+        : { verb: "读取网页", primary: target, text: assemble("读取网页", target, undefined), title: target, category: "web" };
+    case "screenshot":
+      return target === undefined
+        ? fallbackSummary("获取截图", name, "web")
+        : { verb: "获取截图", primary: target, text: assemble("获取截图", target, undefined), title: target, category: "web" };
+    case "kb_search":
+      return simple("检索知识库", "knowledge", target, undefined, name);
+    case "kb_list_docs":
+      return simple("列出知识库文档", "knowledge", target, undefined, name);
+    case "kb_read_chunk": {
+      const docId = secondaryRaw;
+      if (fields?.ordinal !== undefined && docId !== undefined) {
+        const primary = `第 ${fields.ordinal + 1} 片`;
+        return { verb: "读取知识切片", primary, secondary: docId, text: assemble("读取知识切片", primary, docId), category: "knowledge" };
+      }
+      if (docId !== undefined) return { verb: "读取知识切片", primary: docId, text: assemble("读取知识切片", docId, undefined), category: "knowledge" };
+      return { verb: "读取知识库切片", text: "读取知识库切片", category: "knowledge" };
+    }
+    case "kb_read_wiki":
+      return simple("读取知识视图", "knowledge", target, undefined, name);
+    case "git_status":
+      return { verb: "查看 Git 状态", text: "查看 Git 状态", category: "git" };
+    case "git_diff":
+      return fields?.path === undefined
+        ? { verb: "查看 Git 差异", text: "查看 Git 差异", category: "git" }
+        : pathSummary("查看 Git 差异", "git", fields.path, "查看 Git 差异", name, cwd, home);
+    case "git_branch":
+      return target === undefined
+        ? { verb: "列出 Git 分支", text: "列出 Git 分支", category: "git" }
+        : simple("创建 Git 分支", "git", target, undefined, name);
+    case "git_checkout":
+      return simple("切换 Git 引用", "git", target, "切换 Git 引用", name);
+    case "git_commit":
+      return simple("提交 Git 变更", "git", target, "提交 Git 变更", name);
+    case "git_push":
+      return simple("推送 Git 分支", "git", target, undefined, name);
+    case "skill":
+      return simple("执行技能", "other", target, undefined, name);
+    case "subagent":
+      return simple("调用子代理", "other", target, undefined, name);
+    case "expert_team_dispatch":
+      return target === undefined
+        ? { verb: "派发专家团任务", text: "派发专家团任务", category: "other" }
+        : simple("派发专家团", "other", target, undefined, name);
+    case "call_host_tool":
+      return simple("调用宿主工具", "other", target, undefined, name);
+    case "propose_plan":
+      return simple("拟定计划", "other", target, undefined, name);
+    case "exit_plan_mode":
+      return { verb: "提交计划评审", text: "提交计划评审", category: "other" };
+    case "request_input":
+      return simple("请求补充信息", "other", target, undefined, name);
+    case "get_goal":
+      return simple("查询目标", "other", target, undefined, name);
+    case "create_goal":
+      return simple("创建目标", "other", target, undefined, name);
+    case "update_goal":
+      return simple("更新目标", "other", target, undefined, name);
+    case "todo_write":
+      return { verb: "更新待办", text: "更新待办", category: "other" };
+    case "agent_propose":
+      return simple("起草智能体", "other", target, undefined, name);
+    case "agent_commit":
+      return simple("保存智能体", "other", target, undefined, name);
+    case "agent_http":
+      return target === undefined
+        ? { verb: "请求智能体接口", text: "请求智能体接口", category: "other" }
+        : { verb: "请求智能体接口", primary: target, text: assemble("请求智能体接口", target, undefined), title: target, category: "other" };
+    case "agent_skill_run":
+      return simple("运行智能体技能", "other", target, undefined, name);
+    case "skill_propose":
+      return simple("起草技能", "other", target, undefined, name);
+    case "skill_commit":
+      return simple("保存技能", "other", target, undefined, name);
+    default: {
+      if (name.startsWith("mcp__")) {
+        const parts = name.split("__");
+        const server = parts[1];
+        const tool = parts[2];
+        if (parts.length === 3 && server && tool) {
+          return { verb: "调用", primary: server, secondary: tool, text: assemble("调用", server, tool), category: "other" };
+        }
+      }
+      return fallbackSummary("执行工具", name, "other");
+    }
+  }
+}
