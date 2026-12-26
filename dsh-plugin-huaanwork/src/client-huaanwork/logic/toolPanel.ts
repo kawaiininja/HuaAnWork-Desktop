@@ -31,7 +31,7 @@ export type ToolPanelCard = {
 };
 
 export type ToolPanelItem =
-  | { id: number; kind: "tool"; card: ToolPanelCard; panelToggled?: PanelToggle; text?: string }
+  | { id: number; kind: "tool"; card: ToolPanelCard; panelToggled?: PanelToggle; groupToggled?: PanelToggle; text?: string }
   | {
       id: number;
       kind:
@@ -54,6 +54,11 @@ export type ToolPanelItem =
         | "note";
       card?: unknown;
       panelToggled?: PanelToggle;
+      groupToggled?: PanelToggle;
+      thought?: string;
+      interrupted?: boolean;
+      historical?: boolean;
+      userToggled?: "expand" | "collapse";
       text?: string;
       sourceText?: string;
       roundKey?: number;

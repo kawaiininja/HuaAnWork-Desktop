@@ -1300,7 +1300,9 @@ test("App projects only the final chat rows and persists panel toggle on the anc
   assert.match(APP_SOURCE, /turnFinalWithoutUser: activeChat\.turnFinalWithoutUser/);
   assert.match(APP_SOURCE, /connectionLost: sidecarDead/);
   assert.match(APP_SOURCE, /withToolPanelToggle\(tab\.items, anchorId, next\)/);
-  assert.match(APP_SOURCE, /toolRows\.map\(\(row\) =>/);
+  assert.match(APP_SOURCE, /mainRows = useMemo\(\(\) => groupProcessRows\(toolRows, \{/);
+  assert.match(APP_SOURCE, /withProcessGroupToggle\(tab\.items, groupAnchorId, next\)/);
+  assert.match(APP_SOURCE, /mainRows\.map\(\(row\) =>/);
   assert.doesNotMatch(APP_SOURCE, /items\.map\(\(item, index\) => \(\s*<ChatRow/);
   assert.match(APP_SOURCE, /turnChecks\(contentItems\(items\), turnUserId\)/);
   assert.match(APP_SOURCE, /insertBeforeToolRow\(prev, ask, event\.callId\)/);

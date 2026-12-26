@@ -5305,6 +5305,73 @@ button {
   }
 }
 
+/* ---- 过程组（2026-12-26 方案二） ---- */
+
+.process-group {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.process-group-toggle {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.process-group-toggle:hover {
+  background: color-mix(in srgb, var(--text) 4.5%, transparent);
+}
+
+.process-group-toggle:hover .tool-chevron {
+  color: var(--text-muted);
+}
+
+.process-group-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.process-group-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.process-group-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-left: 13px;
+  padding-left: 12px;
+  border-left: 1.5px solid var(--border-strong);
+}
+
+/* 主对话：连续过程行收紧间距（12px gap - 8px = 4px），过程区与气泡/卡片维持呼吸间距。 */
+.chat-log > .thinking-panel + .thinking-panel,
+.chat-log > .thinking-panel + .tool-panel,
+.chat-log > .tool-panel + .thinking-panel,
+.chat-log > .tool-panel + .tool-panel,
+.chat-log > .process-group + .thinking-panel,
+.chat-log > .process-group + .tool-panel,
+.chat-log > .thinking-panel + .process-group,
+.chat-log > .tool-panel + .process-group,
+.chat-log > .process-group + .process-group {
+  margin-top: -8px;
+}
+
 /* ---- 知识库维护页（M1-3 Task 7）：左栏库列表 + 右栏三标签 ---- */
 
 .kb-empty {

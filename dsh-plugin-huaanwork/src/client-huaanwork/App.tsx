@@ -302,8 +302,10 @@ import {
   type ResultAttachmentFile,
 } from "./logic/runResultAttachments.ts";
 import { renderResultHtml, renderResultMarkdown } from "./logic/runResultRender.ts";
+import { groupProcessRows, withProcessGroupToggle } from "./logic/processGroup.ts";
 import { ThinkingPanel } from "./ThinkingPanel.tsx";
 import ToolPanel from "./ToolPanel.tsx";
+import ProcessGroup from "./ProcessGroup.tsx";
 import ProgressPanel from "./ProgressPanel.tsx";
 import ResultArtifactCard from "./ResultArtifactCard.tsx";
 import ArtifactPreview from "./ArtifactPreview.tsx";
@@ -372,9 +374,9 @@ export type ChatItem =
       /** 宿主应答 `started: false`，或排队项出队失败/被取消：这条消息没有开启回合。 */
       notStarted?: boolean;
     }
-  | { id: number; kind: "assistant"; text: string; interrupted?: boolean; historical?: boolean; userToggled?: "expand" | "collapse"; roundKey?: number }
-  | { id: number; kind: "thinking"; thought: string; interrupted: boolean; historical?: boolean; steps?: ThinkingSteps; userToggled?: "expand" | "collapse"; roundKey?: number }
-  | { id: number; kind: "tool"; card: ToolCard; panelToggled?: "expand" | "collapse" }
+  | { id: number; kind: "assistant"; text: string; interrupted?: boolean; historical?: boolean; userToggled?: "expand" | "collapse"; groupToggled?: "expand" | "collapse"; roundKey?: number }
+  | { id: number; kind: "thinking"; thought: string; interrupted: boolean; historical?: boolean; steps?: ThinkingSteps; userToggled?: "expand" | "collapse"; groupToggled?: "expand" | "collapse"; roundKey?: number }
+  | { id: number; kind: "tool"; card: ToolCard; panelToggled?: "expand" | "collapse"; groupToggled?: "expand" | "collapse" }
   | { id: number; kind: "todo"; todos: TodoEntry[]; roundKey?: number; clientMessageId?: string }
   | { id: number; kind: "ask"; card: AskCard }
   | { id: number; kind: "input"; card: InputCard }
@@ -1259,6 +1261,23 @@ export default function App() {
     connectionLost: sidecarDead,
     ...(summaryCwd === undefined ? {} : { cwd: summaryCwd }),
   }), [items, contentView, activeChat.turnFinalByUserId, activeChat.turnFinalWithoutUser, sidecarDead, summaryCwd]);
+  const thinkingLiveById = useMemo(
+    () => resolveThinkingLiveById({
+      items,
+      turnFinalByUserId: activeChat.turnFinalByUserId,
+      turnFinalWithoutUser: activeChat.turnFinalWithoutUser,
+      connectionLost: sidecarDead,
+    }),
+    [items, activeChat.turnFinalByUserId, activeChat.turnFinalWithoutUser, sidecarDead],
+  );
+  /** 主对话纯投影过程组（规格 §6）：右栏 progressModel 仍直接消费 toolRows。 */
+  const mainRows = useMemo(() => groupProcessRows(toolRows, {
+    items,
+    turnFinalByUserId: activeChat.turnFinalByUserId,
+    turnFinalWithoutUser: activeChat.turnFinalWithoutUser,
+    connectionLost: sidecarDead,
+    liveById: thinkingLiveById,
+  }), [toolRows, items, activeChat.turnFinalByUserId, activeChat.turnFinalWithoutUser, sidecarDead, thinkingLiveById]);
   /**
    * 右栏进度只读当前回合：最后一条已启动用户条目的 `clientMessageId` 是唯一权威锚点，
    * 终态沿用标签自己的 `turnFinalByUserId` / `turnFinalWithoutUser` 结算。
@@ -1293,15 +1312,6 @@ export default function App() {
     sidecarDead,
     ready,
   ]);
-  const thinkingLiveById = useMemo(
-    () => resolveThinkingLiveById({
-      items,
-      turnFinalByUserId: activeChat.turnFinalByUserId,
-      turnFinalWithoutUser: activeChat.turnFinalWithoutUser,
-      connectionLost: sidecarDead,
-    }),
-    [items, activeChat.turnFinalByUserId, activeChat.turnFinalWithoutUser, sidecarDead],
-  );
   /** 运行卡的渲染输入:共享 now 驱动全部卡片,UI 展开/确认/错误按 runId 另存。 */
   const subagentChat: SubagentChatView = {
     runs: subagentRuns.runs,
@@ -4309,6 +4319,14 @@ export default function App() {
     }));
   }
 
+  /** 过程组手动开合记在组首锚点条目上（规格 §3.1）。 */
+  function toggleProcessGroup(groupAnchorId: number, next: PanelToggle) {
+    setChatTabs((prev) => prev.map((tab) => {
+      const items = withProcessGroupToggle(tab.items, groupAnchorId, next);
+      return items === tab.items ? tab : { ...tab, items: [...items] };
+    }));
+  }
+
   /** 点附件：留在当前对话，右侧切到预览并展开（规格 §5）。 */
   function handleOpenAttachment(file: ResultAttachmentFile) {
     // 结果附件、Artifact 与知识引用三者互斥：清掉另外两个，预览栏只显示这一项。
@@ -5194,8 +5212,20 @@ export default function App() {
                     </div>
                   </div>
                 ) : null}
-                {toolRows.map((row) => row.kind === "panel" ? (
-                  <ToolPanel key={row.id} panel={row.panel} onToggle={toggleToolPanel} />
+                {mainRows.map((row) => row.kind === "process-group" ? (
+                  <ProcessGroup
+                    key={`process-group-${row.groupAnchorId}`}
+                    groupAnchorId={row.groupAnchorId}
+                    title={row.title}
+                    expanded={row.expanded}
+                    run={row.run}
+                    totalTools={row.totalTools}
+                    onToggleGroup={(next) => toggleProcessGroup(row.groupAnchorId, next)}
+                    onToggleThinking={toggleThinking}
+                    onToggleToolPanel={toggleToolPanel}
+                  />
+                ) : row.kind === "panel" ? (
+                  <ToolPanel key={row.panel.anchorId} panel={row.panel} onToggle={toggleToolPanel} />
                 ) : (
                   <Fragment key={row.item.id}>
                     <ChatRow
@@ -5221,6 +5251,7 @@ export default function App() {
                           ? thinkingLiveById.get(row.item.id) === true
                           : false
                       }
+                      suppressInlineThinking={row.suppressInlineThinking === true}
                     />
                     {/* 引用条只挂在该用户回合最后一条可见助手气泡下（助手条目没有持久锚点）。 */}
                     {citationAnchors.has(row.item.id) ? (
@@ -6606,6 +6637,7 @@ function ChatRow({
   onRetryArtifact,
   reasoning = "",
   live = false,
+  suppressInlineThinking = false,
 }: {
   item: Exclude<ChatItem, { kind: "tool" }>;
   blocked: boolean;
@@ -6630,6 +6662,7 @@ function ChatRow({
   onSkillGoToMine?: () => void;
   reasoning?: string;
   live?: boolean;
+  suppressInlineThinking?: boolean;
 }) {
   if (item.kind === "expert-team-run") {
     // 卡片只读团队 reducer 投影;运行已离开投影时容忍空卡,同 teamRunId 重现也不会重复插入。
@@ -6715,10 +6748,10 @@ function ChatRow({
     const visible = resolved.visible;
     const answerReady = visible.trim().length > 0;
     const panelThought = reasoning.trim().length > 0 ? "" : resolved.thought;
-    if (!shouldRenderThinking(panelThought) && !answerReady) return null;
+    if ((!shouldRenderThinking(panelThought) || suppressInlineThinking) && !answerReady) return null;
     return (
       <>
-        {shouldRenderThinking(panelThought) ? (
+        {shouldRenderThinking(panelThought) && !suppressInlineThinking ? (
           <ThinkingPanel
             thought={panelThought}
             live={live}

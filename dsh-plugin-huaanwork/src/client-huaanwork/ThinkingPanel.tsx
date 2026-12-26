@@ -16,7 +16,7 @@ export function ThinkingPanel({
   interrupted?: boolean;
   historical?: boolean;
   userToggled?: "expand" | "collapse" | null;
-  anchorId?: number;
+  anchorId?: number | string;
   onToggle?: (next: "expand" | "collapse") => void;
 }) {
   const [localToggle, setLocalToggle] = useState<"expand" | "collapse" | null>(null);
