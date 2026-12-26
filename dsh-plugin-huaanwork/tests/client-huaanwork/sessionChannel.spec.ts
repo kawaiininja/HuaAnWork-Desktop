@@ -339,6 +339,7 @@ test("result_present never becomes a history tool card and its body never reache
   const call = records.find((record) => record.kind === "tool-call");
   // 历史投影不调用通用 formatToolArguments：记录保留身份与配对，参数正文不落进可读记录。
   assert.equal(call && call.kind === "tool-call" ? call.args : "missing", undefined);
+  assert.equal(call && call.kind === "tool-call" ? "summaryFields" in call : true, false);
   assert.equal(JSON.stringify(records).includes("完整结果正文"), false);
   const items = historyItemsFromRecords(records);
   assert.deepEqual(items, []);

@@ -10,6 +10,7 @@ import {
   parseToolArguments,
   shellCommandOf,
 } from '../client-huaanwork/logic/commandOutcome.ts'
+import { extractToolSummaryFields } from '../client-huaanwork/logic/toolSummary.ts'
 import type { SessionDetailRecord, SessionSummary } from '../client-huaanwork/rpc-types.ts'
 
 const ZSTD_MAGIC = 0xfd2fb528
@@ -265,13 +266,19 @@ export function detailRecords(text: string): SessionDetailRecord[] {
       }
       case 'tool/call': {
         const name = typeof data.name === 'string' ? data.name : ''
-        // 结果页工具的 arguments 含完整正文:不生成通用参数摘要,正文不进入可读记录。
-        const args = name === RESULT_PRESENT_TOOL ? undefined : formatToolArguments(data.arguments)
-        const command = name === RESULT_PRESENT_TOOL ? undefined : shellCommandOf(name, data.arguments)
+        // 结果页工具的 arguments 含完整正文:不生成 args、command 或 summaryFields,正文不进入可读记录。
+        // 真实 JSONL 日志把 arguments 序列化成 JSON 字符串:只解析一次,避免对长日志重复 JSON.parse;
+        // 若解码结果仍为字符串(坏 JSON 或双重编码字符串),不二次解析以免改变既有语义。
+        const rawParsedArgs = name === RESULT_PRESENT_TOOL ? undefined : parseToolArguments(data.arguments)
+        const nonStringArgs = typeof rawParsedArgs === 'string' ? undefined : rawParsedArgs
+        const args = name === RESULT_PRESENT_TOOL
+          ? undefined
+          : formatToolArguments(typeof rawParsedArgs === 'string' ? data.arguments : rawParsedArgs)
+        const command = name === RESULT_PRESENT_TOOL ? undefined : shellCommandOf(name, nonStringArgs)
+        const summaryFields = name === RESULT_PRESENT_TOOL ? undefined : extractToolSummaryFields(name, nonStringArgs, command)
         if (typeof data.callId === 'string') toolNames.set(data.callId, name)
-        // 真实 JSONL 日志把 arguments 序列化成 JSON 字符串:结构化 todos 必须从原始参数
-        // 解码(展示用 args 已截断且不可还原),坏条目逐条过滤;其他工具不解析。
-        const parsedArgs: Json = name === 'todo_write' ? asObject(parseToolArguments(data.arguments)) : {}
+        // 结构化 todos 必须从原始已解析参数解码(展示用 args 已截断且不可还原),坏条目逐条过滤;其他工具不解析。
+        const parsedArgs: Json = name === 'todo_write' ? asObject(nonStringArgs) : {}
         const todos = name === 'todo_write' ? normalizeTodoEntries(parsedArgs.todos) : undefined
         records.push({
           kind: 'tool-call',
@@ -281,6 +288,7 @@ export function detailRecords(text: string): SessionDetailRecord[] {
           ...(typeof data.callId === 'string' ? { callId: data.callId } : {}),
           ...(args !== undefined ? { args } : {}),
           ...(command !== undefined ? { command } : {}),
+          ...(summaryFields === undefined ? {} : { summaryFields }),
           ...(todos !== undefined ? { todos } : {}),
           ...(name === 'todo_write' && currentOrdinaryUserClientId !== undefined
             ? { clientMessageId: currentOrdinaryUserClientId }
