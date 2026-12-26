@@ -102,7 +102,7 @@ ChatItem[]
         └─► groupProcessRows(toolRows, ...)    ──► 主对话 .chat-log（渲染 ThinkingPanel / ToolPanel / ProcessGroup）
 
 SessionDetailRecord[]
-  └─ pairHistoryDetailRecords(records, view.cwd) ──► HistoryDetailPane（ThinkingPanel + 只读工具披露行）
+  └─ pairHistoryDetailRecords(records) ──► HistoryDetailPane（ThinkingPanel + 只读工具披露行）
 ```
 
 | 组件 / 模块 | 使用处 | 职责 |
@@ -316,7 +316,7 @@ export function groupProcessRows(
 
 1. **路径拆分规则（文件类工具）**：
    - 输入原始路径 `rawPath`（去换行、trim 后非空）：先对当前会话工作区 `cwd` 执行 `relativizeDisplayPath(rawPath, cwd)`（若提供了 POSIX `home` 再执行 `abbreviateHomeDisplayPath`），得到展示路径 `displayPath`。
-   - **相对化规则钉死（R4-M2）**：`relativizeDisplayPath` 仅当 `rawPath` 与 `cwd` 同为绝对路径且 `rawPath` 以 `cwd + 分隔符` 为前缀（或等于 `cwd`）时剥离该前缀，否则**原样返回绝对路径**（工作区外路径不强行相对化）。前缀比较按 POSIX 大小写敏感；分隔符兼容 `/` 与 `\`，但**不混用**——以 `cwd` 自身使用的分隔符为准剥离，避免跨平台文件名漂移。`splitDisplayPath` 取最后一个分隔符之后为 `name`、之前为 `directory`；`rawPath` 以分隔符结尾（目录）时 `name` 为空、`primary` 回退 `displayPath`。Windows 本波不作为关闭条件，但上述规则保证文件名展示不漂移。
+   - **相对化规则钉死（R4-M2）**：`relativizeDisplayPath` 仅当 `rawPath` 与 `cwd` 同为绝对路径且 `rawPath` 以 `cwd + 分隔符` 为前缀（或等于 `cwd`）时剥离该前缀，否则**原样返回绝对路径**（工作区外路径不强行相对化）。前缀比较按 POSIX 大小写敏感；分隔符兼容 `/` 与 `\`，但**不混用**——以 `cwd` 自身使用的分隔符为准剥离，避免跨平台文件名漂移。`splitDisplayPath` 取最后一个分隔符之后为 `name`、之前为 `directory`；`rawPath` 以分隔符结尾（目录）时 `name` 为空、`primary` 回退 `displayPath`，**此时 `secondary` 省略**（primary 已含完整展示路径，避免「读取 src/ · src」式目录冗余——计划聚焦复审 新-I1 校准）。Windows 本波不作为关闭条件，但上述规则保证文件名展示不漂移。
    - 调用 `splitDisplayPath(displayPath)` 拆出 `{ directory, name }`，去掉 `directory` 末尾分隔符 `/` 或 `\` 得到 `dir`。
    - `primary = name || displayPath`（主色等宽/半等宽强调，CSS `flex-shrink: 0; max-width: 65%` 优先保住文件名不被挤没），`secondary = dir || undefined`（辅助字色，`flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis` 窄栏优先省略目录），悬停 `title = rawPath`（保留完整原始路径供核查）。
    - 纯文本拼装 `text`（供单条 `panel.title`、多工具运行中看板标题与测试断言共用）：有 `secondary` 时为 `{verb} {primary} · {secondary}`，无 `secondary` 时为 `{verb} {primary}`。
@@ -445,7 +445,7 @@ export function groupProcessRows(
 
 ### 7.3 只读历史详情（`HistoryDetailPane`）
 
-继续按日志顺序渲染，不调用 `projectToolPanels` 或 `groupProcessRows`，由纯函数 `pairHistoryDetailRecords(view.records, view.cwd)` 产出稳定行列表（每行 React `key` 带源记录下标 `${index}:${recordKey}`，彻底消除同毫秒同长度记录碰撞）：
+继续按日志顺序渲染，不调用 `projectToolPanels` 或 `groupProcessRows`，由纯函数 `pairHistoryDetailRecords(view.records)` 产出稳定行列表（每行 React `key` 带源记录下标 `${index}:${recordKey}`，彻底消除同毫秒同长度记录碰撞；cwd 是展示关切，由组件传给 `toolCallSummary`，不入核心签名——计划评审 N-1 校正）：
 
 > **共用配对核心（回应评审 I-4 / R4-I5：给签名与中间类型，不靠散文）**：`sessionChannel.ts` 的 `HistoryRecord` 就是 `SessionDetailRecord` 的别名（同一类型）。抽出共用核心：
 > ```ts
@@ -475,7 +475,7 @@ export function groupProcessRows(
 2. **`assistant`**：若含内联 `<think>` 且同轮无前序独立 `thinking` 记录，同样用 `resolveThinking` 拆出 `ThinkingPanel`（`historical=true`）+ 可见正文，与主对话行为一致。
 3. **`result_present`（`RESULT_PRESENT_TOOL`）**：对齐 `sessionChannel.ts` `historyItemsFromRecords`——`tool-call` 不渲染；配对的 `tool-result`（含按 `callId` 集合与无 `callId` 计数器双路跟踪）仅在 `isError === true && synthetic === undefined` 时渲染紧凑提示 `结果页提交失败`（与既有 `RESULT_PRESENT_FAILURE_NOTE` 文案一致），成功或合成记录静默跳过。
 4. **`todo_write`（R4-I5：纠正上一轮「双路吸收」误述，保持今日行为）**：对齐 `historyItemsFromRecords` 现实现——`tool-call` 在 `Array.isArray(record.todos)` 时渲染只读待办快照行（否则渲染 `历史待办无法解析` 提示）。结果吸收**只走 `callId` 集合**：仅当 `record.callId !== undefined` 时记入 `todoCallIds`，后续同 `callId` 的 `tool-result` 被吸收跳过。**无 `callId` 的 `todo_write` 不记任何计数器**（无 `callId` 计数器只用于 `result_present`，见第 3 条），其后续无 `callId` 结果按第 5 条普通配对规则处理——这是今日既有行为，本波**不改**；若要给无 `callId` 待办补计数器属有意变更，需另作 Owner 裁定（见评审稿 §7.5）。parity 测试按当前 `historyItemsFromRecords` 行为断言，新核心不得擅自给待办补计数器。
-5. **普通 `tool-call` 与后续 `tool-result` 配对**：严格对齐 `sessionChannel.ts` `historyItemsFromRecords` 的配对范围——有 `callId` 时匹配前序最早未配对的同 `callId` 普通 `tool-call`（不被携带 `goalRound` 的自动续轮 `user` 记录阻断）；无 `callId` 时仅在当前真实用户回合内（即最近一条 `record.kind === "user" && record.goalRound === undefined` 之后）匹配最早未配对的无 `callId` 普通 `tool-call`：
+5. **普通 `tool-call` 与后续 `tool-result` 配对**：严格对齐 `sessionChannel.ts` `historyItemsFromRecords` 的配对范围——有 `callId` 时匹配前序最早未配对的同 `callId` 普通 `tool-call`（不被携带 `goalRound` 的自动续轮 `user` 记录阻断）；无 `callId` 时仅在当前真实用户回合内（即最近一条 `record.kind === "user" && record.goalRound === undefined` 之后）匹配最早仍开放（今日 `hasResult === false`）的普通 `tool-call`，**含带 `callId` 的 call**（计划评审 R-1 选项 A 校正：原散文「无 callId call」与源码不符）。**合成状态不关闭 call**：`interrupted` / `resultMissing` / `hidden` 处理后该 call 仍保持开放，后续真实结果可再配对并覆盖为 done/failed（清掉合成标记）；只有真实结果配上后才关闭：
    - 配上 `synthetic === "interrupted"`：状态为 `interrupted`（`已中断`），结果区显示 `已中断`，**不标红 `failed`，不泄露上游合成英文文本**；
    - 配上 `synthetic === "resultMissing"` 或**未配到任何结果的 `tool-call`**：状态为 `resultMissing`（`结果未记录`），结果区显示 `历史记录未保存结果`；
    - 配上 `synthetic === "hidden"`（自审补漏，对齐 `sessionChannel.ts:471`）：**跳过该结果**（`continue`），对应 `tool-call` 保持 `resultMissing`（`结果未记录`），不渲染 hidden 正文。`synthetic` 合法值全集为 `"interrupted" | "resultMissing" | "hidden"`（`rpc-types.ts:643`）；宿主 `detailRecords` 通常已预过滤 hidden，核心仍须防御性保留此分支。parity 夹具须显式含 hidden（§10.1）。
@@ -682,3 +682,11 @@ Windows 真机本波不作为关闭条件。
 **对审计代理结论的反证**：代理称评审引 `present-as.cordis.spec.ts:130-131` 实为 :129-130（off-by-one）——控制器 grep 复核实测 `send_message` 在 :130、`list_agents` 在 :131，评审与本校准引用均正确，**代理该 off-by-one 声称本身是误报，不采纳**。其余 5 项发现经 node 实测/grep 核实属实，已修。
 
 **文档卫生**：另修一处失效交叉引用（§7.3.4 原「§7.5」实为评审稿章节，改「见评审稿 §7.5」）；旧措辞（sessionCwds/双路吸收/随包发货）均仅存于「纠正/撤回」语境，无活引用残留。`node scripts/check-whitespace.mjs` 通过（EXIT=0）。源码未改，基线 `ac8cd9cd7b` 不变。
+
+## 15. 实施计划评审校准记录（2026-12-26）
+
+评审稿：`../plans/2026-12-26-thinking-tool-disclosure-redesign-plan-review.md`（grok 派发只读子代理 + 控制器独立反证，判定 ITERATE：2B/5I/5N/1R）。控制器对全部承重结论独立复核（含用当前 `historyItemsFromRecords` 实跑计划 Task 7 夹具），**无误报**，已按校准意见修订实施计划。涉及本规格的校正：
+
+- **R-1 选项 A（保持今日行为）**：§7.3.5 原散文「无 callId 结果匹配最早未配对的**无 callId** 普通 tool-call」与源码不符——今日 `sessionChannel.ts` 按 `hasResult === false` 匹配回合内最早仍开放的普通 call，**含带 callId 的 call**；且 `interrupted`/`resultMissing` 合成状态保持 `hasResult: false`，后续真实结果可再配对覆盖。规格 D6/§7.3 本就承诺「严格对齐今日」，故校正散文以匹配源码与 parity 承诺，**不改行为**。§7.3.5 已补「合成状态不关闭 call」显式句。
+- **N-1**：§3.3 投影图与 §7.3 散文的 `pairHistoryDetailRecords(records, view.cwd)` 签名改为 `(records)`——cwd 是展示关切，由组件传给 `toolCallSummary`，不入共用核心签名。
+- 计划侧修复（B-1 App 三处 `summaryFields` 透传、B-2 配对核心保持卡开放、I-1～I-5 夹具/测试/清单）见实施计划 Self-Review 节与评审稿 §9 控制器校准。源码基线 `ac8cd9cd7b` 不变（本轮仅文档修订）。
