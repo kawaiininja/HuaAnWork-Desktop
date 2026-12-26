@@ -33,6 +33,14 @@ function panelFor(cards: readonly ToolPanelCard[], panelToggled: PanelToggle | n
   return row.panel;
 }
 
+function SingleHarness(): ReactElement {
+  const [toggle, setToggle] = useState<PanelToggle | null>(null);
+  return createElement(ToolPanel, {
+    panel: panelFor([START_READ], toggle),
+    onToggle: (_anchorId: number, next: PanelToggle) => setToggle(next),
+  });
+}
+
 function Harness(): ReactElement {
   const [toggle, setToggle] = useState<PanelToggle | null>(null);
   return createElement(ToolPanel, {
@@ -111,6 +119,39 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+it("single-tool panel expands details with one click and no nested entry button", async () => {
+  const view = await mount(createElement(SingleHarness));
+  const title = buttonByClass(view, "tool-panel-title");
+  expect(title.getAttribute("aria-expanded")).toBe("false");
+  expect(title.getAttribute("aria-label")).toBe("读取文件 · read");
+  expect(view.querySelector(".tool-panel-entry")).toBeNull();
+  await click(title);
+  expect(view.querySelector(".tool-panel-entry-title")).toBeNull();
+  const entry = view.querySelector<HTMLElement>(".tool-panel-entry")!;
+  expect(entry.getAttribute("data-tool-name")).toBe("read");
+  expect(entry.getAttribute("data-call-id")).toBeNull();
+  expect(entry.getAttribute("data-round-key")).toBeNull();
+  expect(view.querySelectorAll(".tool-panel-detail")).toHaveLength(1);
+  expect(view.textContent).toContain("参数 · read");
+  expect(view.textContent).toContain("等待执行结果");
+});
+
+it("multi-tool entries expose data-tool-name and keep two-layer expansion", async () => {
+  const view = await mount(createElement(Harness));
+  const entries = [...view.querySelectorAll<HTMLElement>(".tool-panel-entry")];
+  expect(entries.map((entry) => entry.getAttribute("data-tool-name"))).toEqual(["read", "grep"]);
+  expect(view.querySelectorAll(".tool-panel-entry-title")).toHaveLength(2);
+});
+
+it("count 1→2 keeps panel expand but child details start collapsed (M-7, N-3)", async () => {
+  const view = await mount(createElement(ToolPanel, { panel: panelFor([START_READ], "expand"), onToggle: () => undefined }));
+  expect(view.querySelectorAll(".tool-panel-detail")).toHaveLength(1);
+  await rerender(createElement(ToolPanel, { panel: panelFor([START_READ, START_GREP], "expand"), onToggle: () => undefined }));
+  expect(buttonByClass(view, "tool-panel-title").getAttribute("aria-expanded")).toBe("true");
+  expect(view.querySelectorAll(".tool-panel-entry-title")).toHaveLength(2);
+  expect(view.querySelectorAll(".tool-panel-detail")).toHaveLength(0);
+});
+
 it("toggles the controlled panel and independently expands multiple tool details", async () => {
   const view = await mount(createElement(Harness));
   const title = buttonByClass(view, "tool-panel-title");
@@ -161,19 +202,22 @@ it("scopes DOM ids with idPrefix so the same anchor can mount twice", async () =
   );
   const bodies = [...view.querySelectorAll("[id^='tool-panel-body-']")].map((node) => node.id);
   expect(bodies).toEqual(["tool-panel-body-2", "tool-panel-body-progress-2"]);
+  const details = [...view.querySelectorAll("[id^='tool-detail']")].map((node) => node.id);
+  expect(details).toEqual(["tool-detail-2-2", "tool-detail-progress-2-2"]);
   const anchors = [...view.querySelectorAll(".tool-panel")].map((node) => node.getAttribute("data-anchor-id"));
   expect(anchors).toEqual(["2", "2"]);
   const railTitle = Array.from(view.querySelectorAll<HTMLButtonElement>(".tool-panel-title"))[1]!;
   expect(railTitle.getAttribute("aria-controls")).toBe("tool-panel-body-progress-2");
-  const railEntry = view.querySelectorAll<HTMLButtonElement>(".tool-panel-entry-title")[1]!;
-  await click(railEntry);
-  expect(railEntry.getAttribute("aria-controls")).toBe("tool-detail-progress-2-2");
   expect(new Set(bodies).size).toBe(bodies.length);
+  expect(new Set(details).size).toBe(details.length);
 });
 
 it("renders waiting, empty, missing, failed, truncated, interrupted and unconfirmed results as plain text", async () => {
   const view = await mount(createElement(StaticPanelHarness));
-  for (const entry of view.querySelectorAll<HTMLButtonElement>(".tool-panel-entry-title")) await click(entry);
+  const entryButtons = [...view.querySelectorAll<HTMLButtonElement>(".tool-panel-entry-title")];
+  expect(entryButtons[0]?.getAttribute("aria-label")).toBe("读取文件 · read · 运行中");
+  expect(entryButtons[4]?.getAttribute("aria-label")).toBe("读取文件 · read · 完成 · 已截断");
+  for (const entry of entryButtons) await click(entry);
   expect(view.textContent).toContain("等待执行结果");
   expect(view.textContent).toContain("无输出");
   expect(view.textContent).toContain("历史记录未保存结果");
@@ -186,7 +230,15 @@ it("renders waiting, empty, missing, failed, truncated, interrupted and unconfir
   expect(view.querySelector("script")).toBeNull();
 });
 
-it("keeps one status region and announces only title transitions", async () => {
+it("includes truncated state in single-tool title aria-label and renders the badge", async () => {
+  const truncatedRead: ToolPanelCard = { key: "trunc", name: "read", status: "end", hasResult: true, output: "ok", truncated: true };
+  const view = await mount(createElement(ToolPanel, { panel: panelFor([truncatedRead]), onToggle: () => undefined }));
+  const title = buttonByClass(view, "tool-panel-title");
+  expect(title.querySelector(".badge")?.textContent).toBe("已截断");
+  expect(title.getAttribute("aria-label")).toBe("读取文件 · read · 已截断");
+});
+
+it("announces path-independent status text only on status transitions", async () => {
   const view = await mount(createElement(TransitionHarness, { status: "running" }));
   const region = statusRegion(view);
   expect(region.textContent).toBe("");
@@ -195,12 +247,12 @@ it("keeps one status region and announces only title transitions", async () => {
   expect(region.textContent).toBe("");
   await rerender(createElement(TransitionHarness, { status: "done" }));
   expect(statusRegion(view)).toBe(region);
-  expect(region.textContent).toBe("读取文件 · read");
+  expect(region.textContent).toBe("工具已完成");
   await rerender(createElement(TransitionHarness, { status: "done" }));
-  expect(region.textContent).toBe("读取文件 · read");
+  expect(region.textContent).toBe("工具已完成");
   await rerender(createElement(TransitionHarness, { status: "done", count: 2 }));
-  expect(buttonByClass(view, "tool-panel-title").textContent).toBe("读取 2 个文件");
-  expect(region.textContent, "a count-only change is not a new status announcement").toBe("读取文件 · read");
+  expect(buttonByClass(view, "tool-panel-title").getAttribute("aria-label")).toBe("读取 2 个文件");
+  expect(region.textContent, "a count-only change is not a new status announcement").toBe("工具已完成");
 });
 
 function ruleBlock(css: string, selector: string): string {
@@ -230,11 +282,15 @@ it("keeps the absolute status region inside the transcript scroll container", ()
 it("caps long content inside a scrollable tokenized panel body", () => {
   const css = readFileSync(resolve(import.meta.dirname, "../../src/client-huaanwork/styles.css"), "utf8");
   const section = css.split("/* ---- 工具面板 ---- */")[1]?.split("/* ----")[0] ?? "";
-  expect(section).toContain(".tool-panel-body");
-  expect(section).toContain("max-height: 40vh");
+  expect(section).toContain(".tool-panel-detail");
+  expect(section).toContain("max-height: 32vh");
   expect(section).toContain("overflow: auto");
   expect(section).toContain("white-space: pre-wrap");
   expect(section).toContain("overflow-wrap: anywhere");
   expect(section).toContain(".tool-panel-entry-title:focus-visible");
+  expect(section).toContain(".tool-entry-status");
+  expect(section).toContain(".tool-panel .badge");
+  expect(section).toContain(".tool-panel-title:hover .badge");
+  expect(ruleBlock(section, ".tool-summary")).toContain("overflow: hidden");
   expect(section).not.toMatch(/#[0-9a-f]{3,8}\b/i);
 });

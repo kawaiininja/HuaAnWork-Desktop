@@ -351,7 +351,6 @@ export type ToolEntryView = {
   name: string;
   callId?: string;
   roundKey?: number;
-  description: string;
   summary: ToolCallSummary;
   status: ToolEntryStatus;
   statusText: string;
@@ -422,7 +421,6 @@ function toolEntryView(id: number, card: ToolPanelCard, connectionLost: boolean,
     name: card.name,
     ...(card.callId === undefined ? {} : { callId: card.callId }),
     ...(card.roundKey === undefined ? {} : { roundKey: card.roundKey }),
-    description: toolDescription(card.name),
     summary: toolCallSummary({
       name: card.name,
       ...(card.args === undefined ? {} : { args: card.args }),

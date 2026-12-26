@@ -45,7 +45,6 @@ const ACTIVITY: ToolPanelView = {
       id: 8,
       key: "call-1",
       name: "read_file",
-      description: "正在读取文件",
       summary: { verb: "读取文件", secondary: "read_file", text: "读取文件 · read_file", category: "read" },
       status: "running",
       statusText: "进行中",
@@ -243,7 +242,8 @@ describe("ProgressPanel activity", () => {
     const spies = createSpies();
     const view = await mount(panelElement(model({ activity: [ACTIVITY] }), spies));
 
-    const title = buttonByText(view, ACTIVITY.title);
+    const title = view.querySelector<HTMLButtonElement>(".progress-activity-list button.tool-panel-title")!;
+    expect(title.getAttribute("aria-label")).toBe(ACTIVITY.title);
     expect(title.getAttribute("aria-expanded")).toBe("false");
     await click(title);
     expect(spies.onToggleActivity).toHaveBeenCalledWith(7, "expand");
@@ -251,7 +251,9 @@ describe("ProgressPanel activity", () => {
     await rerender(
       panelElement(model({ activity: [{ ...ACTIVITY, expanded: true }] }), spies),
     );
-    await click(buttonByText(view, ACTIVITY.title));
+    const expandedTitle = view.querySelector<HTMLButtonElement>(".progress-activity-list button.tool-panel-title")!;
+    expect(expandedTitle.getAttribute("aria-label")).toBe(ACTIVITY.title);
+    await click(expandedTitle);
     expect(spies.onToggleActivity).toHaveBeenLastCalledWith(7, "collapse");
   });
 
