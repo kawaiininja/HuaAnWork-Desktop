@@ -61,4 +61,47 @@ describe('compatibility HTML chrome', () => {
     await Promise.resolve()
     expect(failed).not.toHaveBeenCalled()
   })
+
+  it('uses cool-neutral frame tokens with elevated popover surfaces in light and dark modes', () => {
+    const css = readFileSync(new URL('../src/native-ui/compatibility-chrome/style.css', import.meta.url), 'utf8')
+    const parseVars = (block: string): Record<string, string> => {
+      const vars: Record<string, string> = {}
+      for (const match of block.matchAll(/(--[a-z0-9-]+):\s*([^;]+);/g)) {
+        vars[match[1]!] = match[2]!.trim()
+      }
+      return vars
+    }
+    const lightBlock = /^:root\s*\{([^}]*)\}/.exec(css)?.[1]
+    const darkBlock = /@media \(prefers-color-scheme: dark\)\s*\{\s*:root\s*\{([^}]*)\}/.exec(css)?.[1]
+    expect(lightBlock).toBeDefined()
+    expect(darkBlock).toBeDefined()
+
+    expect(parseVars(lightBlock!)).toEqual({
+      '--dsw-alias-bg-base': '#FCFCFC',
+      '--dsw-alias-bg-layer-1': '#FFFFFF',
+      '--dsw-alias-label-primary': '#18181B',
+      '--dsw-alias-label-secondary': '#5C6168',
+      '--dsw-alias-border-l1': '#E6E6E8',
+      '--dsw-alias-border-l2': '#D4D4D8',
+      '--dsw-alias-interactive-bg-hover': '#0000000f',
+      '--dsw-alias-brand-primary': '#3A4ED0',
+      '--dsw-alias-state-error-primary': '#B3382C',
+      '--dsh-desktop-frame-fill': '#F3F3F3',
+    })
+
+    expect(parseVars(darkBlock!)).toEqual({
+      '--dsw-alias-bg-base': '#181818',
+      '--dsw-alias-bg-layer-1': '#1F1F1F',
+      '--dsw-alias-label-primary': '#E8E8EA',
+      '--dsw-alias-label-secondary': '#A0A0A6',
+      '--dsw-alias-border-l1': '#2C2C2C',
+      '--dsw-alias-border-l2': '#3A3A3A',
+      '--dsw-alias-interactive-bg-hover': '#ffffff0f',
+      '--dsw-alias-brand-primary': '#8B9BFF',
+      '--dsw-alias-state-error-primary': '#EB7D70',
+      '--dsh-desktop-frame-fill': '#141414',
+    })
+
+    expect(css).toContain('.dshDesktopRemoteControlDot { width: 6px; height: 6px; border-radius: 50%; background: #ef4444; flex-shrink: 0; }')
+  })
 })
