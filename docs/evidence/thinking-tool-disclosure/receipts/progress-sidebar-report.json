@@ -1,0 +1,888 @@
+{
+  "schemaVersion": 1,
+  "outcome": "PASS",
+  "startedAt": "2026-12-27T00:54:06.298Z",
+  "environment": {
+    "platform": "darwin",
+    "arch": "arm64",
+    "release": "27.0.0",
+    "node": "v22.23.2",
+    "desktopVersion": "1.0.7",
+    "dshVersion": "0.2.1-rc.1",
+    "zstd": "*** Zstandard CLI (64-bit) v1.5.7, by Yann Collet ***",
+    "headSha": "9735a258aeebbbc77d3a42ccd546a86091573b5a",
+    "branch": "feat/cool-neutral-palette",
+    "harnessPin": "1600d8a1e140dcde43a1a0941940a0480712c011",
+    "electronVersion": "44.0.0"
+  },
+  "appEntry": {
+    "launched": "electron lib/main.js with CDP flags, isolated DSH_HOME and HUAANWORK_ACCEPTANCE_HOOKS=1",
+    "mainPath": "/Users/<redacted>/Downloads/cursor/智能办公平台/HuaAnWork-Desktop/dsh-plugin-huaanwork/lib/main.js",
+    "build": {
+      "libMainMtime": "2026-12-27T00:39:59.582Z",
+      "newestSourceMtime": "2026-12-27T00:33:52.502Z"
+    },
+    "nativeBinding": {
+      "path": "/Users/<redacted>/Downloads/cursor/智能办公平台/HuaAnWork-Desktop/dsh-plugin-huaanwork/node_modules/fs-ext/prebuilds/darwin-arm64/electron.abi149.node",
+      "files": [
+        "electron.abi149.node"
+      ]
+    }
+  },
+  "precheck": {
+    "model": {
+      "activeModelId": "default",
+      "providerName": "deepseek",
+      "model": "deepseek-flash",
+      "baseUrl": "https://api.deepseek.com",
+      "apiKeyPresent": "<redacted>",
+      "allowNetwork": true,
+      "modelCount": 2,
+      "source": "copied read-only from the production active entry (api_key never printed)"
+    },
+    "guardMode": "smart (written by this script; the production value is not copied)",
+    "seeded": [
+      "typo-check",
+      "code-review",
+      "task-orch"
+    ],
+    "legacyCatalogPort": 49535,
+    "zstdRequired": true
+  },
+  "isolated": {
+    "homeDir": "/var/folders/<redacted>",
+    "userDataDir": "/var/folders/<redacted>",
+    "workspaceDir": "/var/folders/<redacted>",
+    "sampleDir": "/var/folders/<redacted>"
+  },
+  "checks": {
+    "progress-tasks": {
+      "ok": true,
+      "promptSent": true,
+      "taskCount": 4,
+      "countText": "已完成 4/4",
+      "countMatched": true,
+      "highlightedSeen": true,
+      "mainTodoCardCount": 1,
+      "sessionTodoWriteCount": 5,
+      "clientMessageId": "ebc7f717-c6a4-4dae-8a7d-81c3f1fd5f59",
+      "parentSessionId": "huaanwork-c309274bf3e2d237",
+      "sampleCount": 31,
+      "reasons": []
+    },
+    "no-fabricated-percentage": {
+      "ok": true,
+      "taskPercentTexts": 0,
+      "countPercentTexts": 0,
+      "taskProgressBarCount": 0,
+      "totalProgressBarCount": 1,
+      "totalBarMatchesCount": true,
+      "totalBarReason": null,
+      "countFormatAlwaysXY": true,
+      "activityAnchor": "ebc7f717-c6a4-4dae-8a7d-81c3f1fd5f59",
+      "expectedTurnAnchor": "ebc7f717-c6a4-4dae-8a7d-81c3f1fd5f59",
+      "activityAnchorMatched": true,
+      "activityEntries": [
+        {
+          "name": "bash",
+          "callId": "cd982ef2-747f-4420-bda6-42d3938709f4",
+          "roundKey": 26
+        },
+        {
+          "name": "glob",
+          "callId": "be4d8e37-cc26-4dc1-9bc7-20135c5ca81d",
+          "roundKey": 31
+        },
+        {
+          "name": "bash",
+          "callId": "c146f593-824a-4b8b-b52e-66da56d2c5e1",
+          "roundKey": 47
+        },
+        {
+          "name": "bash",
+          "callId": "fa8f6c57-963a-4065-a4e0-b262515e2b0e",
+          "roundKey": 57
+        },
+        {
+          "name": "bash",
+          "callId": "bdb9e09d-1905-43ae-8dd1-872700c4ace1",
+          "roundKey": 68
+        },
+        {
+          "name": "bash",
+          "callId": "75284131-662a-478d-901a-71da6d9db4c5",
+          "roundKey": 73
+        },
+        {
+          "name": "bash",
+          "callId": "0bd3aa7f-01e0-4af4-a68e-78794cb28d9d",
+          "roundKey": 80
+        }
+      ],
+      "foreignActivityCalls": [],
+      "duplicateActivityCallIds": [],
+      "activityCallsUnique": true,
+      "latestRoundCallsCovered": true,
+      "activityCallsMatched": true,
+      "activityToolNames": [
+        "bash",
+        "glob"
+      ],
+      "sessionToolNames": [
+        "bash",
+        "glob",
+        "read"
+      ],
+      "latestRoundToolNames": [
+        "bash"
+      ],
+      "latestRoundCovered": true,
+      "foreignActivityNames": [],
+      "activityMatchesSession": true,
+      "samples": 31,
+      "reasons": []
+    },
+    "parent-no-self-spawn": {
+      "ok": true,
+      "ordinaryTurnCount": 1,
+      "ordinaryTurnsWithoutSubagent": true,
+      "ordinaryHeaderSnapshots": [
+        {
+          "seq": 11,
+          "reason": "initial",
+          "toolCount": 24,
+          "hasSubagent": false
+        }
+      ],
+      "legacyAtLabel": "@legacy-reviewer",
+      "legacyAtPrompt": "@legacy-reviewer PSB-LEGACY 请作为只读审阅子代理按步骤使用 glob 与 read 工具检查工作区中的 README.md、samples/sample-review.js 与 samples/sample.txt，逐文件给出详细审阅意见。",
+      "legacyCatalogLoaded": true,
+      "legacyAtRunId": "3061f641-bb5b-4ed1-8e70-a193c8408aff",
+      "legacyAtKind": "legacy",
+      "legacyAtCardSeen": true,
+      "legacyTargetedCancelConverged": true,
+      "explicitAtLabel": "@typo-check",
+      "explicitAtPrompt": "@typo-check PSB-AT 检测这个文件夹里的 Word 文档：samples",
+      "explicitCardSeen": true,
+      "targetedCancelConverged": true,
+      "reasons": []
+    },
+    "package-lane-depth-two": {
+      "ok": true,
+      "outerLabel": "@typo-check",
+      "outerRunId": "2f205bf2-2ba6-4126-9ea7-4f0ede957478",
+      "outerCardSeenInRail": true,
+      "outerCardSeenInMain": true,
+      "railLaneRowCount": 0,
+      "aggregatedToolSummary": "正在执行工具 · bash@typo-checkv1.0.0终止正在执行工具 · bash00:32最近活动 0 秒前",
+      "outerObservedToolNames": [
+        "bash",
+        "glob",
+        "subagent"
+      ],
+      "outerChildToolNames": [
+        "bash",
+        "glob",
+        "read",
+        "subagent"
+      ],
+      "laneOnlyToolNames": [],
+      "foreignOuterTools": [],
+      "laneOnlyLeakedTools": [],
+      "outerSummaryFromOuterChildOnly": true,
+      "terminalPhase": "completed",
+      "terminalStatus": "",
+      "terminalText": "已完成@typo-check08:54:26v1.0.0已完成00:35",
+      "chain": {
+        "rootId": "huaanwork-c309274bf3e2d237",
+        "rootFound": true,
+        "childCount": 1,
+        "childId": "b9178827-1785-47a2-b6ff-e8440eee5b79",
+        "childDepth": 1,
+        "laneIds": [
+          "32a74481-8b01-462e-bb24-b21800737ada",
+          "d4115a5a-6f63-44d8-80a9-9698602902d3"
+        ],
+        "laneDepths": [
+          2,
+          2
+        ],
+        "identityOk": true
+      },
+      "laneResults": [
+        {
+          "id": "32a74481-8b01-462e-bb24-b21800737ada",
+          "turnEndKind": "completed",
+          "turnEndKinds": [
+            "completed"
+          ],
+          "finalTextLength": 392,
+          "settlementDelivered": true,
+          "settlementAbnormal": false,
+          "isError": false
+        },
+        {
+          "id": "d4115a5a-6f63-44d8-80a9-9698602902d3",
+          "turnEndKind": "completed",
+          "turnEndKinds": [
+            "completed"
+          ],
+          "finalTextLength": 407,
+          "settlementDelivered": true,
+          "settlementAbnormal": false,
+          "isError": false
+        }
+      ],
+      "reasons": []
+    },
+    "single-cancel-isolation": {
+      "ok": true,
+      "targetLabel": "explore",
+      "siblingLabel": "explore",
+      "targetKind": "system-skill",
+      "targetRunId": "91a4d983-a15d-42e9-8eb6-c9baae14952a",
+      "siblingRunId": "5f3954ca-7a23-450f-806a-a18b2844a3d1",
+      "dispatchedRunIds": [
+        "5f3954ca-7a23-450f-806a-a18b2844a3d1",
+        "91a4d983-a15d-42e9-8eb6-c9baae14952a"
+      ],
+      "concurrentWindow": {
+        "activeRuns": 2,
+        "railRows": 2,
+        "railActiveRows": 2,
+        "railCancellableRows": 2,
+        "mainCards": 2,
+        "ledgerRuns": 2,
+        "windowPairCardUnique": true,
+        "phases": [
+          "starting",
+          "starting"
+        ]
+      },
+      "targetTerminal": {
+        "phase": "stopped",
+        "stopCause": "targeted-cancel"
+      },
+      "cancelRpc": {
+        "cancelRequestCount": 1,
+        "targetRunIdCount": 1,
+        "otherRunIdCount": 0,
+        "runIds": [
+          "91a4d983-a15d-42e9-8eb6-c9baae14952a"
+        ]
+      },
+      "cancelConverged": true,
+      "siblingCompleted": true,
+      "siblingTerminal": {
+        "phase": "completed",
+        "stopCause": null,
+        "childId": "b6ace0cb-76cc-4de8-84f1-d6ab61a1d650"
+      },
+      "siblingSettlementSeen": true,
+      "dismissedPendingInput": {
+        "dismissed": false,
+        "cards": 0
+      },
+      "mainCardCounts": {
+        "target": 1,
+        "sibling": 1
+      },
+      "railCardCounts": {
+        "target": 1,
+        "sibling": 1
+      },
+      "perRunCardUnique": true,
+      "absoluteMainCardCounts": {
+        "sibling": 2,
+        "siblingBefore": 0
+      },
+      "runLedgerCounts": {
+        "sibling": 2
+      },
+      "mainToolPanelCount": 8,
+      "mountedMainToolBodyCount": 8,
+      "unexpandedMainToolPanelCount": 0,
+      "mainToolCallEntryCount": 9,
+      "duplicateMainAnchorIds": [],
+      "duplicateMainCallIds": [],
+      "missingSiblingToolCallIds": [],
+      "mainToolPanelsUnique": true,
+      "mainToolCallsUnique": true,
+      "todoCardCount": 1,
+      "todoWritingTurns": 1,
+      "duplicateFree": true,
+      "reasons": []
+    },
+    "switch-history-restart": {
+      "ok": true,
+      "historySessionId": "huaanwork-329e9cccd020eb05-b93a795d",
+      "ownedTaskCount": 4,
+      "freshTabTaskCount": 0,
+      "freshTodoCardCount": 0,
+      "switchTaskCount": 4,
+      "previousTodoNotInFreshTab": true,
+      "historyReloadTaskCount": 4,
+      "historyTodoCardCount": 5,
+      "postHistoryTurnTaskCount": 0,
+      "previousTurnTodoNotCarried": true,
+      "connectionSamples": [
+        {
+          "connection": "live",
+          "banner": null,
+          "at": 1798332921566
+        },
+        {
+          "connection": "disconnected",
+          "banner": "连接中断，状态可能不是最新",
+          "at": 1798332921576
+        },
+        {
+          "connection": "reconnecting",
+          "banner": "正在重新连接，状态可能不是最新",
+          "at": 1798332922588
+        },
+        {
+          "connection": "live",
+          "banner": null,
+          "at": 1798332922604
+        }
+      ],
+      "reconnectBannerSeen": true,
+      "restart": {
+        "attempted": true,
+        "asserted": true,
+        "runId": "8e6c67db-3f95-4c4e-a7f5-aeb0ef0a434b",
+        "oldPid": 18685,
+        "newPid": 19768,
+        "sameDocument": true,
+        "mainRunCountBefore": 1,
+        "mainRunCountAfter": 1,
+        "staleCardCount": 2,
+        "staleCards": [
+          {
+            "text": "状态不可恢复 · Host 已重启，结果未确认@task-orchv1.0.0终止状态不可恢复 · Host 已重启，结果未确认00:01最后状态：启动中展开详情",
+            "terminateDisabled": true,
+            "elapsed": "00:01",
+            "phase": "starting"
+          },
+          {
+            "text": "状态不可恢复 · Host 已重启，结果未确认@task-orchv1.0.0终止状态不可恢复 · Host 已重启，结果未确认00:01最后状态：启动中",
+            "terminateDisabled": true,
+            "elapsed": "00:01",
+            "phase": "starting"
+          }
+        ],
+        "evidence": {
+          "before": {
+            "canary": "e04ba670-f1d3-46b4-9128-1444d54a4061",
+            "timeOrigin": 1798332919921.2,
+            "origin": "http://127.0.0.1:43120"
+          },
+          "restart": {
+            "oldPid": 18685,
+            "newPid": 19768
+          },
+          "after": {
+            "canary": "e04ba670-f1d3-46b4-9128-1444d54a4061",
+            "timeOrigin": 1798332919921.2,
+            "origin": "http://127.0.0.1:43120"
+          },
+          "mainRunCountBefore": 1,
+          "mainRunCountAfter": 1,
+          "staleCards": [
+            {
+              "text": "状态不可恢复 · Host 已重启，结果未确认@task-orchv1.0.0终止状态不可恢复 · Host 已重启，结果未确认00:01最后状态：启动中展开详情",
+              "terminateDisabled": true,
+              "elapsed": "00:01",
+              "phase": "starting"
+            },
+            {
+              "text": "状态不可恢复 · Host 已重启，结果未确认@task-orchv1.0.0终止状态不可恢复 · Host 已重启，结果未确认00:01最后状态：启动中",
+              "terminateDisabled": true,
+              "elapsed": "00:01",
+              "phase": "starting"
+            }
+          ],
+          "staleCardsLater": [
+            {
+              "text": "状态不可恢复 · Host 已重启，结果未确认@task-orchv1.0.0终止状态不可恢复 · Host 已重启，结果未确认00:01最后状态：启动中展开详情",
+              "terminateDisabled": true,
+              "elapsed": "00:01",
+              "phase": "starting"
+            },
+            {
+              "text": "状态不可恢复 · Host 已重启，结果未确认@task-orchv1.0.0终止状态不可恢复 · Host 已重启，结果未确认00:01最后状态：启动中",
+              "terminateDisabled": true,
+              "elapsed": "00:01",
+              "phase": "starting"
+            }
+          ]
+        }
+      },
+      "reasons": []
+    },
+    "dual-entry-system-skills": {
+      "ok": true,
+      "freshTab": true,
+      "skillToolExposed": {
+        "exposed": true,
+        "toolNames": [
+          "bash",
+          "call_host_tool",
+          "create_goal",
+          "edit",
+          "exit_plan_mode",
+          "get_goal",
+          "git_branch",
+          "git_checkout",
+          "git_commit",
+          "git_diff",
+          "git_push",
+          "git_status",
+          "glob",
+          "grep",
+          "propose_plan",
+          "read",
+          "request_input",
+          "result_present",
+          "screenshot",
+          "skill",
+          "subagent",
+          "todo_write",
+          "update_goal",
+          "web_fetch",
+          "write"
+        ],
+        "sessionId": "huaanwork-c309274bf3e2d237"
+      },
+      "modelSkillBlocked": null,
+      "sessionFailure": null,
+      "entries": [
+        {
+          "entry": "model-skill",
+          "skill": "explore",
+          "constructible": true,
+          "runSeenInMain": true,
+          "runSeenInRail": true,
+          "runId": "1e37d87f-7612-470c-b775-174898da22da",
+          "runKind": "system-skill",
+          "clientMessageId": "ad86949f-7b7e-4bbe-a5ec-adca99ffc850",
+          "anchorMatched": true,
+          "headerHasSubagent": true,
+          "skillToolCalled": true,
+          "cancelled": false,
+          "marker": "PSB-SKILL",
+          "initialMarker": "PSB-SKILL",
+          "startSeq": 23,
+          "endSeq": 46,
+          "turnClientMessageId": "ad86949f-7b7e-4bbe-a5ec-adca99ffc850",
+          "headerTools": [
+            "bash",
+            "call_host_tool",
+            "create_goal",
+            "edit",
+            "exit_plan_mode",
+            "get_goal",
+            "git_branch",
+            "git_checkout",
+            "git_commit",
+            "git_diff",
+            "git_push",
+            "git_status",
+            "glob",
+            "grep",
+            "propose_plan",
+            "read",
+            "request_input",
+            "result_present",
+            "screenshot",
+            "skill",
+            "subagent",
+            "todo_write",
+            "update_goal",
+            "web_fetch",
+            "write"
+          ],
+          "skillCalls": [
+            "explore"
+          ]
+        },
+        {
+          "entry": "explicit-slash",
+          "skill": "explore",
+          "constructible": true,
+          "runSeenInMain": true,
+          "runSeenInRail": true,
+          "runId": "919febfc-9d0d-433d-b7a4-47a447f50649",
+          "runKind": "system-skill",
+          "clientMessageId": "c7026324-c017-454a-bfdd-74162c64ff4b",
+          "anchorMatched": true,
+          "headerHasSubagent": true,
+          "skillToolCalled": false,
+          "cancelled": true,
+          "marker": "PSB-EXPLORE",
+          "initialMarker": "PSB-EXPLORE",
+          "startSeq": 57,
+          "endSeq": 86,
+          "turnClientMessageId": "c7026324-c017-454a-bfdd-74162c64ff4b",
+          "headerTools": [
+            "bash",
+            "call_host_tool",
+            "create_goal",
+            "edit",
+            "exit_plan_mode",
+            "get_goal",
+            "git_branch",
+            "git_checkout",
+            "git_commit",
+            "git_diff",
+            "git_push",
+            "git_status",
+            "glob",
+            "grep",
+            "propose_plan",
+            "read",
+            "request_input",
+            "result_present",
+            "screenshot",
+            "skill",
+            "subagent",
+            "todo_write",
+            "update_goal",
+            "web_fetch",
+            "write"
+          ],
+          "skillCalls": []
+        },
+        {
+          "entry": "explicit-slash",
+          "skill": "test-fix",
+          "constructible": true,
+          "runSeenInMain": true,
+          "runSeenInRail": true,
+          "runId": "51983c60-96eb-4473-b931-3f67d9170620",
+          "runKind": "system-skill",
+          "clientMessageId": "0a8fcbc7-99f0-4d0c-8ee6-b1a1ab0c2964",
+          "anchorMatched": true,
+          "headerHasSubagent": true,
+          "skillToolCalled": false,
+          "cancelled": true,
+          "marker": "PSB-TESTFIX",
+          "initialMarker": "PSB-TESTFIX",
+          "startSeq": 97,
+          "endSeq": 120,
+          "turnClientMessageId": "0a8fcbc7-99f0-4d0c-8ee6-b1a1ab0c2964",
+          "headerTools": [
+            "bash",
+            "call_host_tool",
+            "create_goal",
+            "edit",
+            "exit_plan_mode",
+            "get_goal",
+            "git_branch",
+            "git_checkout",
+            "git_commit",
+            "git_diff",
+            "git_push",
+            "git_status",
+            "glob",
+            "grep",
+            "propose_plan",
+            "read",
+            "request_input",
+            "result_present",
+            "screenshot",
+            "skill",
+            "subagent",
+            "todo_write",
+            "update_goal",
+            "web_fetch",
+            "write"
+          ],
+          "skillCalls": []
+        }
+      ],
+      "intermediateOrdinaryTurns": [
+        {
+          "marker": "PSB-MID1",
+          "startSeq": 46,
+          "endSeq": 57,
+          "replied": true,
+          "inherited": false,
+          "snapshotCount": 1,
+          "effectiveToolNames": [
+            "bash",
+            "call_host_tool",
+            "create_goal",
+            "edit",
+            "exit_plan_mode",
+            "get_goal",
+            "git_branch",
+            "git_checkout",
+            "git_commit",
+            "git_diff",
+            "git_push",
+            "git_status",
+            "glob",
+            "grep",
+            "propose_plan",
+            "read",
+            "request_input",
+            "result_present",
+            "screenshot",
+            "skill",
+            "todo_write",
+            "update_goal",
+            "web_fetch",
+            "write"
+          ],
+          "hasSubagent": false
+        },
+        {
+          "marker": "PSB-MID2",
+          "startSeq": 86,
+          "endSeq": 97,
+          "replied": true,
+          "inherited": false,
+          "snapshotCount": 1,
+          "effectiveToolNames": [
+            "bash",
+            "call_host_tool",
+            "create_goal",
+            "edit",
+            "exit_plan_mode",
+            "get_goal",
+            "git_branch",
+            "git_checkout",
+            "git_commit",
+            "git_diff",
+            "git_push",
+            "git_status",
+            "glob",
+            "grep",
+            "propose_plan",
+            "read",
+            "request_input",
+            "result_present",
+            "screenshot",
+            "skill",
+            "todo_write",
+            "update_goal",
+            "web_fetch",
+            "write"
+          ],
+          "hasSubagent": false
+        }
+      ],
+      "cancelledCount": 2,
+      "phases": {
+        "before": [
+          "bash",
+          "call_host_tool",
+          "create_goal",
+          "edit",
+          "exit_plan_mode",
+          "get_goal",
+          "git_branch",
+          "git_checkout",
+          "git_commit",
+          "git_diff",
+          "git_push",
+          "git_status",
+          "glob",
+          "grep",
+          "propose_plan",
+          "read",
+          "request_input",
+          "result_present",
+          "screenshot",
+          "skill",
+          "todo_write",
+          "update_goal",
+          "web_fetch",
+          "write"
+        ],
+        "during": [
+          "bash",
+          "call_host_tool",
+          "create_goal",
+          "edit",
+          "exit_plan_mode",
+          "get_goal",
+          "git_branch",
+          "git_checkout",
+          "git_commit",
+          "git_diff",
+          "git_push",
+          "git_status",
+          "glob",
+          "grep",
+          "propose_plan",
+          "read",
+          "request_input",
+          "result_present",
+          "screenshot",
+          "skill",
+          "subagent",
+          "todo_write",
+          "update_goal",
+          "web_fetch",
+          "write"
+        ],
+        "after": [
+          "bash",
+          "call_host_tool",
+          "create_goal",
+          "edit",
+          "exit_plan_mode",
+          "get_goal",
+          "git_branch",
+          "git_checkout",
+          "git_commit",
+          "git_diff",
+          "git_push",
+          "git_status",
+          "glob",
+          "grep",
+          "propose_plan",
+          "read",
+          "request_input",
+          "result_present",
+          "screenshot",
+          "skill",
+          "todo_write",
+          "update_goal",
+          "web_fetch",
+          "write"
+        ]
+      },
+      "phaseComparison": {
+        "ok": true,
+        "beforeHasSubagent": false,
+        "duringHasSubagent": true,
+        "afterHasSubagent": false,
+        "added": [
+          "subagent"
+        ],
+        "removed": [
+          "subagent"
+        ],
+        "reasons": []
+      },
+      "reasons": []
+    }
+  },
+  "rpc": {
+    "capturedRequestCount": 575,
+    "cancelRequests": {
+      "cancelRequestCount": 5,
+      "targetRunIdCount": 0,
+      "otherRunIdCount": 5,
+      "runIds": [
+        "3061f641-bb5b-4ed1-8e70-a193c8408aff",
+        "c3cd790a-1d1a-4024-94aa-11f6e43049b3",
+        "91a4d983-a15d-42e9-8eb6-c9baae14952a",
+        "919febfc-9d0d-433d-b7a4-47a447f50649",
+        "51983c60-96eb-4473-b931-3f67d9170620"
+      ],
+      "targetRunId": ""
+    },
+    "channel": "CDP Network.requestWillBeSent (/huaanwork/*)"
+  },
+  "screenshots": [
+    {
+      "name": "00-app-ready.png",
+      "bytes": 195658,
+      "sha256": "fd519567c3b0e7c939c92cdbf66f4877a9466add23fb684c489a42e639e4f174"
+    },
+    {
+      "name": "01-complex-progress.png",
+      "bytes": 450377,
+      "sha256": "b153a8c66c13d777a14603bbdccfc4f9afd07e771ac35a30434da914efea3d8c"
+    },
+    {
+      "name": "02-activity-expanded.png",
+      "bytes": 484407,
+      "sha256": "b2b6580e02649aa7d32cf1b8324ab8eef56508233cf2eb30c1288ebb11007a54"
+    },
+    {
+      "name": "03a-legacy-at-card.png",
+      "bytes": 361291,
+      "sha256": "42df324ce57b2dc9fe25e7e777dd1a38c76ba23197ad28535cc896c6a2b50490"
+    },
+    {
+      "name": "03b-legacy-at-cancelled.png",
+      "bytes": 438207,
+      "sha256": "b7cbbd731c9b7090688e7271358531d941cf8bd3a1430287f15778546c75cfac"
+    },
+    {
+      "name": "03-explicit-at-card.png",
+      "bytes": 374967,
+      "sha256": "80398b4f493eae8a156e5008209d4921e7a984c6f9667c2c37c81de119024e90"
+    },
+    {
+      "name": "04-explicit-at-cancelled.png",
+      "bytes": 428136,
+      "sha256": "872a435f183508ffc7aa6d5a4870c11c2cfa75175ee4957c3eff050bfbabae28"
+    },
+    {
+      "name": "06-package-lane-terminal.png",
+      "bytes": 449052,
+      "sha256": "16f9bcbfa794286cc229b9d28f92c26fe12333652941ce244ee6d81724824591"
+    },
+    {
+      "name": "07-sibling-active.png",
+      "bytes": 332021,
+      "sha256": "9c4503b00ec7279816e81078cf4db260e3e4cdf4a06656825dd9bbe07ee4eb8d"
+    },
+    {
+      "name": "08-sibling-completed.png",
+      "bytes": 381155,
+      "sha256": "9011927d3dca43f83f4d9c83cfefea38e8e82b9fc681ee1ff0dcfdfc4a4dc941"
+    },
+    {
+      "name": "09-fresh-tab-empty.png",
+      "bytes": 220755,
+      "sha256": "25990c694074e4637034534d173ea618bbd9fa8605e9a21b6daed43b95c81e04"
+    },
+    {
+      "name": "10-switched-back.png",
+      "bytes": 403091,
+      "sha256": "4721e1d03efea10bd893151364f35be304dc9fca2ada360e6f0a79b436525cb8"
+    },
+    {
+      "name": "11-history-reloaded.png",
+      "bytes": 383832,
+      "sha256": "1de9fd78c9f989cbc98e8b5851faf285359fa50bf1e85d09a112cc881050fce2"
+    },
+    {
+      "name": "12-before-host-restart.png",
+      "bytes": 351486,
+      "sha256": "0d288ddc7dfbbaa0f6c7c09d44b0ca33cf8de2efecbf3b29ce7179ec9aa19346"
+    },
+    {
+      "name": "13-after-host-restart.png",
+      "bytes": 367499,
+      "sha256": "085873b79a0f50ab77e8fab6764a3d39cd0799f6c50d2468dbea118f78417496"
+    },
+    {
+      "name": "05-explore-model-skill.png",
+      "bytes": 308617,
+      "sha256": "73fe5a9fe17db0fc85f3fdc502af701d6ce71ea6c80b58cc390608971562471d"
+    },
+    {
+      "name": "05-explore-explicit-slash.png",
+      "bytes": 358582,
+      "sha256": "3807f99e017f9a89b1c73045b01ee658aa816f28bdf9fd6c9fb53b51ced67c82"
+    },
+    {
+      "name": "05-test-fix-explicit-slash.png",
+      "bytes": 402295,
+      "sha256": "2a497aceedb76b494a59ebc63207efbd2126c3128ffd9a86eb101d725a657cd5"
+    }
+  ],
+  "errors": [],
+  "blocked": null,
+  "finishedAt": "2026-12-27T00:55:38.641Z",
+  "isolatedCleanup": "removed"
+}

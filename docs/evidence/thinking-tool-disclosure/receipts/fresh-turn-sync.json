@@ -1,0 +1,12 @@
+{
+  "tested": true,
+  "rpLabel": "运行 echo sync_ok",
+  "mpLabel": "运行 echo sync_ok",
+  "bR": "false",
+  "bM": "false",
+  "aR": "true",
+  "aM": "true",
+  "kR": "false",
+  "kM": "false",
+  "synced": true
+}

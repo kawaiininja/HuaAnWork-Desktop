@@ -1,0 +1,178 @@
+{
+  "themeChecks": {
+    "toLight": {
+      "ok": true,
+      "theme": "light"
+    }
+  },
+  "modelControls": {
+    "buttons": [
+      {
+        "tag": "BUTTON",
+        "cls": "chip",
+        "text": "⚡ 高危才询问",
+        "aria": null,
+        "title": "普通修改和命令直接执行；仅 git push、递归删除、发布、联网下载等高危操作需要确认；含管道/链式的复合命令仍被拒绝"
+      },
+      {
+        "tag": "BUTTON",
+        "cls": "chip",
+        "text": "📁 选择项目",
+        "aria": null,
+        "title": "选择或新建项目"
+      },
+      {
+        "tag": "BUTTON",
+        "cls": "chip",
+        "text": "deepseek",
+        "aria": null,
+        "title": "切换模型或打开设置"
+      },
+      {
+        "tag": "BUTTON",
+        "cls": "chip kb-mount-chip",
+        "text": "知识库 (0)",
+        "aria": null,
+        "title": "把知识库挂载到这次对话"
+      },
+      {
+        "tag": "BUTTON",
+        "cls": "send",
+        "text": "↑",
+        "aria": "发送",
+        "title": null
+      }
+    ]
+  },
+  "turnA": {
+    "midCollapseDetected": false,
+    "captured": {
+      "capturedLiveThink": true,
+      "capturedSingle": true,
+      "capturedMulti": false,
+      "capturedNarration": true
+    },
+    "traceLen": 14,
+    "topLevelRows": [
+      "bubble user",
+      "thinking-panel",
+      "bubble assistant",
+      "tool-panel tool-panel-single tool-panel-done",
+      "bubble assistant",
+      "process-group",
+      "bubble assistant",
+      "tool-panel tool-panel-single tool-panel-done",
+      "bubble assistant",
+      "tool-panel tool-panel-single tool-panel-failed",
+      "thinking-panel",
+      "bubble assistant",
+      "note",
+      ""
+    ],
+    "groups": [
+      {
+        "title": "思考 1 次 · 读取 2 个文件",
+        "expanded": "false",
+        "steps": 2,
+        "tools": 2
+      }
+    ],
+    "topLevelPanels": [
+      {
+        "cls": "tool-panel tool-panel-single tool-panel-done",
+        "title": "读取 alpha.ts · src/nested/deep",
+        "count": 1,
+        "expanded": "false"
+      },
+      {
+        "cls": "tool-panel tool-panel-single tool-panel-done",
+        "title": "运行 wc -l README.md src/nested/deep/alpha.ts src/nested/deep/beta.ts",
+        "count": 1,
+        "expanded": "false"
+      },
+      {
+        "cls": "tool-panel tool-panel-single tool-panel-failed",
+        "title": "失败 · 运行 ls src/nested/deep/nonexistent-file-check-fail",
+        "count": 1,
+        "expanded": "false"
+      }
+    ],
+    "notes": [
+      "已完成：自动核对 3 项均通过"
+    ],
+    "assistants": [
+      "进度 1/5：先单独读取 src/nested/deep/alpha.ts。",
+      "进度 2/5：同时并行读取 src/nested/deep/beta.ts 和 README.md。",
+      "进度 3/5：用 wc 统计 README.md、src/nested/deep/alpha.ts 和 src/nested/deep/beta.ts 这三个文件的行数。",
+      "进度 4/5：执行 ls 命令检查不存在的路径，并按预期展示失败结果。",
+      "进度 5/5：步骤 4 的失败结果已展示，现在开始汇总。\n\nREADME.md 是披露演示工作区的说明文件，供参考和验证使用，共 2 行；src/nested/deep/alpha.ts 定义 greet 函数和 VERSION 常量，共 5 行；src/nested/deep/beta.ts 复用 greet 函数并"
+    ],
+    "traceSample": [
+      "{\"r\":false,\"a\":0,\"t\":0,\"p\":[],\"g\":0}",
+      "{\"r\":true,\"a\":0,\"t\":0,\"p\":[],\"g\":0}",
+      "{\"r\":true,\"a\":0,\"t\":1,\"p\":[],\"g\":0}",
+      "{\"r\":true,\"a\":1,\"t\":1,\"p\":[],\"g\":0}",
+      "{\"r\":true,\"a\":1,\"t\":1,\"p\":[[1,\"false\",\"读取 alpha.ts · \"]],\"g\":0}",
+      "{\"r\":true,\"a\":2,\"t\":1,\"p\":[[1,\"false\",\"读取 alpha.ts · \"]],\"g\":0}",
+      "{\"r\":true,\"a\":2,\"t\":1,\"p\":[[1,\"false\",\"读取 alpha.ts · \"],[2,\"false\",\"读取 2 个文件\"]],\"g\":0}",
+      "{\"r\":true,\"a\":3,\"t\":2,\"p\":[[1,\"false\",\"读取 alpha.ts · \"],[2,\"false\",\"读取 2 个文件\"]],\"g\":0}",
+      "{\"r\":true,\"a\":3,\"t\":2,\"p\":[[1,\"false\",\"读取 alpha.ts · \"],[2,\"false\",\"读取 2 个文件\"],[1,\"false\",\"运行 wc -l READM\"]],\"g\":0}",
+      "{\"r\":true,\"a\":4,\"t\":2,\"p\":[[1,\"false\",\"读取 alpha.ts · \"],[2,\"false\",\"读取 2 个文件\"],[1,\"false\",\"运行 wc -l READM\"]],\"g\":0}",
+      "{\"r\":true,\"a\":4,\"t\":2,\"p\":[[1,\"false\",\"读取 alpha.ts · \"],[2,\"false\",\"读取 2 个文件\"],[1,\"false\",\"运行 wc -l READM\"],[1,\"false\",\"失败 · 运行 ls src\"]],\"g\":0}",
+      "{\"r\":true,\"a\":4,\"t\":3,\"p\":[[1,\"false\",\"读取 alpha.ts · \"],[2,\"false\",\"读取 2 个文件\"],[1,\"false\",\"运行 wc -l READM\"],[1,\"false\",\"失败 · 运行 ls src\"]],\"g\":0}",
+      "{\"r\":true,\"a\":5,\"t\":3,\"p\":[[1,\"false\",\"读取 alpha.ts · \"],[2,\"false\",\"读取 2 个文件\"],[1,\"false\",\"运行 wc -l READM\"],[1,\"false\",\"失败 · 运行 ls src\"]],\"g\":0}",
+      "{\"r\":false,\"a\":5,\"t\":2,\"p\":[[1,\"false\",\"读取 alpha.ts · \"],[1,\"false\",\"运行 wc -l READM\"],[1,\"false\",\"失败 · 运行 ls src\"]],\"g\":1}"
+    ],
+    "expandedDetailCheck": {
+      "singleHasDetailDirect": true,
+      "singleNestedEntryTitles": 0,
+      "singleDetailSnippet": "参数 · read\n{\"file_path\":\"src/nested/deep/alpha.ts\"}\n结果\n<path>/private/tmp/huaanwork-disclosure-accept-qmfz6h/home/profiles/desktop/workspace/",
+      "multiEntries": 2,
+      "multiTitle": "读取 2 个文件"
+    }
+  },
+  "rightRail": {
+    "railFound": false,
+    "railWidth": 0,
+    "panelCount": 0,
+    "details": [],
+    "sync": {
+      "tested": false,
+      "reason": "no rail panels"
+    }
+  },
+  "manualToggleAndTabRetention": {
+    "tested": true,
+    "onNewTab": true,
+    "firstTabLabel": null,
+    "beforeCount": 4,
+    "afterCount": 4,
+    "preserved": true,
+    "beforeExpanded": [
+      "thinking-disclosure:思考",
+      "tool-panel-title:读取 alpha.ts · src/nested/deep",
+      "process-group-toggle:思考 1 次 · 读取 2 个文件",
+      "tool-panel-title:读取 2 个文件"
+    ],
+    "afterExpanded": [
+      "thinking-disclosure:思考",
+      "tool-panel-title:读取 alpha.ts · src/nested/deep",
+      "process-group-toggle:思考 1 次 · 读取 2 个文件",
+      "tool-panel-title:读取 2 个文件"
+    ]
+  },
+  "scrollFollow": {
+    "toggleWhileScrolledUp": {
+      "scrollable": true,
+      "maxBefore": 822,
+      "topBefore": 40,
+      "topAfterCollapse": 40,
+      "topAfterExpand": 40,
+      "jumpedToBottomOnExpand": false
+    }
+  },
+  "sessionId": null,
+  "errors": [
+    "sendPrompt failed: {\"ok\":false,\"reason\":\"missing\"}"
+  ]
+}

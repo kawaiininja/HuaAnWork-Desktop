@@ -1,0 +1,79 @@
+{
+  "rightRail": {
+    "rightPaneW": 360,
+    "count": 1,
+    "geom": [
+      {
+        "aria": "读取 alpha.ts · src/nested/deep",
+        "titleAttr": null,
+        "expanded": "false",
+        "count": 1,
+        "panelW": 309,
+        "overflowX": false,
+        "spans": [
+          {
+            "cls": "tool-status-dot tool-status-done",
+            "text": "",
+            "title": null,
+            "shrink": "0",
+            "overflow": "clip",
+            "w": 6
+          },
+          {
+            "cls": "tool-summary",
+            "text": "读取alpha.tssrc/nested/deep",
+            "title": null,
+            "shrink": "1",
+            "overflow": "clip",
+            "w": 187
+          },
+          {
+            "cls": "tool-summary-verb",
+            "text": "读取",
+            "title": null,
+            "shrink": "0",
+            "overflow": "clip",
+            "w": 26
+          },
+          {
+            "cls": "tool-summary-primary",
+            "text": "alpha.ts",
+            "title": "src/nested/deep/alpha.ts",
+            "shrink": "1",
+            "overflow": "ellipsis",
+            "w": 58
+          },
+          {
+            "cls": "tool-summary-secondary",
+            "text": "src/nested/deep",
+            "title": null,
+            "shrink": "100",
+            "overflow": "ellipsis",
+            "w": 92
+          }
+        ]
+      }
+    ],
+    "sync": {
+      "tested": true,
+      "lbl": "读取 alpha.ts · src/nested/deep",
+      "bR": "false",
+      "bM": "true",
+      "aR": "true",
+      "aM": "true",
+      "kR": "true",
+      "kM": "false",
+      "synced": false
+    }
+  },
+  "midStreamScrolledUp": {
+    "preTop": 30,
+    "preHeight": 3027,
+    "preClient": 587,
+    "postTop": 30,
+    "postHeight": 3304,
+    "distFromBottom": 2688,
+    "heightGrew": true,
+    "stayedUnpinned": true
+  }
+}

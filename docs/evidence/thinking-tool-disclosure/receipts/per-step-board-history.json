@@ -1,0 +1,70 @@
+{
+  "action": "open-history",
+  "facts": {
+    "panelCount": 9,
+    "thinkingCount": 15,
+    "groups": 5,
+    "titles": [
+      "读取 alpha.ts · src/nested/deep",
+      "读取 2 个文件",
+      "运行 wc -l README.md src/nested/deep/alpha.ts src/nested/deep/beta.ts",
+      "失败 · 运行 ls src/nested/deep/nonexistent-file-check-fail",
+      "运行 2 条命令",
+      "读取 alpha.ts · src/nested/deep",
+      "运行 sleep 1.5 echo p1",
+      "读取 alpha.ts · src/nested/deep",
+      "运行 sleep 3 echo slow_ok"
+    ],
+    "counts": [
+      1,
+      2,
+      1,
+      1,
+      2,
+      1,
+      1,
+      1,
+      1
+    ],
+    "panelRowIndexes": [
+      3,
+      5,
+      7,
+      9,
+      19,
+      26,
+      26,
+      33,
+      33
+    ],
+    "expanded": [
+      "false",
+      "true",
+      "false",
+      "false",
+      "false",
+      "false",
+      "false",
+      "false",
+      "false"
+    ]
+  },
+  "processGroups": {
+    "count": 5,
+    "titles": [
+      "思考 1 次 · 读取 2 个文件",
+      "思考 2 次",
+      "思考 1 次 · 运行 2 条命令",
+      "思考 3 次 · 读取 1 个文件，运行 1 条命令",
+      "思考 3 次 · 读取 1 个文件，运行 1 条命令"
+    ],
+    "defaultExpanded": [
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "screenshot": "docs/evidence/thinking-tool-disclosure/screenshots/13-script-per-step-history.png"
+}
