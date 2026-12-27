@@ -1445,8 +1445,9 @@ test("automation run tabs get a single user entry anchored to the run id", () =>
 });
 
 test("the live run-task handler appends the anchored user entry in both tab branches", () => {
-  // 复用分支与新建分支都必须补同一条 user 条目(新建分支在「自动化运行中…」note 之前)。
-  assert.equal((APP_SOURCE.match(/automationRunUserItem\(event\.runId, task\.name, /g) ?? []).length, 2);
+  // 复用分支与新建分支都必须补同一条 user 条目(新建分支在「自动化运行中…」note 之前)；
+  // 第 3 处位于 setChatTabs updater 外，用于同步判定复用标签是否需要递增 contentRevision。
+  assert.equal((APP_SOURCE.match(/automationRunUserItem\(event\.runId, task\.name, /g) ?? []).length, 3);
 });
 
 test("history user rows keep the persisted anchor but allocate a fresh React id", () => {
@@ -3026,7 +3027,7 @@ test("skill events follow their session and keep success and notice routes separ
   // 只有宿主确认取消成功的结构化终态才消费卡片;一般提示与失败 notice 不得误消费。
   assert.match(
     notice,
-    /if \(event\.terminal === "cancelled"\) setChannelItems\(\(items\) => consumeSkillConfirmCards\(items\), event\.sessionId\);/,
+    /if \(event\.terminal === "cancelled"\) setChannelItems\(\(items\) => consumeSkillConfirmCards\(items\), event\.sessionId, \{ growth: false \}\);/,
   );
   assert.doesNotMatch(notice, /skill-success|upsertSkillSuccess|setView\(|event\.text\.includes/);
 });
@@ -3750,4 +3751,40 @@ test("live tool/start summaryFields land on the ToolCard and survive projection 
   const rows = projectToolPanels(items, { contentItems: items, connectionLost: false, cwd: "/repo" });
   const panel = rows.find((row) => row.kind === "panel");
   assert.equal(panel?.kind === "panel" ? panel.panel.tools[0]?.summary.text : "", "修改 App.tsx · src/deep");
+});
+
+test("session/end flag writes opt out of content growth while the failure note keeps it", () => {
+  const calls: Array<{ growth?: boolean } | undefined> = [];
+  const setItems = (
+    updater: (prev: Parameters<typeof AppModule.insertTurnItem>[0]) => Parameters<typeof AppModule.insertTurnItem>[0],
+    _sessionId?: string,
+    options?: { growth?: boolean },
+  ) => {
+    calls.push(options);
+    updater([]);
+  };
+  AppModule.handleEvent(
+    { event: "session/end", ok: false, cancelled: false, error: "boom" } as never,
+    () => 1, () => undefined, setItems, () => undefined, () => undefined,
+    async () => undefined, { current: false }, false, false, false,
+  );
+  assert.deepEqual(calls, [{ growth: false }, { growth: false }, undefined]);
+});
+
+test("transcript content events keep default growth", () => {
+  const calls: Array<{ growth?: boolean } | undefined> = [];
+  const setItems = (
+    updater: (prev: Parameters<typeof AppModule.insertTurnItem>[0]) => Parameters<typeof AppModule.insertTurnItem>[0],
+    _sessionId?: string,
+    options?: { growth?: boolean },
+  ) => {
+    calls.push(options);
+    updater([]);
+  };
+  AppModule.handleEvent(
+    { event: "token", text: "你好" } as never,
+    () => 1, () => undefined, setItems, () => undefined, () => undefined,
+    async () => undefined, { current: false }, false, false, false,
+  );
+  assert.deepEqual(calls, [undefined]);
 });
