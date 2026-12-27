@@ -125,7 +125,7 @@ test("a historical synthetic interruption outranks the end status", () => {
   ];
   assert.equal(
     panelAt(projectToolPanels(items, { contentItems: content(items), connectionLost: false }), 1).title,
-    "工具 · 已中断 · 1 项调用",
+    "已中断 · 运行命令 · bash",
   );
 });
 
@@ -167,18 +167,18 @@ test("panel titles use the specified priority and connection loss removes runnin
   ];
   const items: ToolPanelItem[] = [{ id: 1, kind: "user" }, ...cards.map((card, index) => ({ id: index + 2, kind: "tool" as const, card }))];
   const live = projectToolPanels(items, { contentItems: content(items), connectionLost: false });
-  assert.equal(panelAt(live, 1).title, "工具 · 执行中 · 3 项调用");
+  assert.equal(panelAt(live, 1).title, "读取文件 · read（2/3）");
   const lost = projectToolPanels(items, { contentItems: content(items), connectionLost: true });
-  assert.equal(panelAt(lost, 1).title, "工具 · 含失败调用 · 3 项调用");
+  assert.equal(panelAt(lost, 1).title, "含失败 · 读取 2 个文件，运行 1 条命令");
   const onlyMissing = projectToolPanels([items[0]!, items[3]!], { contentItems: [], connectionLost: true });
-  assert.equal(panelAt(onlyMissing, 1).title, "工具 · 结果未记录 · 1 项调用");
+  assert.equal(panelAt(onlyMissing, 1).title, "结果未记录 · 读取文件 · read");
 });
 
 test("visible body, turnFinal, history and manual toggle control default expansion", () => {
   const base: ToolPanelItem[] = [{ id: 1, kind: "user" }, tool(2, "read")];
   const thinkOnly: ToolPanelItem[] = [...base, { id: 3, kind: "assistant", text: "<think>还在想</think>" }];
   const expanded = projectToolPanels(thinkOnly, { contentItems: content(thinkOnly), connectionLost: false });
-  assert.equal(panelAt(expanded, 1).expanded, true);
+  assert.equal(panelAt(expanded, 1).expanded, false);
   const visible: ToolPanelItem[] = [...base, { id: 3, kind: "assistant", text: "正文" }];
   const collapsed = projectToolPanels(visible, { contentItems: content(visible), connectionLost: false });
   assert.equal(panelAt(collapsed, 1).expanded, false);
@@ -268,18 +268,18 @@ test("all currently allowed tool names have closed generic descriptions and unkn
   assert.equal(toolDescription("read"), "正在读取文件");
 });
 
-test("panel titles cover all six states with the exact Chinese label and count", () => {
+test("panel titles cover all six states with structured single-tool summaries", () => {
   const cases: Array<[ToolPanelCard, string]> = [
-    [{ key: "1", name: "read", status: "start" }, "执行中"],
-    [{ key: "1", name: "read", status: "end", hasResult: true, isError: true }, "含失败调用"],
-    [{ key: "1", name: "read", status: "start", interrupted: true }, "已中断"],
-    [{ key: "1", name: "read", status: "start", unconfirmed: true }, "状态未确认"],
-    [{ key: "1", name: "read", status: "end", hasResult: false, resultMissing: true }, "结果未记录"],
-    [{ key: "1", name: "read", status: "end", hasResult: true, output: "ok" }, "已完成"],
+    [{ key: "1", name: "read", status: "start" }, "读取文件 · read"],
+    [{ key: "1", name: "read", status: "end", hasResult: true, isError: true }, "失败 · 读取文件 · read"],
+    [{ key: "1", name: "read", status: "start", interrupted: true }, "已中断 · 读取文件 · read"],
+    [{ key: "1", name: "read", status: "start", unconfirmed: true }, "状态未确认 · 读取文件 · read"],
+    [{ key: "1", name: "read", status: "end", hasResult: false, resultMissing: true }, "结果未记录 · 读取文件 · read"],
+    [{ key: "1", name: "read", status: "end", hasResult: true, output: "ok" }, "读取文件 · read"],
   ];
-  for (const [card, label] of cases) {
+  for (const [card, title] of cases) {
     const items: ToolPanelItem[] = [{ id: 1, kind: "user" }, { id: 2, kind: "tool", card }];
-    assert.equal(panelAt(projectToolPanels(items, { contentItems: content(items), connectionLost: false }), 1).title, `工具 · ${label} · 1 项调用`);
+    assert.equal(panelAt(projectToolPanels(items, { contentItems: content(items), connectionLost: false }), 1).title, title);
   }
 });
 
@@ -395,7 +395,7 @@ test("a tab without user entries settles its synthetic turn and collapses its pa
     connectionLost: false,
     turnFinalWithoutUser: cancelled[0]?.turnFinalWithoutUser,
   });
-  assert.equal(panelAt(rows, 0).title, "工具 · 已中断 · 1 项调用");
+  assert.equal(panelAt(rows, 0).title, "已中断 · 运行命令 · bash");
   assert.equal(panelAt(rows, 0).expanded, false);
   assert.equal(
     applyTurnFinalToTabs(cancelled, "run", { kind: "session-end", ok: false, cancelled: true }, undefined),
@@ -443,13 +443,13 @@ test("a later user closes the old panel, starts non-final, and preserves the old
   const panels = rows.flatMap((row) => row.kind === "panel" ? [row.panel] : []);
   assert.equal(panels.length, 2);
   assert.equal(panels[0]?.expanded, false, "the previous user turn is implicitly final");
-  assert.equal(panels[1]?.expanded, true, "the new user turn starts non-final");
+  assert.equal(panels[1]?.expanded, false, "single-tool panels default collapsed even when non-final");
 
   const manual = withToolPanelToggle(items, 2, "expand");
   const rerendered = projectToolPanels(manual, { contentItems: content(manual), connectionLost: false });
   const manualPanels = rerendered.flatMap((row) => row.kind === "panel" ? [row.panel] : []);
   assert.equal(manualPanels[0]?.expanded, true, "manual expand survives tab-style reconstruction");
-  assert.equal(manualPanels[1]?.expanded, true);
+  assert.equal(manualPanels[1]?.expanded, false);
 });
 
 test("turn final settles the active user message", () => {
@@ -530,7 +530,7 @@ test("roundKey never crosses a user turn boundary", () => {
   assert.deepEqual(rows.filter((row) => row.kind === "panel").map((row) => row.id), [2, 4]);
 });
 
-test("only the last round of an active turn defaults expanded", () => {
+test("single-tool rounds stay collapsed regardless of round position", () => {
   const items: ToolPanelItem[] = [
     { id: 1, kind: "user", text: "问题" },
     keyedTool(2, "read", 10),
@@ -538,7 +538,7 @@ test("only the last round of an active turn defaults expanded", () => {
   ];
   const rows = projectToolPanels(items, { contentItems: content(items), connectionLost: false });
   assert.equal(panelAt(rows, 1).expanded, false, "the superseded round collapses");
-  assert.equal(panelAt(rows, 2).expanded, true, "the running round stays open");
+  assert.equal(panelAt(rows, 2).expanded, false, "single-tool running round defaults collapsed");
   const final = projectToolPanels(items, {
     contentItems: content(items), connectionLost: false, turnFinalByUserId: { 1: true },
   });
@@ -546,7 +546,7 @@ test("only the last round of an active turn defaults expanded", () => {
   assert.equal(panelAt(final, 2).expanded, false);
 });
 
-test("visible body collapses only its own round", () => {
+test("single-tool rounds stay collapsed after visible body", () => {
   const items: ToolPanelItem[] = [
     { id: 1, kind: "user", text: "问题" },
     keyedTool(2, "read", 10),
@@ -555,7 +555,7 @@ test("visible body collapses only its own round", () => {
   ];
   const rows = projectToolPanels(items, { contentItems: content(items), connectionLost: false });
   assert.equal(panelAt(rows, 1).expanded, false);
-  assert.equal(panelAt(rows, 3).expanded, true);
+  assert.equal(panelAt(rows, 3).expanded, false);
 });
 
 test("manual toggle stays on its own round anchor", () => {
@@ -650,7 +650,7 @@ test("attachment is visible body but never starts a fallback round", () => {
   const rows = projectToolPanels(items, { contentItems, connectionLost: false });
   assert.deepEqual(rows.filter((row) => row.kind === "panel").map((row) => row.id), [2], "attachment does not split the round");
   assert.equal(panelAt(rows, 1).tools.length, 2);
-  assert.equal(panelAt(rows, 1).expanded, false, "attachment still counts as visible body");
+  assert.equal(panelAt(rows, 1).expanded, true, "multi-tool running non-final panels stay expanded regardless of visible body");
 });
 
 test("Q4-R2-02: a cross-step todo roundKey update never splits same-round tools or flips visibility", () => {
@@ -709,4 +709,78 @@ test("Q4-R2-02: a cross-step todo roundKey update never splits same-round tools 
   const fallbackPanels = projectToolPanels(unkeyedFallback, { contentItems: content(unkeyedFallback), connectionLost: false })
     .filter((row) => row.kind === "panel");
   assert.deepEqual(fallbackPanels.map((row) => row.panel.anchorId), [2, 5]);
+});
+
+test("rows carry turn identity: userId and segmentFinal (D11)", () => {
+  const items: ToolPanelItem[] = [
+    { id: 1, kind: "user" },
+    { id: 2, kind: "tool", card: { key: "a", name: "read", status: "start", roundKey: 10 } },
+    { id: 3, kind: "user", queueItemId: "q1" },
+    { id: 4, kind: "user", sendRejected: true },
+    { id: 5, kind: "user", notStarted: true },
+    { id: 6, kind: "tool", card: { key: "b", name: "grep", status: "start", roundKey: 20 } },
+    { id: 7, kind: "user" },
+    { id: 8, kind: "tool", card: { key: "c", name: "bash", status: "start", roundKey: 30 } },
+  ];
+  const rows = projectToolPanels(items, {
+    contentItems: content(items), connectionLost: false, turnFinalByUserId: { 1: true },
+  });
+  const first = rows[0];
+  assert.equal(first?.kind === "item" ? first.userId : undefined, 1);
+  assert.equal(first?.kind === "item" ? first.segmentFinal : undefined, true);
+  const panel6 = rows.find((row) => row.kind === "panel" && row.id === 6);
+  assert.equal(panel6?.kind === "panel" ? panel6.userId : undefined, 1, "unstarted users never split the turn");
+  assert.equal(panel6?.kind === "panel" ? panel6.segmentFinal : undefined, true);
+  const panel8 = rows.find((row) => row.kind === "panel" && row.id === 8);
+  assert.equal(panel8?.kind === "panel" ? panel8.userId : undefined, 7);
+  assert.equal(panel8?.kind === "panel" ? panel8.segmentFinal : undefined, false);
+  const noUser = projectToolPanels([tool(2, "read")], { contentItems: [], connectionLost: false, turnFinalWithoutUser: true });
+  assert.equal(noUser[0]?.kind === "panel" ? noUser[0].userId : "x", undefined);
+  assert.equal(noUser[0]?.kind === "panel" ? noUser[0].segmentFinal : false, true);
+});
+
+test("single-tool panels default collapsed in every state; manual toggle wins", () => {
+  for (const card of [
+    { key: "1", name: "read", status: "start" as const },
+    { key: "1", name: "read", status: "end" as const, hasResult: true, output: "ok" },
+    { key: "1", name: "bash", status: "end" as const, hasResult: true, isError: true },
+  ]) {
+    const items: ToolPanelItem[] = [{ id: 1, kind: "user" }, { id: 2, kind: "tool", card }];
+    assert.equal(panelAt(projectToolPanels(items, { contentItems: content(items), connectionLost: false }), 1).expanded, false);
+  }
+  const items: ToolPanelItem[] = [{ id: 1, kind: "user" }, tool(2, "read")];
+  const manual = withToolPanelToggle(items, 2, "expand");
+  assert.equal(panelAt(projectToolPanels(manual, { contentItems: content(manual), connectionLost: false }), 1).expanded, true);
+});
+
+test("multi-tool panels expand only while running and non-final; count 1→2 keeps manual expand (M-7)", () => {
+  const one: ToolPanelItem[] = [{ id: 1, kind: "user" }, tool(2, "read")];
+  const two: ToolPanelItem[] = [...one, tool(3, "grep")];
+  assert.equal(panelAt(projectToolPanels(two, { contentItems: content(two), connectionLost: false }), 1).expanded, true);
+  const ended: ToolPanelItem[] = [
+    { id: 1, kind: "user" },
+    { id: 2, kind: "tool", card: { key: "a", name: "read", status: "end", hasResult: true, output: "ok" } },
+    { id: 3, kind: "tool", card: { key: "b", name: "grep", status: "end", hasResult: true, output: "ok" } },
+  ];
+  assert.equal(panelAt(projectToolPanels(ended, { contentItems: content(ended), connectionLost: false }), 1).expanded, false);
+  const manualOne = withToolPanelToggle(one, 2, "expand");
+  const grown: ToolPanelItem[] = [...manualOne, tool(3, "grep")];
+  const grownPanel = panelAt(projectToolPanels(grown, { contentItems: content(grown), connectionLost: false }), 1);
+  assert.equal(grownPanel.panelToggled, "expand", "panelToggled survives the 1→2 shape switch");
+  assert.equal(grownPanel.expanded, true);
+  const grownFinalPanel = panelAt(projectToolPanels(grown, { contentItems: content(grown), connectionLost: false, turnFinalByUserId: { 1: true } }), 1);
+  assert.equal(grownFinalPanel.panelToggled, "expand");
+  assert.equal(grownFinalPanel.expanded, true, "retained manual expand beats final collapse after 1→2 growth");
+  const finalTwo = projectToolPanels(two, { contentItems: content(two), connectionLost: false, turnFinalByUserId: { 1: true } });
+  assert.equal(panelAt(finalTwo, 1).expanded, false, "historical/final multi panels collapse even with start cards");
+});
+
+test("entry views carry structured summaries relativized by cwd", () => {
+  const items: ToolPanelItem[] = [
+    { id: 1, kind: "user" },
+    { id: 2, kind: "tool", card: { key: "w", name: "write", status: "start", summaryFields: { path: "/repo/src/client/App.tsx" } } },
+  ];
+  const panel = panelAt(projectToolPanels(items, { contentItems: content(items), connectionLost: false, cwd: "/repo" }), 1);
+  assert.equal(panel.tools[0]?.summary.text, "修改 App.tsx · src/client");
+  assert.equal(panel.title, "修改 App.tsx · src/client");
 });

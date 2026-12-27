@@ -1301,9 +1301,9 @@ const PROGRESS_STATE = `(() => {
     statusText: (element.querySelector('.progress-task-status')?.textContent ?? '').trim(),
   }))
   const activity = [...panel.querySelectorAll('.progress-activity-list .tool-panel')].map((element) => ({
-    title: (element.querySelector('.tool-panel-title')?.textContent ?? '').replace(/\\s+/g, ' ').trim(),
+    title: (element.querySelector('.tool-panel-title')?.getAttribute('aria-label') ?? '').replace(/\\s+/g, ' ').trim(),
     expanded: element.querySelector('.tool-panel-title')?.getAttribute('aria-expanded') === 'true',
-    entryCount: element.querySelectorAll('.tool-panel-entry').length,
+    entryCount: Number(element.getAttribute('data-tool-count') ?? 0) || element.querySelectorAll('.tool-panel-entry').length,
   }))
   const subagents = [...panel.querySelectorAll('.progress-subagent-card')].map((card) => ({
     runId: card.getAttribute('data-run-id') ?? null,
@@ -1352,7 +1352,7 @@ const CARDS_STATE = `(() => {
     expanded: section.querySelector('.tool-panel-title')?.getAttribute('aria-expanded') === 'true',
     bodyId: section.querySelector('.tool-panel-body')?.id ?? null,
     entries: [...section.querySelectorAll('.tool-panel-entry')].map((entry) => {
-      const name = (entry.querySelector('.tool-panel-entry-title code')?.textContent ?? '').trim()
+      const name = (entry.getAttribute('data-tool-name') ?? '').trim()
       const callId = entry.getAttribute('data-call-id') ?? null
       const rawRound = entry.getAttribute('data-round-key')
       const roundKey = rawRound !== null && rawRound !== '' && Number.isFinite(Number(rawRound)) ? Number(rawRound) : null
@@ -1366,6 +1366,12 @@ const CARDS_STATE = `(() => {
     toolPanelBodies: [...document.querySelectorAll('.chat-log [id^="tool-panel-body-"]')].map((node) => node.id),
     mainToolPanels: [...document.querySelectorAll('.chat-log .tool-panel')].map(readToolPanel),
   }
+})()`
+
+const EXPAND_PROCESS_GROUPS_EXPRESSION = `(() => {
+  const buttons = [...document.querySelectorAll('.chat-log .process-group-toggle[aria-expanded="false"]')]
+  for (const button of buttons) button.click()
+  return buttons.length
 })()`
 
 const EXPAND_MAIN_TOOL_PANELS = `(() => {
@@ -1390,12 +1396,12 @@ const EXPAND_ACTIVITY = `(() => {
   return { panels: buttons.length, clicked }
 })()`
 
-const ACTIVITY_ENTRIES = `(() => [...document.querySelectorAll('.right-pane .progress-activity-list .tool-panel-entry-title code')]
-  .map((node) => (node.textContent ?? '').trim())
+const ACTIVITY_ENTRIES = `(() => [...document.querySelectorAll('.right-pane .progress-activity-list .tool-panel-entry')]
+  .map((entry) => (entry.getAttribute('data-tool-name') ?? '').trim())
   .filter((name) => name !== ''))()`
 
 const ACTIVITY_ENTRY_DETAILS = `(() => [...document.querySelectorAll('.right-pane .progress-activity-list .tool-panel-entry')].map((entry) => {
-  const name = (entry.querySelector('.tool-panel-entry-title code')?.textContent ?? '').trim()
+  const name = (entry.getAttribute('data-tool-name') ?? '').trim()
   const callId = entry.getAttribute('data-call-id') ?? null
   const rawRound = entry.getAttribute('data-round-key')
   const roundKey = rawRound !== null && rawRound !== '' && Number.isFinite(Number(rawRound)) ? Number(rawRound) : null
@@ -1869,7 +1875,14 @@ async function waitForMainCardPhase(client, label, phases, timeoutMs, { allowSta
 async function expandActivity(client) {
   await ensureRailTab(client)
   await client.evaluate(EXPAND_ACTIVITY)
-  await delay(250)
+  await waitFor('right-rail activity panels expanded', async () => {
+    const state = await client.evaluate(`(() => {
+      const buttons = [...document.querySelectorAll('.right-pane .progress-activity-list .tool-panel-title')]
+      const remaining = buttons.filter((button) => button.getAttribute('aria-expanded') !== 'true').length
+      return { total: buttons.length, remaining }
+    })()`)
+    return { ok: state?.remaining === 0, value: state }
+  }, 5_000, 150)
   return client.evaluate(ACTIVITY_ENTRY_DETAILS)
 }
 
@@ -3442,8 +3455,21 @@ async function driveSingleCancelIsolation(client, stableSessionId) {
     }, 20_000, 500)
   } catch { /* recorded below */ }
   const afterSnapshot = await subagentRunsOf(client, stableSessionId)
-  // Expand every collapsed main-flow tool panel (including this scene's own settled
-  // turn panels) so uniqueness audits cover all panels and every rendered tool callId.
+  // Expand every collapsed process group first, then every collapsed main-flow
+  // tool panel (including this scene's own settled turn panels) so uniqueness
+  // audits cover all panels and every rendered tool callId.
+  try {
+    await client.evaluate(EXPAND_PROCESS_GROUPS_EXPRESSION)
+    await waitFor('process groups expanded', async () => {
+      const state = await client.evaluate(`({
+        hasLog: document.querySelector('.chat-log') !== null,
+        remaining: document.querySelectorAll('.chat-log .process-group-toggle[aria-expanded="false"]').length,
+      })`)
+      return { ok: state?.hasLog === true && state.remaining === 0, value: state }
+    }, 10_000, 150)
+  } catch (cause) {
+    reasons.push(`failed to expand collapsed process groups before tool uniqueness audit: ${cause instanceof Error ? cause.message : String(cause)}`)
+  }
   await client.evaluate(EXPAND_MAIN_TOOL_PANELS).catch(() => undefined)
   await waitFor('main tool panels expanded', async () => {
     const state = await cardsState(client)

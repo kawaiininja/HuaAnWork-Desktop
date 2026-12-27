@@ -2,7 +2,12 @@ import type { TodoEntry } from "@huaanwork/policy/todo";
 
 import type { RpcEvent, SessionDetailRecord } from "../rpc-types.ts";
 import { sendOpensTurn } from "./concurrentTurn.ts";
-import { goalRoundLabel } from "./goalRound.ts";
+import {
+  pairSessionDetailRecordsIndexed,
+  RESULT_PRESENT_FAILURE_NOTE,
+  RESULT_PRESENT_TOOL,
+} from "./historyPairing.ts";
+import type { ToolSummaryFields } from "./toolSummary.ts";
 
 /**
  * 自动化运行会话 id 前缀。
@@ -104,11 +109,9 @@ export type HistoryRecord = SessionDetailRecord;
 /**
  * 结果页工具名。参数含完整结果正文，实时与历史都不展示它的普通工具卡；
  * 与 src/huaanwork-guardrails/result-artifact-tools.ts 的 `RESULT_PRESENT_TOOL` 同名。
+ * `RESULT_PRESENT_FAILURE_NOTE` 是 `result_present` 失败的紧凑提示，不含参数正文，成功结果只由 Artifact 卡展示。
  */
-export const RESULT_PRESENT_TOOL = "result_present";
-
-/** `result_present` 失败的紧凑提示；不含参数正文，成功结果只由 Artifact 卡展示。 */
-export const RESULT_PRESENT_FAILURE_NOTE = "结果页提交失败";
+export { RESULT_PRESENT_FAILURE_NOTE, RESULT_PRESENT_TOOL };
 
 /** 历史记录映射后的对话流条目（App 侧再包一层 id 成为 ChatItem）。 */
 export type HistoryChatItem =
@@ -134,6 +137,7 @@ export type HistoryChatItem =
       callId?: string;
       args?: string;
       command?: string;
+      summaryFields?: ToolSummaryFields;
       // 可选字段显式接受 `undefined`:历史归并会用「设为 undefined」清掉上一状态
       // (例如中断标记),宿主侧 tsconfig.tests.json 的 exactOptionalPropertyTypes 需要此声明。
       output?: string | undefined;
@@ -376,131 +380,84 @@ export function takeEarlyPendingEvents(
  * `todo_write` 与实时投影一致地恢复为待办卡，并吞掉它自己的工具结果。
  */
 export function historyItemsFromRecords(records: readonly HistoryRecord[]): HistoryChatItem[] {
+  const { rows, orphans } = pairSessionDetailRecordsIndexed(records);
+  // 对话流沿用今日行为：成功孤儿丢弃，失败孤儿在源位置补 note（类型守卫满足 tsconfig.tests.json 严格模式，C-3）。
+  const orphanNotes = orphans
+    .filter((entry): entry is { index: number; record: Extract<HistoryRecord, { kind: "tool-result" }> } =>
+      entry.record.kind === "tool-result" && entry.record.isError)
+    .map(({ index, record }) => ({
+      index,
+      text: `工具调用失败：${record.text.replace(/\s+/g, " ").trim().slice(0, 200) || "未知错误"}`,
+    }));
+  const merged = [
+    ...rows.map((row) => ({ index: row.index, row })),
+    ...orphanNotes.map((note) => ({ index: note.index, note })),
+  ].sort((a, b) => a.index - b.index);
   const items: HistoryChatItem[] = [];
-  const todoCallIds = new Set<string>();
-  const resultPresentCallIds = new Set<string>();
-  // 无 callId 的 result_present 调用只记个数：后面的无 callId 结果按顺序归它，
-  // 不能被当成普通工具调用配对，也不能落到孤儿失败提示的通用分支。
-  let resultPresentWithoutCallId = 0;
-  for (const record of records) {
-    if (record.kind === "user") {
-      if (record.goalRound !== undefined) {
-        items.push({ kind: "note", text: goalRoundLabel(record.goalRound) });
-      } else {
+  for (const entry of merged) {
+    if ("note" in entry) {
+      items.push({ kind: "note", text: entry.note.text });
+      continue;
+    }
+    const row = entry.row;
+    if (row.kind === "note") {
+      items.push({ kind: "note", text: row.text });
+      continue;
+    }
+    if (row.kind === "result-present-failure") {
+      items.push({ kind: "note", text: RESULT_PRESENT_FAILURE_NOTE });
+      continue;
+    }
+    if (row.kind === "tool") {
+      if (row.call.kind === "tool-call") {
+        const call = row.call;
+        const result = row.result?.kind === "tool-result" ? row.result : undefined;
         items.push({
-          kind: "user",
-          text: record.text,
-          ...(record.clientMessageId === undefined ? {} : { clientMessageId: record.clientMessageId }),
+          kind: "tool",
+          name: call.name || "tool",
+          ...(call.roundKey === undefined ? {} : { roundKey: call.roundKey }),
+          ...(call.callId ? { callId: call.callId } : {}),
+          ...(call.args === undefined ? {} : { args: call.args }),
+          ...(call.command === undefined ? {} : { command: call.command }),
+          ...(call.summaryFields === undefined ? {} : { summaryFields: call.summaryFields }),
+          hasResult: row.status === "done" || row.status === "failed",
+          ...(result === undefined ? {} : { output: result.text }),
+          ...(row.status === "resultMissing" ? { resultMissing: true } : {}),
+          ...(row.status === "interrupted" ? { interrupted: true } : {}),
+          ...(row.truncated ? { truncated: true } : {}),
+          ...(row.status === "failed" ? { isError: true } : {}),
         });
       }
       continue;
     }
-    if (record.kind === "thinking") {
-      items.push({ kind: "thinking", text: record.text, ...(record.roundKey === undefined ? {} : { roundKey: record.roundKey }) });
-      continue;
-    }
-    if (record.kind === "assistant") {
-      items.push({ kind: "assistant", text: record.text, ...(record.roundKey === undefined ? {} : { roundKey: record.roundKey }) });
-      continue;
-    }
-    if (record.kind === "tool-call") {
-      if (record.name === RESULT_PRESENT_TOOL) {
-        // 结果页工具永远不是普通工具卡：成功只由 Artifact 卡展示，失败退化为紧凑提示。
-        // 参数正文从不进入对话流；历史日志字段也不作为展示兜底。
-        if (record.callId !== undefined) resultPresentCallIds.add(record.callId);
-        else resultPresentWithoutCallId += 1;
-        continue;
-      }
-      if (record.name === "todo_write") {
-        // 坏参数只留安全提示，不展开原始参数；坏条目已由宿主逐条过滤过。
-        if (!Array.isArray(record.todos)) {
-          items.push({ kind: "note", text: "历史待办无法解析" });
-        } else {
-          items.push({
-            kind: "todo",
-            todos: record.todos,
-            ...(record.roundKey === undefined ? {} : { roundKey: record.roundKey }),
-            ...(record.clientMessageId === undefined ? {} : { clientMessageId: record.clientMessageId }),
-          });
-        }
-        if (record.callId !== undefined) todoCallIds.add(record.callId);
-        continue;
-      }
+    const record = row.record;
+    if (row.kind === "user" && record.kind === "user") {
       items.push({
-        kind: "tool",
-        name: record.name || "tool",
-        ...(record.roundKey === undefined ? {} : { roundKey: record.roundKey }),
-        ...(record.callId ? { callId: record.callId } : {}),
-        ...(record.args === undefined ? {} : { args: record.args }),
-        ...(record.command === undefined ? {} : { command: record.command }),
-        hasResult: false,
-        resultMissing: true,
+        kind: "user",
+        text: record.text,
+        ...(record.clientMessageId === undefined ? {} : { clientMessageId: record.clientMessageId }),
       });
       continue;
     }
-
-    // 待办卡已吸收本次调用的结果：不再生成第二条待办，也不留孤儿工具失败提示。
-    if (record.callId !== undefined && todoCallIds.has(record.callId)) continue;
-    // 结果页工具的结果同样不再配对：成功静默；失败只追加不含参数的紧凑提示。
-    const resultPresent = record.callId !== undefined
-      ? resultPresentCallIds.has(record.callId)
-      : resultPresentWithoutCallId > 0;
-    if (resultPresent) {
-      if (record.callId === undefined) resultPresentWithoutCallId -= 1;
-      if (record.isError && record.synthetic === undefined) {
-        items.push({ kind: "note", text: RESULT_PRESENT_FAILURE_NOTE });
-      }
+    if ((row.kind === "thinking" || row.kind === "assistant") && (record.kind === "thinking" || record.kind === "assistant")) {
+      items.push({
+        kind: row.kind,
+        text: record.text,
+        ...(record.roundKey === undefined ? {} : { roundKey: record.roundKey }),
+      });
       continue;
     }
-    let turnStart = 0;
-    for (let index = items.length - 1; index >= 0; index -= 1) {
-      if (items[index]?.kind === "user") {
-        turnStart = index + 1;
-        break;
+    if (row.kind === "todo" && record.kind === "tool-call") {
+      if (!Array.isArray(record.todos)) {
+        items.push({ kind: "note", text: "历史待办无法解析" });
+      } else {
+        items.push({
+          kind: "todo",
+          todos: record.todos,
+          ...(record.roundKey === undefined ? {} : { roundKey: record.roundKey }),
+          ...(record.clientMessageId === undefined ? {} : { clientMessageId: record.clientMessageId }),
+        });
       }
-    }
-    let match = -1;
-    if (record.callId) {
-      match = items.findIndex((item) => item.kind === "tool" && item.callId === record.callId && item.hasResult === false);
-    } else {
-      match = items.findIndex((item, index) => index >= turnStart && item.kind === "tool" && item.hasResult === false);
-    }
-    if (match >= 0) {
-      const tool = items[match];
-      if (tool?.kind !== "tool") continue;
-      if (record.synthetic === "hidden") continue;
-      items[match] = record.synthetic === "interrupted"
-        ? {
-            ...tool,
-            output: undefined,
-            hasResult: false,
-            resultMissing: undefined,
-            interrupted: true,
-            isError: undefined,
-            truncated: undefined,
-          }
-        : record.synthetic === "resultMissing"
-          ? {
-              ...tool,
-              output: undefined,
-              hasResult: false,
-              resultMissing: true,
-              interrupted: undefined,
-              isError: undefined,
-              truncated: undefined,
-            }
-          : {
-              ...tool,
-              output: record.text,
-              hasResult: true,
-              resultMissing: undefined,
-              interrupted: undefined,
-              ...(record.truncated === true ? { truncated: true } : {}),
-              ...(record.isError ? { isError: true } : {}),
-            };
-    } else if (record.isError && record.synthetic === undefined) {
-      const text = record.text.replace(/\s+/g, " ").trim().slice(0, 200);
-      items.push({ kind: "note", text: `工具调用失败：${text || "未知错误"}` });
     }
   }
   return items;

@@ -10,6 +10,7 @@ import {
   shellCommandOf,
 } from "../client-huaanwork/logic/commandOutcome.ts";
 import { normalizeTodoEntries } from "../client-huaanwork/logic/todoProjection.ts";
+import { extractToolSummaryFields, type ToolSummaryFields } from "../client-huaanwork/logic/toolSummary.ts";
 import { acceptanceInjectToolName, acceptanceToolFailure } from "../huaanwork-host/acceptance-hooks.ts";
 import type { GoalPhase } from "../client-huaanwork/logic/goalRound.ts";
 import {
@@ -46,6 +47,8 @@ type RpcEvent =
       /** 参数摘要（单行、限长），供会话内工具卡展示。 */
       args?: string;
       command?: string;
+      /** 截断前提取的轻量摘要字段（规格 §3.2）；result_present 永不携带。 */
+      summaryFields?: ToolSummaryFields;
       todos?: { content: string; status: "pending" | "in_progress" | "completed" }[];
       /** 本次工具调用所属真实用户回合的持久锚点;无锚事件不带该字段。 */
       clientMessageId?: string;
@@ -505,17 +508,22 @@ function porcelainUntrackedPath(line: string): string | undefined {
 
 /** tool/start 的附加信息:参数摘要、todo_write 的待办列表、bash / pwsh 的 command 参数。 */
 function startDetail(execution: ToolExecution): Partial<Extract<RpcEvent, { event: "tool/start" }>> {
-  // result_present 的参数含完整结果正文:实时 tool/start 只保留身份字段,不下发 args。
+  // result_present 的参数含完整结果正文:实时 tool/start 只保留身份字段,不下发 args、command 或 summaryFields。
   if (execution.name === RESULT_PRESENT_TOOL) return {};
   const formattedArgs = formatToolArguments(execution.arguments);
   const args = formattedArgs === undefined ? {} : { args: formattedArgs };
-  const objectArgs = objectValue(execution.arguments);
-  if (execution.name === "todo_write") {
-    const todos = normalizeTodoEntries(objectArgs.todos);
-    if (todos !== undefined) return { ...args, todos };
-  }
   const command = shellCommandOf(execution.name, execution.arguments);
-  return { ...args, ...(command === undefined ? {} : { command }) };
+  const summaryFields = extractToolSummaryFields(execution.name, execution.arguments, command);
+  const detail = {
+    ...args,
+    ...(command === undefined ? {} : { command }),
+    ...(summaryFields === undefined ? {} : { summaryFields }),
+  };
+  if (execution.name === "todo_write") {
+    const todos = normalizeTodoEntries(objectValue(execution.arguments).todos);
+    if (todos !== undefined) return { ...detail, todos };
+  }
+  return detail;
 }
 
 /** 工具报错,或 shell 结果文本里已带失败标记。失败标记在截断前从原文读取。 */

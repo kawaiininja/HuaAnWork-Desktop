@@ -1,0 +1,40 @@
+{
+  "rightRail": {
+    "rightPaneW": 360,
+    "panelCount": 0,
+    "panels": []
+  },
+  "rightRailSync": {
+    "tested": false,
+    "reason": "no rail panels"
+  },
+  "liveMultiRunning": {
+    "running": true,
+    "multiCount": 1,
+    "railPanels": []
+  },
+  "scrollScrolledUpStream": {
+    "preUp": {
+      "top": 30,
+      "max": 1676
+    },
+    "postUp": {
+      "top": 1904,
+      "distFromBottom": 15,
+      "max": 1919
+    },
+    "stayedUnpinned": false,
+    "caughtMulti": true
+  },
+  "scrollPinnedStream": {
+    "top": 2187,
+    "distFromBottom": 0,
+    "max": 2187,
+    "followedBottom": true
+  },
+  "toDark": {
+    "ok": true,
+    "theme": "dark"
+  },
+  "sessionId": "huaanwork-acf9011f35dd0d49"
+}

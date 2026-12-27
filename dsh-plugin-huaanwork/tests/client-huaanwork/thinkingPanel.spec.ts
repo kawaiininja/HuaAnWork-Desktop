@@ -2,17 +2,19 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
   extractThinkBlocks,
-  hasAssistantTextAfter,
   interruptTurnItems,
   withThinkingToggle,
   nextThinkingSteps,
   resolveThinking,
+  resolveThinkingContext,
+  resolveThinkingLiveById,
   shouldRenderThinking,
   thinkingChrome,
+  thinkingPreview,
   thinkingStepsText,
+  type ThinkingContextItem,
   type ThinkingToggleItem,
 } from "../../src/client-huaanwork/logic/thinkingPanel.ts";
-import { attachmentAsAssistant } from "../../src/client-huaanwork/logic/runResultAttachments.ts";
 
 test("reasoning wins and think tags stay out of the answer", () => {
   const resolved = resolveThinking({
@@ -44,30 +46,10 @@ test("an unclosed think tag stays out of the answer bubble", () => {
 });
 
 test("panel collapses when answer text arrives unless the user toggled it", () => {
-  assert.deepEqual(
-    thinkingChrome({ hasAssistantText: true, userToggled: null, interrupted: false }),
-    { title: "思考 · 已生成", expanded: false },
-  );
-  assert.equal(
-    thinkingChrome({ hasAssistantText: true, userToggled: "expand", interrupted: false }).expanded,
-    true,
-  );
-  assert.equal(
-    thinkingChrome({ hasAssistantText: false, userToggled: null, interrupted: true }).title,
-    "思考 · 已中断",
-  );
-  assert.deepEqual(
-    thinkingChrome({ hasAssistantText: true, userToggled: null, interrupted: false, historical: true }),
-    { title: "思考", expanded: false },
-  );
-  assert.deepEqual(
-    thinkingChrome({ hasAssistantText: false, userToggled: null, interrupted: false, historical: true }),
-    { title: "思考", expanded: false },
-  );
-  assert.equal(
-    thinkingChrome({ hasAssistantText: false, userToggled: "expand", interrupted: false, historical: true }).expanded,
-    true,
-  );
+  assert.deepEqual(thinkingChrome({ live: false, userToggled: null }), { expanded: false });
+  assert.equal(thinkingChrome({ live: false, userToggled: "expand" }).expanded, true);
+  assert.deepEqual(thinkingChrome({ live: true, userToggled: null }), { expanded: true });
+  assert.equal(thinkingChrome({ live: true, userToggled: "collapse" }).expanded, false);
 });
 
 test("a user stop marks the current turn interrupted", () => {
@@ -79,12 +61,9 @@ test("a user stop marks the current turn interrupted", () => {
   const next = interruptTurnItems(items);
   assert.equal(next[1]?.interrupted, true);
   assert.equal(
-    thinkingChrome({
-      hasAssistantText: true,
-      userToggled: null,
-      interrupted: next[1]?.interrupted === true,
-    }).title,
-    "思考 · 已中断",
+    thinkingChrome({ live: false, userToggled: null }).expanded,
+    false,
+    "interrupted thinking auto-collapses (D9)",
   );
 });
 
@@ -106,76 +85,6 @@ test("blank thought does not render a panel", () => {
   assert.equal(shouldRenderThinking("先看文件"), true);
 });
 
-test("later answer text counts after a think-only assistant item", () => {
-  const items = [
-    { kind: "thinking" as const, thought: "先看文件" },
-    { kind: "assistant" as const, text: "<think>还没完" },
-    { kind: "tool" as const },
-    { kind: "assistant" as const, text: "这是答案" },
-  ];
-  assert.equal(hasAssistantTextAfter(items, 0), true);
-});
-
-test("a following user message ends the scan", () => {
-  const items = [
-    { kind: "thinking" as const, thought: "先看文件" },
-    { kind: "assistant" as const, text: "<think></think>" },
-    { kind: "user" as const },
-    { kind: "assistant" as const, text: "下一轮的答案" },
-  ];
-  assert.equal(hasAssistantTextAfter(items, 0), false);
-});
-
-test("a queued user message does not end the answer scan", () => {
-  // 排队中、刚插入（应答未回）或已抛错的消息没有开启下一回合，不能把上一块的思考判成「未生成」。
-  const waiting = [
-    { kind: "thinking" as const, thought: "先看文件" },
-    { kind: "user" as const, queueItemId: "q1" },
-    { kind: "assistant" as const, text: "这是答案" },
-  ];
-  assert.equal(hasAssistantTextAfter(waiting, 0), true, "a waiting message is not a turn boundary");
-  const inserted = [
-    { kind: "thinking" as const, thought: "先看文件" },
-    { kind: "user" as const, notStarted: true },
-    { kind: "assistant" as const, text: "这是答案" },
-  ];
-  assert.equal(hasAssistantTextAfter(inserted, 0), true, "a just-inserted message is not a turn boundary");
-  const rejected = [
-    { kind: "thinking" as const, thought: "先看文件" },
-    { kind: "user" as const, sendRejected: true },
-    { kind: "assistant" as const, text: "这是答案" },
-  ];
-  assert.equal(hasAssistantTextAfter(rejected, 0), true, "a rejected send is not a turn boundary");
-  // 真正的下一回合仍然结束扫描，不会把下一轮的答案算到这一块思考上。
-  const nextTurn = [
-    { kind: "thinking" as const, thought: "先看文件" },
-    { kind: "user" as const },
-    { kind: "assistant" as const, text: "下一轮的答案" },
-  ];
-  assert.equal(hasAssistantTextAfter(nextTurn, 0), false);
-});
-
-test("a folded result attachment counts as assistant text after a finished thinking panel", () => {
-  // 运行结束后内容视图里的附件项：映射成 assistant 才算「已生成」。
-  const withAttachment = [
-    { kind: "thinking" as const, thought: "想了很久" },
-    attachmentAsAssistant({ id: 2, sourceText: '{"a":1}' }),
-  ];
-  const hasAttachmentText = hasAssistantTextAfter(withAttachment, 0);
-  assert.equal(hasAttachmentText, true);
-  // 评审前的空 note 占位：扫描不到助手正文，面板会展开并停在「进行中」。
-  const withPlaceholder = [
-    { kind: "thinking" as const, thought: "想了很久" },
-    { kind: "note" as const, text: "" },
-  ];
-  assert.equal(hasAssistantTextAfter(withPlaceholder, 0), false);
-  // chrome 用的是同一个判据：已生成且默认收起，而不是「进行中」。
-  assert.deepEqual(
-    thinkingChrome({ hasAssistantText: hasAttachmentText, userToggled: null, interrupted: false }),
-    { title: "思考 · 已生成", expanded: false },
-  );
-});
-
 test("a final reasoning event replaces only the current step, earlier steps stay", () => {
   let steps = { settled: "", draft: "" };
   steps = nextThinkingSteps(steps, "先读", false);
@@ -192,78 +101,171 @@ test("a final reasoning event replaces only the current step, earlier steps stay
   assert.equal(thinkingStepsText(steps), ["先读文件。", "再写报告。"].join("\n\n"));
 });
 
-test("hasAssistantTextAfter stops at the next round's thinking block", () => {
-  const items = [
-    { kind: "thinking" as const, thought: "第一轮想", roundKey: 10 },
-    { kind: "tool" as const },
-    { kind: "thinking" as const, thought: "第二轮想", roundKey: 20 },
-    { kind: "assistant" as const, text: "第二轮正文", roundKey: 20 },
-  ];
-  assert.equal(hasAssistantTextAfter(items, 0), false, "round 1 produced no visible body of its own");
-  assert.equal(hasAssistantTextAfter(items, 2), true);
+const think = (overrides: Partial<ThinkingContextItem> = {}): ThinkingContextItem =>
+  ({ id: 1, kind: "thinking", thought: "先看文件", interrupted: false, ...overrides });
+
+test("thinkingPreview denoises markdown and picks first/live-last-completed line (R4-M7)", () => {
+  assert.equal(thinkingPreview("## 标题\n\n**正文** 第一行\n第二行", false), "标题");
+  assert.equal(thinkingPreview("- 项目\n> 引用\n`code`", false), "项目");
+  assert.equal(thinkingPreview("第一行\n第二行\n正在输出", true), "第二行");
+  assert.equal(thinkingPreview("只有一行还没换行", true), "只有一行还没换行");
+  assert.equal(thinkingPreview("\n\n第一行\n", true), "第一行");
+  assert.equal(thinkingPreview("**\n#", false), "");
+  assert.equal(thinkingPreview("x".repeat(300), false).length, 200);
+  assert.equal(thinkingPreview("a\r\nb\r\nc", true), "b");
 });
 
-test("hasAssistantTextAfter does not adopt a next-round body without its own thinking", () => {
-  const items = [
-    { kind: "thinking" as const, thought: "第一轮想", roundKey: 10 },
-    { kind: "tool" as const },
-    { kind: "assistant" as const, text: "第二轮正文", roundKey: 20 },
-  ];
-  assert.equal(hasAssistantTextAfter(items, 0), false);
+test("shouldRenderThinking keeps trim predicate; decoration-only still renders (R4-M6)", () => {
+  assert.equal(shouldRenderThinking("  "), false);
+  assert.equal(shouldRenderThinking("**"), true);
+  assert.equal(thinkingPreview("**", false), "");
 });
 
-test("hasAssistantTextAfter keeps scanning past an unkeyed thinking item", () => {
-  const items = [
-    { kind: "thinking" as const, thought: "第一轮想", roundKey: 10 },
-    { kind: "tool" as const },
-    { kind: "thinking" as const, thought: "无 key 续想" },
-    { kind: "assistant" as const, text: "正文" },
+test("resolveThinkingContext ends live on every D9 trigger, scanning raw items", () => {
+  const triggers: ThinkingContextItem[] = [
+    { id: 2, kind: "tool" },
+    { id: 2, kind: "todo" },
+    { id: 2, kind: "ask" },
+    { id: 2, kind: "input" },
+    { id: 2, kind: "subagent-run" },
+    { id: 2, kind: "expert-team-run" },
+    { id: 2, kind: "agent-confirm" },
+    { id: 2, kind: "skill-confirm" },
+    { id: 2, kind: "skill-success" },
+    { id: 2, kind: "attachment", sourceText: "{}" },
+    { id: 2, kind: "artifact" },
+    { id: 2, kind: "artifact-error" },
+    { id: 2, kind: "assistant", text: "可见正文" },
+    { id: 2, kind: "thinking", thought: "下一轮", roundKey: 20 },
   ];
-  assert.equal(hasAssistantTextAfter(items, 0), true);
+  for (const trigger of triggers) {
+    const items = [think({ roundKey: 10 }), trigger];
+    const resolved = resolveThinkingContext({ items, index: 0, connectionLost: false });
+    assert.equal(resolved.live, false, `trigger ${trigger.kind}`);
+  }
+  // 非触发项：note、artifact-group、artifact-loading、空 think 的 assistant、同轮无 key 续想。
+  for (const passive of [
+    { id: 2, kind: "note", text: "继续" },
+    { id: 2, kind: "artifact-group" },
+    { id: 2, kind: "artifact-loading" },
+    { id: 2, kind: "assistant", text: "<think>还在想</think>" },
+  ] as ThinkingContextItem[]) {
+    assert.equal(resolveThinkingContext({ items: [think(), passive], index: 0, connectionLost: false }).live, true, `passive ${passive.kind}`);
+  }
 });
 
-test("hasAssistantTextAfter still sees its own round's body", () => {
-  const items = [
-    { kind: "thinking" as const, thought: "想", roundKey: 10 },
-    { kind: "assistant" as const, text: "正文" },
-    { kind: "thinking" as const, thought: "下一轮", roundKey: 20 },
-  ];
-  assert.equal(hasAssistantTextAfter(items, 0), true);
+test("resolveThinkingContext historical/interrupted/connectionLost/turnFinal settle live", () => {
+  assert.equal(resolveThinkingContext({ items: [think()], index: 0, connectionLost: false, historical: true }).live, false);
+  assert.equal(resolveThinkingContext({ items: [think({ interrupted: true })], index: 0, connectionLost: false }).interrupted, true);
+  assert.equal(resolveThinkingContext({ items: [think({ interrupted: true })], index: 0, connectionLost: false }).live, false);
+  assert.equal(resolveThinkingContext({ items: [think()], index: 0, connectionLost: true }).live, false);
+  assert.equal(resolveThinkingContext({
+    items: [{ id: 9, kind: "user" }, think()], index: 1, connectionLost: false, turnFinalByUserId: { 9: true },
+  }).live, false);
 });
 
-test("hasAssistantTextAfter without roundKeys keeps scanning to the next user", () => {
-  const items = [
-    { kind: "thinking" as const, thought: "想" },
-    { kind: "tool" as const },
-    { kind: "assistant" as const, text: "正文" },
+test("governing-user binding skips unstarted users and never borrows the latest turn flag (R4-I4)", () => {
+  const items: ThinkingContextItem[] = [
+    { id: 1, kind: "user" },
+    think({ id: 2 }),
+    { id: 3, kind: "user" },
+    think({ id: 4 }),
+    { id: 5, kind: "user", queueItemId: "q1" },
+    { id: 6, kind: "user", sendRejected: true },
+    { id: 7, kind: "user", notStarted: true },
   ];
-  assert.equal(hasAssistantTextAfter(items, 0), true);
+  // think4 归属 user3：只给 user1 的终结标志不得误判 think4（绑定按最近已启动 user）。
+  const late = resolveThinkingContext({ items, index: 3, connectionLost: false, turnFinalByUserId: { 1: true } });
+  assert.equal(late.live, true);
+  const settled = resolveThinkingContext({ items, index: 3, connectionLost: false, turnFinalByUserId: { 3: true } });
+  assert.equal(settled.live, false);
+  // think2 被新的已启动 user3 取代（等价 segment.final），与标志无关。
+  const early = resolveThinkingContext({ items, index: 1, connectionLost: false, turnFinalByUserId: {} });
+  assert.equal(early.live, false);
+  // 无已启动 user 时用 turnFinalWithoutUser。
+  assert.equal(resolveThinkingContext({ items: [think()], index: 0, connectionLost: false, turnFinalWithoutUser: true }).live, false);
+  // 排队/抛错/未启动消息不是回合边界：其后的可见正文仍结束前一块思考。
+  const queued: ThinkingContextItem[] = [
+    think(), { id: 2, kind: "user", queueItemId: "q1" }, { id: 3, kind: "assistant", text: "答案" },
+  ];
+  assert.equal(resolveThinkingContext({ items: queued, index: 0, connectionLost: false }).live, false);
+  // 新的已启动 user 使旧回合被取代。
+  const superseded: ThinkingContextItem[] = [think(), { id: 2, kind: "user" }];
+  assert.equal(resolveThinkingContext({ items: superseded, index: 0, connectionLost: false }).live, false);
 });
 
-test("an artifact or artifact-error card settles a preceding thinking panel instead of leaving it in-progress", () => {
-  // 普通会话调用 result_present：第 1 步思考产出 artifact 卡，第 2 步才发助手说明（不同 roundKey）。
-  const ordinaryTurn = [
-    { kind: "thinking" as const, thought: "准备生成交互图表", roundKey: 1 },
-    { kind: "artifact" as const },
-    { kind: "assistant" as const, text: "已提交结果页。", roundKey: 2 },
+test("assistant inline think settles on its own visible body and shares the same contract", () => {
+  const items: ThinkingContextItem[] = [
+    { id: 1, kind: "user" },
+    { id: 2, kind: "assistant", text: "<think>内部</think>答案" },
   ];
-  assert.equal(hasAssistantTextAfter(ordinaryTurn, 0), true);
-  assert.deepEqual(
-    thinkingChrome({ hasAssistantText: hasAssistantTextAfter(ordinaryTurn, 0), userToggled: null, interrupted: false }),
-    { title: "思考 · 已生成", expanded: false },
-  );
+  const resolved = resolveThinkingContext({ items, index: 1, connectionLost: false });
+  assert.equal(resolved.live, false);
+  assert.equal(resolved.preview, "内部");
+  const streaming: ThinkingContextItem[] = [
+    { id: 1, kind: "user" },
+    { id: 2, kind: "assistant", text: "<think>还在想" },
+  ];
+  assert.equal(resolveThinkingContext({ items: streaming, index: 1, connectionLost: false }).live, true);
+});
 
-  // 新协议自动化失败卡同样取代原始封套，属于本轮可见结果。
-  const automationError = [
-    { kind: "thinking" as const, thought: "整理自动化封套", roundKey: 1 },
-    { kind: "artifact-error" as const },
-  ];
-  assert.equal(hasAssistantTextAfter(automationError, 0), true);
+test("thinkingChrome new contract: manual wins, otherwise live; interrupted auto-collapses via live", () => {
+  assert.deepEqual(thinkingChrome({ live: true, userToggled: null }), { expanded: true });
+  assert.deepEqual(thinkingChrome({ live: false, userToggled: null }), { expanded: false });
+  assert.deepEqual(thinkingChrome({ live: false, userToggled: "expand" }), { expanded: true });
+  assert.deepEqual(thinkingChrome({ live: true, userToggled: "collapse" }), { expanded: false });
+});
 
-  // 尾部“未定位的历史结果”分组不属于当前活跃思考的产出，不能误收起进行中的思考。
-  const withTrailingGroup = [
-    { kind: "thinking" as const, thought: "正在思考", roundKey: 1 },
-    { kind: "artifact-group" as const },
+test("resolveThinkingLiveById matches resolveThinkingContext across mixed turns and flags", () => {
+  const items: ThinkingContextItem[] = [
+    think({ id: 100, thought: "无用户开局思考" }),
+    { id: 101, kind: "note", text: "提示" },
+    { id: 102, kind: "user" },
+    think({ id: 103, thought: "历史思考", historical: true, roundKey: 1 }),
+    think({ id: 104, thought: "中断思考", interrupted: true, roundKey: 1 }),
+    { id: 105, kind: "assistant", text: "<think>历史内联</think>", historical: true, roundKey: 1 },
+    { id: 106, kind: "user" },
+    think({ id: 107, thought: "轮1想", roundKey: 10 }),
+    { id: 108, kind: "assistant", text: "<think>轮1内联</think>可见", roundKey: 10 },
+    think({ id: 109, thought: "轮2想", roundKey: 20 }),
+    { id: 110, kind: "tool" },
+    { id: 111, kind: "user" },
+    think({ id: 112, thought: "最新轮想", roundKey: 30 }),
+    { id: 113, kind: "user", queueItemId: "q1" },
+    { id: 114, kind: "user", sendRejected: true },
+    { id: 115, kind: "user", notStarted: true },
+    { id: 116, kind: "artifact-group" },
+    { id: 117, kind: "artifact-loading" },
+    { id: 118, kind: "assistant", text: "<think>仍在想", roundKey: 30 },
   ];
-  assert.equal(hasAssistantTextAfter(withTrailingGroup, 0), false);
+  const trailingRoundSwitch: ThinkingContextItem[] = [
+    { id: 200, kind: "user" },
+    think({ id: 201, thought: "无 key 思考" }),
+    think({ id: 202, thought: "轮1", roundKey: 1 }),
+    think({ id: 203, thought: "轮2", roundKey: 2 }),
+    think({ id: 204, thought: "轮2续", roundKey: 2 }),
+    { id: 205, kind: "assistant", text: "<think>同轮2内联</think>", roundKey: 2 },
+  ];
+  const scenarios: {
+    items: readonly ThinkingContextItem[];
+    connectionLost: boolean;
+    turnFinalByUserId: Readonly<Record<number, boolean>>;
+    turnFinalWithoutUser: boolean;
+  }[] = [
+    { items, connectionLost: false, turnFinalByUserId: {}, turnFinalWithoutUser: false },
+    { items, connectionLost: false, turnFinalByUserId: { 102: true }, turnFinalWithoutUser: false },
+    { items, connectionLost: false, turnFinalByUserId: { 102: true, 111: true }, turnFinalWithoutUser: true },
+    { items, connectionLost: true, turnFinalByUserId: {}, turnFinalWithoutUser: false },
+    { items: trailingRoundSwitch, connectionLost: false, turnFinalByUserId: {}, turnFinalWithoutUser: false },
+    { items: trailingRoundSwitch, connectionLost: false, turnFinalByUserId: { 200: true }, turnFinalWithoutUser: false },
+  ];
+  for (const [scenarioIndex, scenario] of scenarios.entries()) {
+    const byId = resolveThinkingLiveById(scenario);
+    for (let i = 0; i < scenario.items.length; i += 1) {
+      const item = scenario.items[i]!;
+      if (item.kind !== "thinking" && item.kind !== "assistant") continue;
+      const expected = resolveThinkingContext({ ...scenario, index: i }).live;
+      assert.equal(byId.get(item.id), expected, `scenario ${scenarioIndex} item ${item.id}`);
+    }
+  }
 });

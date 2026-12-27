@@ -776,3 +776,14 @@ test('detailRecords omits roundKey when the log has no step/start', () => {
   expect(call).toBeDefined()
   expect(Object.hasOwn(call as object, 'roundKey')).toBe(false)
 })
+
+test('detailRecords extracts summaryFields before truncating args', () => {
+  const longContent = 'x'.repeat(400)
+  const log = [
+    JSON.stringify({ type: 'session', version: 1, id: 's1', createdAt: 1 }),
+    JSON.stringify({ type: 'tool/call', time: 2, data: { turn: 1, step: 1, callId: 'w1', name: 'write', arguments: JSON.stringify({ content: longContent, file_path: '/repo/src/App.tsx' }) } }),
+  ].join('\n')
+  const call = detailRecords(log).find((record) => record.kind === 'tool-call')
+  expect(call).toMatchObject({ summaryFields: { path: '/repo/src/App.tsx' } })
+  expect(call && call.kind === 'tool-call' ? call.args?.length : 0).toBe(201)
+})

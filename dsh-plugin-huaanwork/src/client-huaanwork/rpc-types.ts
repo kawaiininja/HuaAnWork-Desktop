@@ -1,4 +1,5 @@
 import type { GoalPhase } from "./logic/goalRound.ts";
+import type { ToolSummaryFields } from "./logic/toolSummary.ts";
 
 export type RpcRequest = {
   id: number;
@@ -626,7 +627,10 @@ export type SessionDetailRecord =
     }
   | { kind: "thinking"; time: number; text: string; roundKey?: number }
   | { kind: "assistant"; time: number; text: string; roundKey?: number }
-  | { kind: "tool-call"; time: number; name: string; callId?: string; args?: string; command?: string; roundKey?: number;
+  | { kind: "tool-call"; time: number; name: string; callId?: string; args?: string; command?: string;
+      /** 截断前提取的轻量摘要字段；result_present 永不携带。 */
+      summaryFields?: ToolSummaryFields;
+      roundKey?: number;
       /** `todo_write` 的结构化快照;宿主从原始 JSON 参数解码,坏条目已逐条过滤。 */
       todos?: { content: string; status: "pending" | "in_progress" | "completed" }[];
       /** 快照所属真实用户回合的持久锚点(`user/message.data.id`);旧记录没有。 */
@@ -889,6 +893,8 @@ export type RpcEvent =
       args?: string;
       /** bash / pwsh 调用的 command 参数,供回合结束核对「要求的命令」。 */
       command?: string;
+      /** 截断前提取的轻量摘要字段；result_present 永不携带。 */
+      summaryFields?: ToolSummaryFields;
       /** todo_write 的完整替换列表。 */
       todos?: { content: string; status: "pending" | "in_progress" | "completed" }[];
       /** 本次工具调用所属真实用户回合的持久锚点;非回合事件没有。 */

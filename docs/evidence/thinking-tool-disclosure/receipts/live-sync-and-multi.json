@@ -1,0 +1,26 @@
+{
+  "rightRailSyncCurrentTurn": {
+    "tested": true,
+    "lbl": "读取 alpha.ts · src/nested/deep",
+    "matchCount": 3,
+    "bR": "true",
+    "bM": "true",
+    "aR": "false",
+    "aM": "true",
+    "kR": "false",
+    "kM": "true",
+    "synced": false
+  },
+  "cleanLiveMulti": {
+    "running": true,
+    "hasMainMultiExpanded": true,
+    "mainTitle": "运行 sleep 2（1/2）",
+    "mainEntries": 2,
+    "railTitle": null,
+    "railExpanded": null
+  },
+  "cleanSettledMulti": null,
+  "recentSessionIds": [
+    "请严格按以下顺序完成检查，\nhuaanwork-acf9011f35dd0d49"
+  ]
+}

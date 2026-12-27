@@ -1,0 +1,26 @@
+{
+  "action": "stop",
+  "facts": {
+    "panelCount": 1,
+    "thinkingCount": 5,
+    "groups": 0,
+    "titles": [
+      "运行 2 条命令"
+    ],
+    "counts": [
+      2
+    ],
+    "panelRowIndexes": [
+      6
+    ],
+    "expanded": [
+      "false"
+    ]
+  },
+  "processGroups": {
+    "count": 0,
+    "titles": [],
+    "defaultExpanded": []
+  },
+  "screenshot": "docs/evidence/thinking-tool-disclosure/screenshots/14-script-per-step-stop.png"
+}

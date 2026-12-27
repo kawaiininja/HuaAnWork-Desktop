@@ -6,16 +6,34 @@ const FACTS = `(() => {
   const log = document.querySelector('.chat-log')
   if (!log) return null
   const rows = [...log.children]
-  const panels = [...document.querySelectorAll('.tool-panel')]
+  const panels = [...log.querySelectorAll('.tool-panel')]
   return {
     panelCount: panels.length,
-    thinkingCount: document.querySelectorAll('.thinking-panel').length,
-    titles: panels.map((p) => p.querySelector('.tool-panel-title')?.textContent ?? ''),
-    counts: panels.map((p) => Number((p.querySelector('.tool-panel-title')?.textContent ?? '').match(/(\\d+) 项调用/)?.[1] ?? 0)),
-    panelRowIndexes: panels.map((p) => rows.indexOf(p)),
+    thinkingCount: log.querySelectorAll('.thinking-panel').length,
+    groups: log.querySelectorAll('.process-group').length,
+    titles: panels.map((p) => p.querySelector('.tool-panel-title')?.getAttribute('aria-label') ?? ''),
+    counts: panels.map((p) => Number(p.getAttribute('data-tool-count') ?? 0)),
+    panelRowIndexes: panels.map((p) => rows.indexOf(p.closest('.process-group') ?? p)),
     expanded: panels.map((p) => p.querySelector('.tool-panel-title')?.getAttribute('aria-expanded')),
   }
 })()`
+
+const PROCESS_GROUPS_STATE = `(() => {
+  const groups = [...document.querySelectorAll('.chat-log .process-group')]
+  return {
+    count: groups.length,
+    titles: groups.map((g) => (g.querySelector('.process-group-toggle')?.textContent ?? '').trim()),
+    defaultExpanded: groups.map((g) => g.querySelector('.process-group-toggle')?.getAttribute('aria-expanded') === 'true'),
+  }
+})()`
+
+const EXPAND_PROCESS_GROUPS = `(() => {
+  const buttons = [...document.querySelectorAll('.chat-log .process-group-toggle[aria-expanded="false"]')]
+  for (const button of buttons) button.click()
+  return buttons.length
+})()`
+
+const PROCESS_GROUPS_EXPANDED = `document.querySelector('.chat-log') !== null && document.querySelectorAll('.chat-log .process-group-toggle[aria-expanded="false"]').length === 0`
 
 const STOPPED = `document.querySelector('.send.stop') === null`
 
@@ -74,7 +92,7 @@ function historyReadyExpression(sessionId, title) {
 
 function toggleExpression(index) {
   return `(() => {
-    const titles = [...document.querySelectorAll('.tool-panel .tool-panel-title')]
+    const titles = [...document.querySelectorAll('.chat-log .tool-panel .tool-panel-title')]
     if (!titles[${index}]) return false
     titles[${index}].click()
     return true
@@ -177,10 +195,10 @@ async function settleBeforeStop(evaluate, wait, timeout) {
   const deadline = started + Math.min(STOP_SETTLE_CAP, timeout)
   while (Date.now() < deadline) {
     const waited = Date.now() - started >= wait
-    if (waited && (await evaluate(`document.querySelectorAll('.tool-panel').length > 0`))) return
+    if (waited && (await evaluate(`document.querySelectorAll('.chat-log .tool-panel').length > 0`))) return
     await new Promise((r) => setTimeout(r, 250))
   }
-  console.error(JSON.stringify({ warning: `no .tool-panel within ${Math.min(STOP_SETTLE_CAP, timeout)}ms of the user bubble; stopping anyway` }))
+  console.error(JSON.stringify({ warning: `no .chat-log .tool-panel within ${Math.min(STOP_SETTLE_CAP, timeout)}ms of the user bubble; stopping anyway` }))
 }
 
 const SEND_READY_TIMEOUT = 30_000
@@ -201,6 +219,7 @@ async function run(options) {
   const { socket, call, evaluate } = await connect(await pageTarget(options.cdp, options.origin), options.timeout)
   try {
     await waitFor(evaluate, `document.querySelector('.chat-log') !== null`, options.timeout)
+    let processGroups
     if (options.action === 'new-task') {
       await evaluate(`document.querySelector('button.nav-it[title="新建任务"]')?.click()`)
       await waitFor(evaluate, `document.querySelector('.composer textarea') !== null`, options.timeout)
@@ -212,7 +231,8 @@ async function run(options) {
       const baseline = await evaluate(`(() => ({
         users: document.querySelectorAll('.bubble.user').length,
         assistants: document.querySelectorAll('.bubble.assistant').length,
-        panels: document.querySelectorAll('.tool-panel').length,
+        panels: document.querySelectorAll('.chat-log .tool-panel').length,
+        groups: document.querySelectorAll('.chat-log .process-group').length,
         notes: document.querySelectorAll('.note, .banner').length,
       }))()`)
       await submitPrompt(evaluate, options.prompt, options.timeout)
@@ -224,12 +244,16 @@ async function run(options) {
       } else {
         await waitFor(evaluate, `document.querySelector('.send.stop') !== null
           || document.querySelectorAll('.bubble.assistant').length > ${baseline.assistants}
-          || document.querySelectorAll('.tool-panel').length > ${baseline.panels}
+          || document.querySelectorAll('.chat-log .tool-panel').length > ${baseline.panels}
+          || document.querySelectorAll('.chat-log .process-group').length > ${baseline.groups}
           || document.querySelectorAll('.note, .banner').length > ${baseline.notes}`, options.timeout)
       }
       await waitFor(evaluate, STOPPED, options.timeout)
     } else if (options.action === 'toggle') {
-      await waitFor(evaluate, `document.querySelectorAll('.tool-panel .tool-panel-title').length > ${options.index}`, options.timeout)
+      processGroups = await evaluate(PROCESS_GROUPS_STATE)
+      await evaluate(EXPAND_PROCESS_GROUPS)
+      await waitFor(evaluate, PROCESS_GROUPS_EXPANDED, options.timeout)
+      await waitFor(evaluate, `document.querySelectorAll('.chat-log .tool-panel .tool-panel-title').length > ${options.index}`, options.timeout)
       if (!(await evaluate(toggleExpression(options.index)))) throw new Error('panel index not found')
     } else if (options.action === 'open-history') {
       await waitFor(evaluate, `[...document.querySelectorAll('.recent-item')].some((item) => (item.getAttribute('title') ?? '').endsWith('\\n' + ${JSON.stringify(options.sessionId)}))`, options.timeout)
@@ -237,6 +261,14 @@ async function run(options) {
       if (typeof expectedTitle !== 'string' || expectedTitle.length === 0) throw new Error('history row not found')
       await waitFor(evaluate, historyReadyExpression(options.sessionId, expectedTitle), options.timeout)
     }
+    if (!(await evaluate(`document.querySelector('.chat-log') !== null`))) {
+      throw new Error('capture failed: no .chat-log (read-only fallback?)')
+    }
+    if (processGroups === undefined) {
+      processGroups = await evaluate(PROCESS_GROUPS_STATE)
+    }
+    await evaluate(EXPAND_PROCESS_GROUPS)
+    await waitFor(evaluate, PROCESS_GROUPS_EXPANDED, options.timeout)
     const facts = await evaluate(FACTS)
     // FACTS 以 `.chat-log` 为根：开历史失败、界面停在只读回退（`.session-detail-title`）时，
     // 就绪判据可满足而这里返回 null；若不拦截，命令会以 facts:null 静默 exit 0。
@@ -246,7 +278,7 @@ async function run(options) {
       await mkdir(dirname(resolve(options.out)), { recursive: true })
       await writeFile(resolve(options.out), Buffer.from(shot.data, 'base64'))
     }
-    return { action: options.action, facts, screenshot: options.out ?? null }
+    return { action: options.action, facts, processGroups, screenshot: options.out ?? null }
   } finally {
     socket.close()
   }

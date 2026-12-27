@@ -413,4 +413,16 @@ describe("selectProgressPanelModel connection", () => {
       selectProgressPanelModel(baseInput({ ready: true, subagentConnection: "live" })).connection,
     ).toBe("live");
   });
+
+  it("ignores the extra turn-identity fields on rows (D11)", () => {
+    const items: ProgressPanelInput["items"] = [
+      { kind: "user", id: 1, clientMessageId: "message-1" },
+      { kind: "tool", id: 2, card: { key: "k", name: "read", status: "start" } },
+    ];
+    const toolRows = projectToolPanels(items, { contentItems: items, connectionLost: false });
+    const baseline = selectProgressPanelModel(baseInput({ items, toolRows }));
+    const annotated = toolRows.map((row) => ({ ...row, userId: 1, segmentFinal: true }));
+    const withIdentity = selectProgressPanelModel(baseInput({ items, toolRows: annotated }));
+    expect(withIdentity).toEqual(baseline);
+  });
 });

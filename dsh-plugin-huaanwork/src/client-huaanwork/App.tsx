@@ -182,10 +182,10 @@ import { currentSnapshotRoundKey, shouldApplyTodoEvent } from "./logic/todoProje
 import { selectProgressPanelModel } from "./logic/progressPanel.ts";
 import { needsSubtaskOnSend, subtaskNameFromMessage, subtaskRenamesFromTitles } from "./logic/subtaskLogic.ts";
 import {
-  hasAssistantTextAfter,
   interruptTurnItems,
   nextThinkingSteps,
   resolveThinking,
+  resolveThinkingLiveById,
   shouldRenderThinking,
   thinkingStepsText,
   withThinkingToggle,
@@ -212,6 +212,7 @@ import {
   type PanelToggle,
   type TurnFinalEvent,
 } from "./logic/toolPanel.ts";
+import type { ToolSummaryFields } from "./logic/toolSummary.ts";
 import {
   answerApprovalInTabs,
   askCardWaitsForClick,
@@ -301,8 +302,11 @@ import {
   type ResultAttachmentFile,
 } from "./logic/runResultAttachments.ts";
 import { renderResultHtml, renderResultMarkdown } from "./logic/runResultRender.ts";
+import { groupProcessRows, withProcessGroupToggle } from "./logic/processGroup.ts";
+import { useChatScrollFollow } from "./logic/chatScroll.ts";
 import { ThinkingPanel } from "./ThinkingPanel.tsx";
 import ToolPanel from "./ToolPanel.tsx";
+import ProcessGroup from "./ProcessGroup.tsx";
 import ProgressPanel from "./ProgressPanel.tsx";
 import ResultArtifactCard from "./ResultArtifactCard.tsx";
 import ArtifactPreview from "./ArtifactPreview.tsx";
@@ -344,6 +348,8 @@ type ToolCard = {
   /** 历史恢复时只有调用记录、没有可配对结果记录。 */
   resultMissing?: boolean;
   roundKey?: number;
+  /** 宿主截断前提取的轻量摘要字段（规格 §3.2）；长参数 args 不可解析时折叠行仍显示文件名。 */
+  summaryFields?: ToolSummaryFields;
 };
 
 /** 审批卡 = 逻辑层展示形状（answered/autoContinue/actionable）+ App 侧的原因、摘要与调用标识。 */
@@ -369,9 +375,9 @@ export type ChatItem =
       /** 宿主应答 `started: false`，或排队项出队失败/被取消：这条消息没有开启回合。 */
       notStarted?: boolean;
     }
-  | { id: number; kind: "assistant"; text: string; interrupted?: boolean; userToggled?: "expand" | "collapse"; roundKey?: number }
-  | { id: number; kind: "thinking"; thought: string; interrupted: boolean; historical?: boolean; steps?: ThinkingSteps; userToggled?: "expand" | "collapse"; roundKey?: number }
-  | { id: number; kind: "tool"; card: ToolCard; panelToggled?: "expand" | "collapse" }
+  | { id: number; kind: "assistant"; text: string; interrupted?: boolean; historical?: boolean; userToggled?: "expand" | "collapse"; groupToggled?: "expand" | "collapse"; roundKey?: number }
+  | { id: number; kind: "thinking"; thought: string; interrupted: boolean; historical?: boolean; steps?: ThinkingSteps; userToggled?: "expand" | "collapse"; groupToggled?: "expand" | "collapse"; roundKey?: number }
+  | { id: number; kind: "tool"; card: ToolCard; panelToggled?: "expand" | "collapse"; groupToggled?: "expand" | "collapse" }
   | { id: number; kind: "todo"; todos: TodoEntry[]; roundKey?: number; clientMessageId?: string }
   | { id: number; kind: "ask"; card: AskCard }
   | { id: number; kind: "input"; card: InputCard }
@@ -898,7 +904,27 @@ export default function App() {
   /** 在途发送按标签 id 记录：只挡同一标签的重入，不挡另一个标签。 */
   const sendingRef = useRef<Set<string>>(new Set());
   const inputReplyPendingRef = useRef(false);
-  const chatEndRef = useRef<HTMLDivElement | null>(null);
+  /** 转录内容修订计数（规格 §4.4，R4-I8）：只由活跃标签内容写入递增，开合/收拢/纯状态与后台标签不递增。 */
+  const [contentRevision, setContentRevision] = useState(0);
+  const noteContentGrowth = (tabId?: string) => {
+    if (tabId !== undefined && tabId !== activeTabRef.current) return;
+    setContentRevision((revision) => revision + 1);
+  };
+  const willInsertLiveRunCard = (
+    parentSessionId: string,
+    clientMessageId: string | undefined,
+    hasCard: (items: ChatItem[]) => boolean,
+  ): boolean => {
+    const activeMatch = chatTabsRef.current.find(
+      (tab) => tab.id === activeTabRef.current && tab.sessionId === parentSessionId,
+    );
+    return activeMatch !== undefined
+      && clientMessageId !== undefined
+      && !hasCard(activeMatch.items)
+      && activeMatch.items.some(
+        (item) => item.kind === "user" && (item.clientMessageId ?? String(item.id)) === clientMessageId,
+      );
+  };
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   /**
    * 最近一次发送或新建的标签：只用于「事件没有会话 id」时的回落标签。
@@ -1238,15 +1264,47 @@ export default function App() {
   );
   const anyTabRunning = runningTurnCount > 0;
   const items = activeChat.items;
+  const { chatEndRef, onChatLogScroll, scrollToBottomNow } = useChatScrollFollow({
+    contentRevision,
+    activeTab,
+    hasContent: items.length > 0,
+    chatVisible: view === "main" && !historyView,
+  });
   const pendingInput = latestOpenInput(items);
   const contentView = useMemo(() => contentItems(items), [items]);
+  /** 摘要相对化 cwd：会话列表/铸造 ref → 标签项目根 → 前台工作区（规格 §5.3.2，R4-I6）。 */
+  const activeProjectRoot = activeChat.projectId === null
+    ? undefined
+    : projects.find((project) => project.id === activeChat.projectId)?.root;
+  const summaryCwd = lookupSessionCwd(activeChat.sessionId, sessions, sessionCwdRef.current)
+    ?? activeProjectRoot
+    ?? workspace
+    ?? undefined;
   /** 最终消息区把平铺工具行投影成每回合一个面板；扁平 `items` 仍是执行与核对的唯一来源。 */
   const toolRows = useMemo(() => projectToolPanels(items, {
     contentItems: contentView,
     turnFinalByUserId: activeChat.turnFinalByUserId,
     turnFinalWithoutUser: activeChat.turnFinalWithoutUser,
     connectionLost: sidecarDead,
-  }), [items, contentView, activeChat.turnFinalByUserId, activeChat.turnFinalWithoutUser, sidecarDead]);
+    ...(summaryCwd === undefined ? {} : { cwd: summaryCwd }),
+  }), [items, contentView, activeChat.turnFinalByUserId, activeChat.turnFinalWithoutUser, sidecarDead, summaryCwd]);
+  const thinkingLiveById = useMemo(
+    () => resolveThinkingLiveById({
+      items,
+      turnFinalByUserId: activeChat.turnFinalByUserId,
+      turnFinalWithoutUser: activeChat.turnFinalWithoutUser,
+      connectionLost: sidecarDead,
+    }),
+    [items, activeChat.turnFinalByUserId, activeChat.turnFinalWithoutUser, sidecarDead],
+  );
+  /** 主对话纯投影过程组（规格 §6）：右栏 progressModel 仍直接消费 toolRows。 */
+  const mainRows = useMemo(() => groupProcessRows(toolRows, {
+    items,
+    turnFinalByUserId: activeChat.turnFinalByUserId,
+    turnFinalWithoutUser: activeChat.turnFinalWithoutUser,
+    connectionLost: sidecarDead,
+    liveById: thinkingLiveById,
+  }), [toolRows, items, activeChat.turnFinalByUserId, activeChat.turnFinalWithoutUser, sidecarDead, thinkingLiveById]);
   /**
    * 右栏进度只读当前回合：最后一条已启动用户条目的 `clientMessageId` 是唯一权威锚点，
    * 终态沿用标签自己的 `turnFinalByUserId` / `turnFinalWithoutUser` 结算。
@@ -1281,11 +1339,6 @@ export default function App() {
     sidecarDead,
     ready,
   ]);
-  /** 运行卡不进入内容视图,下标会与 `items` 错位;思考收尾判断按 id 取内容视图下标。 */
-  const contentIndexById = useMemo(
-    () => new Map(contentView.map((entry, index) => [entry.id, index] as const)),
-    [contentView],
-  );
   /** 运行卡的渲染输入:共享 now 驱动全部卡片,UI 展开/确认/错误按 runId 另存。 */
   const subagentChat: SubagentChatView = {
     runs: subagentRuns.runs,
@@ -1459,6 +1512,7 @@ export default function App() {
     setChatTabs((prev) =>
       prev.map((tab) => (tab.id === tabId ? { ...tab, items: insertBeforeArtifactGroup(tab.items, note) } : tab)),
     );
+    noteContentGrowth(tabId);
   }
 
   /** 向最近激活的对话标签追加一条提示。 */
@@ -2005,10 +2059,15 @@ export default function App() {
         liveChatRef.current,
         tabTurnOf(liveChatRef.current).sessionId,
       );
-    const setChannelItems = (updater: (prev: ChatItem[]) => ChatItem[], sessionId?: string) => {
+    const setChannelItems = (
+      updater: (prev: ChatItem[]) => ChatItem[],
+      sessionId?: string,
+      options?: { growth?: boolean },
+    ) => {
       const target = targetTabFor(sessionId);
       if (!target) return;
       setChatTabs((prev) => prev.map((tab) => (tab.id === target ? { ...tab, items: updater(tab.items) } : tab)));
+      if (options?.growth !== false) noteContentGrowth(target);
     };
     /** 读取该标签此刻的条目；函数式更新按队列顺序执行，prev 已含同一批事件。 */
     const readTabItems = (tabId: string): Promise<ChatItem[]> =>
@@ -2085,6 +2144,7 @@ export default function App() {
           return { ...candidate, items };
         }),
       );
+      noteContentGrowth(turn.tabId);
     };
     /** 回合正常结束：读侧核对用户写明的文件与命令，把结果写进对话；不重跑任何命令。 */
     const appendTurnOutcome = async (sessionId?: string) => {
@@ -2138,6 +2198,11 @@ export default function App() {
           }
           return;
         }
+        const shouldGrow = willInsertLiveRunCard(
+          run.parentSessionId,
+          run.clientMessageId,
+          (items) => items.some((item) => item.kind === "subagent-run" && item.runId === run.runId),
+        );
         setChatTabs((prev) =>
           prev.map((tab) => {
             if (tab.sessionId !== run.parentSessionId) return tab;
@@ -2149,6 +2214,7 @@ export default function App() {
             return nextItems === tab.items ? tab : { ...tab, items: nextItems };
           }),
         );
+        if (shouldGrow) noteContentGrowth();
         return;
       }
       // 终态历史被淘汰:卡片从所有标签移除,该 run 的 UI 状态一并清掉。
@@ -2187,6 +2253,11 @@ export default function App() {
           targeted.status === "completed" || targeted.status === "failed" || targeted.status === "stopped";
         return memberSettled || isExpertTeamTerminal(run) ? null : prev;
       });
+      const shouldGrow = willInsertLiveRunCard(
+        run.parentSessionId,
+        run.clientMessageId,
+        (items) => items.some((item) => item.kind === "expert-team-run" && item.teamRunId === run.teamRunId),
+      );
       setChatTabs((prev) =>
         prev.map((tab) => {
           if (tab.sessionId !== run.parentSessionId) return tab;
@@ -2198,6 +2269,7 @@ export default function App() {
           return nextItems === tab.items ? tab : { ...tab, items: nextItems };
         }),
       );
+      if (shouldGrow) noteContentGrowth();
     };
     /**
      * 终态历史被淘汰:只删除对应聚合卡条目,绝不删除用户/助手消息或 Artifact 卡。
@@ -2378,6 +2450,8 @@ export default function App() {
               automationId: event.automationId,
               taskId: task.id,
             };
+            const shouldGrow = existing !== undefined
+              && automationRunUserItem(event.runId, task.name, existing.items) !== undefined;
             setChatTabs((prev) => {
               const found = prev.find((tab) => tab.id === targetId);
               if (found) {
@@ -2402,6 +2476,7 @@ export default function App() {
                 },
               ];
             });
+            if (shouldGrow) noteContentGrowth(targetId);
             // 仅手动触发时聚焦；调度运行只在分区出现，不抢上下文。
             if (event.trigger === "manual") setActiveTab(targetId);
             // 新 Task 已落盘：刷新权威快照，供侧栏、运行记录跳转与失效对账使用。
@@ -2443,6 +2518,7 @@ export default function App() {
                   const artifact = run.artifactOutcome === "created" && run.artifactId
                     ? await fetchArtifactSummary(sessionId, run.artifactId)
                     : undefined;
+                  const stillBound = chatTabsRef.current.some((tab) => tab.id === target && tab.sessionId === sessionId);
                   setChatTabs((prev) =>
                     prev.map((tab) => {
                       // 等待摘要期间标签可能被关闭或改绑：迟到的应答只写仍属于该会话的标签。
@@ -2464,6 +2540,7 @@ export default function App() {
                       };
                     }),
                   );
+                  if (stillBound) noteContentGrowth(target);
                 })();
                 // 运行的权威结束事件；session/end 可能被 stale-idle 闸门丢弃。
                 applyFinalForTab(target, event.sessionId, {
@@ -2575,6 +2652,7 @@ export default function App() {
                 : tab,
             ),
           );
+          noteContentGrowth(target);
         }
         return;
       }
@@ -2590,6 +2668,7 @@ export default function App() {
                 : tab,
             ),
           );
+          noteContentGrowth(target);
         }
         return;
       }
@@ -2600,7 +2679,7 @@ export default function App() {
       }
       if (event.event === "skill/notice") {
         // 仅取消成功的结构化终态消费活动确认卡；错误和一般 notice 不改变卡片状态。
-        if (event.terminal === "cancelled") setChannelItems((items) => consumeSkillConfirmCards(items), event.sessionId);
+        if (event.terminal === "cancelled") setChannelItems((items) => consumeSkillConfirmCards(items), event.sessionId, { growth: false });
         const target = targetTabFor(eventSessionId);
         if (target) noteTab(target, event.text);
         return;
@@ -2621,6 +2700,7 @@ export default function App() {
               : candidate,
           ),
         );
+        noteContentGrowth(target);
         return;
       }
       // 排队项出队/复检失败：早到的那条已在上方按 pending 暂存，这里只处理能归属的。
@@ -2739,6 +2819,9 @@ export default function App() {
           if (!payload.ready && !sawReady.current) setPluginFail("启动失败：请检查插件或配置后重启应用");
           // 用户主动停止不是崩溃：中性脚注、不标失败（失败标签会拉起红色横幅）。
           const exitNotice = hostExitNotice(hostStoppedByUserRef.current);
+          const activeHasItems = chatTabsRef.current.some(
+            (tab) => tab.id === activeTabRef.current && tab.items.length > 0,
+          );
           setChatTabs((prev) =>
             prev.map((tab) =>
               tab.items.length > 0
@@ -2750,6 +2833,7 @@ export default function App() {
                 : tab,
             ),
           );
+          if (activeHasItems) noteContentGrowth();
         }),
       );
     })();
@@ -3081,6 +3165,7 @@ export default function App() {
             ? { ...item, items, runPlaceholder: false, turnFinalByUserId: historicalTurnFinalByUserId(items), turnFinalWithoutUser: true }
             : item)),
         );
+        noteContentGrowth(tabId);
         // 历史回放只有消息条目:补拉宿主快照,把重启前的子代理与专家团运行卡补回来。
         void reconcileSubagentRuns(tabId, sessionId);
         void reconcileExpertTeamRuns(tabId, sessionId);
@@ -3180,12 +3265,6 @@ export default function App() {
     newTaskRef.current = newTask;
   });
 
-  useEffect(() => {
-    if (items.length > 0) {
-      chatEndRef.current?.scrollIntoView({ block: "end" });
-    }
-  }, [items, activeTab]);
-
   function allocId() {
     const id = nextId.current;
     nextId.current += 1;
@@ -3264,6 +3343,15 @@ export default function App() {
     runs: readonly SubagentRunProjection[],
   ): void {
     if (!Array.isArray(runs) || runs.length === 0) return;
+    const hasCandidate = runs.some((run) => run.parentSessionId === parentSessionId && run.teamRunId === undefined);
+    const targetTab = hasCandidate ? chatTabsRef.current.find((tab) => tab.id === chatId) : undefined;
+    const hasNew = targetTab !== undefined
+      && targetTab.items.some((item) => item.kind === "user")
+      && runs.some(
+        (run) => run.parentSessionId === parentSessionId
+          && run.teamRunId === undefined
+          && !targetTab.items.some((item) => item.kind === "subagent-run" && item.runId === run.runId),
+      );
     setChatTabs((prev) =>
       prev.map((tab) => {
         if (tab.id !== chatId) return tab;
@@ -3282,6 +3370,7 @@ export default function App() {
         return nextItems === tab.items ? tab : { ...tab, items: nextItems };
       }),
     );
+    if (hasNew) noteContentGrowth(chatId);
   }
 
   /**
@@ -3397,6 +3486,14 @@ export default function App() {
     runs: readonly ExpertTeamRun[],
   ): void {
     if (!Array.isArray(runs) || runs.length === 0) return;
+    const hasCandidate = runs.some((run) => run.parentSessionId === sessionId);
+    const targetTab = hasCandidate ? chatTabsRef.current.find((tab) => tab.id === chatId) : undefined;
+    const hasNew = targetTab !== undefined
+      && targetTab.items.some((item) => item.kind === "user")
+      && runs.some(
+        (run) => run.parentSessionId === sessionId
+          && !targetTab.items.some((item) => item.kind === "expert-team-run" && item.teamRunId === run.teamRunId),
+      );
     setChatTabs((prev) =>
       prev.map((tab) => {
         if (tab.id !== chatId) return tab;
@@ -3413,6 +3510,7 @@ export default function App() {
         return nextItems === tab.items ? tab : { ...tab, items: nextItems };
       }),
     );
+    if (hasNew) noteContentGrowth(chatId);
   }
 
   /**
@@ -3435,6 +3533,9 @@ export default function App() {
       void (async () => {
         const artifacts = await listSessionArtifacts(sessionId);
         if (artifacts.length === 0 || epoch !== reconcileEpochRef.current) return;
+        const targetTab = chatTabsRef.current.find((c) => c.id === tabId && c.sessionId === sessionId && c.items.length > 0);
+        const hasNew = targetTab !== undefined
+          && insertListedArtifactsIntoHistory(targetTab.items, artifacts, () => -1).length > targetTab.items.length;
         setChatTabs((prev) =>
           prev.map((candidate) => {
             if (candidate.id !== tabId || candidate.sessionId !== sessionId || candidate.items.length === 0) return candidate;
@@ -3443,6 +3544,7 @@ export default function App() {
             return items.length === candidate.items.length ? candidate : { ...candidate, items };
           }),
         );
+        if (hasNew) noteContentGrowth(tabId);
       })();
     }
   }
@@ -3678,6 +3780,7 @@ export default function App() {
           : tab,
       ),
     );
+    noteContentGrowth(target);
     // 不再 rebindTabSession：项目根稳定会话退役（规格 §1.5），项目内首条消息走懒创建建子任务。
   }
 
@@ -4004,6 +4107,8 @@ export default function App() {
       const clientMessageId = crypto.randomUUID();
       const userMsg: ChatItem = { id: allocId(), kind: "user", text, clientMessageId, notStarted: true };
       setChatTabs((prev) => prev.map((tab) => (tab.id === chatId ? { ...tab, items: insertBeforeArtifactGroup(tab.items, userMsg) } : tab)));
+      scrollToBottomNow();
+      noteContentGrowth(chatId);
       // 固定话术不是输入框草稿：发完不撤用户正在写的内容。
       if (textOverride === undefined) setDraft("");
       // 应答与 WebSocket 事件不保证先后：发送前先记下本次发送的身份（标签 + 本地消息 id），
@@ -4134,6 +4239,7 @@ export default function App() {
               : tab,
           ),
         );
+        noteContentGrowth(chatId);
       }
     } finally {
       // 只清理本次发送的在途标记。
@@ -4176,6 +4282,7 @@ export default function App() {
       setChatTabs((prev) =>
         prev.map((tab) => (tab.id === tabId ? { ...tab, items: insertBeforeArtifactGroup(tab.items, note) } : tab)),
       );
+      noteContentGrowth(tabId);
     };
     try {
       await rpcCall("session.cancel", { sessionId });
@@ -4194,6 +4301,7 @@ export default function App() {
               }
             : tab
         )));
+        noteContentGrowth(tabId);
       }
     } catch (error) {
       patchTabTurn(tabId, { stopping: false });
@@ -4289,6 +4397,14 @@ export default function App() {
   function toggleToolPanel(anchorId: number, next: PanelToggle) {
     setChatTabs((prev) => prev.map((tab) => {
       const items = withToolPanelToggle(tab.items, anchorId, next);
+      return items === tab.items ? tab : { ...tab, items: [...items] };
+    }));
+  }
+
+  /** 过程组手动开合记在组首锚点条目上（规格 §3.1）。 */
+  function toggleProcessGroup(groupAnchorId: number, next: PanelToggle) {
+    setChatTabs((prev) => prev.map((tab) => {
+      const items = withProcessGroupToggle(tab.items, groupAnchorId, next);
       return items === tab.items ? tab : { ...tab, items: [...items] };
     }));
   }
@@ -4403,6 +4519,7 @@ export default function App() {
     const artifact = artifactId
       ? await fetchArtifactSummary(sessionId, artifactId)
       : (await listSessionArtifacts(sessionId))[0];
+    const stillBound = chatTabsRef.current.some((item) => item.id === tabId && item.sessionId === sessionId);
     setChatTabs((prev) =>
       prev.map((item) =>
         item.id === tabId && item.sessionId === sessionId
@@ -4410,6 +4527,7 @@ export default function App() {
           : item,
       ),
     );
+    if (stillBound) noteContentGrowth(tabId);
   }
 
   /**
@@ -4442,6 +4560,7 @@ export default function App() {
         setChatTabs((prev) =>
           prev.map((tab) => (tab.id === target ? { ...tab, items: insertBeforeArtifactGroup(tab.items, note) } : tab)),
         );
+        noteContentGrowth(target);
         return;
       }
       const note: ChatItem = { id: allocId(), kind: "note", text };
@@ -4456,6 +4575,7 @@ export default function App() {
           return { ...tab, items: insertBeforeArtifactGroup(settled, note) };
         }),
       );
+      noteContentGrowth(target);
     } catch (error) {
       noteActive(error instanceof Error ? error.message : String(error));
     }
@@ -4553,53 +4673,7 @@ export default function App() {
 
   /** 历史记录映射为对话流条目（继续会话时回填标签内容）。 */
   function historyToChatItems(view: SessionLogView): ChatItem[] {
-    return historyItemsFromRecords(view.records).map((item): ChatItem => {
-      if (item.kind === "tool") {
-        const callId = item.callId;
-        return {
-          id: allocId(),
-          kind: "tool",
-          card: {
-            key: callId ?? `tool-${allocId()}`,
-            name: item.name,
-            ...(item.roundKey === undefined ? {} : { roundKey: item.roundKey }),
-            ...(callId ? { callId } : {}),
-            status: "end",
-            ...(item.args === undefined ? {} : { args: item.args }),
-            ...(item.command === undefined ? {} : { command: item.command }),
-            ...(item.output === undefined ? {} : { output: item.output }),
-            hasResult: item.hasResult,
-            ...(item.resultMissing === true ? { resultMissing: true } : {}),
-            ...(item.interrupted === true ? { interrupted: true } : {}),
-            ...(item.truncated === true ? { truncated: true } : {}),
-            ...(item.isError === true ? { isError: true } : {}),
-          },
-        };
-      }
-      if (item.kind === "user") {
-        return {
-          id: allocId(),
-          kind: "user",
-          text: item.text,
-          ...(item.clientMessageId === undefined ? {} : { clientMessageId: item.clientMessageId }),
-        };
-      }
-      // 历史待办与实时投影同一形状：显式分支，不落入 note 兜底。
-      if (item.kind === "todo") {
-        return {
-          id: allocId(),
-          kind: "todo",
-          todos: item.todos,
-          ...(item.roundKey === undefined ? {} : { roundKey: item.roundKey }),
-          ...(item.clientMessageId === undefined ? {} : { clientMessageId: item.clientMessageId }),
-        };
-      }
-      if (item.kind === "thinking") {
-        return { id: allocId(), kind: "thinking", thought: item.text, interrupted: false, historical: true, ...(item.roundKey === undefined ? {} : { roundKey: item.roundKey }) };
-      }
-      if (item.kind === "assistant") return { id: allocId(), kind: "assistant", text: item.text, ...(item.roundKey === undefined ? {} : { roundKey: item.roundKey }) };
-      return { id: allocId(), kind: "note", text: item.text };
-    });
+    return mapHistoryRecordsToChatItems(view.records, allocId);
   }
 
   /**
@@ -4667,6 +4741,7 @@ export default function App() {
           ? prev.map((tab) => (tab.id === emptyBound.id && tab.items.length === 0 ? { ...tab, ...hydrated } : tab))
           : [...prev, hydrated],
       );
+      if (emptyBound) noteContentGrowth(id);
       setActiveTab(id);
       // 历史回放只有消息条目:补拉宿主快照,把上次运行留下的子代理与专家团运行卡补回来。
       void reconcileSubagentRuns(id, sessionId);
@@ -5152,7 +5227,7 @@ export default function App() {
             />
           ) : (
             <>
-              <div className="chat-log" key={activeChat.id}>
+              <div className="chat-log" key={activeChat.id} onScroll={onChatLogScroll}>
                 {chatEmpty ? (
                   <div className="hero">
                     <h1>
@@ -5177,8 +5252,20 @@ export default function App() {
                     </div>
                   </div>
                 ) : null}
-                {toolRows.map((row) => row.kind === "panel" ? (
-                  <ToolPanel key={row.id} panel={row.panel} onToggle={toggleToolPanel} />
+                {mainRows.map((row) => row.kind === "process-group" ? (
+                  <ProcessGroup
+                    key={`process-group-${row.groupAnchorId}`}
+                    groupAnchorId={row.groupAnchorId}
+                    title={row.title}
+                    expanded={row.expanded}
+                    run={row.run}
+                    totalTools={row.totalTools}
+                    onToggleGroup={(next) => toggleProcessGroup(row.groupAnchorId, next)}
+                    onToggleThinking={toggleThinking}
+                    onToggleToolPanel={toggleToolPanel}
+                  />
+                ) : row.kind === "panel" ? (
+                  <ToolPanel key={row.panel.anchorId} panel={row.panel} onToggle={toggleToolPanel} />
                 ) : (
                   <Fragment key={row.item.id}>
                     <ChatRow
@@ -5199,11 +5286,12 @@ export default function App() {
                       onSkillCancel={() => void send("取消")}
                       onSkillGoToMine={openMySkills}
                       reasoning={row.item.kind === "assistant" ? (thinkingBefore(items, row.index)?.thought ?? "") : ""}
-                      hasAssistantText={
-                        row.item.kind === "thinking"
-                          ? hasAssistantTextAfter(contentView, contentIndexById.get(row.item.id) ?? -1)
+                      live={
+                        row.item.kind === "thinking" || row.item.kind === "assistant"
+                          ? thinkingLiveById.get(row.item.id) === true
                           : false
                       }
+                      suppressInlineThinking={row.suppressInlineThinking === true}
                     />
                     {/* 引用条只挂在该用户回合最后一条可见助手气泡下（助手条目没有持久锚点）。 */}
                     {citationAnchors.has(row.item.id) ? (
@@ -5855,7 +5943,7 @@ export function handleEvent(
   event: RpcEvent,
   allocId: () => number,
   setReady: (ready: boolean) => void,
-  setItems: (updater: (prev: ChatItem[]) => ChatItem[], sessionId?: string) => void,
+  setItems: (updater: (prev: ChatItem[]) => ChatItem[], sessionId?: string, options?: { growth?: boolean }) => void,
   setTurnRunning: (running: boolean, sessionId?: string) => void,
   setSessionFailed: (failed: boolean, sessionId?: string) => void,
   refreshRecent: () => Promise<void>,
@@ -5903,6 +5991,7 @@ export function handleEvent(
             ...(event.roundKey === undefined ? {} : { roundKey: event.roundKey }),
             ...(event.args === undefined ? {} : { args: event.args }),
             ...(event.command === undefined ? {} : { command: event.command }),
+            ...(event.summaryFields === undefined ? {} : { summaryFields: event.summaryFields }),
           },
         }),
         event.sessionId,
@@ -5956,9 +6045,9 @@ export function handleEvent(
       // 回合结束刷新会话列表（任务区/最近对话）。日志写回是 ~200ms 批处理，
       // 等一拍再拉，避免新会话因 messageCount 仍为 0 被空壳过滤漏掉。
       setTimeout(() => void refreshRecent(), 600);
-      setItems((prev) => closeOpenInputs(prev), event.sessionId);
+      setItems((prev) => closeOpenInputs(prev), event.sessionId, { growth: false });
       if (event.cancelled || !event.ok || userStopped) {
-        setItems((prev) => interruptTurnItems(prev), event.sessionId);
+        setItems((prev) => interruptTurnItems(prev), event.sessionId, { growth: false });
       }
       if (event.cancelled || userStopped) break;
       if (!event.ok) {
@@ -6479,15 +6568,13 @@ function withoutKey<T>(record: Record<string, T>, key: string): Record<string, T
 }
 
 /**
- * 回合核对与思考折叠用的对话内容视图：结果附件是折叠后的 JSON 渲染项，
+ * 回合核对用的对话内容视图：结果附件是折叠后的 JSON 渲染项，
  * 在内容视图里等价于一整段助手正文（同 id、同位置，正文取 sourceText）。
- * 创建确认卡与技能确认/成功卡映射成空 note——它们不参与文件/命令核对，也不结束思考；
+ * 创建确认卡与技能确认/成功卡映射成空 note——它们不参与文件/命令核对；
  * 用占位而不是删除，是为了让其余条目的相对顺序与 `thinkingBefore` 的 items 下标保持稳定。
- * 子代理运行卡没有内容和回合语义，直接从内容视图里剔除；`hasAssistantTextAfter`
- * 因此改用 id 映射后的内容视图下标（见调用方），不能再直接用 `items` 下标。
+ * 子代理运行卡没有内容和回合语义，直接从内容视图里剔除。
  *
- * 这直接决定思考面板的收尾状态：`hasAssistantTextAfter` 只认 assistant，
- * 若附件映射成空 note，运行结束后那条思考仍会展开并显示「进行中」。
+ * 思考收尾由 resolveThinkingContext 扫原始 items 判定（规格 §4.3）；内容视图仍供回合核对与 step 看板投影使用。
  * 回合核对只读 user / tool / plan-review，不读 assistant，因此不受影响。
  */
 function contentItems(items: readonly ChatItem[]): ContentChatItem[] {
@@ -6589,7 +6676,8 @@ function ChatRow({
   onOpenArtifact,
   onRetryArtifact,
   reasoning = "",
-  hasAssistantText = false,
+  live = false,
+  suppressInlineThinking = false,
 }: {
   item: Exclude<ChatItem, { kind: "tool" }>;
   blocked: boolean;
@@ -6613,7 +6701,8 @@ function ChatRow({
   /** 技能成功卡：只有点击才切到“我的技能”。 */
   onSkillGoToMine?: () => void;
   reasoning?: string;
-  hasAssistantText?: boolean;
+  live?: boolean;
+  suppressInlineThinking?: boolean;
 }) {
   if (item.kind === "expert-team-run") {
     // 卡片只读团队 reducer 投影;运行已离开投影时容忍空卡,同 teamRunId 重现也不会重复插入。
@@ -6686,7 +6775,7 @@ function ChatRow({
     return (
       <ThinkingPanel
         thought={item.thought}
-        hasAssistantText={hasAssistantText}
+        live={live}
         interrupted={item.interrupted}
         historical={item.historical === true}
         userToggled={item.userToggled ?? null}
@@ -6699,14 +6788,15 @@ function ChatRow({
     const visible = resolved.visible;
     const answerReady = visible.trim().length > 0;
     const panelThought = reasoning.trim().length > 0 ? "" : resolved.thought;
-    if (!shouldRenderThinking(panelThought) && !answerReady) return null;
+    if ((!shouldRenderThinking(panelThought) || suppressInlineThinking) && !answerReady) return null;
     return (
       <>
-        {shouldRenderThinking(panelThought) ? (
+        {shouldRenderThinking(panelThought) && !suppressInlineThinking ? (
           <ThinkingPanel
             thought={panelThought}
-            hasAssistantText={answerReady}
+            live={live}
             interrupted={item.interrupted === true}
+            historical={item.historical === true}
             userToggled={item.userToggled ?? null}
             onToggle={onThinkingToggle ? (next) => onThinkingToggle(item.id, next) : undefined}
           />
@@ -6857,13 +6947,68 @@ export function InputCardView({
   );
 }
 
+/** 历史记录映射为对话流条目（纯函数，供 `historyToChatItems` 与行为测试共用）。 */
+export function mapHistoryRecordsToChatItems(records: readonly SessionDetailRecord[], allocId: () => number): ChatItem[] {
+  return historyItemsFromRecords(records).map((item): ChatItem => {
+    if (item.kind === "tool") {
+      const callId = item.callId;
+      return {
+        id: allocId(),
+        kind: "tool",
+        card: {
+          key: callId ?? `tool-${allocId()}`,
+          name: item.name,
+          ...(item.roundKey === undefined ? {} : { roundKey: item.roundKey }),
+          ...(callId ? { callId } : {}),
+          status: "end",
+          ...(item.args === undefined ? {} : { args: item.args }),
+          ...(item.command === undefined ? {} : { command: item.command }),
+          ...(item.summaryFields === undefined ? {} : { summaryFields: item.summaryFields }),
+          ...(item.output === undefined ? {} : { output: item.output }),
+          hasResult: item.hasResult,
+          ...(item.resultMissing === true ? { resultMissing: true } : {}),
+          ...(item.interrupted === true ? { interrupted: true } : {}),
+          ...(item.truncated === true ? { truncated: true } : {}),
+          ...(item.isError === true ? { isError: true } : {}),
+        },
+      };
+    }
+    if (item.kind === "user") {
+      return {
+        id: allocId(),
+        kind: "user",
+        text: item.text,
+        ...(item.clientMessageId === undefined ? {} : { clientMessageId: item.clientMessageId }),
+      };
+    }
+    // 历史待办与实时投影同一形状：显式分支，不落入 note 兜底。
+    if (item.kind === "todo") {
+      return {
+        id: allocId(),
+        kind: "todo",
+        todos: item.todos,
+        ...(item.roundKey === undefined ? {} : { roundKey: item.roundKey }),
+        ...(item.clientMessageId === undefined ? {} : { clientMessageId: item.clientMessageId }),
+      };
+    }
+    if (item.kind === "thinking") {
+      return { id: allocId(), kind: "thinking", thought: item.text, interrupted: false, historical: true, ...(item.roundKey === undefined ? {} : { roundKey: item.roundKey }) };
+    }
+    if (item.kind === "assistant") return { id: allocId(), kind: "assistant", text: item.text, historical: true, ...(item.roundKey === undefined ? {} : { roundKey: item.roundKey }) };
+    return { id: allocId(), kind: "note", text: item.text };
+  });
+}
+
 export function thinkingBefore(items: readonly ChatItem[], index: number): Extract<ChatItem, { kind: "thinking" }> | undefined {
   const target = items[index];
   const roundKey = target?.kind === "assistant" ? target.roundKey : undefined;
   for (let i = index - 1; i >= 0; i -= 1) {
     const item = items[i];
-    if (item.kind === "user") return undefined;
-    if (item.kind !== "thinking") continue;
+    if (item.kind === "user") {
+      if (isUnstartedUserItem(item)) continue;
+      return undefined;
+    }
+    if (item.kind !== "thinking" || !shouldRenderThinking(item.thought)) continue;
     if (roundKey === undefined || item.roundKey === undefined || item.roundKey === roundKey) return item;
     return undefined;
   }

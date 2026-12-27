@@ -563,7 +563,7 @@ test("bridge carries todo_write todos and shell commands on tool/start, and isEr
     todos: [{ content: "写报告", status: "in_progress" }],
   });
   assert.deepEqual(starts[1], {
-    event: "tool/start", name: "bash", callId: "b1", args: '{"command":"pnpm test"}', command: "pnpm test",
+    event: "tool/start", name: "bash", callId: "b1", args: '{"command":"pnpm test"}', command: "pnpm test", summaryFields: { target: "pnpm test" },
   });
   const ends = emitted.filter((event) => (event as { event?: string }).event === "tool/end") as { isError?: boolean }[];
   assert.equal(ends[0]?.isError, undefined);
@@ -589,6 +589,7 @@ test("result_present omits args from live tool/start events", async () => {
   assert.equal(start.callId, "rp-live-1")
   assert.equal(start.sessionId, PARENT_SESSION)
   assert.equal("args" in start, false)
+  assert.equal("summaryFields" in start, false)
   assert.equal(JSON.stringify(start).includes("敏感完整正文"), false)
 })
 
@@ -604,7 +605,7 @@ test("bridge sends display args and always sends capped tool result text without
   );
   assert.equal(returned.content[0]?.text, "ordinary output");
   assert.deepEqual(emitted[0], {
-    event: "tool/start", name: "read", callId: "r1", args: '{"path":"a.md"}',
+    event: "tool/start", name: "read", callId: "r1", args: '{"path":"a.md"}', summaryFields: { path: "a.md" },
   });
   assert.deepEqual(emitted[1], {
     event: "tool/end", name: "read", callId: "r1", text: "ordinary output",
@@ -623,6 +624,22 @@ test("bridge sends display args and always sends capped tool result text without
   assert.deepEqual(emitted[0], { event: "tool/start", name: "read", callId: "circular" });
 });
 
+test("tool/start carries summaryFields extracted before the 200-char args truncation", async () => {
+  const { apply } = await import("../../src/huaanwork-guardrails/bridge.ts");
+  const { ctx, listeners, emitted } = createCtx();
+  apply(ctx as never);
+  const execute = listeners["tools/execute"]?.[0] as Execute;
+  const longContent = "x".repeat(400);
+  await execute(
+    { name: "write", callId: "w1", arguments: { content: longContent, file_path: "/repo/src/deep/App.tsx" } },
+    async () => ({ isError: false, content: [{ type: "text", text: "ok" }] }),
+  );
+  const start = emitted.find((event) => (event as { event?: string }).event === "tool/start") as Record<string, unknown>;
+  assert.deepEqual(start["summaryFields"], { path: "/repo/src/deep/App.tsx" });
+  assert.equal((start["args"] as string).length, 201);
+  assert.equal((start["args"] as string).endsWith("…"), true);
+});
+
 test("host and client tool-start unions both declare args without duplicating tool-end truncation", () => {
   const bridge = readFileSync(new URL("../../src/huaanwork-guardrails/bridge.ts", import.meta.url), "utf8");
   const client = readFileSync(new URL("../../src/client-huaanwork/rpc-types.ts", import.meta.url), "utf8");
@@ -631,6 +648,7 @@ test("host and client tool-start unions both declare args without duplicating to
     const endAt = source.indexOf('event: "tool/end"', startAt);
     assert.ok(startAt >= 0 && endAt > startAt);
     assert.match(source.slice(startAt, endAt), /args\?: string/);
+    assert.match(source.slice(startAt, endAt), /summaryFields\?: ToolSummaryFields/);
     assert.equal((source.slice(endAt, endAt + 240).match(/truncated\?: boolean/g) ?? []).length, 1);
   }
 });
@@ -858,6 +876,7 @@ test("bridge keeps an unregistered session unchanged while a registry is present
       callId: "call-parent",
       sessionId: PARENT_SESSION,
       args: '{"path":"a.md"}',
+      summaryFields: { path: "a.md" },
     },
     {
       event: "tool/end",

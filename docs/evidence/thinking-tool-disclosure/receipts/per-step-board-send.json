@@ -1,0 +1,34 @@
+{
+  "action": "send",
+  "facts": {
+    "panelCount": 2,
+    "thinkingCount": 4,
+    "groups": 1,
+    "titles": [
+      "运行 2 条命令",
+      "失败 · 运行 wc -l README.md"
+    ],
+    "counts": [
+      2,
+      1
+    ],
+    "panelRowIndexes": [
+      4,
+      5
+    ],
+    "expanded": [
+      "false",
+      "false"
+    ]
+  },
+  "processGroups": {
+    "count": 1,
+    "titles": [
+      "思考 2 次 · 运行 2 条命令"
+    ],
+    "defaultExpanded": [
+      false
+    ]
+  },
+  "screenshot": "docs/evidence/thinking-tool-disclosure/screenshots/11-script-per-step-send.png"
+}

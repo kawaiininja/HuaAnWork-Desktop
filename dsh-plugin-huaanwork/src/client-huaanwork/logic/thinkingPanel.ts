@@ -33,27 +33,18 @@ export function resolveThinking(input: { reasoning: string; assistantText: strin
   return extracted;
 }
 
+/** 默认开合（规格 §4.3）：手动优先，否则跟随 live；interrupted/historical 已折进 live。 */
 export function thinkingChrome(input: {
-  hasAssistantText: boolean;
+  live: boolean;
   userToggled: "expand" | "collapse" | null;
-  interrupted: boolean;
-  historical?: boolean;
-}): { title: string; expanded: boolean } {
-  const title = input.interrupted
-    ? "思考 · 已中断"
-    : input.historical
-      ? "思考"
-      : input.hasAssistantText
-        ? "思考 · 已生成"
-        : "思考";
-  if (input.userToggled === "expand") return { title, expanded: true };
-  if (input.userToggled === "collapse") return { title, expanded: false };
-  if (input.historical) return { title, expanded: false };
-  return { title, expanded: !input.hasAssistantText };
+}): { expanded: boolean } {
+  if (input.userToggled === "expand") return { expanded: true };
+  if (input.userToggled === "collapse") return { expanded: false };
+  return { expanded: input.live };
 }
 
 /**
- * 用户取消或回合失败：只改当前用户消息之后的思考和正文，标题因此变成「思考 · 已中断」。
+ * 用户取消或回合失败：只改当前用户消息之后的思考和正文，思考标题保持「思考」并另显状态标签「已中断」、默认收起（规格 §4.1/§4.3）。
  * 排队中、本次已抛错或宿主没启动的用户消息没有开启回合，不能把正在执行的回合截断。
  */
 export function interruptTurnItems<T extends {
@@ -123,36 +114,184 @@ export function thinkingStepsText(steps: ThinkingSteps): string {
   return joinSteps(steps.settled, steps.draft);
 }
 
-type TurnItem =
-  | { kind: "thinking"; thought: string; roundKey?: number }
-  | { kind: "assistant"; text: string; roundKey?: number }
-  | { kind: "user"; queueItemId?: string; sendRejected?: boolean; notStarted?: boolean }
-  | { kind: "tool" }
-  | { kind: "ask" }
-  | { kind: "input" }
-  | { kind: "todo" }
-  | { kind: "artifact" }
-  | { kind: "artifact-error" }
-  | { kind: "artifact-loading" }
-  | { kind: "artifact-group" }
-  | { kind: "note" };
+/** 收尾判定消费的结构化条目形状；ChatItem 结构可赋值，logic 不反向 import App。 */
+export type ThinkingContextItem = {
+  id: number;
+  kind: string;
+  text?: string;
+  thought?: string;
+  sourceText?: string;
+  roundKey?: number;
+  interrupted?: boolean;
+  historical?: boolean;
+  userToggled?: "expand" | "collapse";
+  queueItemId?: string;
+  sendRejected?: boolean;
+  notStarted?: boolean;
+};
 
-export function hasAssistantTextAfter(items: readonly TurnItem[], index: number): boolean {
-  const current = items[index];
-  if (current?.kind !== "thinking") return false;
-  for (let i = index + 1; i < items.length; i += 1) {
-    const item = items[i];
-    // 排队中、刚插入（应答未回）或已抛错的用户消息没有开启下一回合，不结束这里的扫描。
-    if (item.kind === "user" && !isUnstartedUserItem(item)) return false;
-    if (item.kind === "thinking" && item.roundKey !== undefined && item.roundKey !== current.roundKey) return false;
-    if (item.kind === "assistant" && item.roundKey !== undefined && item.roundKey !== current.roundKey) return false;
-    // result_present / 自动化新协议产出的结果卡或失败卡本身就是本步可见产出；
-    // 尾部“未定位的历史结果”分组(artifact-group)与加载占位(artifact-loading)不算。
-    if (item.kind === "artifact" || item.kind === "artifact-error") return true;
-    if (item.kind === "assistant") {
-      const visible = resolveThinking({ reasoning: current.thought, assistantText: item.text }).visible.trim();
-      if (visible.length > 0) return true;
+const PREVIEW_MAX_CHARS = 200;
+const LINE_SPLIT = /\r?\n/;
+const BLOCK_PREFIX = /^(?:#{1,6}|[-*+]|>)(?:\s+|$)/;
+
+function denoiseLine(raw: string): string {
+  return raw.trim().replace(BLOCK_PREFIX, "").replace(/\*\*|__|`/g, "").trim();
+}
+
+/** 单行去噪预览（规格 §4.2）：结束取首行；直播取最近完成行，未换行取首行。 */
+export function thinkingPreview(thought: string, live: boolean): string {
+  const rawLines = thought.split(LINE_SPLIT);
+  const clean = rawLines.map(denoiseLine).filter((line) => line.length > 0);
+  const first = clean[0];
+  if (first === undefined) return "";
+  if (!live) return first.slice(0, PREVIEW_MAX_CHARS);
+  if (rawLines.length >= 2) {
+    const completed = rawLines.slice(0, -1).map(denoiseLine).filter((line) => line.length > 0);
+    const last = completed[completed.length - 1];
+    if (last !== undefined) return last.slice(0, PREVIEW_MAX_CHARS);
+  }
+  return first.slice(0, PREVIEW_MAX_CHARS);
+}
+
+const THINKING_END_KINDS = new Set([
+  "tool", "todo", "ask", "input", "subagent-run", "expert-team-run",
+  "agent-confirm", "skill-confirm", "skill-success", "attachment",
+  "artifact", "artifact-error",
+]);
+
+/**
+ * 统一收尾判定（规格 §4.3，D9 有意变更）。必须扫原始 items：subagent-run /
+ * expert-team-run 在 contentView 被剔除、确认卡被映射成空 note，扫 contentView 永远看不见。
+ */
+export function resolveThinkingContext(input: {
+  items: readonly ThinkingContextItem[];
+  index: number;
+  turnFinalByUserId?: Readonly<Record<number, boolean>>;
+  turnFinalWithoutUser?: boolean;
+  connectionLost: boolean;
+  historical?: boolean;
+}): { live: boolean; interrupted: boolean; preview: string } {
+  const current = input.items[input.index];
+  if (!current || (current.kind !== "thinking" && current.kind !== "assistant")) {
+    return { live: false, interrupted: false, preview: "" };
+  }
+  const interrupted = current.interrupted === true;
+  const currentAssistant = current.kind === "assistant"
+    ? resolveThinking({ reasoning: "", assistantText: current.text ?? "" })
+    : undefined;
+  const thought = current.kind === "thinking" ? current.thought ?? "" : currentAssistant!.thought;
+  const historical = input.historical === true || current.historical === true;
+  let live = !(historical || interrupted || input.connectionLost);
+  if (live) {
+    let governingUserId: number | undefined;
+    for (let i = input.index - 1; i >= 0; i -= 1) {
+      const item = input.items[i];
+      if (item?.kind === "user" && !isUnstartedUserItem(item)) {
+        governingUserId = item.id;
+        break;
+      }
+    }
+    const turnFinal = governingUserId === undefined
+      ? input.turnFinalWithoutUser === true
+      : input.turnFinalByUserId?.[governingUserId] === true;
+    if (turnFinal) live = false;
+  }
+  if (live && currentAssistant && currentAssistant.visible.trim().length > 0) {
+    live = false;
+  }
+  if (live) {
+    for (let i = input.index + 1; i < input.items.length; i += 1) {
+      const item = input.items[i];
+      if (!item) continue;
+      if (item.kind === "user") {
+        if (isUnstartedUserItem(item)) continue;
+        live = false;
+        break;
+      }
+      if (THINKING_END_KINDS.has(item.kind)) {
+        live = false;
+        break;
+      }
+      if (item.kind === "assistant") {
+        const visible = resolveThinking({ reasoning: "", assistantText: item.text ?? "" }).visible;
+        if (visible.trim().length > 0) {
+          live = false;
+          break;
+        }
+      }
+      if ((item.kind === "thinking" || item.kind === "assistant")
+        && item.roundKey !== undefined && item.roundKey !== current.roundKey) {
+        live = false;
+        break;
+      }
     }
   }
-  return false;
+  return { live, interrupted, preview: thinkingPreview(thought, live) };
+}
+
+/**
+ * 线性两遍预计算全部 thinking / assistant 条目的 live 态，与 resolveThinkingContext(...).live
+ * 严格等价但避免渲染循环 O(n²) 扫描及重复调用 thinkingPreview。
+ */
+export function resolveThinkingLiveById(input: {
+  items: readonly ThinkingContextItem[];
+  turnFinalByUserId?: Readonly<Record<number, boolean>>;
+  turnFinalWithoutUser?: boolean;
+  connectionLost: boolean;
+}): Map<number, boolean> {
+  const { items } = input;
+  const governingUserIds: (number | undefined)[] = new Array(items.length);
+  let latestStartedUserId: number | undefined;
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    governingUserIds[i] = latestStartedUserId;
+    if (item?.kind === "user" && !isUnstartedUserItem(item)) {
+      latestStartedUserId = item.id;
+    }
+  }
+
+  const result = new Map<number, boolean>();
+  let seenHardEnd = false;
+  let seenKeyA: number | undefined;
+  let seenKeyB: number | undefined;
+
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    const current = items[i];
+    if (!current) continue;
+
+    if (current.kind === "thinking" || current.kind === "assistant") {
+      const visible = current.kind === "assistant" && !seenHardEnd
+        ? resolveThinking({ reasoning: "", assistantText: current.text ?? "" }).visible
+        : "";
+      const hasOwnVisible = current.kind === "assistant" && visible.trim().length > 0;
+      const governingUserId = governingUserIds[i];
+      const turnFinal = governingUserId === undefined
+        ? input.turnFinalWithoutUser === true
+        : input.turnFinalByUserId?.[governingUserId] === true;
+      const live = !(
+        current.historical === true
+        || current.interrupted === true
+        || input.connectionLost
+        || turnFinal
+        || hasOwnVisible
+        || seenHardEnd
+        || (seenKeyA !== undefined && seenKeyA !== current.roundKey)
+        || (seenKeyB !== undefined && seenKeyB !== current.roundKey)
+      );
+      result.set(current.id, live);
+
+      if (hasOwnVisible) seenHardEnd = true;
+      if (current.roundKey !== undefined) {
+        if (seenKeyA === undefined) seenKeyA = current.roundKey;
+        else if (seenKeyB === undefined && current.roundKey !== seenKeyA) seenKeyB = current.roundKey;
+      }
+      continue;
+    }
+
+    if ((current.kind === "user" && !isUnstartedUserItem(current)) || THINKING_END_KINDS.has(current.kind)) {
+      seenHardEnd = true;
+    }
+  }
+
+  return result;
 }

@@ -52,8 +52,9 @@ export function foldRunAssistantItems<T extends { kind: string }>(
 
 /**
  * 折叠后的附件项在「按对话内容判断」的视图里等价于一整段助手正文：
- * 思考面板靠它判断本轮是否已有可见产出（`hasAssistantTextAfter`），回合核对
- * 不读 assistant，所以映射成 assistant 不改变核对结果。位置与 id 原样保留。
+ * 思考收尾已改为由 `resolveThinkingContext` 直接扫描原始 `items`（`"attachment"` 为收尾项），
+ * 该映射仅保留给回合核对与看板投影使用的 `contentItems`；回合核对不读 assistant，所以映射成
+ * assistant 不改变核对结果。位置与 id 原样保留。
  */
 export function attachmentAsAssistant(item: { id: number; sourceText: string }): {
   id: number;

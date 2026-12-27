@@ -1300,7 +1300,9 @@ test("App projects only the final chat rows and persists panel toggle on the anc
   assert.match(APP_SOURCE, /turnFinalWithoutUser: activeChat\.turnFinalWithoutUser/);
   assert.match(APP_SOURCE, /connectionLost: sidecarDead/);
   assert.match(APP_SOURCE, /withToolPanelToggle\(tab\.items, anchorId, next\)/);
-  assert.match(APP_SOURCE, /toolRows\.map\(\(row\) =>/);
+  assert.match(APP_SOURCE, /mainRows = useMemo\(\(\) => groupProcessRows\(toolRows, \{/);
+  assert.match(APP_SOURCE, /withProcessGroupToggle\(tab\.items, groupAnchorId, next\)/);
+  assert.match(APP_SOURCE, /mainRows\.map\(\(row\) =>/);
   assert.doesNotMatch(APP_SOURCE, /items\.map\(\(item, index\) => \(\s*<ChatRow/);
   assert.match(APP_SOURCE, /turnChecks\(contentItems\(items\), turnUserId\)/);
   assert.match(APP_SOURCE, /insertBeforeToolRow\(prev, ask, event\.callId\)/);
@@ -1443,8 +1445,9 @@ test("automation run tabs get a single user entry anchored to the run id", () =>
 });
 
 test("the live run-task handler appends the anchored user entry in both tab branches", () => {
-  // 复用分支与新建分支都必须补同一条 user 条目(新建分支在「自动化运行中…」note 之前)。
-  assert.equal((APP_SOURCE.match(/automationRunUserItem\(event\.runId, task\.name, /g) ?? []).length, 2);
+  // 复用分支与新建分支都必须补同一条 user 条目(新建分支在「自动化运行中…」note 之前)；
+  // 第 3 处位于 setChatTabs updater 外，用于同步判定复用标签是否需要递增 contentRevision。
+  assert.equal((APP_SOURCE.match(/automationRunUserItem\(event\.runId, task\.name, /g) ?? []).length, 3);
 });
 
 test("history user rows keep the persisted anchor but allocate a fresh React id", () => {
@@ -2276,8 +2279,14 @@ test("an early todo_write for the pending send is buffered and replayed after it
   assert.match(APP_SOURCE, /shouldApplyTodoEvent\(prev, turnStart, event, currentSnapshotRoundKey\(prev, turnStart\)\)/);
   assert.match(APP_SOURCE, /upsertTodoItem\(prev, todos, allocId, event\.roundKey, event\.clientMessageId\)/);
   const historyBody = functionBody("function historyToChatItems(", "async function resumeFromView(");
-  assert.match(historyBody, /if \(item\.kind === "todo"\) \{/);
-  assert.match(historyBody, /kind: "todo"/);
+  assert.match(historyBody, /return mapHistoryRecordsToChatItems\(view\.records, allocId\);/);
+  let nextTodoId = 1;
+  const mappedTodos = AppModule.mapHistoryRecordsToChatItems(
+    [{ kind: "tool-call", time: 1, name: "todo_write", callId: "t1", todos: [{ content: "核对", status: "pending" }] }],
+    () => nextTodoId++,
+  );
+  assert.equal(mappedTodos.length, 1);
+  assert.equal(mappedTodos[0]?.kind, "todo");
 });
 
 test("a fresh tab's first early todo_write is matched by its anchor alone", () => {
@@ -2483,11 +2492,13 @@ function turnWithQueuedMessage(): Parameters<typeof AppModule.appendToken>[0] {
 test("a queued user message does not split the running turn", () => {
   const items = turnWithQueuedMessage();
 
-  // 工具面板：B 不终结 A 的段，运行中的面板保持展开。
+  // 工具面板：B 不终结 A 的段，A 仍为运行中且未切段（单工具默认收起）。
   const rows = projectToolPanels(items, { contentItems: [], connectionLost: false });
   const panels = rows.filter((row) => row.kind === "panel");
   assert.equal(panels.length, 1, "one running turn projects one panel");
-  assert.equal(panels[0]?.kind === "panel" ? panels[0].panel.expanded : false, true);
+  assert.equal(panels[0]?.kind === "panel" ? panels[0].panel.expanded : true, false);
+  assert.equal(panels[0]?.kind === "panel" ? panels[0].panel.status : undefined, "running");
+  assert.equal(panels[0]?.kind === "panel" ? panels[0].segmentFinal : true, false);
   assert.ok(rows.some((row) => row.kind === "item" && row.item.kind === "user" && row.item.id === 3), "the queued message still renders");
 
   // 正文：A 的流式 token 写回 A 的回合，不新开在 B 后面。
@@ -2547,11 +2558,13 @@ test("a just-inserted user message stays inside the running turn's append window
   assert.equal(isUnstartedUserItem(insertedMessage), true);
   assert.equal(latestUserItemId(items), 1);
 
-  // 工具面板不为它切段：A 的面板仍是运行中、展开。
+  // 工具面板不为它切段：A 的面板仍是运行中、未切段（单工具默认收起）。
   const panels = projectToolPanels(items, { contentItems: [], connectionLost: false })
     .filter((row) => row.kind === "panel");
   assert.equal(panels.length, 1, "the inserted message does not cut the running turn's panel");
-  assert.equal(panels[0]?.kind === "panel" ? panels[0].panel.expanded : false, true);
+  assert.equal(panels[0]?.kind === "panel" ? panels[0].panel.expanded : true, false);
+  assert.equal(panels[0]?.kind === "panel" ? panels[0].panel.status : undefined, "running");
+  assert.equal(panels[0]?.kind === "panel" ? panels[0].segmentFinal : true, false);
 
   // 流式正文、思考、待办、计划卡与工具行都写回 A，不落到 B 后面。
   const streamed = AppModule.appendToken(items, "输出", () => 90);
@@ -2878,6 +2891,46 @@ test("thinkingBefore never borrows another round's reasoning", () => {
   assert.equal(AppModule.thinkingBefore(sameRound, 2)?.id, 2);
 });
 
+test("thinkingBefore skips unstarted user items and stops at started users", () => {
+  const unstartedCases = [
+    { id: 3, kind: "user" as const, text: "排队中", queueItemId: "q1" },
+    { id: 3, kind: "user" as const, text: "已拒发", sendRejected: true },
+    { id: 3, kind: "user" as const, text: "未启动", notStarted: true },
+  ];
+  for (const unstarted of unstartedCases) {
+    const items = [
+      { id: 1, kind: "user" as const, text: "已启动" },
+      { id: 2, kind: "thinking" as const, thought: "思考", interrupted: false, roundKey: 10 },
+      unstarted,
+      { id: 4, kind: "assistant" as const, text: "<think>重复</think>正文", roundKey: 10 },
+    ];
+    assert.equal(AppModule.thinkingBefore(items, 3)?.id, 2);
+  }
+  const withStarted = [
+    { id: 1, kind: "user" as const, text: "回合一" },
+    { id: 2, kind: "thinking" as const, thought: "旧思考", interrupted: false, roundKey: 10 },
+    { id: 3, kind: "user" as const, text: "回合二" },
+    { id: 4, kind: "assistant" as const, text: "正文", roundKey: 10 },
+  ];
+  assert.equal(AppModule.thinkingBefore(withStarted, 3), undefined);
+});
+
+test("thinkingBefore skips blank thinking without shadowing earlier non-blank thinking", () => {
+  const onlyBlank = [
+    { id: 1, kind: "user" as const, text: "问题" },
+    { id: 2, kind: "thinking" as const, thought: "   ", interrupted: false, roundKey: 10 },
+    { id: 3, kind: "assistant" as const, text: "<think>保留</think>正文", roundKey: 10 },
+  ];
+  assert.equal(AppModule.thinkingBefore(onlyBlank, 2), undefined);
+  const shadowed = [
+    { id: 1, kind: "user" as const, text: "问题" },
+    { id: 2, kind: "thinking" as const, thought: "有效思考", interrupted: false, roundKey: 10 },
+    { id: 3, kind: "thinking" as const, thought: "\n  \t", interrupted: false, roundKey: 10 },
+    { id: 4, kind: "assistant" as const, text: "正文", roundKey: 10 },
+  ];
+  assert.equal(AppModule.thinkingBefore(shadowed, 3)?.id, 2);
+});
+
 const SKILLS_VIEW_SOURCE = readFileSync(
   new URL("../../src/client-huaanwork/SkillsView.tsx", import.meta.url),
   "utf8",
@@ -3020,7 +3073,7 @@ test("skill events follow their session and keep success and notice routes separ
   // 只有宿主确认取消成功的结构化终态才消费卡片;一般提示与失败 notice 不得误消费。
   assert.match(
     notice,
-    /if \(event\.terminal === "cancelled"\) setChannelItems\(\(items\) => consumeSkillConfirmCards\(items\), event\.sessionId\);/,
+    /if \(event\.terminal === "cancelled"\) setChannelItems\(\(items\) => consumeSkillConfirmCards\(items\), event\.sessionId, \{ growth: false \}\);/,
   );
   assert.doesNotMatch(notice, /skill-success|upsertSkillSuccess|setView\(|event\.text\.includes/);
 });
@@ -3720,4 +3773,88 @@ test("App wires sole usePluginMarket controller, MarketView/Settings entries, an
     /if \(document\.querySelector\('\[role="dialog"\]\[aria-modal="true"\]'\)\) return;/,
   );
   assert.doesNotMatch(APP_SOURCE, /PLUGIN_APPLY_FAIL|禁用后装插件并重启/);
+});
+
+test("live tool/start summaryFields land on the ToolCard and survive projection with long truncated args", () => {
+  const updates: ReturnType<typeof AppModule.insertTurnItem>[] = [];
+  const setItems = (updater: (prev: Parameters<typeof AppModule.insertTurnItem>[0]) => Parameters<typeof AppModule.insertTurnItem>[0]) => {
+    updates.push(updater([{ id: 1, kind: "user", text: "问" }]));
+  };
+  AppModule.handleEvent(
+    {
+      event: "tool/start",
+      name: "write",
+      callId: "w1",
+      args: `{"content":"${"x".repeat(200)}…`,
+      summaryFields: { path: "/repo/src/deep/App.tsx" },
+    } as never,
+    () => 2, () => undefined, setItems, () => undefined, () => undefined,
+    async () => undefined, { current: false }, false, false, false,
+  );
+  const items = updates[0] ?? [];
+  const card = items[1]?.kind === "tool" ? items[1].card : undefined;
+  assert.deepEqual(card?.summaryFields, { path: "/repo/src/deep/App.tsx" });
+  const rows = projectToolPanels(items, { contentItems: items, connectionLost: false, cwd: "/repo" });
+  const panel = rows.find((row) => row.kind === "panel");
+  assert.equal(panel?.kind === "panel" ? panel.panel.tools[0]?.summary.text : "", "修改 App.tsx · src/deep");
+});
+
+test("mapHistoryRecordsToChatItems preserves summaryFields for truncated args and projects file summaries", () => {
+  let next = 1;
+  const items = AppModule.mapHistoryRecordsToChatItems(
+    [
+      { kind: "user", time: 1, text: "问" },
+      {
+        kind: "tool-call",
+        time: 2,
+        name: "write",
+        callId: "w-hist",
+        args: `{"content":"${"x".repeat(200)}…`,
+        summaryFields: { path: "/repo/src/deep/App.tsx" },
+      },
+      { kind: "tool-result", time: 3, callId: "w-hist", isError: false, text: "ok" },
+    ],
+    () => next++,
+  );
+  const card = items[1]?.kind === "tool" ? items[1].card : undefined;
+  assert.deepEqual(card?.summaryFields, { path: "/repo/src/deep/App.tsx" });
+  const rows = projectToolPanels(items, { contentItems: items, connectionLost: false, cwd: "/repo" });
+  const panel = rows.find((row) => row.kind === "panel");
+  assert.equal(panel?.kind === "panel" ? panel.panel.tools[0]?.summary.text : "", "修改 App.tsx · src/deep");
+});
+
+test("session/end flag writes opt out of content growth while the failure note keeps it", () => {
+  const calls: Array<{ growth?: boolean } | undefined> = [];
+  const setItems = (
+    updater: (prev: Parameters<typeof AppModule.insertTurnItem>[0]) => Parameters<typeof AppModule.insertTurnItem>[0],
+    _sessionId?: string,
+    options?: { growth?: boolean },
+  ) => {
+    calls.push(options);
+    updater([]);
+  };
+  AppModule.handleEvent(
+    { event: "session/end", ok: false, cancelled: false, error: "boom" } as never,
+    () => 1, () => undefined, setItems, () => undefined, () => undefined,
+    async () => undefined, { current: false }, false, false, false,
+  );
+  assert.deepEqual(calls, [{ growth: false }, { growth: false }, undefined]);
+});
+
+test("transcript content events keep default growth", () => {
+  const calls: Array<{ growth?: boolean } | undefined> = [];
+  const setItems = (
+    updater: (prev: Parameters<typeof AppModule.insertTurnItem>[0]) => Parameters<typeof AppModule.insertTurnItem>[0],
+    _sessionId?: string,
+    options?: { growth?: boolean },
+  ) => {
+    calls.push(options);
+    updater([]);
+  };
+  AppModule.handleEvent(
+    { event: "token", text: "你好" } as never,
+    () => 1, () => undefined, setItems, () => undefined, () => undefined,
+    async () => undefined, { current: false }, false, false, false,
+  );
+  assert.deepEqual(calls, [undefined]);
 });
