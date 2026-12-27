@@ -397,6 +397,16 @@ export function toolCallSummary(input: {
       category,
     };
   };
+  const urlSummary = (verb: string, category: ToolCategory, fallbackVerb: string | undefined): ToolCallSummary => {
+    if (target === undefined) {
+      return fallbackVerb === undefined
+        ? { verb, text: verb, category }
+        : fallbackSummary(fallbackVerb, name, category);
+    }
+    // 防御纵深：即便调用方绕过 extractToolSummaryFields 直接传入 summaryFields.target，展示与悬停 title 仍剥除 URL userinfo（D10）。
+    const safeTarget = stripUrlUserinfo(target);
+    return { verb, primary: safeTarget, text: assemble(verb, safeTarget, undefined), title: safeTarget, category };
+  };
   switch (name) {
     case "read":
     case "read_file":
@@ -417,13 +427,9 @@ export function toolCallSummary(input: {
     case "pwsh":
       return simple("运行", "command", target, "运行命令", name);
     case "web_fetch":
-      return target === undefined
-        ? fallbackSummary("读取网页", name, "web")
-        : { verb: "读取网页", primary: target, text: assemble("读取网页", target, undefined), title: target, category: "web" };
+      return urlSummary("读取网页", "web", "读取网页");
     case "screenshot":
-      return target === undefined
-        ? fallbackSummary("获取截图", name, "web")
-        : { verb: "获取截图", primary: target, text: assemble("获取截图", target, undefined), title: target, category: "web" };
+      return urlSummary("获取截图", "web", "获取截图");
     case "kb_search":
       return simple("检索知识库", "knowledge", target, undefined, name);
     case "kb_list_docs":
@@ -484,9 +490,7 @@ export function toolCallSummary(input: {
     case "agent_commit":
       return simple("保存智能体", "other", target, undefined, name);
     case "agent_http":
-      return target === undefined
-        ? { verb: "请求智能体接口", text: "请求智能体接口", category: "other" }
-        : { verb: "请求智能体接口", primary: target, text: assemble("请求智能体接口", target, undefined), title: target, category: "other" };
+      return urlSummary("请求智能体接口", "other", undefined);
     case "agent_skill_run":
       return simple("运行智能体技能", "other", target, undefined, name);
     case "skill_propose":

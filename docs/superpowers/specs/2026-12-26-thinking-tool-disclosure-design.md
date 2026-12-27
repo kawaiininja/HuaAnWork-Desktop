@@ -318,7 +318,7 @@ export function groupProcessRows(
    - 输入原始路径 `rawPath`（去换行、trim 后非空）：先对当前会话工作区 `cwd` 执行 `relativizeDisplayPath(rawPath, cwd)`（若提供了 POSIX `home` 再执行 `abbreviateHomeDisplayPath`），得到展示路径 `displayPath`。
    - **相对化规则钉死（R4-M2）**：`relativizeDisplayPath` 仅当 `rawPath` 与 `cwd` 同为绝对路径且 `rawPath` 以 `cwd + 分隔符` 为前缀（或等于 `cwd`）时剥离该前缀，否则**原样返回绝对路径**（工作区外路径不强行相对化）。前缀比较按 POSIX 大小写敏感；分隔符兼容 `/` 与 `\`，但**不混用**——以 `cwd` 自身使用的分隔符为准剥离，避免跨平台文件名漂移。`splitDisplayPath` 取最后一个分隔符之后为 `name`、之前为 `directory`；`rawPath` 以分隔符结尾（目录）时 `name` 为空、`primary` 回退 `displayPath`，**此时 `secondary` 省略**（primary 已含完整展示路径，避免「读取 src/ · src」式目录冗余——计划聚焦复审 新-I1 校准）。Windows 本波不作为关闭条件，但上述规则保证文件名展示不漂移。
    - 调用 `splitDisplayPath(displayPath)` 拆出 `{ directory, name }`，去掉 `directory` 末尾分隔符 `/` 或 `\` 得到 `dir`。
-   - `primary = name || displayPath`（主色等宽/半等宽强调，CSS `flex-shrink: 0; max-width: 65%` 优先保住文件名不被挤没），`secondary = dir || undefined`（辅助字色，`flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis` 窄栏优先省略目录），悬停 `title = rawPath`（保留完整原始路径供核查）。
+   - `primary = name || displayPath`（主色等宽/半等宽强调，CSS `flex: 0 1 auto; min-width: 0; max-width: 65%; overflow: hidden; text-overflow: ellipsis`），`secondary = dir || undefined`（辅助字色，`flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis`），悬停 `title = rawPath`（保留完整原始路径供核查）。目录按 `100:1` 权重优先大幅退让省略；当极端窄栏或长动词叠加状态词/徽标使剩余宽度不足以容纳文件名时，允许 `primary` 收缩并显示省略号，避免被外层 `overflow: hidden` 硬裁切。
    - 纯文本拼装 `text`（供单条 `panel.title`、多工具运行中看板标题与测试断言共用）：有 `secondary` 时为 `{verb} {primary} · {secondary}`，无 `secondary` 时为 `{verb} {primary}`。
 2. **工作区 `cwd` 与 `home` 来源（R4-I6：复用现有查找，不虚构状态表）**：
    - 主对话与右栏进度：复用既有 `lookupSessionCwd(sessionId, sessions, sessionCwdRef)`（`outcomeCheck.ts`）——先查 `sessions` 列表匹配项的 `cwd`，再查 `session.new` 铸造时由 `rememberMinted` 写入的 `sessionCwdRef`（**ref，非响应式 state**）；仍无则回退当前绑定项目的 `project.root` 或当前 `workspaceRoot`；都无时传 `undefined`（仍执行 `splitDisplayPath` 拆出文件名与父目录）。**`session.send` 的应答 `SessionSendResult` 不含 `cwd`，不写 cwd**；cwd 只来自 `session.new` 铸造与列表刷新。若要求铸造后摘要立刻从绝对路径变相对路径，再把 minted map 提升为响应式 state（本波默认复用 ref，列表刷新后自然更新）。
@@ -369,7 +369,7 @@ export function groupProcessRows(
 
 ### 5.4 看板标题与读屏播报（`toolBoardTitle`）
 
-1. **单条看板（`count === 1`）**：`toolBoardTitle` 在单条异常态（`failed` / `interrupted` / `unconfirmed` / `resultMissing`）返回 `{状态词} · {summary.text}`，单条 `running` / `done` 返回 `{summary.text}`。UI 渲染时单条头部拆分为 `[异常状态词徽标] + [结构化摘要]`，避免视觉重复两次状态词。**无障碍名称钉死（R4-M8）**：披露头 `<button>` 的 accessible name 取 `panel.title`（即 `toolBoardTitle` 输出，异常态为 `{状态词} · {摘要}`），通过 `aria-label={panel.title}` 显式设置；可见 `textContent`（徽标 + 摘要，无 `·`）与 `aria-label` 允许不同，读屏以 `aria-label` 为准。多条看板头同理以 `panel.title` 为 `aria-label`。
+1. **单条看板（`count === 1`）**：`toolBoardTitle` 在单条异常态（`failed` / `interrupted` / `unconfirmed` / `resultMissing`）返回 `{状态词} · {summary.text}`，单条 `running` / `done` 返回 `{summary.text}`。UI 渲染时单条头部拆分为 `[异常状态词徽标] + [结构化摘要]`，避免视觉重复两次状态词。**无障碍名称钉死（R4-M8 修订）**：披露头 `<button>` 的 accessible name 取 `panel.title`（即 `toolBoardTitle` 输出，异常态为 `{状态词} · {摘要}`），通过显式 `aria-label` 设置；因为显式 `aria-label` 会覆盖按钮内部子文本（包括可见 `已截断` 徽标），单工具看板以及只读历史详情的单工具/孤儿结果行在 `truncated === true` 时追加 ` · 已截断` 后缀，确保读屏可听到截断事实。未截断的单条头部与多条看板头直接使用 `aria-label={panel.title}`；可见 `textContent`（徽标 + 摘要，无 `·`）与 `aria-label` 允许不同，读屏以 `aria-label` 为准。
 2. **多条看板（`count >= 2`）**：
    - **`status === "running"`（执行中）**：取最近一条 `running` 工具的 `summary.text`，后接进度计数 `（{已结束条数}/{总条数}）`，例如：`读取 App.tsx · src/client-huaanwork（2/4）`。
    - **`status !== "running"`（已结算）**：按固定顺序聚合计数大于 0 的类别，用 `，` 连接：
@@ -441,7 +441,7 @@ export function groupProcessRows(
 ### 7.2 右栏「进度」（`ProgressPanel`）
 
 - 「当前执行活动」继续消费未分组的当前回合 `ToolPanelView[]`，继续传入 `idPrefix="progress"` 隔离 DOM `id` 与 `aria-controls`。
-- 视觉复用同一 `ToolPanel`（单条扁平 / 多条双层）；窄栏下依赖 §5.3 的「文件名 `flex-shrink: 0` + 目录 `ellipsis`」保证文件名清晰可读，绝不撑破右栏宽度。
+- 视觉复用同一 `ToolPanel`（单条扁平 / 多条双层）；窄栏下依赖 §5.3 的「目录 `flex: 0 100 auto` 优先省略 + 文件名 `flex: 0 1 auto; max-width: 65%; text-overflow: ellipsis`」在保住短文件名的同时避免极端窄栏硬裁切，绝不撑破右栏宽度。
 
 ### 7.3 只读历史详情（`HistoryDetailPane`）
 

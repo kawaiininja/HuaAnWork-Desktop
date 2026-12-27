@@ -292,3 +292,19 @@ test("toolBoardTitle with empty tools avoids doubled status text and 0/0", () =>
   assert.equal(toolBoardTitle({ count: 2, status: "failed", tools: [] }), "含失败调用");
   assert.equal(toolBoardTitle({ count: 2, status: "running", tools: [] }), "执行中");
 });
+
+test("toolCallSummary defensively strips URL userinfo from pre-populated summaryFields.target", () => {
+  const raw = "http://user:pass@host/p?q=1#f";
+  for (const [name, verb] of [
+    ["web_fetch", "读取网页"],
+    ["screenshot", "获取截图"],
+    ["agent_http", "请求智能体接口"],
+  ] as const) {
+    const s = toolCallSummary({ name, summaryFields: { target: raw } });
+    assert.equal(s.text, `${verb} http://host/p?q=1#f`);
+    assert.equal(s.title, "http://host/p?q=1#f");
+    const clean = `https://example.com/${"a".repeat(180)}…`;
+    const kept = toolCallSummary({ name, summaryFields: { target: clean } });
+    assert.equal(kept.title, clean);
+  }
+});

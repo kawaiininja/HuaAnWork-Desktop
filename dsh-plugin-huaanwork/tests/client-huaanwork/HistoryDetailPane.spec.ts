@@ -234,3 +234,24 @@ it("real failed truncated orphan result shows failure state, truncated badge, an
   await act(async () => { title.click(); });
   expect(panel.textContent).toContain("boom");
 });
+
+it("uses summaryFields for truncated unparseable write args in read-only history detail", async () => {
+  const view = await mount(createElement(HistoryDetailPane, {
+    view: viewOf([
+      {
+        kind: "tool-call",
+        time: 1,
+        name: "write",
+        callId: "w-trunc",
+        args: `{"content":"${"x".repeat(200)}…`,
+        summaryFields: { path: "/repo/src/deep/App.tsx" },
+      },
+      { kind: "tool-result", time: 2, callId: "w-trunc", isError: false, text: "ok" },
+    ]),
+    busy: false, onResume: () => undefined, onClose: () => undefined,
+  }));
+  const panel = view.querySelector<HTMLElement>(".tool-panel")!;
+  expect(panel.querySelector(".tool-summary-primary")?.textContent).toBe("App.tsx");
+  expect(panel.querySelector(".tool-summary-secondary")?.textContent).toBe("src/deep");
+  expect(panel.querySelector<HTMLButtonElement>(".tool-panel-title")?.getAttribute("aria-label")).toBe("修改 App.tsx · src/deep");
+});

@@ -195,10 +195,10 @@ async function settleBeforeStop(evaluate, wait, timeout) {
   const deadline = started + Math.min(STOP_SETTLE_CAP, timeout)
   while (Date.now() < deadline) {
     const waited = Date.now() - started >= wait
-    if (waited && (await evaluate(`document.querySelectorAll('.tool-panel').length > 0`))) return
+    if (waited && (await evaluate(`document.querySelectorAll('.chat-log .tool-panel').length > 0`))) return
     await new Promise((r) => setTimeout(r, 250))
   }
-  console.error(JSON.stringify({ warning: `no .tool-panel within ${Math.min(STOP_SETTLE_CAP, timeout)}ms of the user bubble; stopping anyway` }))
+  console.error(JSON.stringify({ warning: `no .chat-log .tool-panel within ${Math.min(STOP_SETTLE_CAP, timeout)}ms of the user bubble; stopping anyway` }))
 }
 
 const SEND_READY_TIMEOUT = 30_000

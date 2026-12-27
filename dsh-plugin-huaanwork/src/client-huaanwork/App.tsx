@@ -4673,54 +4673,7 @@ export default function App() {
 
   /** 历史记录映射为对话流条目（继续会话时回填标签内容）。 */
   function historyToChatItems(view: SessionLogView): ChatItem[] {
-    return historyItemsFromRecords(view.records).map((item): ChatItem => {
-      if (item.kind === "tool") {
-        const callId = item.callId;
-        return {
-          id: allocId(),
-          kind: "tool",
-          card: {
-            key: callId ?? `tool-${allocId()}`,
-            name: item.name,
-            ...(item.roundKey === undefined ? {} : { roundKey: item.roundKey }),
-            ...(callId ? { callId } : {}),
-            status: "end",
-            ...(item.args === undefined ? {} : { args: item.args }),
-            ...(item.command === undefined ? {} : { command: item.command }),
-            ...(item.summaryFields === undefined ? {} : { summaryFields: item.summaryFields }),
-            ...(item.output === undefined ? {} : { output: item.output }),
-            hasResult: item.hasResult,
-            ...(item.resultMissing === true ? { resultMissing: true } : {}),
-            ...(item.interrupted === true ? { interrupted: true } : {}),
-            ...(item.truncated === true ? { truncated: true } : {}),
-            ...(item.isError === true ? { isError: true } : {}),
-          },
-        };
-      }
-      if (item.kind === "user") {
-        return {
-          id: allocId(),
-          kind: "user",
-          text: item.text,
-          ...(item.clientMessageId === undefined ? {} : { clientMessageId: item.clientMessageId }),
-        };
-      }
-      // 历史待办与实时投影同一形状：显式分支，不落入 note 兜底。
-      if (item.kind === "todo") {
-        return {
-          id: allocId(),
-          kind: "todo",
-          todos: item.todos,
-          ...(item.roundKey === undefined ? {} : { roundKey: item.roundKey }),
-          ...(item.clientMessageId === undefined ? {} : { clientMessageId: item.clientMessageId }),
-        };
-      }
-      if (item.kind === "thinking") {
-        return { id: allocId(), kind: "thinking", thought: item.text, interrupted: false, historical: true, ...(item.roundKey === undefined ? {} : { roundKey: item.roundKey }) };
-      }
-      if (item.kind === "assistant") return { id: allocId(), kind: "assistant", text: item.text, historical: true, ...(item.roundKey === undefined ? {} : { roundKey: item.roundKey }) };
-      return { id: allocId(), kind: "note", text: item.text };
-    });
+    return mapHistoryRecordsToChatItems(view.records, allocId);
   }
 
   /**
@@ -6994,13 +6947,68 @@ export function InputCardView({
   );
 }
 
+/** 历史记录映射为对话流条目（纯函数，供 `historyToChatItems` 与行为测试共用）。 */
+export function mapHistoryRecordsToChatItems(records: readonly SessionDetailRecord[], allocId: () => number): ChatItem[] {
+  return historyItemsFromRecords(records).map((item): ChatItem => {
+    if (item.kind === "tool") {
+      const callId = item.callId;
+      return {
+        id: allocId(),
+        kind: "tool",
+        card: {
+          key: callId ?? `tool-${allocId()}`,
+          name: item.name,
+          ...(item.roundKey === undefined ? {} : { roundKey: item.roundKey }),
+          ...(callId ? { callId } : {}),
+          status: "end",
+          ...(item.args === undefined ? {} : { args: item.args }),
+          ...(item.command === undefined ? {} : { command: item.command }),
+          ...(item.summaryFields === undefined ? {} : { summaryFields: item.summaryFields }),
+          ...(item.output === undefined ? {} : { output: item.output }),
+          hasResult: item.hasResult,
+          ...(item.resultMissing === true ? { resultMissing: true } : {}),
+          ...(item.interrupted === true ? { interrupted: true } : {}),
+          ...(item.truncated === true ? { truncated: true } : {}),
+          ...(item.isError === true ? { isError: true } : {}),
+        },
+      };
+    }
+    if (item.kind === "user") {
+      return {
+        id: allocId(),
+        kind: "user",
+        text: item.text,
+        ...(item.clientMessageId === undefined ? {} : { clientMessageId: item.clientMessageId }),
+      };
+    }
+    // 历史待办与实时投影同一形状：显式分支，不落入 note 兜底。
+    if (item.kind === "todo") {
+      return {
+        id: allocId(),
+        kind: "todo",
+        todos: item.todos,
+        ...(item.roundKey === undefined ? {} : { roundKey: item.roundKey }),
+        ...(item.clientMessageId === undefined ? {} : { clientMessageId: item.clientMessageId }),
+      };
+    }
+    if (item.kind === "thinking") {
+      return { id: allocId(), kind: "thinking", thought: item.text, interrupted: false, historical: true, ...(item.roundKey === undefined ? {} : { roundKey: item.roundKey }) };
+    }
+    if (item.kind === "assistant") return { id: allocId(), kind: "assistant", text: item.text, historical: true, ...(item.roundKey === undefined ? {} : { roundKey: item.roundKey }) };
+    return { id: allocId(), kind: "note", text: item.text };
+  });
+}
+
 export function thinkingBefore(items: readonly ChatItem[], index: number): Extract<ChatItem, { kind: "thinking" }> | undefined {
   const target = items[index];
   const roundKey = target?.kind === "assistant" ? target.roundKey : undefined;
   for (let i = index - 1; i >= 0; i -= 1) {
     const item = items[i];
-    if (item.kind === "user") return undefined;
-    if (item.kind !== "thinking") continue;
+    if (item.kind === "user") {
+      if (isUnstartedUserItem(item)) continue;
+      return undefined;
+    }
+    if (item.kind !== "thinking" || !shouldRenderThinking(item.thought)) continue;
     if (roundKey === undefined || item.roundKey === undefined || item.roundKey === roundKey) return item;
     return undefined;
   }

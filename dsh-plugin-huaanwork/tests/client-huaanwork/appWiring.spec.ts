@@ -2279,8 +2279,14 @@ test("an early todo_write for the pending send is buffered and replayed after it
   assert.match(APP_SOURCE, /shouldApplyTodoEvent\(prev, turnStart, event, currentSnapshotRoundKey\(prev, turnStart\)\)/);
   assert.match(APP_SOURCE, /upsertTodoItem\(prev, todos, allocId, event\.roundKey, event\.clientMessageId\)/);
   const historyBody = functionBody("function historyToChatItems(", "async function resumeFromView(");
-  assert.match(historyBody, /if \(item\.kind === "todo"\) \{/);
-  assert.match(historyBody, /kind: "todo"/);
+  assert.match(historyBody, /return mapHistoryRecordsToChatItems\(view\.records, allocId\);/);
+  let nextTodoId = 1;
+  const mappedTodos = AppModule.mapHistoryRecordsToChatItems(
+    [{ kind: "tool-call", time: 1, name: "todo_write", callId: "t1", todos: [{ content: "核对", status: "pending" }] }],
+    () => nextTodoId++,
+  );
+  assert.equal(mappedTodos.length, 1);
+  assert.equal(mappedTodos[0]?.kind, "todo");
 });
 
 test("a fresh tab's first early todo_write is matched by its anchor alone", () => {
@@ -2883,6 +2889,46 @@ test("thinkingBefore never borrows another round's reasoning", () => {
   assert.equal(AppModule.thinkingBefore(items, 2), undefined);
   const sameRound = [...items.slice(0, 2), { id: 4, kind: "assistant" as const, text: "第一轮正文", roundKey: 10 }];
   assert.equal(AppModule.thinkingBefore(sameRound, 2)?.id, 2);
+});
+
+test("thinkingBefore skips unstarted user items and stops at started users", () => {
+  const unstartedCases = [
+    { id: 3, kind: "user" as const, text: "排队中", queueItemId: "q1" },
+    { id: 3, kind: "user" as const, text: "已拒发", sendRejected: true },
+    { id: 3, kind: "user" as const, text: "未启动", notStarted: true },
+  ];
+  for (const unstarted of unstartedCases) {
+    const items = [
+      { id: 1, kind: "user" as const, text: "已启动" },
+      { id: 2, kind: "thinking" as const, thought: "思考", interrupted: false, roundKey: 10 },
+      unstarted,
+      { id: 4, kind: "assistant" as const, text: "<think>重复</think>正文", roundKey: 10 },
+    ];
+    assert.equal(AppModule.thinkingBefore(items, 3)?.id, 2);
+  }
+  const withStarted = [
+    { id: 1, kind: "user" as const, text: "回合一" },
+    { id: 2, kind: "thinking" as const, thought: "旧思考", interrupted: false, roundKey: 10 },
+    { id: 3, kind: "user" as const, text: "回合二" },
+    { id: 4, kind: "assistant" as const, text: "正文", roundKey: 10 },
+  ];
+  assert.equal(AppModule.thinkingBefore(withStarted, 3), undefined);
+});
+
+test("thinkingBefore skips blank thinking without shadowing earlier non-blank thinking", () => {
+  const onlyBlank = [
+    { id: 1, kind: "user" as const, text: "问题" },
+    { id: 2, kind: "thinking" as const, thought: "   ", interrupted: false, roundKey: 10 },
+    { id: 3, kind: "assistant" as const, text: "<think>保留</think>正文", roundKey: 10 },
+  ];
+  assert.equal(AppModule.thinkingBefore(onlyBlank, 2), undefined);
+  const shadowed = [
+    { id: 1, kind: "user" as const, text: "问题" },
+    { id: 2, kind: "thinking" as const, thought: "有效思考", interrupted: false, roundKey: 10 },
+    { id: 3, kind: "thinking" as const, thought: "\n  \t", interrupted: false, roundKey: 10 },
+    { id: 4, kind: "assistant" as const, text: "正文", roundKey: 10 },
+  ];
+  assert.equal(AppModule.thinkingBefore(shadowed, 3)?.id, 2);
 });
 
 const SKILLS_VIEW_SOURCE = readFileSync(
@@ -3746,6 +3792,30 @@ test("live tool/start summaryFields land on the ToolCard and survive projection 
     async () => undefined, { current: false }, false, false, false,
   );
   const items = updates[0] ?? [];
+  const card = items[1]?.kind === "tool" ? items[1].card : undefined;
+  assert.deepEqual(card?.summaryFields, { path: "/repo/src/deep/App.tsx" });
+  const rows = projectToolPanels(items, { contentItems: items, connectionLost: false, cwd: "/repo" });
+  const panel = rows.find((row) => row.kind === "panel");
+  assert.equal(panel?.kind === "panel" ? panel.panel.tools[0]?.summary.text : "", "修改 App.tsx · src/deep");
+});
+
+test("mapHistoryRecordsToChatItems preserves summaryFields for truncated args and projects file summaries", () => {
+  let next = 1;
+  const items = AppModule.mapHistoryRecordsToChatItems(
+    [
+      { kind: "user", time: 1, text: "问" },
+      {
+        kind: "tool-call",
+        time: 2,
+        name: "write",
+        callId: "w-hist",
+        args: `{"content":"${"x".repeat(200)}…`,
+        summaryFields: { path: "/repo/src/deep/App.tsx" },
+      },
+      { kind: "tool-result", time: 3, callId: "w-hist", isError: false, text: "ok" },
+    ],
+    () => next++,
+  );
   const card = items[1]?.kind === "tool" ? items[1].card : undefined;
   assert.deepEqual(card?.summaryFields, { path: "/repo/src/deep/App.tsx" });
   const rows = projectToolPanels(items, { contentItems: items, connectionLost: false, cwd: "/repo" });
