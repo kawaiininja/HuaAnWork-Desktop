@@ -134,3 +134,58 @@ env -u ELECTRON_RUN_AS_NODE \
 | 14 | [12-script-per-step-toggle.png](./screenshots/12-script-per-step-toggle.png) | 脚本 `toggle`（展开多工具，浅色） | 通过：`运行 2 条命令` 嵌套展开 `运行 pwd` / `运行 ls -la`（同注：chevron 过渡中） |
 | 15 | [13-script-per-step-history.png](./screenshots/13-script-per-step-history.png) | 脚本 `open-history`（浅色） | 通过：5 步时间轴展开整齐，chevron 静止到位，与最终回复间距恰当 |
 | 16 | [14-script-per-step-stop.png](./screenshots/14-script-per-step-stop.png) | 脚本 `stop`（中途停止，浅色） | 通过：5 条 `思考 已中断` 中性灰披露行 + `运行 2 条命令` + `已停止`，零误标红 |
+
+## 5. 合并前独立代码评审与校准（`aeb5a52592..HEAD`）
+
+针对全分支 `aeb5a52592..9735a258ae` 对照规格 `docs/superpowers/specs/2026-12-26-thinking-tool-disclosure-design.md` 并行派发两席独立只读 `research` 评审（均未修改源码；Lens B 曾误触发一次 `gen:styles --help`，已确认工作区零改动）。
+
+### 5.1 两席初始结论与计数
+
+| 席位 | 评审范围 | Critical | Important | Minor/Nit | 初始判定 | 修复后复核 |
+| --- | --- | ---: | ---: | ---: | --- | --- |
+| **Lens A（数据 / 宿主 / 配对）** | `toolSummary.ts`、`toolPanel.ts`、`historyPairing.ts`、`sessionChannel.ts`、`rpc-types.ts`、`bridge.ts`、`session-view.ts` 及对应单测 | `0` | `0` | `6` + `1` 跨界 FYI | `Ready to merge: Yes` | FYI #7 已闭环，维持 `Yes` |
+| **Lens B（UI / 滚动 / 样式 / 脚本）** | `thinkingPanel.ts`、`chatScroll.ts`、`processGroup.ts`、`ThinkingPanel.tsx`、`ToolPanel.tsx`、`ProcessGroup.tsx`、`HistoryDetailPane.tsx`、`App.tsx`、`styles.css`、`styles.generated.ts`、两份 CDP 脚本及对应单测 | `0` | `1` | `6` | `Ready to merge: With fixes` | Important #1 已闭环，升级 `Yes` |
+
+### 5.2 独立反证与处置表
+
+| 来源 | 发现摘要 | 独立反证结论 | 处置 |
+| --- | --- | --- | --- |
+| Lens B Important #1 | `chatScroll.ts` / `App.tsx:1267-1271`：切去 `historyView` 或非 `main` 视图（`skills`/`automations`/`agents`/`teams`/`knowledge`/`market`）卸载 `.chat-log` 但 `activeTab` 未变；返回时旧 `pinnedRef` 残留且停在 `scrollTop = 0`，后续流式增量不跟底 | **成立（真缺陷）**：核对 `App.tsx:5204-5360` 所有非对话视图均在 `<div className="chat-log">` 之前提前分支，且 `useChatScrollFollow` 仅依赖 `input.activeTab` | **已修复**（`00ec6570a4`）：新增 `chatVisible: view === "main" && !historyView`，在 `[input.activeTab, input.chatVisible]` 效应中返回可见态时重置粘底并滚到底；隐藏态切标签不触发滚动 |
+| Lens A FYI #7 | `processGroup.ts:93`：`nativeReasoningBefore` 前扫 `if (item.kind === "user")` 未跳过未启动用户条目，与 `toolPanel.ts` / `thinkingPanel.ts` 不一致，队列/拒发/未启动用户条目夹在独立 `thinking` 与含内联 `<think>` 的 `assistant` 之间时会重复吸收 | **成立（真缺陷）**：核对 `processGroup.ts:93` 确实缺少 `isUnstartedUserItem(item)` 守卫 | **已修复**（`00ec6570a4`）：复用 `./concurrentTurn.ts` 的 `isUnstartedUserItem` 并补齐 `queueItemId` / `sendRejected` / `notStarted` 与已启动对照组回归用例 |
+| Lens B Minor #2 | `processGroup.ts:59-71`：`groupToggled === undefined` 且仅由单个已展开子项撑开的 `ProcessGroup`，收起该子项会立即关闭整组并卸载 body | **符合规格 §6.4 字面规则**（优先级第 3 条） | **保留现状，待 Owner 裁定**（见 §5.5） |
+
+### 5.3 修复提交与复跑门禁（`00ec6570a4`）
+
+- 提交：`00ec6570a4` — `fix(huaanwork): restore chat scroll pin on view return and skip unstarted users in process groups`（`5 files changed, 96 insertions(+), 6 deletions(-)`）
+- 定向 TDD（先红后绿）：3 条新增回归用例 RED 阶段全部按预期失败；GREEN 阶段 5 套件 `163/163` 通过。
+- 全量复跑门禁（顺序单独执行，退出码 `0`）：
+  - `corepack yarn workspace dsh-plugin-huaanwork gen:styles`：`0`
+  - `node scripts/check-whitespace.mjs`：`0`
+  - `corepack yarn check`：`0`（`dsh-plugin-huaanwork`: `382 passed | 4 skipped (386)`, `6310 passed | 14 skipped (6324)`，较修复前 `+3` 条回归测试；另 `303/303`、`244/244`、`88/88`、`112/112` 全绿）
+  - `env -u ELECTRON_RUN_AS_NODE corepack yarn workspace dsh-plugin-huaanwork build`：`0`（`lib/client.js` `2398503 bytes`、`lib/main.js` `270799 bytes`、`Dec 27 09:14:33 2026`；`git status --short` 为空）
+- 两席复核：Lens A 确认 FYI #7 闭环；Lens B 确认 Important #1 闭环并升级 **`Ready to merge: Yes`**。
+
+### 5.4 合并后非阻塞 Minor 清单（汇总逐任务评审 + 合并前两席评审）
+
+- **数据 / 宿主 / 配对（Lens A）**：
+  - `session-view.ts:272-276`：坏 JSON 或双重编码字符串仍会调用第二次 `parseToolArguments`；可直走扁平截断辅助函数。
+  - `toolSummary.ts:51-57`：`abbreviateHomeDisplayPath` 在 `home === "/"` 时会生成 `"~/Users/..."`（当前三处调用点未传 `home`，属休眠瑕疵）。
+  - `toolSummary.ts:88-99,269-272`：UTF-16 `.slice()` 在 emoji / CJK-Ext-B 边界可能拆分代理对（与既有 `commandOutcome.ts` 一致）。
+  - `toolSummary.ts:386`：`toolCallSummary` 隐式信任宿主已脱敏的 `summaryFields`；建议补 JSDoc 契约或防御性复跑 `stripUrlUserinfo`。
+  - `historyPairing.ts:63,68,73,77-81,89`：`callId: ""` 在 `todo_write` / `result_present`（`!== undefined`）与普通配对（真值检查）间存在历史兼容不对称；改动须另做 parity 裁定。
+  - `historyPairing.spec.ts` / `session-view.spec.ts`：可补齐无后续覆盖的 `interrupted` 终态、`resultMissing` 保持开放后被真结果覆盖、跨 `goalRound` 配对、`result_present` 成功/合成静默、合成孤儿排除及畸形字符串参数测试。
+- **UI / 滚动 / 样式 / 脚本（Lens B）**：
+  - `App.tsx:2061-2070,2146,2676,2695-2702,6021-6024,6057`：低频 no-op 写入（被拒 `todo_write`、重复 `skill/success`/`artifact/created`、未匹配 `tool/end`）仍无条件递增 `contentRevision`（不会拽回上滚用户，仅可能把距底 `1–48px` 的读者的位置微调至 `0px`）。
+  - `App.tsx:6996-7007`：`thinkingBefore` 未跳过空白 `thinking` 条目，与 `processGroup.ts` 的 `nativeReasoningBefore` 及 `HistoryDetailPane.tsx:hasPriorThinking` 略有差异。
+  - `styles.css`：多工具展开子项 `.tool-panel-entry-title[aria-expanded="true"] .tool-summary-primary` 可补提亮至 `var(--text)`；`.tool-panel-running .tool-summary-primary` 会连带提亮已完成的兄弟子项；`min-height: 28px; padding: 6px 8px` 实际渲染约 `32px`；`.session-detail` 后代选择器可收紧为 `>`；另有既有重复 `.session-detail` 规则与遗留 `.detail-tool*` 死 CSS 可在后续清理波次整理。
+  - `ToolPanel.tsx:84`：单工具截断时 `aria-label` 追加 `· 已截断`（提升读屏诚实度），建议同步更新规格 §5.4.1 文案。
+  - `huaanwork-accept-per-step-board.mjs:197`：`settleBeforeStop` 可收窄为 `.chat-log .tool-panel` 与文件内其余查询对齐。
+  - 既有文档/注释零碎项：实施计划 L346 仍写旧 `pathValue(args["path"])`（源码与规格已对齐 200 字 `flatValue`）；`thinkingPanel.ts` 重复 `denoiseLine` 与几处过时注释。
+
+### 5.5 需 Owner 知悉的规格行为说明（§6.4）
+
+按规格 §6.4 字面规则，当某个 `ProcessGroup` 的锚点 `groupToggled === undefined` 且仅因组内**单个**条目曾被用户手动展开而保持打开时，收起该子项会使优先级第 3 条不再成立，整组随即关闭并卸载 `.process-group-body`。本波严格忠于 §6.4 未作私自改动；如后续希望改为「仅在用户点击组头时才收起组」，需 Owner 裁定并更新 §6.4。
+
+### 5.6 最终合并就绪结论
+
+**`Ready to merge: Yes`**（Lens A / Lens B 双席复核均 `Yes`，0 Critical、0 未闭环 Important、`corepack yarn check` 与构建全绿、16 张 macOS 真机截图与两份官方 CDP 脚本全通过、`deepseek-harness/` 零改动、生产配置与系统外观零污染）。待 Owner 复核截图并批准后，可走 `landing-huaanwork-branch` 流程推送/建 PR（当前**未** push、**未** merge）。
