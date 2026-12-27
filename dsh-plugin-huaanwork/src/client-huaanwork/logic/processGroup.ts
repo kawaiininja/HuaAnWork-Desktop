@@ -2,6 +2,7 @@
  * 主对话纯投影过程组（规格 §6，D8 方案 A）：只消费 projectToolPanels 的行与
  * D11 回合身份，不重算边界；右栏 selectProgressPanelModel 不受影响。
  */
+import { isUnstartedUserItem } from "./concurrentTurn.ts";
 import {
   resolveThinking,
   resolveThinkingLiveById,
@@ -91,6 +92,7 @@ export function groupProcessRows<T extends ToolPanelItem & ThinkingContextItem>(
     if (!item) continue;
     itemById.set(item.id, item);
     if (item.kind === "user") {
+      if (isUnstartedUserItem(item)) continue;
       hasNonBlankThinkingInTurn = false;
       lastNonBlankThinkingRoundKey = undefined;
       continue;

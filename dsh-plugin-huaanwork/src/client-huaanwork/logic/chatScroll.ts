@@ -30,6 +30,7 @@ export function useChatScrollFollow(input: {
   contentRevision: number;
   activeTab: string;
   hasContent: boolean;
+  chatVisible: boolean;
 }): ChatScrollFollow {
   const chatEndRef = useRef<HTMLDivElement>(null);
   const pinnedRef = useRef(true);
@@ -44,11 +45,12 @@ export function useChatScrollFollow(input: {
     lastFollowedRevision.current = input.contentRevision;
   }, [input.contentRevision]);
   useEffect(() => {
+    if (!input.chatVisible) return;
     pinnedRef.current = true;
     if (input.hasContent) scrollToEnd();
-    // 切标签无条件滚动；hasContent 只在切换时读当前值。
+    // 切标签或回到对话视图无条件滚动；hasContent 只在切换时读当前值。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [input.activeTab]);
+  }, [input.activeTab, input.chatVisible]);
   return {
     chatEndRef,
     onChatLogScroll: (event) => {

@@ -1268,6 +1268,7 @@ export default function App() {
     contentRevision,
     activeTab,
     hasContent: items.length > 0,
+    chatVisible: view === "main" && !historyView,
   });
   const pendingInput = latestOpenInput(items);
   const contentView = useMemo(() => contentItems(items), [items]);

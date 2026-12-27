@@ -324,3 +324,54 @@ test("unstarted users do not split the turn segment or reset interventionAfter",
     assert.equal(live.some((row) => row.kind === "process-group"), false, `${label} does not split segmentFinal`);
   }
 });
+
+test("unstarted users do not reset nativeReasoningBefore; started users still reset it", () => {
+  const unstartedMarkers: Partial<ToolPanelItem>[] = [
+    { queueItemId: "q1" },
+    { sendRejected: true },
+    { notStarted: true },
+  ];
+  for (const marker of unstartedMarkers) {
+    const label = Object.keys(marker)[0] ?? "marker";
+    const queued: ToolPanelItem = { id: 3, kind: "user", ...marker } as ToolPanelItem;
+    const items: ToolPanelItem[] = [
+      { id: 1, kind: "user" },
+      thinking(2, 10),
+      queued,
+      doneTool(4, "read", 10),
+      { id: 5, kind: "assistant", text: "<think>重复思考</think>最终答案", roundKey: 10 },
+    ];
+    const { mainRows } = project(items, { 1: true });
+    assert.equal(
+      mainRows.some((row) => row.kind === "process-group" && row.run.some((entry) => entry.kind === "virtual-thinking")),
+      false,
+      `${label} must not cause inline <think> double-absorption`,
+    );
+    const assistantRow = mainRows.find((row) => row.kind === "item" && row.item.id === 5);
+    assert.equal(
+      assistantRow?.kind === "item" ? assistantRow.suppressInlineThinking : undefined,
+      undefined,
+      `${label} must not suppress inline thinking`,
+    );
+  }
+
+  // 对照：真正启动的新用户消息仍重置 nativeReasoningBefore，允许新回合吸收内联 <think>。
+  const started: ToolPanelItem[] = [
+    { id: 1, kind: "user" },
+    thinking(2, 10),
+    { id: 3, kind: "user" },
+    doneTool(4, "read", 10),
+    { id: 5, kind: "assistant", text: "<think>新回合思考</think>最终答案", roundKey: 10 },
+  ];
+  const startedRows = project(started, { 1: true, 3: true }).mainRows;
+  const startedGroup = startedRows.find((row) => row.kind === "process-group");
+  assert.equal(
+    startedGroup?.kind === "process-group"
+      ? startedGroup.run.some((entry) => entry.kind === "virtual-thinking" && entry.assistantId === 5)
+      : false,
+    true,
+    "started user resets nativeReasoningBefore",
+  );
+  const startedAssistant = startedRows.find((row) => row.kind === "item" && row.item.id === 5);
+  assert.equal(startedAssistant?.kind === "item" ? startedAssistant.suppressInlineThinking : false, true);
+});

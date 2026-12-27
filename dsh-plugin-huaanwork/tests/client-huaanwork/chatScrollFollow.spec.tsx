@@ -14,15 +14,20 @@ function Harness({
   tab,
   text,
   hasContent = true,
+  chatVisible = true,
+  keepMountedWhenHidden = false,
 }: {
   revision: number;
   tab: string;
   text: string;
   hasContent?: boolean;
+  chatVisible?: boolean;
+  keepMountedWhenHidden?: boolean;
 }): ReactElement {
   const { chatEndRef, onChatLogScroll, scrollToBottomNow } = useChatScrollFollow({
-    contentRevision: revision, activeTab: tab, hasContent,
+    contentRevision: revision, activeTab: tab, hasContent, chatVisible,
   });
+  if (!chatVisible && !keepMountedWhenHidden) return createElement("div", { className: "other-view" }, "away");
   return createElement("div", { className: "chat-log", onScroll: onChatLogScroll }, [
     createElement("div", { key: "content" }, text),
     createElement("div", { key: "end", ref: chatEndRef }),
@@ -34,7 +39,7 @@ async function mountHarness(revision: number, tab = "t1", text = "第一条"): P
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
-  await act(async () => { root!.render(createElement(Harness, { revision, tab, text })); });
+  await act(async () => { root!.render(createElement(Harness, { revision, tab, text, chatVisible: true })); });
   const log = container.querySelector<HTMLElement>(".chat-log")!;
   Object.defineProperty(log, "scrollHeight", { configurable: true, value: 300 });
   Object.defineProperty(log, "clientHeight", { configurable: true, value: 100 });
@@ -43,8 +48,17 @@ async function mountHarness(revision: number, tab = "t1", text = "第一条"): P
   return log;
 }
 
-async function rerender(revision: number, tab = "t1", text = "更长的一条", hasContent = true): Promise<void> {
-  await act(async () => { root!.render(createElement(Harness, { revision, tab, text, hasContent })); });
+async function rerender(
+  revision: number,
+  tab = "t1",
+  text = "更长的一条",
+  hasContent = true,
+  chatVisible = true,
+  keepMountedWhenHidden = false,
+): Promise<void> {
+  await act(async () => {
+    root!.render(createElement(Harness, { revision, tab, text, hasContent, chatVisible, keepMountedWhenHidden }));
+  });
 }
 
 function scroll(log: HTMLElement, scrollTop: number): void {
@@ -137,4 +151,24 @@ it("scrolled-up reader ignores multiple revision bumps before tab switch resets 
   expect(scrollSpy).not.toHaveBeenCalled();
   await rerender(4, "t2", "目标标签");
   expect(scrollSpy).toHaveBeenCalledTimes(1);
+});
+
+it("returning to chat view remounts log, scrolls to end, and resets pin for later increments", async () => {
+  const log = await mountHarness(1);
+  scroll(log, 0);
+  await rerender(1, "t1", "离开对话视图", true, false);
+  expect(scrollSpy).not.toHaveBeenCalled();
+  await rerender(1, "t1", "回到对话视图", true, true);
+  expect(scrollSpy).toHaveBeenCalledTimes(1);
+  expect(scrollSpy).toHaveBeenLastCalledWith({ block: "end" });
+  await rerender(2, "t1", "新消息", true, true);
+  expect(scrollSpy).toHaveBeenCalledTimes(2);
+});
+
+it("switching activeTab while chatVisible is false does not call scrollIntoView", async () => {
+  await mountHarness(1);
+  await rerender(1, "t1", "隐藏", true, false, true);
+  expect(scrollSpy).not.toHaveBeenCalled();
+  await rerender(1, "t2", "隐藏中切换标签", true, false, true);
+  expect(scrollSpy).not.toHaveBeenCalled();
 });
