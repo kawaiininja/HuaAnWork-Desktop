@@ -12,6 +12,7 @@
  * - `discoveryProjectKey` 与 `huaanwork-migration/sessions.ts` `projectKey` 逐字等价且 O(1) 定向 rm。
  */
 
+import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -58,6 +59,7 @@ import { noteSkillDiscoveryError } from '../../src/huaanwork-host/skill-discover
 import type {
   ObservedTaskUnit,
   SkillSuggestionProposal,
+  SkillSuggestionRecord,
 } from '../../src/huaanwork-host/skill-discovery/types.ts'
 import { neutralSkillDiscoveryRootPath } from '../../src/huaanwork-host/workspace-state.ts'
 import {
@@ -298,6 +300,7 @@ type RunnerOptions = {
   disposeGates?: Map<number, Deferred<void>>
   failCreateAgentOrdinals?: ReadonlySet<number>
   releaseInterceptor?: (sessionId: string, runsSoFar: number) => void
+  listExistingSkillNames?: (call: number) => Promise<ReadonlySet<string>>
 }
 
 type RunnerHarness = {
@@ -323,6 +326,8 @@ type RunnerHarness = {
   consumeSpy: BasicSpy
   realConsume: (nowMs?: number) => Promise<void>
   skipSpy: BasicSpy
+  putProposalSpy: BasicSpy
+  realPut: (record: SkillSuggestionRecord) => Promise<void>
   transientSpy: BasicSpy
   runner: SkillDiscoveryRunner
   getRegisteredTool: (name: string) => CapturedTool
@@ -367,6 +372,8 @@ function createRunnerHarness(opts: RunnerOptions = {}): RunnerHarness {
   const realConsume = suggestionStore.consumeDailyQuota.bind(suggestionStore)
   const consumeSpy = vi.spyOn(suggestionStore, 'consumeDailyQuota')
   const skipSpy = vi.spyOn(suggestionStore, 'recordModelSkip')
+  const realPut = suggestionStore.putProposal.bind(suggestionStore)
+  const putProposalSpy = vi.spyOn(suggestionStore, 'putProposal')
   const transientSpy = vi.spyOn(indexStore, 'noteTransientFailure')
 
   const registry = makeToolRegistry()
@@ -453,6 +460,8 @@ function createRunnerHarness(opts: RunnerOptions = {}): RunnerHarness {
     return run.handle
   }
 
+  const customListNames = opts.listExistingSkillNames
+  let listNamesCalls = 0
   const runner = createSkillDiscoveryRunner({
     profileDir,
     dshHome,
@@ -466,8 +475,10 @@ function createRunnerHarness(opts: RunnerOptions = {}): RunnerHarness {
     readSettings: () => settings,
     isEnabled: () => state.enabled,
     readMetaSkillBody: () => opts.metaSkillBody ?? getBundledSkill('skill-discovery')?.content ?? '测试元技能正文',
-    listExistingSkillNames: async () =>
-      new Set<string>(['create-skill', 'skill-discovery', ...(opts.existingSkillNames ?? ['existing-helper'])]),
+    listExistingSkillNames: customListNames
+      ? () => customListNames(++listNamesCalls)
+      : async () =>
+          new Set<string>(['create-skill', 'skill-discovery', ...(opts.existingSkillNames ?? ['existing-helper'])]),
     createAgent,
     releaseSlot,
     onSuggestionsChanged,
@@ -503,6 +514,8 @@ function createRunnerHarness(opts: RunnerOptions = {}): RunnerHarness {
     consumeSpy: consumeSpy as unknown as BasicSpy,
     realConsume,
     skipSpy: skipSpy as unknown as BasicSpy,
+    putProposalSpy: putProposalSpy as unknown as BasicSpy,
+    realPut,
     transientSpy: transientSpy as unknown as BasicSpy,
     runner,
     getRegisteredTool: registry.tool,
@@ -2117,10 +2130,11 @@ test('reentrant enqueue inside releaseSlot cannot start next run before previous
   assertMapsAndToolsClean(h)
 })
 
-test('synchronous cancelActive(preempt) immediately after enqueue cancels before maps/createAgent/quota and still releases slot', async () => {
+test('synchronous cancelActive(preempt) immediately after enqueue cancels before scheduler admission, maps/createAgent/quota', async () => {
   const h = createRunnerHarness()
   h.runner.enqueueCluster(makeCluster({ clusterId: 'c-sync-preempt' }))
-  // 同步紧接 enqueue 调用:runOne 已停在 mkdir 首个 await,admit 已拿到名额但 maps/handle/quota 均未动。
+  // 同步紧接 enqueue 调用:runOne 首个 await 是调度准入前的 readEligibilitySnapshot,尚未 admitSkillDiscovery;
+  // 取消在预准入窗口内即 latch cancelReason,出窗口后直接返回,不占调度名额也无需 releaseSlot。
   h.runner.cancelActive('preempt')
   await waitFor(() => !h.runner.isActive(), 'sync-preempt run settled')
   expect(h.runs).toHaveLength(0) // createAgent 从未被调用
@@ -2128,7 +2142,7 @@ test('synchronous cancelActive(preempt) immediately after enqueue cancels before
   expect(h.skipSpy.mock.calls).toHaveLength(0)
   expect((await h.suggestionStore.readEligibilitySnapshot()).cooldowns).toEqual({})
   assertMapsAndToolsClean(h)
-  expect(h.releaseCalls).toEqual([DISC])
+  expect(h.releaseCalls).toEqual([])
   expect(h.scheduler.activeTurnCount()).toBe(0)
   expect(h.transientSpy.mock.calls).toHaveLength(0)
 })
@@ -2278,4 +2292,558 @@ test('discoveryProjectKey matches migration projectKey verbatim and runner never
   // runner 的 rm 目标只来自 discoveryProjectKey(discoveryRoot) 对应目录。
   expect(runnerSrc).toContain('discoveryProjectKey(discoveryRoot)')
   expect(runnerSrc).toContain('SKILL_DISCOVERY_SESSION_ID')
+})
+
+// ============================================================================
+// J. Review Fix Round 1: Important 1(取消/步数闩锁后在途写入与通知门禁)
+//    与 Important 2(出队 store 资格复核、预准入取消闩锁与 queue-full 非重试收口)
+// ============================================================================
+
+function seedProposalRecord(index: number, fingerprint: string, nowMs: number): SkillSuggestionRecord {
+  return {
+    schemaVersion: 1,
+    suggestionId: randomUUID(),
+    sourceKind: 'main-session',
+    patternFingerprint: fingerprint,
+    status: 'pending',
+    createdAt: new Date(nowMs).toISOString(),
+    expiresAt: new Date(nowMs + THIRTY_DAYS_MS).toISOString(),
+    sourceSessionId: `s-seed-${index}`,
+    contributingSessionIds: [`s-seed-${index}`],
+    proposal: {
+      name: `seed-skill-${index}`,
+      description: baseProposal.description,
+      whenToUse: baseProposal.whenToUse,
+      body: baseProposal.body,
+    },
+    summarySteps: [...baseProposal.summarySteps],
+    evidence: {
+      triggerKind: 'cross-session',
+      hitCount: 3,
+      sessionCount: 3,
+      windowDays: 14,
+      sampleTitles: ['整理周报'],
+    },
+  }
+}
+
+test('Important 1: gated listExistingSkillNames resolving after scheduler onPreempt but before whenIdle writes 0 proposal/skip/notification', async () => {
+  const listNamesGate = deferred<void>()
+  const namesEntered = deferred<void>()
+  cleanups.push(() => { listNamesGate.resolve(); namesEntered.resolve() })
+  let gateNextNames = false
+  const h = createRunnerHarness({
+    maxConcurrentTurns: 2,
+    listExistingSkillNames: async () => {
+      if (gateNextNames) {
+        gateNextNames = false
+        namesEntered.resolve()
+        await listNamesGate.promise
+      }
+      return new Set<string>(['create-skill', 'skill-discovery', 'existing-helper'])
+    },
+  })
+  h.runner.enqueueCluster(makeCluster({ clusterId: 'c-inflight-preempt' }))
+  await waitFor(() => h.runs.length === 1 && h.runs[0]!.followupMessages.length === 1, 'run active before emit')
+
+  const run = h.runs[0]!
+  let proposeConclude = 0
+  gateNextNames = true
+  // 模拟模型发起 emit_candidate(propose),工具体在 listExistingSkillNames 的真实异步 I/O 处挂起。
+  const emitDone = h
+    .getRegisteredTool(SKILL_DISCOVERY_EMIT_CANDIDATE_TOOL)
+    .execute({ decision: 'propose', ...baseProposal }, execWith(() => { proposeConclude += 1 }))
+    .then(
+      (value) => ({ ok: true as const, value }),
+      (error: unknown) => ({ ok: false as const, error }),
+    )
+  await namesEntered.promise
+
+  // 用户写者占满 2 槽后新用户到达 → scheduler 同步触发 onPreempt(triggerCancel('preempt'))。
+  expect(
+    h.scheduler.admitUserTurn({ sessionId: 'u0', tabId: 't0', text: '0', modelId: PUB_MODEL.id, root: '/tmp/p-u0' }).kind,
+  ).toBe('start')
+  expect(h.scheduler.activeTurnCount()).toBe(2)
+  const u1 = h.scheduler.admitUserTurn({
+    sessionId: 'u1',
+    tabId: 't1',
+    text: '1',
+    modelId: PUB_MODEL.id,
+    root: '/tmp/p-u1',
+  })
+  expect(u1.kind).toBe('start')
+  expect(run.cancelCauses).toContainEqual({ kind: 'hook', reason: 'skill-discovery-preempt' })
+
+  // 上游 dispatchToolBody 契约保证:工具体未 quiescence 前 whenIdle 不会 resolve,runner 仍在 finally 之前,
+  // activeCluster 仍是本簇、handle.dispose 尚未调用。
+  expect(run.disposeCalls).toBe(0)
+  expect(h.runner.isActive()).toBe(true)
+  expect(h.releaseCalls).toEqual([])
+  noteSkillDiscoveryError(DISC, 'aborted by preempt')
+
+  // 抢占之后、whenIdle resolve 之前到达的 skip 也必须被阻断(不能写 7 天持久冷却)。
+  await h.runner.toolHost.submitSkip('skip-after-preempt-before-idle')
+  expect(h.skipSpy.mock.calls).toHaveLength(0)
+
+  // 现在放行 listExistingSkillNames 使在途 propose 收尾:必须被丢弃,不能 putProposal / onSuggestionsChanged。
+  listNamesGate.resolve()
+  const settled = await emitDone
+  expect(settled.ok).toBe(false) // submitProposal 返回 ok:false → emitTool 抛字段/表单错误且不 concludeTurn
+  if (!settled.ok) expect(String(settled.error)).toMatch(/已结束|丢弃/)
+  expect(proposeConclude).toBe(0)
+  expect(h.putProposalSpy.mock.calls).toHaveLength(0)
+  expect(h.skipSpy.mock.calls).toHaveLength(0)
+  expect(h.onSuggestionsChanged.mock.calls).toHaveLength(0)
+  // 断言以上全部为 0 时仍处于 pre-finally 窗口(whenIdle 尚未 resolve)!
+  expect(run.disposeCalls).toBe(0)
+  expect(h.runner.isActive()).toBe(true)
+  expect(h.releaseCalls).toEqual([])
+
+  run.idle.resolve()
+  await waitFor(() => !h.runner.isActive() && h.releaseCalls.length === 1, 'preempted run fully cleaned')
+  expect((await h.suggestionStore.listPending()).items).toHaveLength(0)
+  expect((await h.suggestionStore.readEligibilitySnapshot()).cooldowns).toEqual({})
+  expect(h.transientSpy.mock.calls).toHaveLength(0) // preempt 也不写 5 分钟进程内退避
+  assertMapsAndToolsClean(h)
+  h.scheduler.release('u0')
+  h.scheduler.release('u1')
+  expect(h.scheduler.activeTurnCount()).toBe(0)
+})
+
+test('Important 1: real limits.ts step-limit direct agent.cancel blocks in-flight parallel sibling propose/skip while keeping 5-min backoff', async () => {
+  const listNamesGate = deferred<void>()
+  const namesEntered = deferred<void>()
+  cleanups.push(() => { listNamesGate.resolve(); namesEntered.resolve() })
+  let gateNextNames = false
+  const h = createRunnerHarness({
+    listExistingSkillNames: async () => {
+      if (gateNextNames) {
+        gateNextNames = false
+        namesEntered.resolve()
+        await listNamesGate.promise
+      }
+      return new Set<string>(['create-skill', 'skill-discovery', 'existing-helper'])
+    },
+  })
+  const preExecute = createLimitsPreExecute()
+  h.runner.enqueueCluster(makeCluster({ clusterId: 'c-step-limit-sibling' }))
+  await waitFor(() => h.runs.length === 1 && h.runs[0]!.followupMessages.length === 1, 'step-limit run followup')
+  const run = h.runs[0]!
+  const agentObj = {
+    session: { id: DISC },
+    // limits.ts 直接调用 execution.agent.cancel,绕过 runner 的 triggerCancel(activeCancelReason 保持 undefined)。
+    cancel: (cause: unknown) => {
+      run.cancelCauses.push(cause as { kind: string; reason?: string })
+    },
+  }
+  const stepTool = async (
+    name: string,
+    args: Record<string, unknown>,
+    exec: { concludeTurn: () => void },
+  ): Promise<unknown> => {
+    const decision = await preExecute({ name, arguments: args, agent: agentObj }, async () => ({ kind: 'allow' }))
+    if (decision.kind === 'deny') return { denied: true, reason: decision.reason }
+    return h.getRegisteredTool(name).execute(args, exec)
+  }
+
+  // 消耗 2 个工具步(均为只读 get_cluster,不触发任何错误闩锁)。
+  expect(readTextResult(await stepTool(SKILL_DISCOVERY_GET_CLUSTER_TOOL, {}, execWith()))).toContain('<untrusted_observation>')
+  expect(readTextResult(await stepTool(SKILL_DISCOVERY_GET_CLUSTER_TOOL, {}, execWith()))).toContain('<untrusted_observation>')
+  expect(run.cancelCauses).toEqual([])
+
+  // 第 3 步并行兄弟 A:emit propose 已通过 preExecute,工具体挂在 listExistingSkillNames 异步窗口。
+  let proposeConclude = 0
+  gateNextNames = true
+  const siblingA = stepTool(
+    SKILL_DISCOVERY_EMIT_CANDIDATE_TOOL,
+    { decision: 'propose', ...baseProposal },
+    execWith(() => { proposeConclude += 1 }),
+  ).then(
+    (value) => ({ ok: true as const, value }),
+    (error: unknown) => ({ ok: false as const, error }),
+  )
+  await namesEntered.promise
+
+  // 第 4 步并行兄弟 B 已通过 preExecute(步数=4,allow),但其工具主体在派发前被事件循环推迟。
+  const siblingBPre = await preExecute(
+    { name: SKILL_DISCOVERY_EMIT_CANDIDATE_TOOL, arguments: { decision: 'skip' }, agent: agentObj },
+    async () => ({ kind: 'allow' }),
+  )
+  expect(siblingBPre).toEqual({ kind: 'allow' })
+
+  // 第 5 次 tools/pre-execute:真实 limits.ts 触发 skill-discovery-step-limit,
+  // 同步 noteSkillDiscoveryError(observer 闩锁) + agent.cancel(hook) + deny(不执行该次工具主体)。
+  const fifth = await stepTool(SKILL_DISCOVERY_EMIT_CANDIDATE_TOOL, { decision: 'skip', attempt: 5 }, execWith())
+  expect(fifth).toEqual({ denied: true, reason: 'skill-discovery-step-limit' })
+  expect(run.cancelCauses).toEqual([{ kind: 'hook', reason: 'skill-discovery-step-limit' }])
+  expect(run.cancelCauses.some((c) => c.reason === 'skill-discovery-preempt')).toBe(false)
+
+  // 兄弟 B 推迟的主体在步数取消闩锁之后执行 skip:不得写 recordModelSkip 持久冷却。
+  let skipConclude = 0
+  await h.getRegisteredTool(SKILL_DISCOVERY_EMIT_CANDIDATE_TOOL).execute(
+    { decision: 'skip', reason: 'delayed-sibling-after-step-limit' },
+    execWith(() => { skipConclude += 1 }),
+  )
+  await h.runner.toolHost.submitSkip('direct-skip-after-step-limit')
+
+  // 放行兄弟 A 的 listExistingSkillNames,在 whenIdle 结算前完成其在途主体收尾(上游 dispatchToolBody 顺序)。
+  listNamesGate.resolve()
+  const aOutcome = await siblingA
+  expect(aOutcome.ok).toBe(false)
+  expect(proposeConclude).toBe(0) // propose 被阻断返回 ok:false → emitTool 不 concludeTurn
+  expect(skipConclude).toBe(1) // skip 被 toolHost 静默丢弃但 emitTool 本身正常收尾
+
+  // 关键:以下 0 断言全部发生在 whenIdle resolve / finally 之前(activeCluster 仍等于本簇)!
+  expect(run.disposeCalls).toBe(0)
+  expect(h.runner.isActive()).toBe(true)
+  expect(h.putProposalSpy.mock.calls).toHaveLength(0)
+  expect(h.skipSpy.mock.calls).toHaveLength(0)
+  expect(h.onSuggestionsChanged.mock.calls).toHaveLength(0)
+  expect((await h.suggestionStore.readEligibilitySnapshot()).cooldowns).toEqual({})
+
+  run.idle.resolve()
+  await waitFor(() => !h.runner.isActive() && h.releaseCalls.length === 1, 'step-limit run settled')
+  // 5 分钟进程内 transient 退避仍按规格记录(因为未被虚假暂存卡抑制),且无任何持久冷却或暂存卡。
+  expect(h.transientSpy.mock.calls.map((c) => c[0])).toEqual(['c-step-limit-sibling'])
+  expect((await h.suggestionStore.listPending()).items).toHaveLength(0)
+  expect((await h.suggestionStore.readEligibilitySnapshot()).cooldowns).toEqual({})
+  assertMapsAndToolsClean(h)
+})
+
+test('Important 1: onSuggestionsChanged is suppressed when preempt lands during in-flight putProposal write window', async () => {
+  const h = createRunnerHarness()
+  const putEntered = deferred<void>()
+  const putGate = deferred<void>()
+  cleanups.push(() => { putEntered.resolve(); putGate.resolve() })
+  h.putProposalSpy.mockImplementation(async (record: SkillSuggestionRecord) => {
+    putEntered.resolve()
+    await putGate.promise
+    return h.realPut(record)
+  })
+
+  let concludeCount = 0
+  h.runner.enqueueCluster(makeCluster({ clusterId: 'c-put-window-preempt' }))
+  await waitFor(() => h.runs.length === 1 && h.runs[0]!.followupMessages.length === 1, 'put-window run followup')
+
+  const proposalDone = h
+    .getRegisteredTool(SKILL_DISCOVERY_EMIT_CANDIDATE_TOOL)
+    .execute({ decision: 'propose', ...baseProposal }, execWith(() => { concludeCount += 1 }))
+    .then(
+      (value) => ({ ok: true as const, value }),
+      (error: unknown) => ({ ok: false as const, error }),
+    )
+  await putEntered.promise
+  // 写盘前复核已通过、putProposal 文件写窗口内发生取消:不得发出 onSuggestionsChanged 或返回成功 conclude。
+  h.runner.cancelActive('preempt')
+  putGate.resolve()
+  const res = await proposalDone
+  expect(res.ok).toBe(false)
+  expect(concludeCount).toBe(0)
+  expect(h.onSuggestionsChanged.mock.calls).toHaveLength(0)
+
+  h.runs[0]!.idle.resolve()
+  await waitFor(() => !h.runner.isActive() && h.releaseCalls.length === 1, 'put-window run cleaned')
+  expect(h.transientSpy.mock.calls).toHaveLength(0)
+  expect((await h.suggestionStore.readEligibilitySnapshot()).cooldowns).toEqual({})
+})
+
+test('Important 2: pendingCount 9→10 from run 1 card makes queued run 2 skip pre-admission with 0 quota, 0 followup, 0 cooldown and 0 backoff', async () => {
+  const h = createRunnerHarness({
+    autoFollowup: async (run, hh) => {
+      const res = await hh.getRegisteredTool(SKILL_DISCOVERY_EMIT_CANDIDATE_TOOL).execute(
+        { decision: 'propose', ...baseProposal },
+        execWith(),
+      )
+      expect(readTextResult(res)).toContain('已暂存候选技能')
+      run.idle.resolve()
+    },
+  })
+  // 初始暂存 9 张卡(未消耗任何日配额),集群 A、B 在入队时均满足 store 资格。
+  for (let i = 0; i < 9; i += 1) {
+    await h.suggestionStore.putProposal(seedProposalRecord(i, `seed-fp-${i}`, h.clockRef.clock))
+  }
+  expect((await h.suggestionStore.readEligibilitySnapshot()).pendingCount).toBe(9)
+  expect(h.suggestionStore.hasDailyQuota(h.clockRef.clock)).toBe(true)
+
+  const originalSnapshot = h.suggestionStore.readEligibilitySnapshot.bind(h.suggestionStore)
+  let run2SnapshotsStarted = 0
+  vi.spyOn(h.suggestionStore, 'readEligibilitySnapshot').mockImplementation(async () => {
+    // releaseCalls.length >= 1 表示 run 1 的 finally 已走到 releaseSlot,此后开始的快照属于 run 2。
+    if (h.releaseCalls.length >= 1) run2SnapshotsStarted += 1
+    return originalSnapshot()
+  })
+
+  const cA = makeCluster({ clusterId: 'c-cap-A' })
+  const cB = makeCluster({ clusterId: 'c-cap-B' })
+  h.runner.enqueueCluster(cA)
+  h.runner.enqueueCluster(cB)
+
+  // run2SnapshotsStarted 首次变为 >=1 时,run 2 的 inFlight 已被同步赋值(不可能误测 run 1 的 isActive=false),
+  // 因此随后 !isActive() 必然意味着 run 2 已完整走完出队、快照复核与 finally。
+  await waitFor(
+    () => run2SnapshotsStarted >= 1 && !h.runner.isActive(),
+    'run 1 staged card #10 and run 2 skipped & settled',
+  )
+  await flushLoop(10)
+
+  expect(run2SnapshotsStarted).toBeGreaterThanOrEqual(1) // 非空证明:run 2 确实被出队并读取了资格快照
+  expect(h.runs).toHaveLength(1) // run 2 在 createAgent 与 followup 之前即干净返回
+  expect(h.runs[0]!.followupMessages).toHaveLength(1)
+  expect(h.consumeSpy.mock.calls).toHaveLength(1) // run 2 0 consumeDailyQuota
+  expect(readPersistedQuota(h.profileDir).dailyRunsUsed).toBe(1)
+  expect(h.skipSpy.mock.calls).toHaveLength(0)
+  expect(h.transientSpy.mock.calls).toHaveLength(0)
+  expect(h.onSuggestionsChanged.mock.calls).toHaveLength(1)
+  expect(h.releaseCalls).toEqual([DISC]) // run 2 连 scheduler 槽位都未占用
+  expect(h.scheduler.activeTurnCount()).toBe(0)
+
+  const snap = await h.suggestionStore.readEligibilitySnapshot()
+  expect(snap.pendingCount).toBe(10)
+  expect(snap.pendingFingerprints.has('c-cap-A')).toBe(true)
+  expect(snap.pendingFingerprints.has('c-cap-B')).toBe(false)
+  expect(snap.cooldowns).toEqual({})
+  assertMapsAndToolsClean(h)
+})
+
+test('Important 2: cooldown, suppression and pendingFingerprint changes while queued skip those clusters without quota/backoff while eligible peer runs', async () => {
+  const holderGate = deferred<void>()
+  cleanups.push(() => holderGate.resolve())
+  const h = createRunnerHarness({
+    autoFollowup: async (run, hh) => {
+      if (run.ordinal === 1) {
+        await holderGate.promise
+        run.idle.resolve()
+        return
+      }
+      const res = await hh.getRegisteredTool(SKILL_DISCOVERY_EMIT_CANDIDATE_TOOL).execute(
+        { decision: 'propose', ...baseProposal, name: 'still-eligible-skill' },
+        execWith(),
+      )
+      expect(readTextResult(res)).toContain('still-eligible-skill')
+      run.idle.resolve()
+    },
+  })
+  h.runner.enqueueCluster(makeCluster({ clusterId: 'c-holder' }))
+  await waitFor(() => h.runs.length === 1 && h.runs[0]!.followupMessages.length === 1, 'holder active')
+
+  // 四个目标簇在 holder 运行期间入队排队。
+  h.runner.enqueueCluster(makeCluster({ clusterId: 'c-cooldown' }))
+  h.runner.enqueueCluster(makeCluster({ clusterId: 'c-suppressed' }))
+  h.runner.enqueueCluster(makeCluster({ clusterId: 'c-pending-fp' }))
+  h.runner.enqueueCluster(makeCluster({ clusterId: 'c-still-eligible' }))
+  await flushLoop(5)
+  expect(h.runs).toHaveLength(1) // 四簇确实都在 queuedClusters 排队等待
+
+  // 排队期间用真实 store API 改变资格状态:新 7 天冷却、新抑制、新 pendingFingerprint。
+  await h.suggestionStore.recordModelSkip('c-cooldown', h.clockRef.clock)
+  const toSuppress = seedProposalRecord(100, 'c-suppressed', h.clockRef.clock)
+  await h.suggestionStore.putProposal(toSuppress)
+  await h.suggestionStore.suppressSuggestion(toSuppress.suggestionId)
+  await h.suggestionStore.putProposal(seedProposalRecord(101, 'c-pending-fp', h.clockRef.clock))
+
+  const midSnap = await h.suggestionStore.readEligibilitySnapshot()
+  expect(midSnap.pendingCount).toBe(1) // 明确 <10:这三个簇被跳过不是因为满队列,而是各自的状态变化
+  expect(midSnap.cooldowns['c-cooldown']).toBe(h.clockRef.clock + SEVEN_DAYS_MS)
+  expect(midSnap.suppressed.has('c-suppressed')).toBe(true)
+  expect(midSnap.pendingFingerprints.has('c-pending-fp')).toBe(true)
+  const manualSkipCalls = h.skipSpy.mock.calls.length
+  expect(manualSkipCalls).toBe(1)
+
+  holderGate.resolve()
+  await waitFor(() => h.releaseCalls.length === 2 && !h.runner.isActive(), 'holder and eligible peer settled')
+  await flushLoop(10)
+
+  // 阳性对照 c-still-eligible 正常跑成并暂存;其余三个在排队期变为不合格的簇全部未建 Agent、未扣配额。
+  expect(h.runs).toHaveLength(2)
+  expect(h.consumeSpy.mock.calls).toHaveLength(2)
+  expect(h.skipSpy.mock.calls.length).toBe(manualSkipCalls) // runner 没有额外写任何 recordModelSkip
+  expect(h.transientSpy.mock.calls).toHaveLength(0)
+  expect(h.releaseCalls).toEqual([DISC, DISC])
+  expect(h.scheduler.activeTurnCount()).toBe(0)
+  assertMapsAndToolsClean(h)
+
+  const afterSnap = await h.suggestionStore.readEligibilitySnapshot()
+  expect(afterSnap.cooldowns).toEqual({ 'c-cooldown': h.clockRef.clock + SEVEN_DAYS_MS })
+  expect(afterSnap.pendingFingerprints.has('c-pending-fp')).toBe(true)
+  expect(afterSnap.pendingFingerprints.has('c-still-eligible')).toBe(true)
+  expect(afterSnap.pendingFingerprints.has('c-cooldown')).toBe(false)
+  expect(afterSnap.pendingFingerprints.has('c-suppressed')).toBe(false)
+  expect(afterSnap.suppressed.has('c-suppressed')).toBe(true)
+})
+
+test('Important 2: stateCorrupt fails closed before admission with 0 quota/followup/backoff and leaves corrupt state.json bytes untouched', async () => {
+  const h = createRunnerHarness({ autoFollowup: (run) => run.idle.resolve() })
+  await h.suggestionStore.resetFilters()
+  const statePath = join(h.profileDir, 'skill-suggestions', 'state.json')
+  const brokenRaw = '{"schemaVersion":1,"cooldowns":'
+  writeFileSync(statePath, brokenRaw)
+  expect((await h.suggestionStore.readEligibilitySnapshot()).stateCorrupt).toBeDefined()
+
+  h.runner.enqueueCluster(makeCluster({ clusterId: 'c-corrupt-state' }))
+  await waitFor(() => !h.runner.isActive(), 'corrupt-state run skipped')
+  await flushLoop(10)
+
+  expect(h.runs).toHaveLength(0)
+  expect(h.consumeSpy.mock.calls).toHaveLength(0)
+  expect(h.skipSpy.mock.calls).toHaveLength(0)
+  expect(h.putProposalSpy.mock.calls).toHaveLength(0)
+  expect(h.onSuggestionsChanged.mock.calls).toHaveLength(0)
+  expect(h.transientSpy.mock.calls).toHaveLength(0)
+  expect(h.releaseCalls).toEqual([])
+  expect(h.scheduler.activeTurnCount()).toBe(0)
+  expect(readFileSync(statePath, 'utf8')).toBe(brokenRaw)
+  assertMapsAndToolsClean(h)
+})
+
+test('Important 2: cancel/disable/dispose during gated pre-admission readEligibilitySnapshot latch across the await and never admit (with recovery control)', async () => {
+  for (const mode of ['preempt', 'disabled', 'enabled-flag', 'dispose'] as const) {
+    const snapEntered = deferred<void>()
+    const snapGate = deferred<void>()
+    cleanups.push(() => { snapEntered.resolve(); snapGate.resolve() })
+    const h = createRunnerHarness({ autoFollowup: (run) => run.idle.resolve() })
+    const realSnap = h.suggestionStore.readEligibilitySnapshot.bind(h.suggestionStore)
+    let gated = false
+    vi.spyOn(h.suggestionStore, 'readEligibilitySnapshot').mockImplementation(async () => {
+      if (!gated) {
+        gated = true
+        snapEntered.resolve()
+        await snapGate.promise
+      }
+      return realSnap()
+    })
+
+    h.runner.enqueueCluster(makeCluster({ clusterId: `c-preadmit-${mode}` }))
+    await snapEntered.promise
+    // 确实停在调度准入之前的快照 await 上:此刻 scheduler 名额仍是 0。
+    expect(h.scheduler.activeTurnCount()).toBe(0)
+    expect(h.runs).toHaveLength(0)
+
+    let disposePromise: Promise<void> | undefined
+    if (mode === 'preempt') h.runner.cancelActive('preempt')
+    else if (mode === 'disabled') h.runner.cancelActive('disabled')
+    else if (mode === 'enabled-flag') h.enabled = false
+    else disposePromise = h.runner.dispose()
+
+    // 在快照 gate 放行前同步检查:取消已同步闩锁但尚未触发任何准入/副作用。
+    expect(h.runs).toHaveLength(0)
+    expect(h.scheduler.activeTurnCount()).toBe(0)
+    snapGate.resolve()
+
+    if (disposePromise) await disposePromise
+    else await waitFor(() => !h.runner.isActive(), `pre-admission ${mode} settled`)
+    await flushLoop(5)
+
+    expect(h.runs).toHaveLength(0)
+    expect(h.consumeSpy.mock.calls).toHaveLength(0)
+    expect(h.skipSpy.mock.calls).toHaveLength(0)
+    expect(h.putProposalSpy.mock.calls).toHaveLength(0)
+    expect(h.transientSpy.mock.calls).toHaveLength(0)
+    expect(h.releaseCalls).toEqual([])
+    expect(h.scheduler.activeTurnCount()).toBe(0)
+    expect((await realSnap()).cooldowns).toEqual({})
+    assertMapsAndToolsClean(h)
+
+    // 恢复对照(非 dispose 模式):上一批的取消闩锁与清理不影响下一簇正常准入与推理。
+    if (mode !== 'dispose') {
+      h.enabled = true
+      h.runner.enqueueCluster(makeCluster({ clusterId: `c-after-preadmit-${mode}` }))
+      await waitFor(() => !h.runner.isActive() && h.releaseCalls.length === 1, `post-${mode} recovery run done`)
+      expect(h.runs).toHaveLength(1)
+      expect(h.runs[0]!.followupMessages).toHaveLength(1)
+      expect(h.consumeSpy.mock.calls).toHaveLength(1)
+      expect(h.releaseCalls).toEqual([DISC])
+      expect(h.scheduler.activeTurnCount()).toBe(0)
+    }
+  }
+})
+
+test('Important 2: pre-quota snapshot recheck catches suppression added during createAgent window (0 quota, 0 followup, no backoff)', async () => {
+  const createGate = deferred<void>()
+  cleanups.push(() => createGate.resolve())
+  const h = createRunnerHarness({
+    createAgentGates: new Map([[1, createGate]]),
+    autoFollowup: (run) => run.idle.resolve(),
+  })
+  h.runner.enqueueCluster(makeCluster({ clusterId: 'c-prequota-skip' }))
+  await waitFor(() => h.runs.length === 1, 'createAgent entered for pre-quota check')
+
+  // createAgent 异步窗口内用户在 UI 抑制了该簇(抑制走 suppressedFingerprints,不写冷却、不增 pendingCount)。
+  const target = seedProposalRecord(7, 'c-prequota-skip', h.clockRef.clock)
+  await h.suggestionStore.putProposal(target)
+  await h.suggestionStore.suppressSuggestion(target.suggestionId)
+  expect((await h.suggestionStore.readEligibilitySnapshot()).suppressed.has('c-prequota-skip')).toBe(true)
+
+  createGate.resolve()
+  await waitFor(() => !h.runner.isActive() && h.releaseCalls.length === 1, 'pre-quota suppressed run cleaned')
+  await flushLoop(5)
+
+  expect(h.runs[0]!.followupMessages).toHaveLength(0)
+  expect(h.consumeSpy.mock.calls).toHaveLength(0)
+  expect(h.skipSpy.mock.calls).toHaveLength(0)
+  expect(h.transientSpy.mock.calls).toHaveLength(0)
+  expect(h.runs[0]!.disposeCalls).toBe(1)
+  expect(h.releaseCalls).toEqual([DISC])
+  expect(h.scheduler.activeTurnCount()).toBe(0)
+  expect((await h.suggestionStore.readEligibilitySnapshot()).cooldowns).toEqual({})
+  assertMapsAndToolsClean(h)
+})
+
+test('Important 2: real putProposal queue-full race concludes turn cleanly once without tool-error retries, cooldown, notification or backoff', async () => {
+  let concludeCount = 0
+  let emittedText = ''
+  const hRef: { current?: RunnerHarness } = {}
+  let injected10th = false
+  let namesCalls = 0
+  const h = createRunnerHarness({
+    listExistingSkillNames: async () => {
+      namesCalls += 1
+      // 两次快照与 listExistingSkillNames 入口都在 pendingCount=9 时通过;在 submitProposal 等名单返回前,
+      // 外部并发写入第 10 张卡,使随后的真实 store putProposal 真实抛出 queue-full(非 mock 抛错)。
+      if (!injected10th) {
+        injected10th = true
+        await hRef.current!.suggestionStore.putProposal(
+          seedProposalRecord(999, 'external-10th-card', hRef.current!.clockRef.clock),
+        )
+      }
+      return new Set<string>(['create-skill', 'skill-discovery'])
+    },
+    autoFollowup: async (run, hh) => {
+      const res = await hh.getRegisteredTool(SKILL_DISCOVERY_EMIT_CANDIDATE_TOOL).execute(
+        { decision: 'propose', ...baseProposal },
+        execWith(() => { concludeCount += 1 }),
+      )
+      emittedText = readTextResult(res)
+      run.idle.resolve()
+    },
+  })
+  hRef.current = h
+  for (let i = 0; i < 9; i += 1) {
+    await h.suggestionStore.putProposal(seedProposalRecord(i, `seed-qf-${i}`, h.clockRef.clock))
+  }
+
+  h.runner.enqueueCluster(makeCluster({ clusterId: 'c-queue-full-race' }))
+  await waitFor(() => !h.runner.isActive() && h.releaseCalls.length === 1, 'queue-full run settled')
+  await flushLoop(10)
+
+  expect(injected10th).toBe(true)
+  expect(namesCalls).toBe(1) // submitProposal 只读取一次名单,模型未因工具错误重试
+  expect(concludeCount).toBe(1) // emitTool 正常 concludeTurn 一次结束回合,而非抛出工具错误留待重试
+  expect(emittedText).toContain('weekly-summary')
+
+  // 本簇的 putProposal 只尝试过一次(没有重试刷盘),且真实 store 拒绝了这次写入(只有 10 张种子卡)。
+  const runnerPuts = h.putProposalSpy.mock.calls.filter(
+    (args) => (args[0] as SkillSuggestionRecord).patternFingerprint === 'c-queue-full-race',
+  )
+  expect(runnerPuts).toHaveLength(1)
+  expect(h.onSuggestionsChanged.mock.calls).toHaveLength(0)
+  expect(h.skipSpy.mock.calls).toHaveLength(0)
+  expect(h.transientSpy.mock.calls).toHaveLength(0)
+  // 推理确已发起过,日配额按 §7.1(3) 口径保留 1 次;无持久冷却、无 5 分钟退避,queue-cleared 后可立即重评。
+  expect(readPersistedQuota(h.profileDir).dailyRunsUsed).toBe(1)
+  expect((await h.suggestionStore.readEligibilitySnapshot()).cooldowns).toEqual({})
+
+  const items = (await h.suggestionStore.listPending()).items
+  expect(items).toHaveLength(10)
+  expect(items.some((item) => item.proposal.name === 'weekly-summary')).toBe(false)
+  assertMapsAndToolsClean(h)
 })

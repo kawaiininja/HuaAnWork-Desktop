@@ -10,9 +10,12 @@
  * 3. 日配额仅在真正 `agent.followup` 之前一刻 `consumeDailyQuota` 扣 1;启动前失败、调度
  *    礼让、信任域跳过、followup 前被抢占/关闭均不扣配额;已发起 followup 后即使模型 skip
  *    也计 1 次(防止模型空转);配额写盘窗口内被取消则靠二次复核拦住 `followup`;
+ *    出队后(调度准入前)与扣配额前均重读 `readEligibilitySnapshot` 复核暂存队列/冷却/抑制/
+ *    损坏状态,不合格即干净返回(0 配额、0 冷却、0 瞬时退避,跨预准入 await 保留取消闩锁);
  * 4. 90 s 不可重置墙钟与 `agent.whenIdle()` 竞速,到期立即 `agent.cancel({ kind: 'hook' })`
  *    并记 5 分钟进程内退避(indexStore 内存退避,绝不写持久冷却);preempt / disabled /
- *    dispose 立即取消在途 Agent 且不写持久冷却;
+ *    dispose / wall-timeout 及步数上限/致命观察器错误闩锁立即阻断一切提案与冷却落盘,
+ *    preempt / disabled / dispose 不写持久冷却;
  * 5. 绝不调用上游的全量会话文件扫描删除接口,也不反向依赖 `huaanwork-migration/`。
  */
 
@@ -40,11 +43,28 @@ import { neutralSkillDiscoveryRootPath } from '../workspace-state.ts'
 import { registerSkillDiscoveryActivity } from './activity.ts'
 import type { DiscoveryIndexStore, EligibleCluster } from './index-store.ts'
 import { SKILL_DISCOVERY_SESSION_ID, discoveryProjectKey } from './session-ids.ts'
-import type { SkillSuggestionStore } from './suggestion-store.ts'
+import type { SkillSuggestionEligibilitySnapshot, SkillSuggestionStore } from './suggestion-store.ts'
 import type { SkillSuggestionRecord } from './types.ts'
 
 const WALL_TIMEOUT_MS = 90_000
 const PROPOSAL_TTL_MS = 30 * 86_400_000
+// 与 suggestion-store.ts MAX_PENDING_ITEMS 及 index-store.ts findEligibleClusters 上限一致(规格 §6.4(2))。
+const MAX_PENDING_SUGGESTIONS = 10
+
+/** 与 index-store.ts findEligibleClusters 的 store 侧过滤口径一致,外加 stateCorrupt fail-closed。 */
+function isClusterStoreIneligible(
+  snapshot: SkillSuggestionEligibilitySnapshot,
+  clusterId: string,
+  nowMs: number,
+): boolean {
+  return (
+    snapshot.stateCorrupt !== undefined ||
+    snapshot.pendingCount >= MAX_PENDING_SUGGESTIONS ||
+    snapshot.pendingFingerprints.has(clusterId) ||
+    snapshot.suppressed.has(clusterId) ||
+    (snapshot.cooldowns[clusterId] ?? 0) > nowMs
+  )
+}
 
 type CancelReason = 'preempt' | 'disabled' | 'wall-timeout' | 'dispose'
 type ProposalResult = Awaited<ReturnType<SkillDiscoveryToolHost['submitProposal']>>
@@ -112,6 +132,9 @@ export function createSkillDiscoveryRunner(deps: SkillDiscoveryRunnerDeps): Skil
   let activeCluster: EligibleCluster | undefined
   let currentCancel: ((reason: CancelReason) => void) | undefined
   let activeCancelReason: CancelReason | undefined
+  // 步数上限/3 次同参失败/模型错误等经 observer 上报的错误闩锁:limits.ts 直接 agent.cancel
+  // 绕过 triggerCancel(不置 activeCancelReason),故用独立闩锁阻断在途并行兄弟写入。
+  let activeFatalObserverError = false
   let inFlight: Promise<void> | undefined
   const queuedClusters = new Map<string, EligibleCluster>()
 
@@ -119,23 +142,25 @@ export function createSkillDiscoveryRunner(deps: SkillDiscoveryRunnerDeps): Skil
   let completedProposal: { ok: true; suggestionId: string } | undefined
   let proposalInFlight: Promise<ProposalResult> | undefined
 
+  // 上游 dispatchToolBody 会等已启动工具体收尾、whenIdle 在工具体 quiescence 后才 resolve,
+  // 因此抢占/超时后进入 finally 之前的窗口内 activeCluster 仍等于本簇;必须要求
+  // activeCancelReason === undefined 且无致命观察器闩锁才允许落盘提案或模型冷却。
   const canToolWriteNow = (cluster: EligibleCluster): boolean =>
     !disposed &&
     deps.isEnabled() &&
     activeCluster === cluster &&
-    activeCancelReason !== 'disabled' &&
-    activeCancelReason !== 'dispose'
+    activeCancelReason === undefined &&
+    !activeFatalObserverError
 
   const runOne = async (cluster: EligibleCluster): Promise<void> => {
     if (disposed || !deps.isEnabled()) return
-    const settings = deps.readSettings()
-    const nowMs = now()
-    if (!deps.suggestionStore.hasDailyQuota(nowMs)) return
-
-    const modelId = selectDiscoveryModel(cluster, settings)
-    if (!modelId) return // 信任域不满足或公网关闭:跳过且绝不扣日配额、绝不写冷却
+    // 廉价的同步预筛(日配额已满 / 信任域无可用模型)放在首个 await 之前:这两类跳过同步完成、零 fs 读取,
+    // 避免无谓的快照异步窗口;跨预准入快照与 createAgent 窗口后的资格仍由下方复核兜底。
+    if (!deps.suggestionStore.hasDailyQuota(now())) return
+    if (!selectDiscoveryModel(cluster, deps.readSettings())) return
 
     const discoveryRoot = neutralSkillDiscoveryRootPath(deps.profileDir)
+    const sessionLogDir = join(deps.dshHome, 'sessions', discoveryProjectKey(discoveryRoot))
     let cancelReason: CancelReason | undefined
     let admitted = false
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -152,21 +177,39 @@ export function createSkillDiscoveryRunner(deps: SkillDiscoveryRunnerDeps): Skil
       }
     }
 
-    const admit = deps.scheduler.admitSkillDiscovery({
-      sessionId: SKILL_DISCOVERY_SESSION_ID,
-      root: discoveryRoot,
-      onPreempt: () => triggerCancel('preempt'),
-    })
-    if (admit.kind !== 'start') return // 调度 skip:绝不扣日配额、绝不写冷却
-    admitted = true
-    activeCluster = cluster
+    // 在首个 await 之前同步挂接本批取消句柄并复位批次写入闩锁(单槽 inFlight 保证上一批 finally 已清完):
+    // 预准入 readEligibilitySnapshot 的 await 窗口内 cancelActive / dispose 同样 latch cancelReason,
+    // 并由窗口后的复核拦截准入与配额。批次内不复位 cancelReason,只有 finally 统一清理。
     activeCancelReason = undefined
+    activeFatalObserverError = false
+    currentCancel = triggerCancel
     completedProposal = undefined
     proposalInFlight = undefined
-    currentCancel = triggerCancel
 
-    const sessionLogDir = join(deps.dshHome, 'sessions', discoveryProjectKey(discoveryRoot))
     try {
+      // 出队后、调度准入前先重读 store 过滤态:排队期间可能已因上一批落卡满 10、冷却、抑制、
+      // pendingFingerprint 或 stateCorrupt 而不再合格。此处直接 return(不抛错):
+      // 0 配额、0 冷却、0 noteTransientFailure、0 调度名额占用与释放,保留退避原状等待 queue-cleared 重评。
+      const preAdmitSnapshot = await deps.suggestionStore.readEligibilitySnapshot()
+      if (disposed || !deps.isEnabled() || cancelReason !== undefined) return
+      if (isClusterStoreIneligible(preAdmitSnapshot, cluster.clusterId, now())) return
+
+      const settings = deps.readSettings()
+      const nowMs = now()
+      if (!deps.suggestionStore.hasDailyQuota(nowMs)) return
+
+      const modelId = selectDiscoveryModel(cluster, settings)
+      if (!modelId) return // 信任域不满足或公网关闭:跳过且绝不扣日配额、绝不写冷却
+
+      const admit = deps.scheduler.admitSkillDiscovery({
+        sessionId: SKILL_DISCOVERY_SESSION_ID,
+        root: discoveryRoot,
+        onPreempt: () => triggerCancel('preempt'),
+      })
+      if (admit.kind !== 'start') return // 调度 skip:绝不扣日配额、绝不写冷却
+      admitted = true
+      activeCluster = cluster
+
       await mkdir(discoveryRoot, { recursive: true, mode: 0o700 })
       await rm(sessionLogDir, { recursive: true, force: true })
 
@@ -182,6 +225,11 @@ export function createSkillDiscoveryRunner(deps: SkillDiscoveryRunnerDeps): Skil
       disposeActivity = registerSkillDiscoveryActivity(SKILL_DISCOVERY_SESSION_ID, {
         noteError: (message) => {
           firstError ??= message
+          // limits.ts 第 5 步拒绝(skill-discovery-step-limit)与 3 次同参失败 stop、bridge agent/error
+          // 都会直接通知 observer(其中 limits.ts 直接 agent.cancel,不经过 runner triggerCancel)。
+          // 一旦闩锁,本轮后续提案/skip 一律不再落盘(含已在途的并行兄弟调用),但 firstError 仍按
+          // 原口径参与退避结算:步数上限/模型错误照记 5 分钟 transient 退避供到期重评。
+          activeFatalObserverError = true
         },
       })
 
@@ -202,7 +250,12 @@ export function createSkillDiscoveryRunner(deps: SkillDiscoveryRunnerDeps): Skil
 
       // 真正发起模型推理前做最后一次门控检查;仅此刻扣减日配额(启动前放弃不扣,
       // 发起后即使模型返回 skip 仍计 1 次,严守单日 ≤5 次硬预算)。
+      // createAgent 是较长异步窗口,扣配额前再复核一次 store 资格(抑制/冷却/满队列/损坏),
+      // 检查与 consumeDailyQuota 之间零 await。
       if (disposed || !deps.isEnabled() || cancelReason !== undefined) return
+      const preQuotaSnapshot = await deps.suggestionStore.readEligibilitySnapshot()
+      if (disposed || !deps.isEnabled() || cancelReason !== undefined) return
+      if (isClusterStoreIneligible(preQuotaSnapshot, cluster.clusterId, now())) return
       await deps.suggestionStore.consumeDailyQuota(now())
       // consumeDailyQuota 含异步写盘窗口;窗口内若被取消/关闭/退场,绝不发起 followup。
       if (disposed || !deps.isEnabled() || cancelReason !== undefined) return
@@ -252,11 +305,12 @@ export function createSkillDiscoveryRunner(deps: SkillDiscoveryRunnerDeps): Skil
       } catch {
         // 注销观察器失败不中断后续清理。
       }
-      // 先退役 activeCluster:handle.dispose 等待期间晚到的工具调用读不到簇,也写不了提案或冷却。
+      // 先退役 activeCluster 并解除本批取消句柄:handle.dispose 等待期间晚到的工具调用读不到簇,也写不了提案或冷却。
       if (activeCluster === cluster) activeCluster = undefined
       if (currentCancel === triggerCancel) {
         currentCancel = undefined
         activeCancelReason = undefined
+        activeFatalObserverError = false
       }
       completedProposal = undefined
       if (handle) {
@@ -376,8 +430,33 @@ export function createSkillDiscoveryRunner(deps: SkillDiscoveryRunnerDeps): Skil
             sampleTitles: [...cluster.sampleTitles],
           },
         }
-        await deps.suggestionStore.putProposal(record)
-        if (activeCluster === cluster) completedProposal = { ok: true, suggestionId: record.suggestionId }
+        try {
+          await deps.suggestionStore.putProposal(record)
+        } catch (error) {
+          if ((error as { code?: unknown } | null)?.code === 'queue-full') {
+            // 暂存队列恰在本次写入前被填满(预准入/扣配额复核之后的并发兜底):干净结束本轮,
+            // 不抛工具错误让模型重试烧步数或触发 limits.ts 3 次同参失败停止,也不发变更通知、
+            // 不写持久冷却、不记 5 分钟 transient 退避。由 emitTool 走正常 concludeTurn 收尾;
+            // 若此写盘窗口内已发生取消/关闭,则仍按已结束批次丢弃,不 conclude 已取消回合。
+            if (!canToolWriteNow(cluster)) {
+              return {
+                ok: false,
+                fieldErrors: [{ field: 'form', message: '自动技能发现已关闭或模式簇已结束，本次判定已丢弃' }],
+              }
+            }
+            return { ok: true, suggestionId: record.suggestionId }
+          }
+          throw error
+        }
+        // putProposal 异步写盘窗口内若发生抢占/超时/关闭/错误闩锁或批次退役:
+        // 不缓存成功结果、不发 onSuggestionsChanged,也不让已取消回合 concludeTurn。
+        if (!canToolWriteNow(cluster)) {
+          return {
+            ok: false,
+            fieldErrors: [{ field: 'form', message: '自动技能发现已关闭或模式簇已结束，本次判定已丢弃' }],
+          }
+        }
+        completedProposal = { ok: true, suggestionId: record.suggestionId }
         deps.onSuggestionsChanged()
         return { ok: true, suggestionId: record.suggestionId }
       })()
