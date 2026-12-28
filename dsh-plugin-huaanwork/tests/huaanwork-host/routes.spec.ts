@@ -39,6 +39,7 @@ const ALL_METHODS = [
   'auth.status', 'auth.register', 'auth.login', 'auth.logout', 'auth.changePassword',
   'plugin.add', 'plugin.remove', 'plugin.list',
   'skill.centerList', 'skill.mineList', 'skill.invocableList', 'skill.download', 'skill.upload', 'skill.duplicate', 'skill.get', 'skill.create', 'skill.update', 'skill.remove', 'skill.importPreview', 'skill.import', 'skill.setEnabled',
+  'skillSuggestion.list', 'skillSuggestion.accept', 'skillSuggestion.dismiss', 'skillSuggestion.suppress', 'skillSuggestion.clearPending', 'skillSuggestion.resetFilters', 'skillSuggestion.openOsPermissions', 'skillSuggestion.ackOsDisclosure',
   'agent.list', 'agent.get', 'agent.refresh', 'agent.setEnabled', 'agent.addEndpoint', 'agent.removeEndpoint',
   'agent.packageList', 'agent.packageDetail', 'agent.packageSetEnabled', 'agent.invocableList',
   'agent.packagePublish', 'agent.packagePublishStatus', 'agent.packageRequestDelist', 'agent.packageInstall', 'agent.packageUpdate', 'agent.packageRemove', 'agent.packageRefresh',
@@ -54,10 +55,10 @@ const ALL_METHODS = [
 ]
 
 describe('ROUTE_TABLE registry', () => {
-  test('110 个方法全部登记,无遗漏无重复', () => {
+  test('118 个方法全部登记,无遗漏无重复', () => {
     expect(ROUTE_TABLE.map((r) => r.method).sort()).toEqual([...ALL_METHODS].sort())
     expect(new Set(ROUTE_TABLE.map((r) => routeKey(r.http, r.path))).size).toBe(ROUTE_TABLE.length)
-    expect(ROUTE_TABLE).toHaveLength(110)
+    expect(ROUTE_TABLE).toHaveLength(118)
   })
 
   test('automation.stop 登记为 POST /huaanwork/automation/stop 并校验 params.id', async () => {
@@ -128,7 +129,7 @@ describe('ROUTE_TABLE registry', () => {
     }
   })
 
-  test('除已实现的 110 个方法外其余 0 个方法均返回 501', async () => {
+  test('除已实现的 118 个方法外其余 0 个方法均返回 501', async () => {
     const implemented = new Set([
       'status.get',
       'settings.get',
@@ -251,8 +252,17 @@ describe('ROUTE_TABLE registry', () => {
       'knowledge.testEmbedding',
       'session.knowledge.get',
       'session.knowledge.set',
+      // 自动技能发现候选暂存与 OS 观察门控 ×8
+      'skillSuggestion.list',
+      'skillSuggestion.accept',
+      'skillSuggestion.dismiss',
+      'skillSuggestion.suppress',
+      'skillSuggestion.clearPending',
+      'skillSuggestion.resetFilters',
+      'skillSuggestion.openOsPermissions',
+      'skillSuggestion.ackOsDisclosure',
     ])
-    expect(implemented).toHaveLength(110)
+    expect(implemented).toHaveLength(118)
     let notImplementedCount = 0
     for (const route of ROUTE_TABLE) {
       if (implemented.has(route.method)) continue

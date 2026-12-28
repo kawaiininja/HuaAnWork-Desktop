@@ -1451,8 +1451,8 @@ describe('events and phases', () => {
     expect(harness.host.phases.has('kb1')).toBe(false)
   })
 
-  it('registers the 18 knowledge routes and leaves ROUTE_TABLE at 110', () => {
-    expect(ROUTE_TABLE).toHaveLength(110)
+  it('registers the 18 knowledge routes and leaves ROUTE_TABLE at 118', () => {
+    expect(ROUTE_TABLE).toHaveLength(118)
   })
 })
 

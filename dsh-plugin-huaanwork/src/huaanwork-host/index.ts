@@ -2,7 +2,13 @@ import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-host-webserver'
-import { narrowArtifactNativeCapability, narrowKnowledgeNativeCapability, type ConfirmedRestartRuntime, type SystemResumeRuntime } from '../host-runtime-bridge.ts'
+import {
+  narrowArtifactNativeCapability,
+  narrowKnowledgeNativeCapability,
+  type ConfirmedRestartRuntime,
+  type OsObserverRuntime,
+  type SystemResumeRuntime,
+} from '../host-runtime-bridge.ts'
 import { sweepLegacyChatAutoSessions } from './automation-sweep.ts'
 import { createHuaanworkEventHub, HUAANWORK_EVENTS_PATH } from './events.ts'
 import { installHuaanworkHolders } from './holders.ts'
@@ -27,6 +33,9 @@ import {
   setAgentsDirectory,
   setReevaluateDueAutomations,
   setReevaluateKbOrganize,
+  setReevaluateSkillDiscovery,
+  setSessionDiscoveryCleaner,
+  setSessionDiscoveryTurnObserver,
   setSessionKnowledgeCleaner,
   setSessionCitationTombstoneRetirer,
   setSessionKnowledgeWriter,
@@ -49,7 +58,7 @@ import {
 } from './agent-package/catalog-client.ts'
 import { createAgentPackageRuntimeRegistry, stopAllAgentPackageProcesses } from './agent-package/runtime.ts'
 import { createSkillCreationHost, setSkillCreationHost } from './skill-creation.ts'
-import { readHuaanworkSettingsSync } from './settings.ts'
+import { readHuaanworkSettingsSync, writeHuaanworkSettings } from './settings.ts'
 import { configureSkillCatalog } from './skill-catalog-client.ts'
 import { listProjects, listTasks, runsDir } from './stores.ts'
 import { clearPendingWorkspaceRoot, neutralAutomationsBaseDir, neutralKnowledgeBaseDir, neutralSessionsBaseDir, neutralSkillDiscoveryRootPath, neutralWorkspaceRoot } from './workspace-state.ts'
@@ -82,6 +91,15 @@ import {
   registerExpertTeamDispatchTool,
 } from '../huaanwork-guardrails/expert-team-dispatch.ts'
 import { registerSkillCreationTools } from '../huaanwork-guardrails/skill-creation-tools.ts'
+import { getBundledSkill } from '../huaanwork-guardrails/skills.ts'
+import { registerSkillDiscoveryTools } from '../huaanwork-guardrails/skill-discovery-tools.ts'
+import type { SkillDiscoveryTurnActivityEvent } from './skill-discovery/activity.ts'
+import {
+  createSkillDiscoveryHost,
+  getSkillDiscoveryHost,
+  resolveSessionEndpointTier,
+  setSkillDiscoveryHost,
+} from './skill-discovery/host.ts'
 
 export const name = 'huaanwork-host'
 export const inject = ['webServer', 'agents', 'subagents', 'desktopRuntime']
@@ -477,6 +495,57 @@ export async function apply(ctx: Context, config: HuaanworkHostConfig): Promise<
       }
     }
   }, 'huaanwork: knowledge host')
+
+  // 自动技能发现门面：顶层独立 effect（紧随知识库，不在 tools 子插件内，也不捕获 tools 服务）。
+  // OS 观察桥接显式取 ctx.desktopRuntime（局部 `runtime` 是 AutomationRuntime，绝不能传作 OS runtime）；
+  // 工具注册放在下方 inject:['tools'] 子插件中，执行时经 getSkillDiscoveryHost() 活 getter 取当前实例。
+  ctx.effect(() => {
+    const desktopRuntime = ctx.desktopRuntime as OsObserverRuntime | undefined
+    const discoveryHost = createSkillDiscoveryHost({
+      profileDir: config.profileDir,
+      dshHome: config.dshHome,
+      scheduler: ctx.huaanworkTurnScheduler,
+      sessionRoots: ctx.huaanworkSessionRoots,
+      sessionToolAllow: ctx.huaanworkSessionToolAllow,
+      sessionModels: ctx.huaanworkSessionModels,
+      attachments: ctx.huaanworkAttachments,
+      ownsChildRun: (id) => ctx.huaanworkSubagentRuns.ownsChild(id),
+      isUnattended: (id) => ctx.huaanworkUnattended.has(id),
+      createAgent: (options) => ctx.agents.create(options),
+      releaseSlot: (sessionId) =>
+        releaseAndDrain(routeCtx.runtimeCtx ?? (ctx as unknown as SessionRuntimeContext), routeCtx, sessionId),
+      readSettings: () => readHuaanworkSettingsSync(config.profileDir),
+      writeDisclosureAcked: async (dir) => {
+        await writeHuaanworkSettings(dir, { os_observer_disclosure_acked: true })
+      },
+      readMetaSkillBody: () => getBundledSkill('skill-discovery')?.content ?? '',
+      resolveEndpointTier: (sessionId) =>
+        resolveSessionEndpointTier(ctx.huaanworkSessionModels, readHuaanworkSettingsSync(config.profileDir), sessionId),
+      ...(desktopRuntime ? { osObserverRuntime: desktopRuntime } : {}),
+      emit: (event) => routeCtx.emit(event),
+    })
+    const unregisterDiscoveryHost = setSkillDiscoveryHost(discoveryHost)
+    const onTurnActivity = (event: SkillDiscoveryTurnActivityEvent) => discoveryHost.collector.handleTurnActivity(event)
+    ctx.huaanworkOnTurnActivity = onTurnActivity
+    const disposeTurnObserver = setSessionDiscoveryTurnObserver((input) => discoveryHost.collector.onTurnStart(input))
+    const disposeCleaner = setSessionDiscoveryCleaner((sessionId) => discoveryHost.collector.onSessionRemoved(sessionId))
+    setReevaluateSkillDiscovery(() => {
+      void discoveryHost.collector.triggerReevaluation('queue-drained')
+    })
+    void discoveryHost.start().catch((cause: unknown) => {
+      routeCtx.logger(
+        `[skill-discovery] host start failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+      )
+    })
+    return async () => {
+      setReevaluateSkillDiscovery(undefined)
+      disposeCleaner()
+      disposeTurnObserver()
+      if (ctx.huaanworkOnTurnActivity === onTurnActivity) ctx.huaanworkOnTurnActivity = undefined
+      unregisterDiscoveryHost()
+      await discoveryHost.dispose()
+    }
+  }, 'huaanwork: skill discovery')
   // 智能体目录真实接线(Task 10):fetch 公用机目录 + 本地 endpoints,存储根 = profileDir;
   // 目录快照同步进 huaanworkAgentCatalog holder(agent-invoke 的 @agent 分发消费)。
   // P1 修复(2026-10-14,A4-1 证据 §二):目录变更时同步重注册 call_host_tool,
@@ -684,6 +753,12 @@ export async function apply(ctx: Context, config: HuaanworkHostConfig): Promise<
         // M1-3 四条只读检索工具全局注册;可见性/执行权由本回合冻结集附件与 policy
         // 门禁控制,执行时同样经 getKnowledgeHost() 取当前宿主(不捕获 effect 局部实例)。
         const unregisterKnowledgeQueryTools = registerKnowledgeQueryTools(toolCtx)
+        // 自动技能发现后台单槽的两个宿主工具：全局注册，可见性与执行权由会话附件 + policy 白名单锁定，
+        // 执行时经 getSkillDiscoveryHost() 取当前宿主（不捕获 effect 局部实例，对齐 registerKnowledgeOrgTools）。
+        const unregisterSkillDiscoveryTools = registerSkillDiscoveryTools(
+          toolCtx,
+          () => getSkillDiscoveryHost()?.toolHost,
+        )
         syncHostToolDescription = () => {
           unregister?.()
           unregister = registerCallHostTool(toolCtx, agentsHost.snapshotForRuntime())
@@ -691,6 +766,7 @@ export async function apply(ctx: Context, config: HuaanworkHostConfig): Promise<
         return () => {
           // 先注销知识库检索工具:它们执行时读 knowledge host,不得晚于宿主退出。
           unregisterKnowledgeQueryTools()
+          unregisterSkillDiscoveryTools()
           // 再注销知识库整理工具:knowledge effect 随后才 dispose host,工具不得晚于宿主退出。
           unregisterKnowledgeOrgTools()
           // 再注销团长派工工具:随后的团队取消期间不得再有新的工具调用进入。

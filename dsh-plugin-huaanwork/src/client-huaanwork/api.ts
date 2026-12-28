@@ -22,7 +22,7 @@ const INTERACTIVE_METHODS = new Set(['artifact.download'])
 
 const DIRECTORY_PICKER_PATH = '/_dsh/desktop/pick-directory'
 
-// —— 109 方法 → route 映射(与 huaanwork-host/routes.ts 的 ROUTE_TABLE 互为唯一事实源)——
+// —— 118 方法 → route 映射(与 huaanwork-host/routes.ts 的 ROUTE_TABLE 互为唯一事实源)——
 // Task 4 的 GET route 均不取 query 参数,故 path 为常量;写类 route body 透传 params。
 // Task 10 起 GET 类 route 定义 query contract:params 对象的键值编码为 query string
 // (undefined 值跳过;空对象 → 无 query,path 不变)。服务端 routes.ts 同名参数直读。
@@ -137,6 +137,16 @@ export const ROUTES: Record<string, RouteDef> = {
   'skill.importPreview': post('/huaanwork/skill/importPreview'),
   'skill.import': post('/huaanwork/skill/import'),
   'skill.setEnabled': post('/huaanwork/skill/setEnabled'),
+
+  // skillSuggestion（自动技能发现，第 111–118 条）
+  'skillSuggestion.list': get('/huaanwork/skill-suggestion/list'),
+  'skillSuggestion.accept': post('/huaanwork/skill-suggestion/accept'),
+  'skillSuggestion.dismiss': post('/huaanwork/skill-suggestion/dismiss'),
+  'skillSuggestion.suppress': post('/huaanwork/skill-suggestion/suppress'),
+  'skillSuggestion.clearPending': post('/huaanwork/skill-suggestion/clear-pending'),
+  'skillSuggestion.resetFilters': post('/huaanwork/skill-suggestion/reset-filters'),
+  'skillSuggestion.openOsPermissions': post('/huaanwork/skill-suggestion/open-os-permissions'),
+  'skillSuggestion.ackOsDisclosure': post('/huaanwork/skill-suggestion/ack-os-disclosure'),
 
   // agent
   'agent.list': get('/huaanwork/agent/list'),

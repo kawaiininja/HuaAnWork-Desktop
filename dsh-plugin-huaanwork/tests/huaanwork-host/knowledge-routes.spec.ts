@@ -1,6 +1,6 @@
 /**
  * M1-3 Task 5：知识库表内路由、五项后端能力与实时推送（M2-3 Task 4 增补第 18 条
- * `knowledge.testEmbedding`，表内路由共 18 条、ROUTE_TABLE 110 条）。
+ * `knowledge.testEmbedding`，表内路由共 18 条、ROUTE_TABLE 118 条）。
  *
  * 规格依据：`docs/superpowers/specs/2026-11-24-knowledge-base-design.md` §7.1 / §8.3 / §9.3。
  *
@@ -1337,8 +1337,8 @@ function settingsWithBaseUrl(baseUrl: string): Record<string, unknown> {
 }
 
 describe('knowledge.retrySkipped route contract and host close-out (M2-2 Task 6)', () => {
-  it('keeps knowledge.retrySkipped registered (ROUTE_TABLE now 110) and maps rejection codes', async () => {
-    expect(ROUTE_TABLE).toHaveLength(110)
+  it('keeps knowledge.retrySkipped registered (ROUTE_TABLE now 118) and maps rejection codes', async () => {
+    expect(ROUTE_TABLE).toHaveLength(118)
     const route = ROUTE_TABLE.find(entry => entry.method === 'knowledge.retrySkipped')
     expect(route).toBeDefined()
     expect(route).toMatchObject({ http: 'POST', path: '/huaanwork/knowledge/retrySkipped' })
@@ -1834,7 +1834,7 @@ async function startEmbeddingStubServer(opts: {
 
 describe('knowledge.testEmbedding route contract and wire mapping (M2-3 Task 4)', () => {
   it('registers the 110th route and serves the success wire keys {ok,dims,latencyMs} without writing settings', async () => {
-    expect(ROUTE_TABLE).toHaveLength(110)
+    expect(ROUTE_TABLE).toHaveLength(118)
     const route = ROUTE_TABLE.find(entry => entry.method === 'knowledge.testEmbedding')
     expect(route).toMatchObject({ http: 'POST', path: '/huaanwork/knowledge/testEmbedding' })
     const stub = await startEmbeddingStubServer()
@@ -1866,7 +1866,7 @@ describe('knowledge.testEmbedding route contract and wire mapping (M2-3 Task 4)'
   })
 
   it('maps failures to {ok,errorCode,error} with masking, public-network gate and no settings write', async () => {
-    expect(ROUTE_TABLE).toHaveLength(110)
+    expect(ROUTE_TABLE).toHaveLength(118)
     const route = ROUTE_TABLE.find(entry => entry.method === 'knowledge.testEmbedding')
     const stub = await startEmbeddingStubServer({ failStatus: 500 })
     const harness = await createHarness()
@@ -1913,7 +1913,7 @@ describe('knowledge.testEmbedding route contract and wire mapping (M2-3 Task 4)'
   })
 
   it('rejects malformed request bodies with 400 bad-request', async () => {
-    expect(ROUTE_TABLE).toHaveLength(110)
+    expect(ROUTE_TABLE).toHaveLength(118)
     const route = ROUTE_TABLE.find(entry => entry.method === 'knowledge.testEmbedding')
     const harness = await createHarness()
     try {

@@ -1,0 +1,384 @@
+/**
+ * 自动技能发现 Host 门面（规格 §6.4(4)、§8.1、§8.4、§10）。
+ *
+ * - 组合索引存储、候选暂存存储、后台单槽 runner 与采集 collector，向 HTTP 路由暴露 8 个方法，
+ *   并向工具层提供 `toolHost`（由 `index.ts` 的 `tools` 子插件经活 getter 消费）。
+ * - `list` 严格纯只读：只过滤过期与已提交幽灵卡，绝不删盘；同时扫描两类草稿目录与 OS 观察状态。
+ * - `accept` 凭证（`findSkillBySuggestionId`）先于 `readSuggestion` 与 `takenNames`：
+ *   - `committed`：补删残余暂存、补发一次 `skill/changed` + `skill-suggestion/changed`，返回 `alreadyCommitted`；
+ *   - `missing-dir`：返回幂等凭证失效字段错误并保留暂存（改名无效，检索键是 `suggestionId`）；
+ *   - `none`：按三分口径校验后走 `createSkillFromSuggestion` 唯一正式写盘。
+ * - 路由方法一律使用调用方传入的 `ctx.emit`（target emit）每通道只广播一次，不回落 `deps.emit` 双发。
+ * - 开关关闭立即 `runner.cancelActive('disabled')` 并同步 OS 观察器；退场先取消采集与在途槽、退订 OS 活动，
+ *   再以 ≤100 ms 有界 `Promise.race` 执行 `indexStore.flush().catch(() => undefined)` 后 `indexStore.dispose()`。
+ */
+
+import { readdir } from 'node:fs/promises'
+import { join } from 'node:path'
+
+import type { AgentHandle, CreateAgentOptions } from '@deepseek-ai/dsh-agent'
+import { isLanEndpoint } from '@huaanwork/policy/network'
+
+import type {
+  OsObserverStatus,
+  RpcEvent,
+  SkillSuggestionAcceptResult,
+  SkillSuggestionAckOsDisclosureResult,
+  SkillSuggestionClearPendingResult,
+  SkillSuggestionDismissResult,
+  SkillSuggestionListResult,
+  SkillSuggestionOpenOsPermissionsResult,
+  SkillSuggestionResetFiltersResult,
+  SkillSuggestionSuppressResult,
+} from '../../client-huaanwork/rpc-types.ts'
+import type { OsObserverRuntime } from '../../host-runtime-bridge.ts'
+import type { AttachmentMaps } from '../../huaanwork-guardrails/agent-attachments.ts'
+import {
+  validateAcceptSuggestionInput,
+  type SkillDiscoveryToolHost,
+} from '../../huaanwork-guardrails/skill-discovery-tools.ts'
+import { listBundledSkills } from '../../huaanwork-guardrails/skills.ts'
+import { parentSessionOf } from '../child-sessions.ts'
+import { resolveSessionModel } from '../session-models.ts'
+import type { AppSettings } from '../settings.ts'
+import {
+  createSkillFromSuggestion,
+  findSkillBySuggestionId,
+  listUserSkills,
+  takenNames,
+  type SkillInput,
+} from '../skills-host.ts'
+import type { TurnScheduler } from '../turn-scheduler.ts'
+import { createDiscoveryCollector, type DiscoveryCollector } from './collector.ts'
+import { createDiscoveryIndexStore } from './index-store.ts'
+import { createSkillDiscoveryRunner } from './runner.ts'
+import { createSkillSuggestionStore } from './suggestion-store.ts'
+
+export type SkillDiscoveryHost = {
+  readonly collector: DiscoveryCollector
+  readonly toolHost: SkillDiscoveryToolHost
+  start(): Promise<void>
+  list(profileDir: string): Promise<SkillSuggestionListResult>
+  accept(
+    profileDir: string,
+    suggestionId: string,
+    override: SkillInput | undefined,
+    emit: (e: RpcEvent) => void,
+  ): Promise<SkillSuggestionAcceptResult>
+  dismiss(
+    profileDir: string,
+    suggestionId: string,
+    emit: (e: RpcEvent) => void,
+  ): Promise<SkillSuggestionDismissResult>
+  suppress(
+    profileDir: string,
+    suggestionId: string,
+    emit: (e: RpcEvent) => void,
+  ): Promise<SkillSuggestionSuppressResult>
+  clearPending(profileDir: string, emit: (e: RpcEvent) => void): Promise<SkillSuggestionClearPendingResult>
+  resetFilters(profileDir: string, emit: (e: RpcEvent) => void): Promise<SkillSuggestionResetFiltersResult>
+  openOsPermissions(): Promise<SkillSuggestionOpenOsPermissionsResult>
+  ackOsDisclosure(profileDir: string): Promise<SkillSuggestionAckOsDisclosureResult>
+  onSettingsChanged(prev: AppSettings, next: AppSettings): Promise<void>
+  onDisabled(): Promise<void>
+  dispose(): Promise<void>
+}
+
+export async function listActiveDraftSessionIds(profileDir: string): Promise<string[]> {
+  const ids = new Set<string>()
+  for (const dir of [join(profileDir, 'skill-creation-drafts'), join(profileDir, 'agents', '.drafts')]) {
+    try {
+      for (const file of await readdir(dir)) {
+        if (file.endsWith('.json')) ids.add(file.slice(0, -5))
+      }
+    } catch {
+      // 目录不存在视为空。
+    }
+  }
+  return [...ids].sort()
+}
+
+export function resolveSessionEndpointTier(
+  sessionModels: Map<string, string>,
+  settings: AppSettings,
+  sessionId: string,
+): 'local-lan' | 'remote' {
+  const res = resolveSessionModel({
+    sessionId,
+    table: sessionModels,
+    models: settings.models,
+    active: { base_url: settings.base_url, model: settings.model, api_key: settings.api_key },
+    allowNetwork: true, // 只做端点归属分类，不因 allow_network=false 阻断；绑定模型被删时(!res.ok)保守归入 local-lan 防外泄
+    parentOf: parentSessionOf,
+  })
+  if (!res.ok) return 'local-lan'
+  return isLanEndpoint(res.base_url) ? 'local-lan' : 'remote'
+}
+
+let activeHost: SkillDiscoveryHost | undefined
+
+export function setSkillDiscoveryHost(host: SkillDiscoveryHost | undefined): () => void {
+  activeHost = host
+  let disposed = false
+  return () => {
+    if (disposed) return
+    disposed = true
+    if (activeHost === host) activeHost = undefined
+  }
+}
+
+export function getSkillDiscoveryHost(): SkillDiscoveryHost | undefined {
+  return activeHost
+}
+
+export function requireSkillDiscoveryHost(): SkillDiscoveryHost {
+  if (!activeHost) throw new Error('skill discovery host unavailable')
+  return activeHost
+}
+
+export function createSkillDiscoveryHost(deps: {
+  profileDir: string
+  dshHome: string
+  scheduler: TurnScheduler
+  sessionRoots: Map<string, string>
+  sessionToolAllow: Map<string, readonly string[]>
+  sessionModels: Map<string, string>
+  attachments: AttachmentMaps
+  ownsChildRun: (id: string) => boolean
+  isUnattended: (id: string) => boolean
+  createAgent: (options: CreateAgentOptions) => Promise<AgentHandle>
+  releaseSlot: (sessionId: string) => void
+  readSettings: () => AppSettings
+  writeDisclosureAcked: (profileDir: string) => Promise<void>
+  readMetaSkillBody: () => string
+  listExistingSkills?: () => Promise<ReadonlyArray<{ name: string; description: string }>>
+  resolveEndpointTier: (sessionId: string) => 'local-lan' | 'remote'
+  osObserverRuntime?: OsObserverRuntime
+  emit: (event: RpcEvent) => void
+}): SkillDiscoveryHost {
+  const indexStore = createDiscoveryIndexStore({ profileDir: deps.profileDir })
+  const suggestionStore = createSkillSuggestionStore({ profileDir: deps.profileDir })
+  const emitChanged = async (
+    sourceSessionId?: string,
+    targetEmit: (event: RpcEvent) => void = deps.emit,
+  ) => {
+    const listed = await suggestionStore.listPending()
+    const latest = listed.items[0]
+    targetEmit({
+      event: 'skill-suggestion/changed',
+      pendingCount: listed.items.length,
+      ...(latest ? { latestSuggestionId: latest.suggestionId } : {}),
+      ...(sourceSessionId ? { sourceSessionId } : {}),
+    })
+  }
+  const runner = createSkillDiscoveryRunner({
+    profileDir: deps.profileDir,
+    dshHome: deps.dshHome,
+    scheduler: deps.scheduler,
+    sessionRoots: deps.sessionRoots,
+    sessionToolAllow: deps.sessionToolAllow,
+    sessionModels: deps.sessionModels,
+    attachments: deps.attachments,
+    indexStore,
+    suggestionStore,
+    readSettings: deps.readSettings,
+    isEnabled: () => deps.readSettings().skill_discovery_enabled,
+    readMetaSkillBody: deps.readMetaSkillBody,
+    listExistingSkillNames: () => takenNames(deps.profileDir),
+    createAgent: deps.createAgent,
+    releaseSlot: deps.releaseSlot,
+    onSuggestionsChanged: () => {
+      void emitChanged()
+    },
+  })
+  const listExistingSkills =
+    deps.listExistingSkills ??
+    (async () => {
+      const user = await listUserSkills(deps.profileDir).catch(() => [])
+      const bundled = listBundledSkills()
+      return [...user, ...bundled].map((s) => ({ name: s.name, description: s.description }))
+    })
+  const collector = createDiscoveryCollector({
+    profileDir: deps.profileDir,
+    isEnabled: () => deps.readSettings().skill_discovery_enabled,
+    indexStore,
+    suggestionStore,
+    listExistingSkills,
+    isUnattended: deps.isUnattended,
+    ownsChildRun: deps.ownsChildRun,
+    resolveEndpointTier: deps.resolveEndpointTier,
+    onCandidateReady: (cluster) => runner.enqueueCluster(cluster),
+    onSuggestionsChanged: () => {
+      void emitChanged()
+    },
+  })
+
+  let unsubscribeOsActivity: (() => void) | undefined
+  const defaultOsStatus = (): OsObserverStatus => ({ platform: process.platform, state: 'unsupported' })
+  const readOsStatus = async (): Promise<OsObserverStatus> => {
+    if (typeof deps.osObserverRuntime?.getOsObserverStatus !== 'function') return defaultOsStatus()
+    return await deps.osObserverRuntime.getOsObserverStatus()
+  }
+  const syncOs = async (): Promise<OsObserverStatus> => {
+    const s = deps.readSettings()
+    if (typeof deps.osObserverRuntime?.syncOsObserverState !== 'function') return defaultOsStatus()
+    return await deps.osObserverRuntime.syncOsObserverState({
+      enabled: s.skill_discovery_enabled,
+      disclosureAcked: s.os_observer_disclosure_acked,
+    })
+  }
+
+  const onDisabled = async () => {
+    runner.cancelActive('disabled')
+    await syncOs()
+  }
+
+  return {
+    collector,
+    toolHost: runner.toolHost,
+    async start() {
+      await suggestionStore.purgeExpiredItems().catch(() => undefined)
+      await indexStore.load().catch(() => undefined)
+      if (typeof deps.osObserverRuntime?.subscribeOsActivity === 'function') {
+        unsubscribeOsActivity = deps.osObserverRuntime.subscribeOsActivity((batch) => {
+          collector.onOsActivityBatch(batch)
+        })
+      }
+      await syncOs().catch(() => undefined)
+      void collector.triggerReevaluation('startup')
+    },
+    async list(profileDir) {
+      const [pending, activeDraftSessionIds, osObserverStatus] = await Promise.all([
+        suggestionStore.listPending(),
+        listActiveDraftSessionIds(profileDir),
+        readOsStatus(),
+      ])
+      return {
+        items: pending.items,
+        enabled: deps.readSettings().skill_discovery_enabled,
+        suppressedCount: pending.suppressedCount,
+        activeDraftSessionIds,
+        osObserverStatus,
+        ...(pending.stateCorrupt ? { stateCorrupt: pending.stateCorrupt } : {}),
+      }
+    },
+    async accept(profileDir, suggestionId, override, emit) {
+      // 凭证先于暂存与 takenNames 检查（对齐 skill-creation-drafts.ts:315-324 与规格 §8.4(1)）：
+      // 覆盖顺序重复提交与写盘后删暂存前的崩溃窗口重试。
+      const existing = await findSkillBySuggestionId(profileDir, suggestionId)
+      if (existing.kind === 'committed') {
+        const residual = await suggestionStore.readSuggestion(suggestionId)
+        await suggestionStore.deleteSuggestion(suggestionId)
+        emit({ event: 'skill/changed', name: existing.name, origin: { kind: 'created' } })
+        await emitChanged(residual?.sourceSessionId, emit)
+        void collector.triggerReevaluation('queue-slot-freed')
+        return { ok: true, name: existing.name, alreadyCommitted: true }
+      }
+      if (existing.kind === 'missing-dir') {
+        return {
+          ok: false,
+          fieldErrors: [
+            {
+              field: 'form',
+              message: `该建议先前已提交为技能 ${existing.name}，但本地目录已不存在，幂等凭证失效；请先清理异常状态后重试`,
+            },
+          ],
+        }
+      }
+      const record = await suggestionStore.readSuggestion(suggestionId)
+      if (!record) return { ok: false, fieldErrors: [{ field: 'form', message: '候选不存在或已失效' }] }
+      const taken = await takenNames(profileDir)
+      const validationErrors = validateAcceptSuggestionInput(record.proposal, override, taken)
+      if (validationErrors.length > 0) return { ok: false, fieldErrors: validationErrors }
+      const input: SkillInput = override ?? {
+        name: record.proposal.name,
+        description: record.proposal.description,
+        whenToUse: record.proposal.whenToUse,
+        content: record.proposal.body,
+      }
+      const saved = await createSkillFromSuggestion(profileDir, input, suggestionId)
+      if (!saved.ok) return { ok: false, fieldErrors: saved.fieldErrors }
+      await suggestionStore.deleteSuggestion(suggestionId)
+      emit({ event: 'skill/changed', name: saved.name, origin: { kind: 'created' } })
+      await emitChanged(record.sourceSessionId, emit)
+      void collector.triggerReevaluation('queue-slot-freed')
+      return { ok: true, name: saved.name, ...(saved.alreadyCommitted ? { alreadyCommitted: true } : {}) }
+    },
+    async dismiss(_profileDir, suggestionId, emit) {
+      const removed = await suggestionStore.dismissSuggestion(suggestionId)
+      if (removed) {
+        await emitChanged(undefined, emit)
+        void collector.triggerReevaluation('queue-slot-freed')
+      }
+      return { ok: true, removed }
+    },
+    async suppress(_profileDir, suggestionId, emit) {
+      const result = await suggestionStore.suppressSuggestion(suggestionId)
+      if (result.removed) {
+        await emitChanged(undefined, emit)
+        void collector.triggerReevaluation('queue-slot-freed')
+      }
+      return { ok: true, removed: result.removed, suppressedCount: result.suppressedCount }
+    },
+    async clearPending(_profileDir, emit) {
+      const cleared = await suggestionStore.clearPending()
+      emit({ event: 'skill-suggestion/changed', pendingCount: 0 })
+      void collector.triggerReevaluation('queue-cleared')
+      return { ok: true, cleared }
+    },
+    async resetFilters(_profileDir, emit) {
+      const recoveredFromCorrupt = await suggestionStore.resetFilters()
+      await emitChanged(undefined, emit)
+      void collector.triggerReevaluation('filters-reset')
+      return { ok: true, recoveredFromCorrupt }
+    },
+    async openOsPermissions() {
+      if (typeof deps.osObserverRuntime?.openOsPermissionSettings !== 'function') {
+        return { opened: false, detail: '当前运行时不支持系统级权限设置跳转。' }
+      }
+      return await deps.osObserverRuntime.openOsPermissionSettings()
+    },
+    async ackOsDisclosure(profileDir) {
+      await deps.writeDisclosureAcked(profileDir)
+      const osObserverStatus = await syncOs()
+      return { ok: true, osObserverStatus }
+    },
+    async onSettingsChanged(prev, next) {
+      if (prev.skill_discovery_enabled && !next.skill_discovery_enabled) {
+        await onDisabled()
+        return
+      }
+      await syncOs()
+      if (next.skill_discovery_enabled) void collector.triggerReevaluation('settings-changed')
+    },
+    onDisabled,
+    async dispose() {
+      try {
+        unsubscribeOsActivity?.()
+      } catch {
+        // OS 订阅退订异常不阻断采集/执行槽清理。
+      }
+      unsubscribeOsActivity = undefined
+      collector.dispose()
+      try {
+        await runner.dispose()
+      } catch {
+        // 执行器退场异常不阻断索引 flush 与释放。
+      }
+      // Task 4 复审裁定：flush 腿先 `.catch(() => undefined)` 防拒绝逃逸中止清理，并限制在 100 ms 内完成。
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        await Promise.race([
+          indexStore.flush().catch(() => undefined),
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, 100)
+            timer.unref?.()
+          }),
+        ])
+      } finally {
+        if (timer !== undefined) clearTimeout(timer)
+        indexStore.dispose()
+      }
+    },
+  }
+}

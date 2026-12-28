@@ -73,7 +73,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-// —— 与 huaanwork-host/routes.ts ROUTE_TABLE 一一对应的期望表(110 项)——
+// —— 与 huaanwork-host/routes.ts ROUTE_TABLE 一一对应的期望表(118 项)——
 const EXPECTED_ROUTES: Record<string, { http: string; path: string }> = {
   'workspace.open': { http: 'POST', path: '/huaanwork/workspace/open' },
   'workspace.close': { http: 'POST', path: '/huaanwork/workspace/close' },
@@ -113,6 +113,14 @@ const EXPECTED_ROUTES: Record<string, { http: string; path: string }> = {
   'skill.importPreview': { http: 'POST', path: '/huaanwork/skill/importPreview' },
   'skill.import': { http: 'POST', path: '/huaanwork/skill/import' },
   'skill.setEnabled': { http: 'POST', path: '/huaanwork/skill/setEnabled' },
+  'skillSuggestion.list': { http: 'GET', path: '/huaanwork/skill-suggestion/list' },
+  'skillSuggestion.accept': { http: 'POST', path: '/huaanwork/skill-suggestion/accept' },
+  'skillSuggestion.dismiss': { http: 'POST', path: '/huaanwork/skill-suggestion/dismiss' },
+  'skillSuggestion.suppress': { http: 'POST', path: '/huaanwork/skill-suggestion/suppress' },
+  'skillSuggestion.clearPending': { http: 'POST', path: '/huaanwork/skill-suggestion/clear-pending' },
+  'skillSuggestion.resetFilters': { http: 'POST', path: '/huaanwork/skill-suggestion/reset-filters' },
+  'skillSuggestion.openOsPermissions': { http: 'POST', path: '/huaanwork/skill-suggestion/open-os-permissions' },
+  'skillSuggestion.ackOsDisclosure': { http: 'POST', path: '/huaanwork/skill-suggestion/ack-os-disclosure' },
   'agent.list': { http: 'GET', path: '/huaanwork/agent/list' },
   'agent.get': { http: 'GET', path: '/huaanwork/agent/get' },
   'agent.refresh': { http: 'POST', path: '/huaanwork/agent/refresh' },
@@ -188,8 +196,8 @@ const EXPECTED_ROUTES: Record<string, { http: string; path: string }> = {
 }
 
 describe('rpcCall 路由映射', () => {
-  test('全表 110 项与 ROUTE_TABLE 一一对应', () => {
-    expect(Object.keys(ROUTES)).toHaveLength(110)
+  test('全表 118 项与 ROUTE_TABLE 一一对应', () => {
+    expect(Object.keys(ROUTES)).toHaveLength(118)
     const actual = Object.fromEntries(
       Object.entries(ROUTES).map(([method, route]) => [method, { http: route.http, path: route.path }]),
     )

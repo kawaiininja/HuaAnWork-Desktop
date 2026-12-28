@@ -59,6 +59,8 @@ import {
 } from './skills-host.ts'
 import { inspectSkillArchive } from '@huaanwork/skill-format'
 import { parseSkillMarkdown } from '@huaanwork/skill-format/markdown'
+import { getSkillDiscoveryHost, requireSkillDiscoveryHost } from './skill-discovery/host.ts'
+import { UUID_V4_RE } from './skill-discovery/types.ts'
 import { listInvocableSkills, listSkillCenter } from './skill-center.ts'
 import { getSkillCatalogClient } from './skill-catalog-client.ts'
 import {
@@ -738,15 +740,28 @@ export const ROUTE_TABLE: readonly RouteTableEntry[] = [
     path: '/huaanwork/settings',
     handler: async (req, ctx) => {
       const paramObj = typeof req.body === 'object' && req.body !== null ? (req.body as Record<string, unknown>) : {}
+      // 写前统一读取 prev：既供 agents_host/agents_port 校验复用，也供自动技能发现判定 true→false 热取消；
+      // 若写后才读 prev，prev 与 written 相同将漏掉关闭沿。
+      const prev = await readHuaanworkSettings(ctx.profileDir)
       if ('agents_host' in paramObj || 'agents_port' in paramObj) {
-        const current = await readHuaanworkSettings(ctx.profileDir)
-        const next = mergeSettings(current, req.body)
+        const next = mergeSettings(prev, req.body)
         const fieldErrors = agentsDirectoryErrors(next)
         if (fieldErrors.length > 0) {
           throw new RouteError(400, 'validation', fieldErrors.map((e) => e.message).join('; '))
         }
       }
       const written = await writeHuaanworkSettings(ctx.profileDir, req.body)
+      // 自动技能发现热联动：开关/披露/模型/公网任一键变化时同步 OS 观察器，关闭沿立即取消在途槽，
+      // 开启/模型/公网变化触发达标簇重评。Host 缺席（测试桩/装配早期）时静默跳过。
+      if (
+        Object.prototype.hasOwnProperty.call(paramObj, 'skill_discovery_enabled')
+        || Object.prototype.hasOwnProperty.call(paramObj, 'os_observer_disclosure_acked')
+        || Object.prototype.hasOwnProperty.call(paramObj, 'models')
+        || Object.prototype.hasOwnProperty.call(paramObj, 'active_model_id')
+        || Object.prototype.hasOwnProperty.call(paramObj, 'allow_network')
+      ) {
+        await getSkillDiscoveryHost()?.onSettingsChanged(prev, written)
+      }
       // M2-2 Task 6：视觉模型 / 激活模型 / 公网开关变化会改变提取指纹或转写可用性，
       // 由 Host 统一重算统计（含 retryableSkippedDocs）并推 knowledge/changed；
       // M2-3 Task 4：`knowledge_embedding` 变化由同一入口换代补跑配置并重排补跑。
@@ -1090,6 +1105,46 @@ export const ROUTE_TABLE: readonly RouteTableEntry[] = [
       return await setSkillEnabled(ctx.profileDir, name, enabled)
     }),
   },
+
+  // 自动技能发现候选暂存与 OS 观察门控（8 条，紧邻 skill.setEnabled 之后插入）：
+  { method: 'skillSuggestion.list', http: 'GET', path: '/huaanwork/skill-suggestion/list', handler: storeRoute(async (_req, ctx) => requireSkillDiscoveryHost().list(ctx.profileDir)) },
+  {
+    method: 'skillSuggestion.accept',
+    http: 'POST',
+    path: '/huaanwork/skill-suggestion/accept',
+    handler: storeRoute(async (req, ctx) => {
+      const body = (typeof req.body === 'object' && req.body !== null ? req.body : {}) as Record<string, unknown>
+      const suggestionId = typeof body.suggestionId === 'string' ? body.suggestionId : ''
+      if (!UUID_V4_RE.test(suggestionId)) throw new RouteError(400, 'bad-request', 'invalid suggestionId')
+      return await requireSkillDiscoveryHost().accept(ctx.profileDir, suggestionId, body.override as SkillInput | undefined, ctx.emit)
+    }),
+  },
+  {
+    method: 'skillSuggestion.dismiss',
+    http: 'POST',
+    path: '/huaanwork/skill-suggestion/dismiss',
+    handler: storeRoute(async (req, ctx) => {
+      const body = (typeof req.body === 'object' && req.body !== null ? req.body : {}) as Record<string, unknown>
+      const suggestionId = typeof body.suggestionId === 'string' ? body.suggestionId : ''
+      if (!UUID_V4_RE.test(suggestionId)) throw new RouteError(400, 'bad-request', 'invalid suggestionId')
+      return await requireSkillDiscoveryHost().dismiss(ctx.profileDir, suggestionId, ctx.emit)
+    }),
+  },
+  {
+    method: 'skillSuggestion.suppress',
+    http: 'POST',
+    path: '/huaanwork/skill-suggestion/suppress',
+    handler: storeRoute(async (req, ctx) => {
+      const body = (typeof req.body === 'object' && req.body !== null ? req.body : {}) as Record<string, unknown>
+      const suggestionId = typeof body.suggestionId === 'string' ? body.suggestionId : ''
+      if (!UUID_V4_RE.test(suggestionId)) throw new RouteError(400, 'bad-request', 'invalid suggestionId')
+      return await requireSkillDiscoveryHost().suppress(ctx.profileDir, suggestionId, ctx.emit)
+    }),
+  },
+  { method: 'skillSuggestion.clearPending', http: 'POST', path: '/huaanwork/skill-suggestion/clear-pending', handler: storeRoute(async (_req, ctx) => requireSkillDiscoveryHost().clearPending(ctx.profileDir, ctx.emit)) },
+  { method: 'skillSuggestion.resetFilters', http: 'POST', path: '/huaanwork/skill-suggestion/reset-filters', handler: storeRoute(async (_req, ctx) => requireSkillDiscoveryHost().resetFilters(ctx.profileDir, ctx.emit)) },
+  { method: 'skillSuggestion.openOsPermissions', http: 'POST', path: '/huaanwork/skill-suggestion/open-os-permissions', handler: storeRoute(async () => requireSkillDiscoveryHost().openOsPermissions()) },
+  { method: 'skillSuggestion.ackOsDisclosure', http: 'POST', path: '/huaanwork/skill-suggestion/ack-os-disclosure', handler: storeRoute(async (_req, ctx) => requireSkillDiscoveryHost().ackOsDisclosure(ctx.profileDir)) },
 
   // agent
   { method: 'agent.list', http: 'GET', path: '/huaanwork/agent/list', handler: storeRoute(async () => getAgentsDirectory().list()) }, // Task 10 (文件 I/O 读智能体快照)
