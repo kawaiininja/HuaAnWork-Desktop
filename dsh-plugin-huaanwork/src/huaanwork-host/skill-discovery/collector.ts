@@ -9,7 +9,7 @@
  *   技术自保 4 项（发现槽自身、非成功/污染终态、磁盘技能/智能体草稿含损坏 JSON、显式 `/name`
  *   或 `skill` 工具命中）排除；低信号闲聊去噪。
  * - 有界内存：`MAX_TRACKED_SESSIONS = 256`（按最近活跃淘汰）、单回合 `64` 条工具事件、
- *   `session/disposed` 即时回收、`dispose()` 清理全部缓冲与定时器。
+ *   `session/disposed` 即时回收、子会话→根会话归因缓存与已删会话墓碑有界 LRU、`dispose()` 清理全部缓冲与定时器。
  * - 所有 `ObservedTaskUnit` 字段在投递 `indexStore.record` 前由纯函数预计算并脱敏；
  *   异步重评单飞合并、损坏状态 fail-closed、`dispose`/`isEnabled` 变化门控。
  */
@@ -38,6 +38,8 @@ import type { ObservedTaskUnit, OsActivityBatch, OsActivityEvent } from './types
 
 export const MAX_TRACKED_SESSIONS = 256
 export const MAX_TOOL_EVENTS_PER_TURN = 64
+export const MAX_CHILD_ROOT_CACHE = 1_024
+export const MAX_REMOVED_SESSION_TOMBSTONES = 1_024
 
 const OS_IDLE_GAP_MS = 30_000
 const OS_MAX_DURATION_MS = 5 * 60_000
@@ -227,6 +229,11 @@ export function createDiscoveryCollector(deps: DiscoveryCollectorDeps): Discover
   let reevalQueued = false
   const activeTurns = new Map<string, ActiveTurnState>()
   const lastCommittedAnchors = new Map<string, string>()
+  // 子会话 → 根会话归因缓存：父链在 subagent/end、session/disposed、releaseSessionRuntime 提前摘除后，
+  // 晚到 isChild=false 子事件仍可归回原根会话（或识别出根已被删除），不会自立根回合结算。
+  const childRootCache = new Map<string, string>()
+  // 已删除会话墓碑：阻断删除后晚到的 tool/start + turn/end: completed 重新产出轨迹；有界 LRU。
+  const removedSessionIds = new Map<string, true>()
 
   let osEvents: OsActivityEvent[] = []
   let osFoldedSteps: string[] = []
@@ -291,6 +298,36 @@ export function createDiscoveryCollector(deps: DiscoveryCollectorDeps): Discover
     }
   }
 
+  const rememberChildRoot = (sessionId: string, rootId: string): void => {
+    if (sessionId === rootId) return
+    childRootCache.delete(sessionId)
+    childRootCache.set(sessionId, rootId)
+    while (childRootCache.size > MAX_CHILD_ROOT_CACHE) {
+      const oldest = childRootCache.keys().next().value
+      if (oldest === undefined) break
+      childRootCache.delete(oldest)
+    }
+  }
+
+  const resolveAttributedRootId = (sessionId: string): string => {
+    const liveRootId = resolveRootSessionId(sessionId)
+    if (liveRootId !== sessionId) {
+      rememberChildRoot(sessionId, liveRootId)
+      return liveRootId
+    }
+    return childRootCache.get(sessionId) ?? sessionId
+  }
+
+  const rememberRemovedSession = (sessionId: string): void => {
+    removedSessionIds.delete(sessionId)
+    removedSessionIds.set(sessionId, true)
+    while (removedSessionIds.size > MAX_REMOVED_SESSION_TOMBSTONES) {
+      const oldest = removedSessionIds.keys().next().value
+      if (oldest === undefined) break
+      removedSessionIds.delete(oldest)
+    }
+  }
+
   const ensureActiveTurn = (rootId: string, timestamp: number): ActiveTurnState => {
     const existing = activeTurns.get(rootId)
     if (existing) {
@@ -325,7 +362,11 @@ export function createDiscoveryCollector(deps: DiscoveryCollectorDeps): Discover
     if (disposed || !deps.isEnabled()) return
     const sessionId = input.sessionId
     if (typeof sessionId !== 'string' || sessionId.length === 0) return
+    // 显式开启新一轮用户回合说明该会话仍可正常使用，解除其已删墓碑；无活父链时清掉陈旧子归因。
+    removedSessionIds.delete(sessionId)
     const rootId = resolveRootSessionId(sessionId)
+    if (rootId !== sessionId) rememberChildRoot(sessionId, rootId)
+    else childRootCache.delete(sessionId)
     if (isExcludedSession(rootId)) return
     if (sessionId !== rootId && isExcludedSession(sessionId)) return
     const explicitSkillName =
@@ -465,7 +506,7 @@ export function createDiscoveryCollector(deps: DiscoveryCollectorDeps): Discover
 
   const handleTurnActivity = (event: SkillDiscoveryTurnActivityEvent): void => {
     if (event.kind === 'session/disposed') {
-      const rootId = resolveRootSessionId(event.sessionId)
+      const rootId = resolveAttributedRootId(event.sessionId)
       if (rootId === event.sessionId) {
         activeTurns.delete(rootId)
         lastCommittedAnchors.delete(rootId)
@@ -473,9 +514,18 @@ export function createDiscoveryCollector(deps: DiscoveryCollectorDeps): Discover
       return
     }
     if (disposed || !deps.isEnabled()) return
-    const rootId = resolveRootSessionId(event.sessionId)
+    if (removedSessionIds.has(event.sessionId)) return
+    const rootId = resolveAttributedRootId(event.sessionId)
+    if (removedSessionIds.has(rootId)) return
     if (isExcludedSession(rootId)) return
     if (event.sessionId !== rootId && isExcludedSession(event.sessionId)) return
+
+    // tool/start 与 turn/end 共用同一子事件判据：晚到 isChild=false 子事件也不会被当成根回合结算。
+    const isChildEvent =
+      event.isChild ||
+      event.sessionId !== rootId ||
+      safeOwnsChild(event.sessionId) ||
+      parentSessionOf(event.sessionId) !== undefined
 
     if (event.kind === 'agent/error') {
       const turn = ensureActiveTurn(rootId, event.timestamp)
@@ -486,12 +536,11 @@ export function createDiscoveryCollector(deps: DiscoveryCollectorDeps): Discover
 
     if (event.kind === 'tool/start') {
       const turn = ensureActiveTurn(rootId, event.timestamp)
-      const isChildEvent =
-        event.sessionId !== rootId &&
-        (event.isChild || safeOwnsChild(event.sessionId) || parentSessionOf(event.sessionId) !== undefined)
       if (isChildEvent) {
         turn.hasChildSessions = true
-        turn.contributingChildSessionIds.add(event.sessionId)
+        if (event.sessionId !== rootId) {
+          turn.contributingChildSessionIds.add(event.sessionId)
+        }
         if (turn.promptHints.length < MAX_PROMPT_HINTS) {
           const hint = extractChildPromptHint(event.arguments)
           if (hint !== undefined && !turn.promptHints.includes(hint)) turn.promptHints.push(hint)
@@ -514,7 +563,7 @@ export function createDiscoveryCollector(deps: DiscoveryCollectorDeps): Discover
     }
 
     // event.kind === 'turn/end'
-    if (event.isChild || event.sessionId !== rootId) {
+    if (isChildEvent) {
       // 子会话异常终态只污染根回合污点，不提前结算根回合。
       if (event.reasonKind !== 'completed') {
         const turn = activeTurns.get(rootId)
@@ -664,8 +713,16 @@ export function createDiscoveryCollector(deps: DiscoveryCollectorDeps): Discover
   const onSessionRemoved = async (sessionId: string): Promise<void> => {
     if (typeof sessionId !== 'string' || sessionId.length === 0) return
     // 隐私清理不受 isEnabled 门控：关闭开关或删除会话时同样级联清除已采轨迹与受影响候选。
+    rememberRemovedSession(sessionId)
     activeTurns.delete(sessionId)
     lastCommittedAnchors.delete(sessionId)
+    // 保留 childRootCache 归因映射以便把子会话晚到事件解析回已删根墓碑，仅清理内存回合槽。
+    for (const [childId, rootId] of childRootCache) {
+      if (rootId === sessionId) {
+        activeTurns.delete(childId)
+        lastCommittedAnchors.delete(childId)
+      }
+    }
     for (const turn of activeTurns.values()) {
       turn.contributingChildSessionIds.delete(sessionId)
     }
@@ -706,6 +763,8 @@ export function createDiscoveryCollector(deps: DiscoveryCollectorDeps): Discover
       osFoldedSteps = []
       activeTurns.clear()
       lastCommittedAnchors.clear()
+      childRootCache.clear()
+      removedSessionIds.clear()
     },
   }
 }

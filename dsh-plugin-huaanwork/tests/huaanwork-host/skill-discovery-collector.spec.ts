@@ -3,7 +3,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
-import { registerChildSession, resetChildSessionRegistry } from '../../src/huaanwork-host/child-sessions.ts'
+import {
+  forgetChildSession,
+  forgetChildSessions,
+  parentSessionOf,
+  registerChildSession,
+  resetChildSessionRegistry,
+} from '../../src/huaanwork-host/child-sessions.ts'
 import { ROUTE_TABLE, type RouteContext } from '../../src/huaanwork-host/routes.ts'
 import {
   releaseSessionRuntime,
@@ -23,6 +29,8 @@ import { bindTaskSession, createProject, createTask } from '../../src/huaanwork-
 import {
   createDiscoveryCollector,
   isRetainableOsEpisode,
+  MAX_CHILD_ROOT_CACHE,
+  MAX_REMOVED_SESSION_TOMBSTONES,
   MAX_TRACKED_SESSIONS,
   type DiscoveryCollector,
   type DiscoveryCollectorDeps,
@@ -542,6 +550,198 @@ describe('child session and expert-team rollup via public APIs', () => {
   })
 })
 
+describe('post-unlink and post-removal straggler attribution (I-2)', () => {
+  test('isChild=false child tool/start + turn/end after parent-chain unlink roll into root and never self-settle', async () => {
+    const h = makeHarness({ ownsChildRun: () => false })
+    registerChildSession('unlink-root', 'unlink-child')
+    h.collector.onTurnStart({ sessionId: 'unlink-root', rawText: LONG_REQUEST, turnAnchorId: 'unlink-anchor' })
+    emitTool(h.collector, 'unlink-root', 'read', { file_path: 'root.md' }, h.clock.now, false)
+    // Observed while link is live with isChild=false: seeds cached child→root attribution via public registry.
+    emitTool(h.collector, 'unlink-child', 'grep', { pattern: 'x' }, h.clock.now, false)
+
+    // Simulate subagent/end / session/disposed unlink in skills.ts before late straggler events.
+    forgetChildSession('unlink-child')
+    expect(parentSessionOf('unlink-child')).toBeUndefined()
+
+    emitTool(h.collector, 'unlink-child', 'write', { file_path: 'late-child.md' }, h.clock.now, false)
+    emitEnd(h.collector, 'unlink-child', 'completed', h.clock.now, false)
+    // Child turn/end must neither commit a child unit nor prematurely settle root.
+    expect(h.recordMock).not.toHaveBeenCalled()
+    expect(h.units()).toEqual([])
+
+    emitEnd(h.collector, 'unlink-root', 'completed', h.clock.now, false)
+    expect(h.recordMock).toHaveBeenCalledTimes(1)
+    const unit = h.units()[0]!
+    expect(unit.sessionId).toBe('unlink-root')
+    expect(unit.hasChildSessions).toBe(true)
+    expect(new Set(unit.contributingChildSessionIds)).toEqual(new Set(['unlink-child']))
+    expect(unit.toolBackbone).toEqual(
+      expect.arrayContaining(['read:.md', 'child:search', 'child:edit:.md']),
+    )
+
+    // Straggler child pair arriving AFTER root already settled must still not create a unit.
+    emitTool(h.collector, 'unlink-child', 'edit', { file_path: 'extra.md' }, h.clock.now, false)
+    emitEnd(h.collector, 'unlink-child', 'completed', h.clock.now, false)
+    await h.indexStore.flush()
+    expect(h.recordMock).toHaveBeenCalledTimes(1)
+    const onDisk = readUnitsOnDisk(h.profileDir)
+    expect(onDisk).toHaveLength(1)
+    expect(onDisk[0]!.sessionId).toBe('unlink-root')
+  })
+
+  test('shared turn/end child predicate blocks isChild=false completion when ownsChildRun holds without parent chain', () => {
+    const h = makeHarness({
+      ownsChildRun: (id) => id === 'registry-only-child',
+    })
+    // rootId === event.sessionId here (no sessionChainOf link), isChild=false: only safeOwnsChild marks it child.
+    emitTool(h.collector, 'registry-only-child', 'read', { file_path: 'a.md' }, h.clock.now, false)
+    emitTool(h.collector, 'registry-only-child', 'edit', { file_path: 'b.md' }, h.clock.now, false)
+    emitEnd(h.collector, 'registry-only-child', 'completed', h.clock.now, false)
+    expect(h.recordMock).not.toHaveBeenCalled()
+
+    // Non-vacuous control: ordinary root with identical tools and isChild=false settles once.
+    runSimpleTurn(h, 'ordinary-nonowned-root')
+    expect(h.recordMock).toHaveBeenCalledTimes(1)
+    expect(h.units()[0]!.sessionId).toBe('ordinary-nonowned-root')
+  })
+
+  test('onSessionRemoved(rootId) tombstones late isChild=false root and unlinked-child stragglers; onTurnStart releases tombstone', async () => {
+    const h = makeHarness({ ownsChildRun: () => false })
+    registerChildSession('tomb-root', 'tomb-child')
+    runSimpleTurn(h, 'tomb-root')
+    await h.indexStore.flush()
+    expect(readUnitsOnDisk(h.profileDir)).toHaveLength(1)
+
+    // In-flight next turn with live child tool observed before links are removed.
+    h.collector.onTurnStart({ sessionId: 'tomb-root', rawText: LONG_REQUEST, turnAnchorId: 'tomb-inflight' })
+    emitTool(h.collector, 'tomb-child', 'read', { file_path: 'live.md' }, h.clock.now, false)
+
+    // Exact releaseSessionRuntime ordering: forgetChildSessions/forgetChildSession BEFORE discovery cleaner.
+    forgetChildSessions('tomb-root')
+    forgetChildSession('tomb-root')
+    expect(parentSessionOf('tomb-child')).toBeUndefined()
+    await h.collector.onSessionRemoved('tomb-root')
+    expect(readUnitsOnDisk(h.profileDir)).toEqual([])
+    h.recordMock.mockClear()
+
+    // Late post-removal stragglers from both unlinked child and removed root, all isChild=false.
+    for (const sid of ['tomb-child', 'tomb-root']) {
+      emitTool(h.collector, sid, 'write', { file_path: 'resurrect.md' }, h.clock.now, false)
+      emitEnd(h.collector, sid, 'completed', h.clock.now, false)
+      emitTool(h.collector, sid, 'edit', { file_path: 'resurrect2.md' }, h.clock.now, false)
+      emitEnd(h.collector, sid, 'completed', h.clock.now, false)
+    }
+    // Force flush so any memory-only resurrection would land on disk and be caught.
+    await h.indexStore.flush()
+    expect(h.recordMock).not.toHaveBeenCalled()
+    expect(readUnitsOnDisk(h.profileDir)).toEqual([])
+
+    // Bounded tombstone does not permanently block a genuinely restarted user turn via onTurnStart.
+    runSimpleTurn(h, 'tomb-root', '删除后同名会话重新发起一轮新的季度汇总请求验证正常恢复采集')
+    expect(h.recordMock).toHaveBeenCalledTimes(1)
+    expect(h.units()[0]!.sessionId).toBe('tomb-root')
+  })
+
+  test('releaseSessionRuntime unlinks children before cleaner yet late isChild=false child events never resurrect observations', async () => {
+    const h = makeHarness({ ownsChildRun: () => false })
+    const rtRoot = 'rt-remove-root'
+    const rtChild = 'rt-remove-child'
+    registerChildSession(rtRoot, rtChild)
+    runSimpleTurn(h, rtRoot)
+    await h.indexStore.flush()
+    expect(readUnitsOnDisk(h.profileDir)).toHaveLength(1)
+
+    h.collector.onTurnStart({ sessionId: rtRoot, rawText: LONG_REQUEST, turnAnchorId: 'rt-inflight' })
+    emitTool(h.collector, rtChild, 'read', { file_path: 'rt-live.md' }, h.clock.now, false)
+
+    const disposeCleaner = setSessionDiscoveryCleaner((id) => h.collector.onSessionRemoved(id))
+    try {
+      releaseSessionRuntime(undefined, rtRoot)
+      // Let async cleaner flush + reconcile settle; child link is already gone before cleaner ran.
+      expect(parentSessionOf(rtChild)).toBeUndefined()
+      await vi.waitFor(() => {
+        expect(readUnitsOnDisk(h.profileDir)).toEqual([])
+      })
+      h.recordMock.mockClear()
+
+      emitTool(h.collector, rtChild, 'write', { file_path: 'after-rt-remove.md' }, h.clock.now, false)
+      emitEnd(h.collector, rtChild, 'completed', h.clock.now, false)
+      emitTool(h.collector, rtRoot, 'write', { file_path: 'after-rt-root.md' }, h.clock.now, false)
+      emitEnd(h.collector, rtRoot, 'completed', h.clock.now, false)
+      await h.indexStore.flush()
+
+      expect(h.recordMock).not.toHaveBeenCalled()
+      expect(readUnitsOnDisk(h.profileDir)).toEqual([])
+    } finally {
+      disposeCleaner()
+    }
+  })
+
+  test('removed-session tombstone and child→root attribution caches are bounded and evict oldest entries', async () => {
+    expect(MAX_REMOVED_SESSION_TOMBSTONES).toBe(1_024)
+    expect(MAX_CHILD_ROOT_CACHE).toBe(1_024)
+
+    // Tombstone LRU bound: oldest tombstone evicted on overflow while newest stays active.
+    const profileDir = freshDir()
+    const realIndex = createDiscoveryIndexStore({ profileDir, now: () => Date.now() })
+    liveIndexes.push(realIndex)
+    const recordMock = vi.fn((draft: Omit<ObservedTaskUnit, 'id' | 'clusterId'>) => realIndex.record(draft))
+    const removeSession = vi.fn((_id: string) => 0)
+    const reconcile = vi.fn(async (_id: string) => 0)
+    const indexStore: DiscoveryIndexStore = { ...realIndex, record: recordMock, removeSession }
+    const deps: DiscoveryCollectorDeps = {
+      profileDir,
+      isEnabled: () => true,
+      indexStore,
+      suggestionStore: { ...createSkillSuggestionStore({ profileDir }), reconcileSessionRemoval: reconcile },
+      listExistingSkills: async () => [],
+      isUnattended: () => false,
+      ownsChildRun: () => false,
+      resolveEndpointTier: () => 'remote',
+      onCandidateReady: () => undefined,
+      onSuggestionsChanged: () => undefined,
+    }
+    const collector = createDiscoveryCollector(deps)
+    liveCollectors.push(collector)
+
+    for (let i = 0; i < MAX_REMOVED_SESSION_TOMBSTONES; i += 1) {
+      await collector.onSessionRemoved(`tomb-cap-${i}`)
+    }
+    // Oldest tombstone still present: straggler is dropped.
+    emitTool(collector, 'tomb-cap-0', 'read', { file_path: 'x.md' }, Date.now(), false)
+    emitEnd(collector, 'tomb-cap-0', 'completed', Date.now(), false)
+    expect(recordMock).not.toHaveBeenCalled()
+
+    // One more removal evicts tomb-cap-0 (LRU bound, no unbounded growth).
+    await collector.onSessionRemoved('tomb-cap-overflow')
+    emitTool(collector, 'tomb-cap-0', 'read', { file_path: 'x.md' }, Date.now(), false)
+    emitEnd(collector, 'tomb-cap-0', 'completed', Date.now(), false)
+    expect(recordMock).toHaveBeenCalledTimes(1)
+
+    // Child→root cache LRU bound: oldest cached child attribution evicted on overflow.
+    const childH = makeHarness({ ownsChildRun: () => false })
+    for (let i = 0; i <= MAX_CHILD_ROOT_CACHE; i += 1) {
+      registerChildSession('cache-cap-root', `cache-child-${i}`)
+    }
+    for (let i = 0; i <= MAX_CHILD_ROOT_CACHE; i += 1) {
+      emitTool(childH.collector, `cache-child-${i}`, 'read', { file_path: 'c.md' }, childH.clock.now, false)
+    }
+    forgetChildSessions('cache-cap-root')
+    childH.recordMock.mockClear()
+
+    // Newest child (index 1024) still resolves to original root: never self-settles.
+    emitTool(childH.collector, `cache-child-${MAX_CHILD_ROOT_CACHE}`, 'read', { file_path: 'new.md' }, childH.clock.now, false)
+    emitEnd(childH.collector, `cache-child-${MAX_CHILD_ROOT_CACHE}`, 'completed', childH.clock.now, false)
+    expect(childH.recordMock).not.toHaveBeenCalled()
+
+    // Oldest child (index 0) was evicted from bounded cache after link unlink: no longer attributed to root.
+    emitTool(childH.collector, 'cache-child-0', 'read', { file_path: 'old.md' }, childH.clock.now, false)
+    emitEnd(childH.collector, 'cache-child-0', 'completed', childH.clock.now, false)
+    expect(childH.recordMock).toHaveBeenCalledTimes(1)
+    expect(childH.units()[0]!.sessionId).toBe('cache-child-0')
+  })
+})
+
 describe('bounded memory and low-signal denoising', () => {
   test('MAX_TRACKED_SESSIONS is 256 and evicts the least-recently-active session on overflow', () => {
     expect(MAX_TRACKED_SESSIONS).toBe(256)
@@ -867,10 +1067,30 @@ describe('session removal cascade', () => {
 
     // Cascade works even when feature is currently disabled (privacy cleanup is not gated by isEnabled).
     runSimpleTurn(h, 'disabled-cleanup-root')
-    // Recording was enabled above; now flip isEnabled to false.
+    await h.indexStore.flush()
+    const beforeDisabledRemoval = readUnitsOnDisk(h.profileDir)
+    expect(beforeDisabledRemoval).toHaveLength(1)
+    expect(beforeDisabledRemoval[0]!.sessionId).toBe('disabled-cleanup-root')
+    await h.suggestionStore.putProposal(
+      makeSuggestionRecord(CLEANUP_UUID_1, 'disabled-cleanup-root', ['disabled-cleanup-root'], 'fp-disabled-cleanup'),
+    )
+    expect(await h.suggestionStore.readSuggestion(CLEANUP_UUID_1)).toBeDefined()
+    const changedBeforeDisabled = h.changedMock.mock.calls.length
+    expect(changedBeforeDisabled).toBe(2)
+    h.removeSessionMock.mockClear()
+    h.reconcileMock.mockClear()
+
+    // Recording and seeding happened while enabled above; now flip isEnabled to false.
     Object.assign(h.deps, { isEnabled: () => false })
     await h.collector.onSessionRemoved('disabled-cleanup-root')
+    // Read disk WITHOUT calling flush() first: immediate removal flush must have landed.
     expect(readUnitsOnDisk(h.profileDir)).toEqual([])
+    expect(await h.suggestionStore.readSuggestion(CLEANUP_UUID_1)).toBeUndefined()
+    expect(h.removeSessionMock).toHaveBeenCalledTimes(1)
+    expect(h.removeSessionMock).toHaveBeenCalledWith('disabled-cleanup-root')
+    expect(h.reconcileMock).toHaveBeenCalledTimes(1)
+    expect(h.reconcileMock).toHaveBeenCalledWith('disabled-cleanup-root')
+    expect(h.changedMock).toHaveBeenCalledTimes(changedBeforeDisabled + 1)
   })
 })
 
