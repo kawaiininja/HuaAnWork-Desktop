@@ -1,6 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { pickDirectory, rpcCall } from "./api.ts";
+import PluginConfirmDialog from "./PluginConfirmDialog.tsx";
+import SkillEditorModal from "./SkillEditorModal.tsx";
+import SkillSuggestionCard from "./SkillSuggestionCard.tsx";
+import type { ModelSettingsPayload } from "./Settings.tsx";
 import {
   RESERVED_SKILL_NAMES,
   SKILL_TABS,
@@ -15,15 +19,26 @@ import {
   tabLabel,
   uploadActionLabel,
   validateDuplicateName,
-  validateSkillForm,
   type CenterSkillInfo,
   type LocalSkillInfo,
   type SkillDetail,
-  type SkillFormValues,
   type SkillImportPreview,
   type SkillTab,
   type SkillWriteResult,
 } from "./logic/skillsLogic.ts";
+import type {
+  OsObserverState,
+  OsObserverStatus,
+  SkillSuggestionAcceptResult,
+  SkillSuggestionAckOsDisclosureResult,
+  SkillSuggestionClearPendingResult,
+  SkillSuggestionDismissResult,
+  SkillSuggestionItem,
+  SkillSuggestionListResult,
+  SkillSuggestionOpenOsPermissionsResult,
+  SkillSuggestionResetFiltersResult,
+  SkillSuggestionSuppressResult,
+} from "./rpc-types.ts";
 
 type Modal =
   | { kind: "view"; skill: SkillDetail }
@@ -34,12 +49,52 @@ type Modal =
   | { kind: "import-confirm"; path: string; preview: Extract<SkillImportPreview, { ok: true }>["preview"] }
   | { kind: "duplicate"; skill: LocalSkillInfo };
 
+const OS_OBSERVER_STATES: readonly OsObserverState[] = [
+  "active",
+  "permission-required",
+  "disclosure-required",
+  "degraded",
+  "disabled",
+  "unsupported",
+];
+
+function isOsObserverStatus(value: unknown): value is OsObserverStatus {
+  if (!value || typeof value !== "object") return false;
+  const state = (value as { state?: unknown }).state;
+  return typeof state === "string" && OS_OBSERVER_STATES.includes(state as OsObserverState);
+}
+
+function osObserverStatusText(status: OsObserverStatus | undefined): string {
+  if (!status) return "系统级操作监测：状态暂不可用（应用内主会话与子会话监测不受影响）";
+  switch (status.state) {
+    case "active":
+      return "系统级操作监测运行中（字符脱盲，轨迹仅存本机）";
+    case "permission-required":
+      return "系统级操作监测待授权：当前仅运行应用内监测，授权后自动开启";
+    case "disclosure-required":
+      return "系统级操作监测待首次披露确认：当前仅运行应用内监测";
+    case "degraded":
+      return "系统级操作监测已降级：已回退为仅应用内监测";
+    case "disabled":
+      return "系统级操作监测未开启：应用内监测按上方开关运行";
+    case "unsupported":
+      return "当前平台不支持系统级操作监测：仅运行应用内监测";
+  }
+}
+
 export default function SkillsView({
   refreshSignal = 0,
   initialTab = "center",
   onInvocableChanged,
   onStartConversationCreate,
   conversationCreateDisabled = false,
+  suggestions: authoritativeSuggestions,
+  onSuggestionSettled,
+  onSuggestionsPatch,
+  onRefreshSuggestions,
+  onOpenSuggestionSettings,
+  suggestionsUnavailable = false,
+  tabRequestSeq,
 }: {
   refreshSignal?: number;
   /** 挂载时打开的标签；“前往我的技能”用它直达“我的技能”而不是技能中心。 */
@@ -48,6 +103,15 @@ export default function SkillsView({
   onStartConversationCreate?: () => void;
   /** 宿主不可发送时禁用入口，避免切到空白标签后 send 静默早退。 */
   conversationCreateDisabled?: boolean;
+  /** App 提供的权威候选状态；未传时组件在“我的技能”按需降级调用 skillSuggestion.list。 */
+  suggestions?: SkillSuggestionListResult;
+  onSuggestionSettled?: (suggestionIds: readonly string[]) => void;
+  onSuggestionsPatch?: (patch: Partial<SkillSuggestionListResult>) => void;
+  onRefreshSuggestions?: () => Promise<void>;
+  onOpenSuggestionSettings?: () => void;
+  suggestionsUnavailable?: boolean;
+  /** App 侧栏导航请求序号：同一 initialTab 值重复导航时也按新一次显式导航落到目标页签。 */
+  tabRequestSeq?: number;
 }) {
   const [tab, setTab] = useState<SkillTab>(initialTab);
   const [centerSkills, setCenterSkills] = useState<CenterSkillInfo[]>([]);
@@ -63,6 +127,86 @@ export default function SkillsView({
   const [modalBusy, setModalBusy] = useState(false);
   const [modalError, setModalError] = useState("");
   const [modal, setModal] = useState<Modal | null>(null);
+
+  // 显式导航请求（含 initialTab 未变但 tabRequestSeq 递增的同页重复点击）同步页签；用户手动切页签不动它。
+  const lastHandledTabSeqRef = useRef(tabRequestSeq);
+  useEffect(() => {
+    if (tabRequestSeq !== undefined && lastHandledTabSeqRef.current === tabRequestSeq) return;
+    lastHandledTabSeqRef.current = tabRequestSeq;
+    setTab(initialTab);
+  }, [initialTab, tabRequestSeq]);
+
+  // —— 自动技能发现：权威 props 优先，缺失时才在 mine 页降级拉取 ——
+  const hasAuthoritativeSuggestions = authoritativeSuggestions !== undefined;
+  const [localSuggestions, setLocalSuggestions] = useState<SkillSuggestionListResult | null>(null);
+  const [overlay, setOverlay] = useState<Partial<SkillSuggestionListResult>>({});
+  const [removedIds, setRemovedIds] = useState<ReadonlySet<string>>(new Set());
+  const settledIdsRef = useRef<Set<string>>(new Set());
+  const [suggestionBusyIds, setSuggestionBusyIds] = useState<ReadonlySet<string>>(new Set());
+  const suggestionBusyRef = useRef<Set<string>>(new Set());
+  const [suggestionErrors, setSuggestionErrors] = useState<Record<string, string>>({});
+  const [conflictIds, setConflictIds] = useState<ReadonlySet<string>>(new Set());
+  const [editingSuggestion, setEditingSuggestion] = useState<{ item: SkillSuggestionItem; focusName?: boolean } | null>(null);
+  const [disclosureCollapsed, setDisclosureCollapsed] = useState(false);
+  const [clearedCorrupt, setClearedCorrupt] = useState<string | null>(null);
+  const [osActionBusy, setOsActionBusy] = useState(false);
+  const [osGuideNote, setOsGuideNote] = useState("");
+  const [discoveryToggleBusy, setDiscoveryToggleBusy] = useState(false);
+  const [filterResetBusy, setFilterResetBusy] = useState(false);
+  const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
+  const [clearBusy, setClearBusy] = useState(false);
+  const [clearError, setClearError] = useState("");
+  const [highlightedSkillName, setHighlightedSkillName] = useState<string | null>(null);
+  const skillCardRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+
+  const baseSuggestions = authoritativeSuggestions ?? localSuggestions;
+  const suggestionListEnabled = overlay.enabled ?? baseSuggestions?.enabled ?? true;
+  const suggestionSuppressedCount = overlay.suppressedCount ?? baseSuggestions?.suppressedCount ?? 0;
+  const osStatus = overlay.osObserverStatus ?? baseSuggestions?.osObserverStatus;
+  const rawStateCorrupt = baseSuggestions?.stateCorrupt;
+  const effectiveStateCorrupt = rawStateCorrupt && rawStateCorrupt !== clearedCorrupt ? rawStateCorrupt : undefined;
+  const suggestionItems = (Array.isArray(baseSuggestions?.items) ? baseSuggestions.items : []).filter(
+    (item) => item && typeof item.suggestionId === "string" && !removedIds.has(item.suggestionId),
+  );
+  const showWindowsDisclosure = osStatus?.state === "disclosure-required" && !disclosureCollapsed;
+  const showStatusBarReopenDisclosure = osStatus?.state === "disclosure-required" && disclosureCollapsed;
+
+  // 当权威/降级源追上本地覆盖值（真实宿主刷新完成）后清掉对应覆盖项，回到单一数据源展示。
+  useEffect(() => {
+    setOverlay((prev) => {
+      if (Object.keys(prev).length === 0) return prev;
+      const base = authoritativeSuggestions ?? localSuggestions;
+      if (!base) return prev;
+      const next = { ...prev };
+      let changed = false;
+      if (next.enabled !== undefined && next.enabled === base.enabled) {
+        delete next.enabled;
+        changed = true;
+      }
+      if (next.suppressedCount !== undefined && next.suppressedCount === base.suppressedCount) {
+        delete next.suppressedCount;
+        changed = true;
+      }
+      if (
+        next.osObserverStatus &&
+        base.osObserverStatus &&
+        next.osObserverStatus.state === base.osObserverStatus.state &&
+        next.osObserverStatus.platform === base.osObserverStatus.platform &&
+        next.osObserverStatus.detail === base.osObserverStatus.detail
+      ) {
+        delete next.osObserverStatus;
+        changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [authoritativeSuggestions, localSuggestions]);
+
+  useEffect(() => {
+    if (!highlightedSkillName || tab !== "mine") return;
+    if (!localSkills.some((skill) => skill.name === highlightedSkillName)) return;
+    const row = skillCardRefs.current.get(highlightedSkillName);
+    if (row && typeof row.scrollIntoView === "function") row.scrollIntoView({ block: "nearest" });
+  }, [highlightedSkillName, localSkills, tab]);
 
   const closeModal = () => {
     setModalError("");
@@ -105,6 +249,261 @@ export default function SkillsView({
     void refreshCenter();
     if (tab === "mine") void refreshMine();
   }, [tab, refreshSignal, refreshCenter, refreshMine]);
+
+  const loadLocalSuggestions = useCallback(async () => {
+    try {
+      const listed = await rpcCall<SkillSuggestionListResult>("skillSuggestion.list");
+      if (!listed || typeof listed !== "object") return;
+      const rawItems = Array.isArray(listed.items) ? listed.items : [];
+      setLocalSuggestions({
+        items: rawItems.filter((it) => it && typeof it.suggestionId === "string" && !settledIdsRef.current.has(it.suggestionId)),
+        enabled: typeof listed.enabled === "boolean" ? listed.enabled : true,
+        suppressedCount: typeof listed.suppressedCount === "number" ? listed.suppressedCount : 0,
+        activeDraftSessionIds: Array.isArray(listed.activeDraftSessionIds) ? listed.activeDraftSessionIds : [],
+        osObserverStatus: isOsObserverStatus(listed.osObserverStatus)
+          ? listed.osObserverStatus
+          : { platform: "", state: "disabled" },
+        ...(typeof listed.stateCorrupt === "string" && listed.stateCorrupt ? { stateCorrupt: listed.stateCorrupt } : {}),
+      });
+    } catch {
+      // 降级拉取失败不阻塞“我的技能”正式技能列表，常驻状态条仍保持可见。
+    }
+  }, []);
+
+  useEffect(() => {
+    if (hasAuthoritativeSuggestions || tab !== "mine") return;
+    void loadLocalSuggestions();
+  }, [hasAuthoritativeSuggestions, tab, loadLocalSuggestions]);
+
+  const refreshSuggestions = useCallback(async () => {
+    if (onRefreshSuggestions) {
+      await onRefreshSuggestions();
+      return;
+    }
+    if (!hasAuthoritativeSuggestions) await loadLocalSuggestions();
+  }, [onRefreshSuggestions, hasAuthoritativeSuggestions, loadLocalSuggestions]);
+
+  const applySuggestionPatch = (patch: Partial<SkillSuggestionListResult>) => {
+    setOverlay((prev) => ({ ...prev, ...patch }));
+    onSuggestionsPatch?.(patch);
+  };
+
+  const markSettled = (ids: readonly string[]) => {
+    if (ids.length === 0) return;
+    for (const id of ids) settledIdsRef.current.add(id);
+    setRemovedIds((prev) => {
+      const next = new Set(prev);
+      for (const id of ids) next.add(id);
+      return next;
+    });
+    onSuggestionSettled?.(ids);
+  };
+
+  const clearSuggestionItemError = (suggestionId: string) => {
+    setSuggestionErrors((prev) => {
+      if (!(suggestionId in prev)) return prev;
+      const next = { ...prev };
+      delete next[suggestionId];
+      return next;
+    });
+    setConflictIds((prev) => {
+      if (!prev.has(suggestionId)) return prev;
+      const next = new Set(prev);
+      next.delete(suggestionId);
+      return next;
+    });
+  };
+
+  const reportSuggestionFailure = (suggestionId: string, cause: unknown) => {
+    setSuggestionErrors((prev) => ({
+      ...prev,
+      [suggestionId]: cause instanceof Error ? cause.message : String(cause),
+    }));
+  };
+
+  const showSuggestionFieldErrors = (
+    suggestionId: string,
+    fieldErrors: readonly { field: string; message: string }[] | undefined,
+  ) => {
+    const list = Array.isArray(fieldErrors) ? fieldErrors : [];
+    setSuggestionErrors((prev) => ({
+      ...prev,
+      [suggestionId]: list.map((e) => e.message).filter(Boolean).join("；") || "保存失败，请稍后重试",
+    }));
+    if (list.some((e) => e.field === "name")) setConflictIds((prev) => new Set(prev).add(suggestionId));
+  };
+
+  const runSuggestionAction = async (suggestionId: string, work: () => Promise<void>) => {
+    if (suggestionBusyRef.current.has(suggestionId)) return;
+    suggestionBusyRef.current.add(suggestionId);
+    setSuggestionBusyIds(new Set(suggestionBusyRef.current));
+    try {
+      await work();
+    } finally {
+      suggestionBusyRef.current.delete(suggestionId);
+      setSuggestionBusyIds(new Set(suggestionBusyRef.current));
+    }
+  };
+
+  const completeInPageAccept = async (item: SkillSuggestionItem, result: SkillSuggestionAcceptResult) => {
+    markSettled([item.suggestionId]);
+    const savedName = result.name || item.proposal.name;
+    setTab("mine");
+    setLocalSearch("");
+    setHighlightedSkillName(savedName);
+    await Promise.all([refreshMine(), refreshSuggestions()]);
+    setNote("");
+    onInvocableChanged?.();
+  };
+
+  const handleAcceptSuggestion = async (item: SkillSuggestionItem) => {
+    await runSuggestionAction(item.suggestionId, async () => {
+      clearSuggestionItemError(item.suggestionId);
+      try {
+        const result = await rpcCall<SkillSuggestionAcceptResult>("skillSuggestion.accept", {
+          suggestionId: item.suggestionId,
+        });
+        if (!result?.ok) {
+          showSuggestionFieldErrors(item.suggestionId, result?.fieldErrors);
+          return;
+        }
+        await completeInPageAccept(item, result);
+      } catch (cause) {
+        reportSuggestionFailure(item.suggestionId, cause);
+      }
+    });
+  };
+
+  const handleDismissSuggestion = async (suggestionId: string) => {
+    await runSuggestionAction(suggestionId, async () => {
+      clearSuggestionItemError(suggestionId);
+      try {
+        const result = await rpcCall<SkillSuggestionDismissResult>("skillSuggestion.dismiss", { suggestionId });
+        if (result?.ok === false) {
+          reportSuggestionFailure(suggestionId, "移除建议失败，请稍后重试");
+          return;
+        }
+        markSettled([suggestionId]);
+        await refreshSuggestions();
+      } catch (cause) {
+        reportSuggestionFailure(suggestionId, cause);
+      }
+    });
+  };
+
+  const handleSuppressSuggestion = async (suggestionId: string) => {
+    await runSuggestionAction(suggestionId, async () => {
+      clearSuggestionItemError(suggestionId);
+      try {
+        const result = await rpcCall<SkillSuggestionSuppressResult>("skillSuggestion.suppress", { suggestionId });
+        if (result?.ok === false) {
+          reportSuggestionFailure(suggestionId, "抑制此类模式失败，请稍后重试");
+          return;
+        }
+        markSettled([suggestionId]);
+        if (typeof result?.suppressedCount === "number") {
+          applySuggestionPatch({ suppressedCount: result.suppressedCount });
+        }
+        await refreshSuggestions();
+      } catch (cause) {
+        reportSuggestionFailure(suggestionId, cause);
+      }
+    });
+  };
+
+  const handleClearPending = async () => {
+    if (clearBusy) return;
+    // 只标记点击确认那一刻已在队列里的候选；清空后新生成的候选若真实存在仍可从 list 拉回。
+    const ids = suggestionItems.map((item) => item.suggestionId);
+    setClearBusy(true);
+    setClearError("");
+    try {
+      const result = await rpcCall<SkillSuggestionClearPendingResult>("skillSuggestion.clearPending", {});
+      if (result?.ok === false) {
+        setClearError("清空失败，请稍后重试");
+        return;
+      }
+      markSettled(ids);
+      setClearConfirmOpen(false);
+      await refreshSuggestions();
+    } catch (cause) {
+      setClearError(errorMessage(cause));
+    } finally {
+      setClearBusy(false);
+    }
+  };
+
+  const handleAckOsDisclosure = async () => {
+    if (osActionBusy) return;
+    setOsActionBusy(true);
+    setOsGuideNote("");
+    try {
+      const result = await rpcCall<SkillSuggestionAckOsDisclosureResult>("skillSuggestion.ackOsDisclosure", {});
+      if (result?.ok && isOsObserverStatus(result.osObserverStatus)) {
+        applySuggestionPatch({ osObserverStatus: result.osObserverStatus });
+        setDisclosureCollapsed(false);
+      } else if (result && !result.ok) {
+        setOsGuideNote("开启系统级监测未完成，请稍后重试");
+      }
+      await refreshSuggestions();
+    } catch (cause) {
+      setOsGuideNote(errorMessage(cause));
+    } finally {
+      setOsActionBusy(false);
+    }
+  };
+
+  const handleOpenOsPermissions = async () => {
+    if (osActionBusy) return;
+    setOsActionBusy(true);
+    setOsGuideNote("");
+    try {
+      const result = await rpcCall<SkillSuggestionOpenOsPermissionsResult>("skillSuggestion.openOsPermissions", {});
+      if (result && result.opened === false && result.detail) setOsGuideNote(result.detail);
+      await refreshSuggestions();
+    } catch (cause) {
+      setOsGuideNote(errorMessage(cause));
+    } finally {
+      setOsActionBusy(false);
+    }
+  };
+
+  const handleToggleDiscovery = async (next: boolean) => {
+    if (discoveryToggleBusy) return;
+    setDiscoveryToggleBusy(true);
+    setMineError("");
+    try {
+      const payload = await rpcCall<ModelSettingsPayload>("settings.set", { skill_discovery_enabled: next });
+      const effective = typeof payload?.skill_discovery_enabled === "boolean" ? payload.skill_discovery_enabled : next;
+      applySuggestionPatch({ enabled: effective });
+      await refreshSuggestions();
+    } catch (cause) {
+      reportError(cause, "mine");
+    } finally {
+      setDiscoveryToggleBusy(false);
+    }
+  };
+
+  const handleResetFilters = async () => {
+    if (filterResetBusy) return;
+    const corruptAtStart = rawStateCorrupt;
+    setFilterResetBusy(true);
+    try {
+      const result = await rpcCall<SkillSuggestionResetFiltersResult>("skillSuggestion.resetFilters", {});
+      if (result?.ok === false) {
+        setMineError("重置过滤状态失败，请稍后重试");
+        return;
+      }
+      if (corruptAtStart) setClearedCorrupt(corruptAtStart);
+      applySuggestionPatch({ suppressedCount: 0 });
+      await refreshSuggestions();
+    } catch (cause) {
+      reportError(cause, "mine");
+    } finally {
+      setFilterResetBusy(false);
+    }
+  };
+
 
   const openView = async (name: string, source: "bundled" | "catalog" | "user", revision?: number) => {
     try {
@@ -191,6 +590,7 @@ export default function SkillsView({
           : `已禁用技能 ${skill.name}`,
       );
       await refreshMine();
+      if (enabling) setHighlightedSkillName((prev) => (prev === skill.name ? null : prev));
       onInvocableChanged?.();
     } catch (cause) {
       setNote("");
@@ -341,6 +741,141 @@ export default function SkillsView({
           {note}
         </p>
       ) : null}
+      {tab === "mine" ? (
+        <div className="skill-discovery-mine-top">
+          {effectiveStateCorrupt ? (
+            <div className="banner warn skill-discovery-corrupt" role="alert">
+              <span>技能发现过滤状态异常：{effectiveStateCorrupt}</span>
+              <button
+                type="button"
+                className="filter-tab"
+                disabled={filterResetBusy}
+                onClick={() => void handleResetFilters()}
+              >
+                重置过滤状态
+              </button>
+            </div>
+          ) : null}
+
+          {/* 常驻轻量状态条：即使 pendingCount === 0 也始终展示（规格 §5.2(3)、§8.2(2)）。 */}
+          <section
+            className="skill-discovery-persistent-bar"
+            aria-label="自动技能发现状态"
+            data-os-state={osStatus?.state ?? "unknown"}
+          >
+            <div className="skill-discovery-status-main">
+              <strong>{suggestionListEnabled ? "自动技能发现已开启" : "自动技能发现已关闭"}</strong>
+              <label className="skill-discovery-switch">
+                <input
+                  type="checkbox"
+                  aria-label="自动发现可复用技能"
+                  checked={suggestionListEnabled}
+                  disabled={discoveryToggleBusy || suggestionsUnavailable}
+                  onChange={(event) => void handleToggleDiscovery(event.target.checked)}
+                />
+                <span>自动发现可复用技能</span>
+              </label>
+            </div>
+            <p className="hint skill-discovery-privacy-note">
+              轨迹与候选仅存本机，确认前不写入技能库；后台归纳使用当前允许的模型端点（应用内本地模型会话绝不外发公网；系统操作模式已脱盲并脱敏，公网开启且无局域网模型时可能经公网端点归纳）
+            </p>
+            <div className="skill-discovery-status-tools">
+              <span className="hint" data-os-observer-state={osStatus?.state ?? "unknown"}>
+                {osObserverStatusText(osStatus)}
+              </span>
+              {osStatus?.state === "permission-required" ? (
+                <button
+                  type="button"
+                  className="filter-tab"
+                  disabled={osActionBusy || suggestionsUnavailable}
+                  onClick={() => void handleOpenOsPermissions()}
+                >
+                  前往系统设置授权
+                </button>
+              ) : null}
+              {showStatusBarReopenDisclosure ? (
+                <button
+                  type="button"
+                  className="filter-tab"
+                  disabled={osActionBusy || suggestionsUnavailable}
+                  onClick={() => void handleAckOsDisclosure()}
+                >
+                  开启系统级监测
+                </button>
+              ) : null}
+              {osStatus?.state === "active" ? (
+                <span className="hint">管理员提权窗口受 UIPI 限制自动跳过</span>
+              ) : null}
+              <span className="composer-spacer" />
+              <span className="hint">已忽略 {suggestionSuppressedCount} 项</span>
+              <button type="button" className="filter-tab" onClick={() => onOpenSuggestionSettings?.()}>
+                打开权限设置
+              </button>
+              <button type="button" className="filter-tab" onClick={() => { setClearError(""); setClearConfirmOpen(true); }}>
+                一键清空
+              </button>
+            </div>
+            {osStatus?.state === "permission-required" ? (
+              <p className="hint">macOS 需授予“输入监控”与“辅助功能”权限；未授权期间应用内主会话与子会话默认监测照常进行。</p>
+            ) : null}
+            {osGuideNote ? <p className="hint">{osGuideNote}</p> : null}
+          </section>
+
+          {showWindowsDisclosure ? (
+            <section className="skill-discovery-status-bar" aria-label="系统级操作模式监测说明">
+              <strong>是否开启系统级操作模式监测？</strong>
+              <ul>
+                <li>仅采集前景应用/窗口切换、快捷键与字符脱盲输入突发，绝不记录明文击键或剪贴板正文，自动跳过密码管理器、锁屏/UAC、无痕浏览窗口与 HuaAnWork 自身窗口；</li>
+                <li>管理员提权窗口受 UIPI 限制自动跳过；</li>
+                <li>轨迹与候选仅存本机，确认前不写入技能库，若公网开启且无可用局域网模型，脱盲后的元信息可能经公网端点归纳；</li>
+                <li>点击「暂不开启」不影响应用内主会话与子会话的默认监测。</li>
+              </ul>
+              <div className="page-tools">
+                <button
+                  type="button"
+                  className="btn-dark"
+                  disabled={osActionBusy || suggestionsUnavailable}
+                  onClick={() => void handleAckOsDisclosure()}
+                >
+                  开启系统级监测
+                </button>
+                <button
+                  type="button"
+                  className="filter-tab"
+                  disabled={osActionBusy}
+                  onClick={() => setDisclosureCollapsed(true)}
+                >
+                  暂不开启
+                </button>
+              </div>
+            </section>
+          ) : null}
+
+          {suggestionItems.length > 0 ? (
+            <section className="skill-suggestion-queue" aria-label="待确认技能建议">
+              <h3>待确认技能建议（{suggestionItems.length}）</h3>
+              <div className="skill-suggestion-queue-list">
+                {suggestionItems.map((item) => (
+                  <SkillSuggestionCard
+                    key={item.suggestionId}
+                    item={item}
+                    unavailable={suggestionsUnavailable}
+                    busy={suggestionBusyIds.has(item.suggestionId)}
+                    {...(suggestionErrors[item.suggestionId] ? { error: suggestionErrors[item.suggestionId] } : {})}
+                    nameConflict={conflictIds.has(item.suggestionId)}
+                    onAccept={() => void handleAcceptSuggestion(item)}
+                    onEdit={() => setEditingSuggestion({ item })}
+                    onRenameAndSave={() => setEditingSuggestion({ item, focusName: true })}
+                    onDismiss={() => void handleDismissSuggestion(item.suggestionId)}
+                    onSuppress={() => void handleSuppressSuggestion(item.suggestionId)}
+                    onOpenSettings={() => onOpenSuggestionSettings?.()}
+                  />
+                ))}
+              </div>
+            </section>
+          ) : null}
+        </div>
+      ) : null}
       {tab === "center" ? (
         centerVisible.length === 0 ? (
           <p className="panel-empty">{centerSearch.trim() ? "没有匹配的技能" : "暂无技能"}</p>
@@ -417,8 +952,17 @@ export default function SkillsView({
             const key = busyKeyFor("user", skill.name);
             const builtinSameName = isBuiltinNameConflict(skill, bundledNames);
             const uploadDisabled = busy.has(key) || isUploadDisabled(skill, bundledNames);
+            const isHighlighted = highlightedSkillName === skill.name;
             return (
-              <div key={key} className="skill-card">
+              <div
+                key={key}
+                ref={(node) => {
+                  if (node) skillCardRefs.current.set(skill.name, node);
+                  else skillCardRefs.current.delete(skill.name);
+                }}
+                data-skill-name={skill.name}
+                className={isHighlighted ? "skill-card skill-row-highlight" : "skill-card"}
+              >
                 <div className="top">
                   <span className="av">{skill.name.slice(0, 1).toUpperCase()}</span>
                   <div>
@@ -427,6 +971,11 @@ export default function SkillsView({
                   </div>
                 </div>
                 <p>{skill.description}</p>
+                {isHighlighted ? (
+                  <p className="skill-enable-guide" role="status">
+                    为保障安全，新沉淀技能默认未启用，确认后可一键开启
+                  </p>
+                ) : null}
                 <div className="page-tools" style={{ marginTop: 8 }}>
                   <button type="button" className="filter-tab" onClick={() => void openView(skill.name, "user")}>
                     查看
@@ -439,7 +988,7 @@ export default function SkillsView({
                   </button>
                   <button
                     type="button"
-                    className={skill.enabled ? "filter-tab on" : "filter-tab"}
+                    className={`${skill.enabled ? "filter-tab on" : "filter-tab"}${isHighlighted ? " skill-enable-highlight" : ""}`}
                     aria-pressed={skill.enabled}
                     aria-label={`${skill.enabled ? "禁用" : "启用"}技能 ${skill.name}`}
                     disabled={busy.has(key)}
@@ -476,9 +1025,10 @@ export default function SkillsView({
       )}
 
       {modal?.kind === "view" ? <SkillViewModal skill={modal.skill} onClose={() => setModal(null)} /> : null}
-      {modal?.kind === "create" || modal?.kind === "edit" ? (
-        <SkillFormModal
-          source={modal.kind === "edit" ? modal.skill : null}
+      {modal?.kind === "create" ? (
+        <SkillEditorModal
+          key="create"
+          mode="create"
           takenNames={[...takenLocalNames, ...RESERVED_SKILL_NAMES]}
           onClose={() => setModal(null)}
           onSaved={async (name, editing) => {
@@ -488,6 +1038,67 @@ export default function SkillsView({
             onInvocableChanged?.();
           }}
         />
+      ) : null}
+      {modal?.kind === "edit" ? (
+        <SkillEditorModal
+          key={`edit:${modal.skill.name}`}
+          mode="edit"
+          skillName={modal.skill.name}
+          initialValues={{
+            name: modal.skill.name,
+            description: modal.skill.description,
+            whenToUse: modal.skill.whenToUse ?? "",
+            content: modal.skill.content,
+            disableModelInvocation: modal.skill.disableModelInvocation ?? false,
+          }}
+          takenNames={[...takenLocalNames, ...RESERVED_SKILL_NAMES]}
+          onClose={() => setModal(null)}
+          onSaved={async (name, editing) => {
+            setModal(null);
+            setNote(editing ? `已保存技能 ${name}` : `已保存技能 ${name}，请在“我的技能”中启用`);
+            await refreshMine();
+            onInvocableChanged?.();
+          }}
+        />
+      ) : null}
+      {editingSuggestion ? (
+        <SkillEditorModal
+          key={editingSuggestion.item.suggestionId}
+          mode="accept-suggestion"
+          suggestionId={editingSuggestion.item.suggestionId}
+          initialValues={{
+            name: editingSuggestion.item.proposal.name,
+            description: editingSuggestion.item.proposal.description,
+            whenToUse: editingSuggestion.item.proposal.whenToUse,
+            content: editingSuggestion.item.proposal.body,
+            disableModelInvocation: false,
+          }}
+          {...(editingSuggestion.focusName ? { initialFocusField: "name" as const } : {})}
+          takenNames={[...takenLocalNames, ...RESERVED_SKILL_NAMES]}
+          onClose={() => setEditingSuggestion(null)}
+          onAccepted={async (result) => {
+            const item = editingSuggestion.item;
+            setEditingSuggestion(null);
+            await completeInPageAccept(item, result);
+          }}
+        />
+      ) : null}
+      {clearConfirmOpen ? (
+        <PluginConfirmDialog
+          title="一键清空待确认技能建议"
+          confirmLabel="确认清空"
+          busy={clearBusy}
+          onClose={() => {
+            if (clearBusy) return;
+            setClearConfirmOpen(false);
+            setClearError("");
+          }}
+          onConfirm={() => void handleClearPending()}
+        >
+          <p>确定清空当前全部 {suggestionItems.length} 条待确认技能建议吗？</p>
+          <p>清空后不会保存任何技能，也不会永久屏蔽这些操作模式；若后续再次高频重复，仍可能重新生成建议。</p>
+          {clearError ? <p className="banner error">{clearError}</p> : null}
+        </PluginConfirmDialog>
       ) : null}
       {modal?.kind === "delete" ? (
         <SkillDeleteModal skill={modal.skill} busy={modalBusy} error={modalError} onCancel={closeModal} onConfirm={() => void removeSkill(modal.skill)} />
@@ -530,135 +1141,6 @@ function SkillViewModal({ skill, onClose }: { skill: SkillDetail; onClose: () =>
           <span className="composer-spacer" />
           <button type="button" className="filter-tab" onClick={onClose}>
             关闭
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function SkillFormModal({
-  source,
-  takenNames,
-  onClose,
-  onSaved,
-}: {
-  source: SkillDetail | null;
-  takenNames: readonly string[];
-  onClose: () => void;
-  onSaved: (name: string, editing: boolean) => Promise<void>;
-}) {
-  const editing = source !== null;
-  const [values, setValues] = useState<SkillFormValues>({
-    name: source?.name ?? "",
-    description: source?.description ?? "",
-    whenToUse: source?.whenToUse ?? "",
-    content: source?.content ?? "",
-    disableModelInvocation: source?.disableModelInvocation ?? false,
-  });
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [busyState, setBusyState] = useState(false);
-
-  const patch = (part: Partial<SkillFormValues>) => setValues((prev) => ({ ...prev, ...part }));
-
-  const submit = async () => {
-    const local = validateSkillForm(values, { editing, takenNames });
-    if (Object.keys(local).length > 0) {
-      setErrors(local);
-      return;
-    }
-    setBusyState(true);
-    try {
-      const params = {
-        description: values.description.trim(),
-        whenToUse: values.whenToUse.trim() || undefined,
-        content: values.content,
-        disableModelInvocation: values.disableModelInvocation,
-      };
-      const result = await rpcCall<SkillWriteResult>(
-        editing ? "skill.update" : "skill.create",
-        editing ? { name: source.name, ...params } : { name: values.name, ...params },
-      );
-      if (!result.ok) {
-        setErrors(Object.fromEntries(result.fieldErrors.map((error) => [error.field, error.message])));
-        return;
-      }
-      await onSaved(editing ? source.name : values.name, editing);
-    } catch (cause) {
-      setErrors({ form: cause instanceof Error ? cause.message : String(cause) });
-    } finally {
-      setBusyState(false);
-    }
-  };
-
-  return (
-    <div className="settings-overlay" role="dialog" aria-label={editing ? "编辑技能" : "创建技能"}>
-      <div className="confirm-modal automation-form">
-        <h3>{editing ? "编辑技能" : "创建技能"}</h3>
-        <p className="sub">技能 = 一段写给模型的方法说明（Markdown），保存后在“我的技能”中启用即可使用</p>
-        {errors.form ? <p className="banner error">{errors.form}</p> : null}
-        <div className="automation-form-body">
-        <label className="modal-field">
-          名称（kebab-case，保存后不可改）
-          <input
-            className="modal-input"
-            value={values.name}
-            autoFocus={!editing}
-            disabled={editing}
-            placeholder="如：daily-report"
-            onChange={(event) => patch({ name: event.target.value })}
-          />
-          {errors.name ? <span className="hint">{errors.name}</span> : null}
-        </label>
-        <label className="modal-field">
-          描述
-          <input
-            className="modal-input"
-            value={values.description}
-            placeholder="一句话说明这个技能做什么"
-            onChange={(event) => patch({ description: event.target.value })}
-          />
-          {errors.description ? <span className="hint">{errors.description}</span> : null}
-        </label>
-        <label className="modal-field">
-          何时使用（可选）
-          <input
-            className="modal-input"
-            value={values.whenToUse}
-            placeholder="什么场景下模型应该调用它"
-            onChange={(event) => patch({ whenToUse: event.target.value })}
-          />
-        </label>
-        <label className="modal-field">
-          正文（Markdown）
-          <textarea
-            className="modal-textarea"
-            rows={10}
-            value={values.content}
-            placeholder="描述步骤、约束、示例……"
-            onChange={(event) => patch({ content: event.target.value })}
-          />
-          {errors.content ? <span className="hint">{errors.content}</span> : null}
-        </label>
-        <details>
-          <summary className="hint">高级选项</summary>
-          <label className="modal-field">
-            <input
-              type="checkbox"
-              checked={values.disableModelInvocation}
-              onChange={(event) => patch({ disableModelInvocation: event.target.checked })}
-            />{" "}
-            禁止模型自动调用（仅手动）
-          </label>
-        </details>
-        </div>
-        <div className="page-tools">
-          <span className="composer-spacer" />
-          <button type="button" className="filter-tab" onClick={onClose} disabled={busyState}>
-            取消
-          </button>
-          <button type="button" className="btn-dark" onClick={() => void submit()} disabled={busyState}>
-            {editing ? "保存" : "创建"}
           </button>
         </div>
       </div>

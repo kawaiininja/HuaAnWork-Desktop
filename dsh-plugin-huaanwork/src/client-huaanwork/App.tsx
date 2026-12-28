@@ -52,7 +52,9 @@ import {
 import WikiMarkdownView from "./WikiMarkdownView.tsx";
 import AtAgentMenu from "./AtAgentMenu.tsx";
 import SkillConfirmCardView from "./SkillConfirmCard.tsx";
+import SkillEditorModal from "./SkillEditorModal.tsx";
 import SkillSuccessCard from "./SkillSuccessCard.tsx";
+import SkillSuggestionCard from "./SkillSuggestionCard.tsx";
 import SlashSkillMenu from "./SlashSkillMenu.tsx";
 import SkillsView from "./SkillsView.tsx";
 import SubagentRunCard from "./SubagentRunCard.tsx";
@@ -82,6 +84,11 @@ import type {
   KnowledgeChunkCitationWire,
   KnowledgeCitationWire,
   SkillConfirmCard,
+  SkillSuggestionAcceptResult,
+  SkillSuggestionDismissResult,
+  SkillSuggestionItem,
+  SkillSuggestionListResult,
+  SkillSuggestionSuppressResult,
   SubagentCancelResult,
   SubagentRunProjection,
   SubagentRunSnapshot,
@@ -173,6 +180,7 @@ import {
   historyItemsFromRecords,
   isAutomationSessionId,
   isKbOrganizeSessionId,
+  isSkillDiscoverySessionId,
   RESULT_PRESENT_FAILURE_NOTE,
   RESULT_PRESENT_TOOL,
   takeEarlyPendingEvents,
@@ -323,6 +331,7 @@ function isUserSessionId(sessionId: string | undefined): boolean {
   // chat 运行会话前缀 huaanwork-chat-auto- 会命中下方 huaanwork-chat(-|$) 分支，
   // 必须先按 isAutomationSessionId 排除，否则会把自动化运行会话误判为用户会话。
   if (isAutomationSessionId(sessionId)) return false;
+  if (isKbOrganizeSessionId(sessionId) || isSkillDiscoverySessionId(sessionId)) return false;
   return /^(huaanwork-chat(-|$)|huaanwork-[0-9a-f]{16})/.test(sessionId);
 }
 
@@ -472,6 +481,15 @@ const IDLE_TAB_TURN: TabTurn = {
 
 /** 没有回合记录的标签按空闲处理；`waitingIds` 只在事件闭包里由发送应答追加。 */
 const IDLE_TAB_RUN: TabRunState = { running: false, waitingIds: [] };
+
+/** 自动技能发现候选列表初值（与宿主 defaultSettings.skill_discovery_enabled 默认 true 对齐）。 */
+const DEFAULT_SKILL_SUGGESTION_LIST: SkillSuggestionListResult = {
+  items: [],
+  enabled: true,
+  suppressedCount: 0,
+  activeDraftSessionIds: [],
+  osObserverStatus: { platform: "", state: "disabled" },
+};
 
 /**
  * `session.send` 的应答：排队只占位，`started: true` 才真正开始执行。
@@ -700,6 +718,8 @@ export default function App() {
   const knowledgeMountSeqByTabRef = useRef<Map<string, number>>(new Map());
   /** 技能页挂载时打开的标签：“前往我的技能”置 mine，普通导航留在技能中心。 */
   const [skillsInitialTab, setSkillsInitialTab] = useState<SkillTab>("center");
+  /** 侧栏“技能中心”显式导航计数：同值 initialTab 重复点击时也能让 SkillsView 落到目标页签。 */
+  const [skillsNavSeq, setSkillsNavSeq] = useState(0);
   const [atCursor, setAtCursor] = useState(0);
   const [atIndex, setAtIndex] = useState(0);
   const [atClosed, setAtClosed] = useState(false);
@@ -1779,11 +1799,231 @@ export default function App() {
   async function refreshSessions() {
     try {
       const listed = await rpcCall<SessionRow[]>("session.list", {});
-      setSessions(Array.isArray(listed) ? listed : []);
+      const rows = Array.isArray(listed) ? listed : [];
+      setSessions(
+        rows.filter((session) => {
+          const id = typeof session.id === "string" ? session.id : undefined;
+          return !isKbOrganizeSessionId(id) && !isSkillDiscoverySessionId(id);
+        }),
+      );
     } catch {
       setSessions([]);
     }
   }
+
+  // —— 自动技能发现：App 级唯一权威候选状态（停靠卡、侧栏角标、我的技能队列同源） ——
+  const [skillSuggestions, setSkillSuggestions] = useState<SkillSuggestionListResult>(DEFAULT_SKILL_SUGGESTION_LIST);
+  const [busySuggestionIds, setBusySuggestionIds] = useState<ReadonlySet<string>>(new Set());
+  const suggestionBusyRef = useRef<Set<string>>(new Set());
+  const [suggestionErrors, setSuggestionErrors] = useState<Record<string, string>>({});
+  const [conflictSuggestionIds, setConflictSuggestionIds] = useState<ReadonlySet<string>>(new Set());
+  const [editingSuggestion, setEditingSuggestion] = useState<{ item: SkillSuggestionItem; focusName?: boolean } | null>(null);
+  const [suggestionTakenNames, setSuggestionTakenNames] = useState<readonly string[]>([]);
+  const [suggestionSuccess, setSuggestionSuccess] = useState<{
+    suggestionId: string;
+    sessionId: string;
+    name: string;
+  } | null>(null);
+  /** 本次会话内已成功 accept/dismiss/suppress/clear 的候选：防读旧 list 竞态把已结算候选加回队列。 */
+  const settledSuggestionIdsRef = useRef<Set<string>>(new Set());
+  const suggestionListSeqRef = useRef(0);
+
+  const refreshSkillSuggestions = useCallback(async () => {
+    const seq = ++suggestionListSeqRef.current;
+    try {
+      const listed = await rpcCall<SkillSuggestionListResult>("skillSuggestion.list");
+      if (seq !== suggestionListSeqRef.current || !listed || typeof listed !== "object") return;
+      const rawItems = Array.isArray(listed.items) ? listed.items : [];
+      const items = rawItems.filter(
+        (it) => it && typeof it.suggestionId === "string" && !settledSuggestionIdsRef.current.has(it.suggestionId),
+      );
+      setSkillSuggestions((prev) => ({
+        items,
+        enabled: typeof listed.enabled === "boolean" ? listed.enabled : prev.enabled,
+        suppressedCount: typeof listed.suppressedCount === "number" ? listed.suppressedCount : prev.suppressedCount,
+        activeDraftSessionIds: Array.isArray(listed.activeDraftSessionIds) ? listed.activeDraftSessionIds : [],
+        osObserverStatus:
+          listed.osObserverStatus && typeof listed.osObserverStatus.state === "string"
+            ? listed.osObserverStatus
+            : prev.osObserverStatus,
+        ...(typeof listed.stateCorrupt === "string" && listed.stateCorrupt ? { stateCorrupt: listed.stateCorrupt } : {}),
+      }));
+    } catch {
+      // 候选列表暂不可读时保留当前权威值，不打断会话与技能页其它功能。
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!authed || !ready || sidecarDead) return;
+    void refreshSkillSuggestions();
+  }, [authed, ready, sidecarDead, refreshSkillSuggestions]);
+
+  const markSuggestionsSettled = useCallback((ids: readonly string[]) => {
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    for (const id of ids) settledSuggestionIdsRef.current.add(id);
+    setSkillSuggestions((prev) => ({ ...prev, items: prev.items.filter((it) => !idSet.has(it.suggestionId)) }));
+  }, []);
+
+  const patchSkillSuggestions = useCallback((patch: Partial<SkillSuggestionListResult>) => {
+    setSkillSuggestions((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const clearSuggestionItemError = useCallback((suggestionId: string) => {
+    setSuggestionErrors((prev) => {
+      if (!(suggestionId in prev)) return prev;
+      const next = { ...prev };
+      delete next[suggestionId];
+      return next;
+    });
+    setConflictSuggestionIds((prev) => {
+      if (!prev.has(suggestionId)) return prev;
+      const next = new Set(prev);
+      next.delete(suggestionId);
+      return next;
+    });
+  }, []);
+
+  const runBusySuggestion = useCallback(async (suggestionId: string, work: () => Promise<void>) => {
+    if (suggestionBusyRef.current.has(suggestionId)) return;
+    suggestionBusyRef.current.add(suggestionId);
+    setBusySuggestionIds(new Set(suggestionBusyRef.current));
+    try {
+      await work();
+    } finally {
+      suggestionBusyRef.current.delete(suggestionId);
+      setBusySuggestionIds(new Set(suggestionBusyRef.current));
+    }
+  }, []);
+
+  const handleAcceptSuggestion = useCallback(
+    async (item: SkillSuggestionItem) => {
+      await runBusySuggestion(item.suggestionId, async () => {
+        clearSuggestionItemError(item.suggestionId);
+        try {
+          const result = await rpcCall<SkillSuggestionAcceptResult>("skillSuggestion.accept", {
+            suggestionId: item.suggestionId,
+          });
+          if (!result?.ok) {
+            const fieldErrors = Array.isArray(result?.fieldErrors) ? result.fieldErrors : [];
+            const message = fieldErrors.map((e) => e.message).filter(Boolean).join("；") || "保存失败，请稍后重试";
+            setSuggestionErrors((prev) => ({ ...prev, [item.suggestionId]: message }));
+            if (fieldErrors.some((e) => e.field === "name")) {
+              setConflictSuggestionIds((prev) => new Set(prev).add(item.suggestionId));
+            }
+            return;
+          }
+          markSuggestionsSettled([item.suggestionId]);
+          setSuggestionSuccess({
+            suggestionId: item.suggestionId,
+            sessionId: item.sourceSessionId ?? activeChat.sessionId ?? "",
+            name: result.name || item.proposal.name,
+          });
+          void refreshSlashCatalog();
+          void refreshSkillSuggestions();
+        } catch (cause) {
+          setSuggestionErrors((prev) => ({
+            ...prev,
+            [item.suggestionId]: cause instanceof Error ? cause.message : String(cause),
+          }));
+        }
+      });
+    },
+    [runBusySuggestion, clearSuggestionItemError, markSuggestionsSettled, activeChat.sessionId, refreshSlashCatalog, refreshSkillSuggestions],
+  );
+
+  const handleDismissSuggestion = useCallback(
+    async (suggestionId: string) => {
+      await runBusySuggestion(suggestionId, async () => {
+        clearSuggestionItemError(suggestionId);
+        try {
+          const result = await rpcCall<SkillSuggestionDismissResult>("skillSuggestion.dismiss", { suggestionId });
+          if (result?.ok === false) {
+            setSuggestionErrors((prev) => ({ ...prev, [suggestionId]: "移除建议失败，请稍后重试" }));
+            return;
+          }
+          markSuggestionsSettled([suggestionId]);
+          void refreshSkillSuggestions();
+        } catch (cause) {
+          setSuggestionErrors((prev) => ({
+            ...prev,
+            [suggestionId]: cause instanceof Error ? cause.message : String(cause),
+          }));
+        }
+      });
+    },
+    [runBusySuggestion, clearSuggestionItemError, markSuggestionsSettled, refreshSkillSuggestions],
+  );
+
+  const handleSuppressSuggestion = useCallback(
+    async (suggestionId: string) => {
+      await runBusySuggestion(suggestionId, async () => {
+        clearSuggestionItemError(suggestionId);
+        try {
+          const result = await rpcCall<SkillSuggestionSuppressResult>("skillSuggestion.suppress", { suggestionId });
+          if (result?.ok === false) {
+            setSuggestionErrors((prev) => ({ ...prev, [suggestionId]: "抑制此类模式失败，请稍后重试" }));
+            return;
+          }
+          markSuggestionsSettled([suggestionId]);
+          void refreshSkillSuggestions();
+        } catch (cause) {
+          setSuggestionErrors((prev) => ({
+            ...prev,
+            [suggestionId]: cause instanceof Error ? cause.message : String(cause),
+          }));
+        }
+      });
+    },
+    [runBusySuggestion, clearSuggestionItemError, markSuggestionsSettled, refreshSkillSuggestions],
+  );
+
+  const openSuggestionEditor = useCallback((item: SkillSuggestionItem, focusName?: boolean) => {
+    setEditingSuggestion(focusName ? { item, focusName: true } : { item });
+    void rpcCall<{ skills?: Array<{ name: string }> }>("skill.mineList")
+      .then((res) => {
+        const names = Array.isArray(res?.skills) ? res.skills.map((skill) => skill.name) : [];
+        setSuggestionTakenNames(names);
+      })
+      .catch(() => setSuggestionTakenNames([]));
+  }, []);
+
+  /** 当前会话是否处于真实空闲：不在回合执行、排队、发送前奏、等待输入或运行直播标签中。 */
+  const activeTabRun = tabRuns[activeChat.id] ?? IDLE_TAB_RUN;
+  const activeSessionIdle =
+    view === "main" &&
+    !historyView &&
+    Boolean(activeChat.sessionId) &&
+    !activeChat.automationId &&
+    !activeTabRunning &&
+    activeTabRun.waitingIds.length === 0 &&
+    !sendingRef.current.has(activeChat.id) &&
+    !pendingSendsRef.current.has(activeChat.id) &&
+    !pendingInput &&
+    !isRunTabLive(activeChat.id, runningRunIds);
+
+  // 新消息发起/回合开始/切换会话时撤掉瞬态成功卡，只保留未确认候选在空闲时重现。
+  const dockLifecycleKey = `${activeChat.sessionId ?? ""}:${activeSessionIdle}`;
+  const prevDockLifecycleKeyRef = useRef(dockLifecycleKey);
+  useEffect(() => {
+    if (prevDockLifecycleKeyRef.current === dockLifecycleKey) return;
+    prevDockLifecycleKeyRef.current = dockLifecycleKey;
+    if (!activeSessionIdle) setSuggestionSuccess(null);
+  }, [dockLifecycleKey, activeSessionIdle]);
+
+  const pendingCount = skillSuggestions.items.length;
+  const activeDockSuggestion =
+    activeSessionIdle &&
+    activeChat.sessionId &&
+    !isAutomationSessionId(activeChat.sessionId) &&
+    !isKbOrganizeSessionId(activeChat.sessionId) &&
+    !isSkillDiscoverySessionId(activeChat.sessionId) &&
+    skillSuggestions.enabled &&
+    !skillSuggestions.activeDraftSessionIds.includes(activeChat.sessionId)
+      ? skillSuggestions.items.find(
+          (it) => it.sourceSessionId === activeChat.sessionId && !isSkillDiscoverySessionId(it.sourceSessionId),
+        )
+      : undefined;
 
   /**
    * 把工作区切回中立根（未归属项目的「任务」会话的工作目录）。
@@ -2327,6 +2567,8 @@ export default function App() {
         reconcileBoundArtifacts();
         // 重连后 `knowledge/citation` 也可能丢：对所有已绑定会话补拉挂载表与持久化引用。
         restoreBoundSessionKnowledge();
+        // 断连期间可能漏掉 `skill-suggestion/changed`：重连 ready 后同步一次权威候选列表。
+        void refreshSkillSuggestions();
       }
       /**
        * 本次发送的应答还没回来：把尚不能结算的早到事件按到达顺序暂存。
@@ -2599,6 +2841,12 @@ export default function App() {
           });
         return;
       }
+      if (event.event === "skill-suggestion/changed") {
+        // 候选变更无会话归属（与 skill/changed 解耦）：在自动化/会话闸门之前同步权威候选列表，
+        // 只驱动停靠卡、侧栏角标与「我的技能」队列刷新，绝不写入任何对话条目。
+        void refreshSkillSuggestions();
+        return;
+      }
       if (event.event === "knowledge/changed") {
         // 库摘要变更没有会话归属：自动化运行期间也要刷新维护页（与 agent/changed 同款顺序契约）。
         setKnowledgeChangeSignal((prev) => prev + 1);
@@ -2616,8 +2864,9 @@ export default function App() {
           const eventSessionId = "sessionId" in event ? event.sessionId : undefined;
           const boundTab = boundTabFor(eventSessionId);
           if (typeof eventSessionId === "string" && isAutomationSessionId(eventSessionId) && !boundTab) return;
-          // 知识库整理槽不是用户会话:它的事件(token/tool/diff/session-end)永不写入对话流。
+          // 知识库整理槽与自动技能发现归纳槽都不是用户会话:它们的流式/结束/工具事件永不写入对话流（规格 §5.3 #8）。
           if (typeof eventSessionId === "string" && isKbOrganizeSessionId(eventSessionId)) return;
+          if (typeof eventSessionId === "string" && isSkillDiscoverySessionId(eventSessionId)) return;
           // 运行期间其余非用户会话事件（子代理、旧 sidecar 无归因事件）维持抑制；
           // 用户自身会话（huaanwork-chat- / huaanwork-<digest>）与绑定运行标签的事件照常渲染，
           // 并发 Chat 回合不再被全局布尔误伤（「运行中看直播」的路由前提）。
@@ -4996,14 +5245,22 @@ export default function App() {
             type="button"
             className={view === "skills" ? "nav-it on" : "nav-it"}
             onClick={() => {
-              // 普通导航回到技能中心；成功卡的“前往我的技能”单独置 mine。
-              if (!requestViewChange("skills")) return;
-              setSkillsInitialTab("center");
+              // 有待确认候选时落入“我的技能”，否则保持“技能中心”；同页重复点击也同步切换目标标签。
+              if (view !== "skills" && !requestViewChange("skills")) return;
+              setSkillsInitialTab(pendingCount > 0 ? "mine" : "center");
+              setSkillsNavSeq((seq) => seq + 1);
+              setView("skills");
             }}
             title="技能中心"
+            aria-label="技能中心"
           >
             <IconSkills />
             <span className="lbl">技能中心</span>
+            {pendingCount > 0 ? (
+              <span className={collapsed ? "sidecar-badge" : "nav-badge"} aria-hidden="true">
+                {collapsed ? "" : pendingCount}
+              </span>
+            ) : null}
           </button>
           <button
             type="button"
@@ -5161,6 +5418,13 @@ export default function App() {
               onInvocableChanged={refreshSlashCatalog}
               onStartConversationCreate={startSkillCreationConversation}
               conversationCreateDisabled={sidecarDead || hostPhase !== "ok"}
+              suggestions={skillSuggestions}
+              onSuggestionSettled={markSuggestionsSettled}
+              onSuggestionsPatch={patchSkillSuggestions}
+              onRefreshSuggestions={refreshSkillSuggestions}
+              onOpenSuggestionSettings={() => openSettings("permissions")}
+              suggestionsUnavailable={sidecarDead || !ready || hostPhase !== "ok"}
+              tabRequestSeq={skillsNavSeq}
             />
           ) : view === "automations" ? (
             <AutomationsView
@@ -5309,6 +5573,39 @@ export default function App() {
               </div>
             </>
           )}
+
+          {activeDockSuggestion ? (
+            <div className="skill-suggestion-dock">
+              <SkillSuggestionCard
+                key={activeDockSuggestion.suggestionId}
+                item={activeDockSuggestion}
+                unavailable={!ready || sidecarDead || hostPhase !== "ok"}
+                busy={busySuggestionIds.has(activeDockSuggestion.suggestionId)}
+                {...(suggestionErrors[activeDockSuggestion.suggestionId]
+                  ? { error: suggestionErrors[activeDockSuggestion.suggestionId] }
+                  : {})}
+                nameConflict={conflictSuggestionIds.has(activeDockSuggestion.suggestionId)}
+                onAccept={() => void handleAcceptSuggestion(activeDockSuggestion)}
+                onEdit={() => openSuggestionEditor(activeDockSuggestion)}
+                onRenameAndSave={() => openSuggestionEditor(activeDockSuggestion, true)}
+                onDismiss={() => void handleDismissSuggestion(activeDockSuggestion.suggestionId)}
+                onSuppress={() => void handleSuppressSuggestion(activeDockSuggestion.suggestionId)}
+                onOpenSettings={() => openSettings("permissions")}
+              />
+            </div>
+          ) : null}
+          {suggestionSuccess && activeSessionIdle && suggestionSuccess.sessionId === activeChat.sessionId ? (
+            <div className="skill-suggestion-dock skill-suggestion-success-dock">
+              <SkillSuccessCard
+                name={suggestionSuccess.name}
+                draftId={suggestionSuccess.suggestionId}
+                onGoToMine={() => {
+                  setSuggestionSuccess(null);
+                  openMySkills();
+                }}
+              />
+            </div>
+          ) : null}
 
           {view === "main" && !historyView ? (
             <form
@@ -5854,6 +6151,42 @@ export default function App() {
         />
       ) : null}
 
+      {editingSuggestion ? (
+        <SkillEditorModal
+          key={editingSuggestion.item.suggestionId}
+          mode="accept-suggestion"
+          suggestionId={editingSuggestion.item.suggestionId}
+          initialValues={{
+            name: editingSuggestion.item.proposal.name,
+            description: editingSuggestion.item.proposal.description,
+            whenToUse: editingSuggestion.item.proposal.whenToUse,
+            content: editingSuggestion.item.proposal.body,
+            disableModelInvocation: false,
+          }}
+          {...(editingSuggestion.focusName ? { initialFocusField: "name" as const } : {})}
+          takenNames={suggestionTakenNames}
+          onClose={() => setEditingSuggestion(null)}
+          onAccepted={async (result) => {
+            const target = editingSuggestion.item;
+            setEditingSuggestion(null);
+            if (result.ok) {
+              settledSuggestionIdsRef.current.add(target.suggestionId);
+              setSkillSuggestions((prev) => ({
+                ...prev,
+                items: prev.items.filter((it) => it.suggestionId !== target.suggestionId),
+              }));
+              setSuggestionSuccess({
+                suggestionId: target.suggestionId,
+                sessionId: target.sourceSessionId ?? activeChat.sessionId ?? "",
+                name: result.name || target.proposal.name,
+              });
+              void refreshSlashCatalog();
+            }
+            await refreshSkillSuggestions();
+          }}
+        />
+      ) : null}
+
       {settingsOpen ? (
         <Settings
           onClose={() => { setSettingsOpen(false); void refreshModelLabel(); }}
@@ -5870,6 +6203,7 @@ export default function App() {
           onAgentsConfigSaved={() => setAgentChangeSignal((prev) => prev + 1)}
           pluginMarket={pluginMarket}
           onOpenPluginMarket={openPluginMarketFromSettings}
+          onSkillDiscoveryChange={() => { void refreshSkillSuggestions(); }}
         />
       ) : null}
     </div>

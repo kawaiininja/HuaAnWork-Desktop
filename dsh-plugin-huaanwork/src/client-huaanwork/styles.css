@@ -6107,3 +6107,267 @@ button {
     transition: none;
   }
 }
+
+/* ---- 自动技能发现：空闲停靠卡、中性建议卡、常驻状态条、披露与队列高亮 ---- */
+.nav-it {
+  position: relative;
+}
+
+.nav-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  margin-left: auto;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 1;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.shell.collapsed .nav-it .sidecar-badge {
+  display: block;
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--error);
+  box-shadow: 0 0 0 1.5px var(--sidebar-bg);
+}
+
+.skill-suggestion-dock {
+  width: calc(100% - clamp(24px, 6vw, 64px));
+  max-width: 640px;
+  margin: 0 auto 8px;
+  flex-shrink: 0;
+  max-height: 42vh;
+  overflow-y: auto;
+}
+
+.skill-suggestion-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.skill-suggestion-privacy {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-muted);
+}
+
+.skill-suggestion-privacy > span {
+  flex: 1;
+  min-width: 0;
+}
+
+.skill-suggestion-header {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.skill-suggestion-header strong {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.skill-suggestion-header p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.skill-suggestion-header p.hint {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.skill-suggestion-source {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 1.5;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--text-muted);
+}
+
+.skill-suggestion-summary {
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.skill-suggestion-summary ul {
+  margin: 4px 0 0;
+  padding-left: 20px;
+  line-height: 1.6;
+}
+
+.skill-suggestion-evidence {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.skill-suggestion-body pre {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 260px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12.5px;
+  line-height: 1.6;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+}
+
+.skill-suggestion-body button {
+  margin-top: 6px;
+}
+
+.skill-suggestion-body .hint {
+  margin: 6px 0 0;
+  font-size: 12px;
+}
+
+.skill-suggestion-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.skill-suggestion-dock .skill-suggestion-card {
+  box-shadow: var(--shadow-pop);
+}
+
+.skill-suggestion-success-dock .skill-success-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+}
+
+.skill-discovery-persistent-bar,
+.skill-discovery-status-bar {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.skill-discovery-persistent-bar {
+  border-style: solid;
+}
+
+.skill-discovery-status-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.skill-discovery-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.skill-discovery-privacy-note,
+.skill-discovery-persistent-bar p {
+  margin: 0;
+  line-height: 1.6;
+}
+
+.skill-discovery-status-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.skill-discovery-status-bar ul {
+  margin: 0;
+  padding-left: 20px;
+  line-height: 1.7;
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.skill-discovery-corrupt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.skill-suggestion-queue {
+  margin-bottom: 16px;
+}
+
+.skill-suggestion-queue h3 {
+  margin: 0 0 10px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.skill-suggestion-queue-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.skill-row-highlight {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.skill-card .skill-enable-highlight {
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+  font-weight: 600;
+}
+
+.skill-enable-guide {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--accent-ink);
+}
+
+.skill-discovery-settings .perm-row {
+  margin-bottom: 8px;
+}
