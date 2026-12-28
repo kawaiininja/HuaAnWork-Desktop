@@ -607,6 +607,7 @@ This list records package names, versions, licenses, and how each package ships.
 | node-addon-require-builtin-darwin-x64 | 0.1.6 | MIT | installed |
 | node-domexception | 1.0.0 | MIT | installed |
 | node-fetch | 3.3.2 | MIT | installed |
+| node-gyp-build | 4.8.4 | MIT | installed |
 | node-pty | 1.2.0-beta.15 | MIT | installed |
 | normalize-url | 8.1.1 | MIT | installed |
 | npm-run-path | 6.0.0 | MIT | installed |
@@ -683,6 +684,7 @@ This list records package names, versions, licenses, and how each package ships.
 | turndown | 7.2.4 | MIT | installed |
 | type-fest | 4.41.0 | (MIT OR CC0-1.0) | installed |
 | typebox | 1.3.27 | MIT | installed |
+| uiohook-napi | 1.5.5 | MIT | installed |
 | undici | 8.11.2 | MIT | installed |
 | undici-types | 8.3.0 | MIT | installed |
 | unicode-properties | 1.4.1 | MIT | installed |

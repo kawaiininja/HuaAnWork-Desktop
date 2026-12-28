@@ -418,6 +418,7 @@
     "selfsigned": "5.5.0",
     "semver": "^7.8.5",
     "sonner": "^2.0.8",
+    "uiohook-napi": "^1.5.5",
     "ws": "^8.21.0",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
     "yaml": "^2.9.0"
@@ -518,21 +519,23 @@
         "CFBundleAllowMixedLocalizations": true,
         "CFBundleDevelopmentRegion": "en",
         "NSMicrophoneUsageDescription": "HuaAnWork uses the microphone for voice input.",
+        "NSAccessibilityUsageDescription": "HuaAnWork uses Accessibility to observe cross-app window switches and action patterns for local skill discovery.",
+        "NSInputMonitoringUsageDescription": "HuaAnWork uses Input Monitoring to observe global keyboard and mouse action patterns for local skill discovery.",
         "CFBundleLocalizations": [
           "en",
           "zh_CN"
         ]
       },
       "hardenedRuntime": true,
-      "entitlements": "../deepseek-harness/apps/desktop/scripts/macos-entitlements.plist",
-      "entitlementsInherit": "../deepseek-harness/apps/desktop/scripts/macos-entitlements.plist",
+      "entitlements": "build/macos-entitlements.plist",
+      "entitlementsInherit": "build/macos-entitlements.plist",
       "icon": "build/app-icon-mac.png",
       "mergeASARs": false,
       "notarize": true,
       "signIgnore": [
         "\\.(?:pak|dat|wasm)$"
       ],
-      "x64ArchFiles": "**/node_modules/{@deepseek-ai/node-addon-system-darwin-*/**,node-pty/prebuilds/darwin-*/**,fs-ext/prebuilds/darwin-*/**,node-addon-require-builtin-darwin-*/**,@vscode/ripgrep-darwin-*/**,@img/sharp-darwin-*/**,@img/sharp-libvips-darwin-*/**,@koromix/koffi-darwin-*/**,@dataiku/uv-darwin-*/**,@deepseek-ai/libreoffice-kit-darwin-*/**,meshcall-router-darwin-*/**,sherpa-onnx-darwin-*/**}",
+      "x64ArchFiles": "**/node_modules/{@deepseek-ai/node-addon-system-darwin-*/**,node-pty/prebuilds/darwin-*/**,fs-ext/prebuilds/darwin-*/**,node-addon-require-builtin-darwin-*/**,@vscode/ripgrep-darwin-*/**,@img/sharp-darwin-*/**,@img/sharp-libvips-darwin-*/**,@koromix/koffi-darwin-*/**,@dataiku/uv-darwin-*/**,@deepseek-ai/libreoffice-kit-darwin-*/**,meshcall-router-darwin-*/**,sherpa-onnx-darwin-*/**,uiohook-napi/prebuilds/darwin-*/**}",
       "asar": false
     },
     "win": {

@@ -31,6 +31,19 @@ describe('universal macOS native runtime preparation', () => {
     ]))
   })
 
+  it('tracks both prebuilt uiohook-napi Darwin slices', () => {
+    expect(MACOS_UNIVERSAL_NATIVE_ENTRIES).toEqual(expect.arrayContaining([
+      {
+        arch: 'arm64',
+        path: 'node_modules/uiohook-napi/prebuilds/darwin-arm64/uiohook-napi.node',
+      },
+      {
+        arch: 'x86_64',
+        path: 'node_modules/uiohook-napi/prebuilds/darwin-x64/uiohook-napi.node',
+      },
+    ]))
+  })
+
   it('requires every CPU-specific file and repairs both uv binaries and node-pty helpers', () => {
     const chmod = vi.fn()
     const desktopRoot = resolve('/desktop')

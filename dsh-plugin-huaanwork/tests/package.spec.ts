@@ -28,6 +28,7 @@ import {
   OTHER_DESKTOP_PRODUCT_IDENTITY,
 } from '../src/product-identity.ts'
 import { desktopUpdateFilename } from '../src/update-download.ts'
+import { resolveOsObserverWorkerPath } from '../src/os-observer/worker-paths.ts'
 
 const packageRoot = new URL('../', import.meta.url)
 const workspaceRoot = new URL('../', packageRoot)
@@ -556,11 +557,25 @@ describe('published package surface', () => {
     // M1-1：两个知识库 Worker 入口必须进入构建产物（Host 只以 URL 拉起，不经 exports map）。
     expect(config).toContain("'huaanwork-host/knowledge/storage-worker': 'src/huaanwork-host/knowledge/storage-worker.ts'")
     expect(config).toContain("'huaanwork-host/knowledge/extraction-worker': 'src/huaanwork-host/knowledge/extraction-worker.ts'")
+    expect(config).toContain("'os-observer/os-observer-worker': 'src/os-observer/os-observer-worker.ts'")
+    expect(config).toContain("external: ['uiohook-napi']")
     expect(config).toContain("preload: 'src/preload.ts', 'compatibility-preload': 'src/compatibility-preload.ts'")
     expect(config).toContain("entryFileNames: '[name].cjs'")
     expect(config).toContain("terminal: 'src/terminal.ts'")
     expect(config).toContain("'update-download': 'src/update-download.ts'")
     expect(config).toContain("updates: 'src/updates.ts'")
+    expect(existsSync(resolveOsObserverWorkerPath())).toBe(true)
+  })
+
+  it('emits the OS observer worker without inlining the uiohook native binary', () => {
+    const workerPath = resolveOsObserverWorkerPath()
+    expect(workerPath.endsWith(join('lib', 'os-observer', 'os-observer-worker.js'))).toBe(true)
+    expect(existsSync(workerPath)).toBe(true)
+    const worker = readFileSync(workerPath, 'utf8')
+    expect(worker).toMatch(/import\(\s*['"]uiohook-napi['"]\s*\)/u)
+    expect(worker).not.toContain('keychar')
+    expect(worker).not.toMatch(/prebuilds\/[^'"\s]+\.node/u)
+    expect(worker).not.toContain('Mach-O')
   })
 
   it('builds the browser client without Node process globals', () => {
@@ -1061,9 +1076,13 @@ describe('published package surface', () => {
         CFBundleAllowMixedLocalizations: true,
         CFBundleDevelopmentRegion: 'en',
         NSMicrophoneUsageDescription: 'HuaAnWork uses the microphone for voice input.',
+        NSAccessibilityUsageDescription: 'HuaAnWork uses Accessibility to observe cross-app window switches and action patterns for local skill discovery.',
+        NSInputMonitoringUsageDescription: 'HuaAnWork uses Input Monitoring to observe global keyboard and mouse action patterns for local skill discovery.',
         CFBundleLocalizations: ['en', 'zh_CN'],
       },
       hardenedRuntime: true,
+      entitlements: 'build/macos-entitlements.plist',
+      entitlementsInherit: 'build/macos-entitlements.plist',
       mergeASARs: false,
       notarize: true,
       signIgnore: ['\\.(?:pak|dat|wasm)$'],
@@ -1076,6 +1095,7 @@ describe('published package surface', () => {
     // Agents Anywhere depends on meshcall. Both darwin router binaries are identical
     // Mach-O files in the x64 and arm64 trees, so the universal merge must accept them.
     expect(manifest.build?.mac?.x64ArchFiles).toContain('meshcall-router-darwin-*')
+    expect(manifest.build?.mac?.x64ArchFiles).toContain('uiohook-napi/prebuilds/darwin-*')
     expect(manifest.build?.files).toContain('!node_modules/node-pty/build/**')
     expect(manifest.build?.files).toContain('!node_modules/fs-ext/build/**')
     expect(manifest.devDependencies?.['@electron/asar']).toBe('3.4.1')

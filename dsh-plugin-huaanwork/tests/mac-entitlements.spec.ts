@@ -5,13 +5,16 @@ import { MAC_REQUIRED_ENTITLEMENTS, verifyMacEntitlements } from '../scripts/ver
 
 const granted = Object.fromEntries(MAC_REQUIRED_ENTITLEMENTS.map(key => [key, true]))
 
-it('inherits the pinned upstream entitlement file for the main app and all Helpers', () => {
+it('uses the desktop-owned entitlement file for the main app and all Helpers', () => {
   const { build } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
   expect(build.mac.hardenedRuntime).toBe(true)
   expect(build.mac.extendInfo.NSMicrophoneUsageDescription).toBe('HuaAnWork uses the microphone for voice input.')
-  expect(build.mac.entitlements).toBe('../deepseek-harness/apps/desktop/scripts/macos-entitlements.plist')
-  expect(build.mac.entitlementsInherit).toBe(build.mac.entitlements)
+  expect(typeof build.mac.extendInfo.NSAccessibilityUsageDescription).toBe('string')
+  expect(build.mac.extendInfo.NSAccessibilityUsageDescription.trim().length).toBeGreaterThan(0)
+  expect(build.mac.entitlements).toBe('build/macos-entitlements.plist')
+  expect(build.mac.entitlementsInherit).toBe('build/macos-entitlements.plist')
   const plist = readFileSync(new URL(`../${build.mac.entitlements}`, import.meta.url), 'utf8')
+  expect(plist).toBe(readFileSync(new URL('../../deepseek-harness/apps/desktop/scripts/macos-entitlements.plist', import.meta.url), 'utf8'))
   for (const key of MAC_REQUIRED_ENTITLEMENTS) {
     expect(plist).toContain(`<key>${key}</key>\n    <true/>`)
   }

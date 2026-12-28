@@ -88,6 +88,10 @@ export const MACOS_UNIVERSAL_NATIVE_ENTRIES = [
     path: 'node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper',
   },
   {
+    arch: 'arm64',
+    path: 'node_modules/uiohook-napi/prebuilds/darwin-arm64/uiohook-napi.node',
+  },
+  {
     arch: 'x86_64',
     path: 'node_modules/@img/sharp-darwin-x64/lib/sharp-darwin-x64-0.35.5.node',
   },
@@ -118,6 +122,10 @@ export const MACOS_UNIVERSAL_NATIVE_ENTRIES = [
   {
     arch: 'x86_64',
     path: 'node_modules/node-pty/prebuilds/darwin-x64/spawn-helper',
+  },
+  {
+    arch: 'x86_64',
+    path: 'node_modules/uiohook-napi/prebuilds/darwin-x64/uiohook-napi.node',
   },
 ] as const satisfies readonly { readonly arch: MacUniversalArch; readonly path: string }[]
 

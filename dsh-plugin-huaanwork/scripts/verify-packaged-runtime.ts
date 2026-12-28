@@ -87,6 +87,7 @@ export const ALLOWED_SMART_UNPACK_PACKAGE_ROOTS = [
   // pnpm embeds executable and native helper payloads.
   'node_modules/pnpm',
   'node_modules/sharp',
+  'node_modules/uiohook-napi',
 ] as const
 
 /** Platform package families selected by native dependencies at package time. */

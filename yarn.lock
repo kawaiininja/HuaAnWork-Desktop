@@ -10986,6 +10986,7 @@ __metadata:
     tsdown: "npm:0.22.2"
     tw-animate-css: "npm:^1.4.0"
     typescript: "npm:6.0.3"
+    uiohook-napi: "npm:^1.5.5"
     vite: "npm:8.2.1"
     vitest: "npm:4.1.8"
     ws: "npm:^8.21.0"
@@ -14615,6 +14616,17 @@ __metadata:
   languageName: node
   linkType: hard
 
+"node-gyp-build@npm:^4.8.4":
+  version: 4.8.4
+  resolution: "node-gyp-build@npm:4.8.4"
+  bin:
+    node-gyp-build: bin.js
+    node-gyp-build-optional: optional.js
+    node-gyp-build-test: build-test.js
+  checksum: 10c0/444e189907ece2081fe60e75368784f7782cfddb554b60123743dfb89509df89f1f29c03bbfa16b3a3e0be3f48799a4783f487da6203245fa5bed239ba7407e1
+  languageName: node
+  linkType: hard
+
 "node-gyp@npm:13.0.1, node-gyp@npm:latest":
   version: 13.0.1
   resolution: "node-gyp@npm:13.0.1"
@@ -17090,6 +17102,16 @@ __metadata:
     tsc: bin/tsc
     tsserver: bin/tsserver
   checksum: 10c0/7c9d2e07c81226d60435939618c91ec2ff0b75fbfa106eec3430f0fcf93a584bc6c73176676f532d78c3594fe28a54b36eb40b3d75593071a7ec91301533ace7
+  languageName: node
+  linkType: hard
+
+"uiohook-napi@npm:^1.5.5":
+  version: 1.5.5
+  resolution: "uiohook-napi@npm:1.5.5"
+  dependencies:
+    node-gyp: "npm:latest"
+    node-gyp-build: "npm:^4.8.4"
+  checksum: 10c0/4ed33da8ae677922a7dfed141b1e9508e877c2999bc8ef6f25e4e28ba08fdf77296e7f44abc4dbbf331b6e905ecd42109da87a9bd48b56a04e9459d4c45b8e90
   languageName: node
   linkType: hard
 
