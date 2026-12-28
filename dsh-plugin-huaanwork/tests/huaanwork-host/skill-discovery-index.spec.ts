@@ -1,0 +1,687 @@
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, expect, test, vi } from 'vitest'
+import {
+  FLUSH_DEBOUNCE_MS,
+  MAX_OBSERVATIONS,
+  RETENTION_MS,
+  buildIntentSummary,
+  buildToolBackbone,
+  computeClusterId,
+  computeClusterSimilarity,
+  createDiscoveryIndexStore,
+  detectStructuredConstraints,
+  extractExplicitRefs,
+  extractFileExtensions,
+  extractIntentTokens,
+  isClusterEligible,
+  jaccard,
+  mapToolEventToBackboneToken,
+} from '../../src/huaanwork-host/skill-discovery/index-store.ts'
+import type { DiscoveryIndexStore } from '../../src/huaanwork-host/skill-discovery/index-store.ts'
+import type { ObservedTaskUnit } from '../../src/huaanwork-host/skill-discovery/types.ts'
+
+const tempDirs: string[] = []
+afterEach(() => {
+  vi.useRealTimers()
+  while (tempDirs.length > 0) rmSync(tempDirs.pop()!, { recursive: true, force: true })
+})
+
+function makeTempDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'huaanwork-discovery-idx-'))
+  tempDirs.push(dir)
+  return dir
+}
+
+function readPersisted(dir: string): { schemaVersion: number; units: ObservedTaskUnit[] } {
+  const raw = readFileSync(join(dir, 'skill-discovery', 'observations.json'), 'utf8')
+  return JSON.parse(raw) as { schemaVersion: number; units: ObservedTaskUnit[] }
+}
+
+test('extractIntentTokens emits han bigrams only and reserves ASCII budget up to 64', () => {
+  expect(extractIntentTokens('周报汇总')).toEqual(['周报', '报汇', '汇总'])
+  expect(extractIntentTokens('看 ___')).toEqual(['看'])
+  const ascii40 = Array.from({ length: 40 }, (_, i) => `tok${i}`).join(' ')
+  const han40 = Array.from({ length: 40 }, (_, i) => `${String.fromCharCode(0x4e00 + i)}${String.fromCharCode(0x4e80 + i)}`).join(' ')
+  const mixed = extractIntentTokens(`${han40} ${ascii40}`)
+  expect(mixed).toHaveLength(64)
+  expect(mixed.filter((t) => /^[a-z0-9_]+$/.test(t))).toHaveLength(40)
+  expect(mixed.filter((t) => !/^[a-z0-9_]+$/.test(t))).toHaveLength(24)
+})
+
+test('buildToolBackbone uses real classifyShell values (allow-test/ask/deny) and folds adjacent repeats', () => {
+  const backbone = buildToolBackbone([
+    { name: 'read_file', path: '/repo/a.ts' },
+    { name: 'read', path: '/repo/b.ts' },
+    { name: 'bash', command: 'npm test' },
+    { name: 'bash', command: 'rm -rf /tmp/x' },
+    { name: 'bash', command: 'ls -la', isChild: true },
+    { name: 'mcp__github__list_issues' },
+    { name: 'mcp__github__get_issue' },
+  ])
+  expect(backbone).toEqual([
+    'read:.ts',
+    'shell:allow-test',
+    'shell:deny',
+    'child:shell:ask',
+    'mcp:github',
+  ])
+})
+
+test('buildIntentSummary strips home prefix and caps to 512 code points without splitting surrogates', () => {
+  const raw = `整理 /Users/alice/work/a.md ${'😀'.repeat(600)}`
+  const out = buildIntentSummary(raw, '/Users/alice')
+  expect(out.includes('/Users/alice')).toBe(false)
+  expect([...out].length).toBeLessThanOrEqual(512)
+})
+
+test('computeClusterSimilarity isolates modalities and switches threshold for constraint-only turns', () => {
+  const main = { sourceKind: 'main-session' as const, toolBackbone: ['read:.md', 'edit:.md'], intentTokens: ['周报', '汇总'], hasStructuredConstraints: false }
+  const os = { ...main, sourceKind: 'os-activity' as const }
+  expect(computeClusterSimilarity(main, os).score).toBe(0)
+  const constraintA = { sourceKind: 'main-session' as const, toolBackbone: [] as string[], intentTokens: ['输出', '表格', '模板', '周报', '汇总'], hasStructuredConstraints: true }
+  const constraintB = { ...constraintA, intentTokens: ['输出', '表格', '模板', '周报'] }
+  expect(computeClusterSimilarity(constraintA, constraintB).threshold).toBe(0.60)
+  expect(detectStructuredConstraints('请整理以下内容：\n- 字段一\n- 字段二')).toBe(true)
+})
+
+test('isClusterEligible enforces shared quality gate on both channels and OS spacing', () => {
+  const now = Date.UTC(2026, 11, 27, 12, 0, 0)
+  const mkMain = (sid: string, offsetMs: number, backbone: string[]): ObservedTaskUnit => ({
+    id: `${sid}-${offsetMs}`,
+    sourceKind: 'main-session',
+    sessionId: sid,
+    turnAnchorId: 't1',
+    completedAt: now - offsetMs,
+    endpointTier: 'local-lan',
+    intentSummary: 'summary',
+    intentTokens: ['周报', '汇总'],
+    toolBackbone: backbone,
+    fileExtensions: [],
+    explicitRefs: [],
+    hasStructuredConstraints: false,
+    clusterId: 'c1',
+  })
+  // 通道 1：3 个不同根会话 + 工具步 ≥ 2 → cross-session
+  expect(isClusterEligible([mkMain('s1', 1_000, ['read:.md', 'edit:.md']), mkMain('s2', 2_000, ['read:.md', 'edit:.md']), mkMain('s3', 3_000, ['read:.md', 'edit:.md'])], now)).toBe('cross-session')
+  // 通道 2：同根会话 5 次但不满足质量门 → undefined
+  expect(isClusterEligible(Array.from({ length: 5 }, (_, i) => mkMain('s1', i * 1_000, ['read:.md'])), now)).toBeUndefined()
+  // 通道 2：同根会话 5 次且满足质量门 → single-session
+  expect(isClusterEligible(Array.from({ length: 5 }, (_, i) => mkMain('s1', i * 1_000, ['read:.md', 'edit:.md'])), now)).toBe('single-session')
+})
+
+test('isClusterEligible enforces OS 10m/cross-day and 3m spacing plus quality gate', () => {
+  const baseDay = Date.UTC(2026, 11, 27, 9, 0, 0)
+  const mkOs = (id: string, atMs: number, backbone: string[], apps: string[]): ObservedTaskUnit => ({
+    id,
+    sourceKind: 'os-activity',
+    sessionId: `os-episode:2026-12-27:${id}`,
+    turnAnchorId: id,
+    completedAt: atMs,
+    intentSummary: 'os: excel -> code',
+    intentTokens: ['excel', 'code'],
+    toolBackbone: backbone,
+    fileExtensions: ['.xlsx'],
+    explicitRefs: apps.map((a) => `app:${a}`),
+    osAppIds: apps,
+    hasStructuredConstraints: false,
+    clusterId: 'os-activity:c1',
+  })
+  const goodBackbone = ['app:excel', 'os:copy', 'app:code', 'os:paste']
+  // 同日相邻 < 10 分钟：仅计 1 个跨时段独立片段 → 不触发
+  expect(
+    isClusterEligible(
+      [
+        mkOs('a', baseDay, goodBackbone, ['excel', 'code']),
+        mkOs('b', baseDay + 5 * 60_000, goodBackbone, ['excel', 'code']),
+        mkOs('c', baseDay + 9 * 60_000, goodBackbone, ['excel', 'code']),
+      ],
+      baseDay + 12 * 60_000,
+    ),
+  ).toBeUndefined()
+  // 间隔 ≥ 10 分钟达 3 次且满足质量门 → cross-session
+  expect(
+    isClusterEligible(
+      [
+        mkOs('a', baseDay, goodBackbone, ['excel', 'code']),
+        mkOs('b', baseDay + 11 * 60_000, goodBackbone, ['excel', 'code']),
+        mkOs('c', baseDay + 22 * 60_000, goodBackbone, ['excel', 'code']),
+      ],
+      baseDay + 30 * 60_000,
+    ),
+  ).toBe('cross-session')
+  // 单日间隔 ≥ 3 分钟达 5 次且满足质量门 → single-session
+  expect(
+    isClusterEligible(
+      Array.from({ length: 5 }, (_, i) => mkOs(`d${i}`, baseDay + i * 4 * 60_000, goodBackbone, ['excel', 'code'])),
+      baseDay + 25 * 60_000,
+    ),
+  ).toBe('single-session')
+})
+
+test('computeClusterId is deterministic and resolves collisions deterministically', () => {
+  const a = computeClusterId('main-session', ['read:.md', 'edit:.md'], ['周报', '汇总'])
+  const b = computeClusterId('main-session', ['read:.md', 'edit:.md'], ['周报', '汇总'])
+  expect(a).toBe(b)
+  expect(computeClusterId('main-session', ['read:.md', 'edit:.md'], ['周报', '汇总'], new Set([a]))).toBe(`${a}-2`)
+  expect(computeClusterId('main-session', ['read:.md', 'edit:.md'], ['周报', '汇总'], new Set([a, `${a}-2`]))).toBe(`${a}-3`)
+})
+
+test('createDiscoveryIndexStore supports eligibility filtering, transient backoff, removeSession, retention, and corrupt recovery', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'huaanwork-discovery-idx-'))
+  tempDirs.push(dir)
+  let nowMs = Date.UTC(2026, 11, 27, 12, 0, 0)
+  const store = createDiscoveryIndexStore({ profileDir: dir, now: () => nowMs })
+  await store.load()
+
+  for (const sid of ['s1', 's2', 's3']) {
+    store.record({
+      sourceKind: 'main-session',
+      sessionId: sid,
+      turnAnchorId: `t-${sid}`,
+      completedAt: nowMs,
+      endpointTier: 'local-lan',
+      intentSummary: '整理周报摘要',
+      intentTokens: ['整理', '理周', '周报', '报摘', '摘要'],
+      toolBackbone: ['read:.md', 'edit:.md'],
+      fileExtensions: ['.md'],
+      explicitRefs: [],
+      hasStructuredConstraints: false,
+      contributingChildSessionIds: sid === 's2' ? ['child-2'] : [],
+    })
+  }
+  const baseQuery = {
+    existingSkills: [],
+    cooldowns: {},
+    suppressed: new Set<string>(),
+    pendingFingerprints: new Set<string>(),
+    pendingCount: 0,
+    nowMs,
+  }
+  const eligible = store.findEligibleClusters(baseQuery)
+  expect(eligible).toHaveLength(1)
+  const cid = eligible[0]!.clusterId
+
+  // 前置过滤：pending 满 10 / 与现有技能相似度 ≥ 0.65 均跳过
+  expect(store.findEligibleClusters({ ...baseQuery, pendingCount: 10 })).toEqual([])
+  expect(
+    store.findEligibleClusters({
+      ...baseQuery,
+      existingSkills: [{ name: '周报摘要', description: '整理周报摘要' }],
+    }),
+  ).toEqual([])
+
+  // 5 分钟瞬态退避生效且不落盘冷却
+  store.noteTransientFailure(cid)
+  expect(store.findEligibleClusters(baseQuery)).toEqual([])
+  nowMs += 5 * 60_000 + 1
+  expect(store.findEligibleClusters({ ...baseQuery, nowMs })).toHaveLength(1)
+  store.clearTransientBackoff(cid)
+
+  // 删除贡献子会话级联剔除其记录 → 剩余 2 会话不达标
+  expect(store.removeSession('child-2')).toBe(1)
+  expect(store.findEligibleClusters({ ...baseQuery, nowMs })).toEqual([])
+  await store.flush()
+  store.dispose()
+
+  // 损坏文件自动备份隔离并重建空索引
+  const obsPath = join(dir, 'skill-discovery', 'observations.json')
+  writeFileSync(obsPath, '{not-json', 'utf8')
+  const recovered = createDiscoveryIndexStore({ profileDir: dir, now: () => nowMs })
+  await recovered.load()
+  expect(recovered.snapshotClusterSamples(cid)).toEqual([])
+  recovered.dispose()
+})
+
+test('mapToolEventToBackboneToken handles prefixes, extensions, mcp and child rules; backbone caps at 32', () => {
+  expect(mapToolEventToBackboneToken({ name: 'write', path: '/a/b/README.MD' })).toBe('edit:.md')
+  expect(mapToolEventToBackboneToken({ name: 'read' })).toBe('read:any')
+  expect(mapToolEventToBackboneToken({ name: 'pwsh', command: 'ls' })).toBe('shell:ask')
+  expect(mapToolEventToBackboneToken({ name: 'grep' })).toBe('search')
+  expect(mapToolEventToBackboneToken({ name: 'glob' })).toBe('search')
+  expect(mapToolEventToBackboneToken({ name: 'web_fetch' })).toBe('web')
+  expect(mapToolEventToBackboneToken({ name: 'mcp__fs__read', isChild: true })).toBe('child:mcp:fs')
+  expect(mapToolEventToBackboneToken({ name: 'app:excel', isChild: true })).toBe('app:excel')
+  expect(mapToolEventToBackboneToken({ name: 'os:copy', isChild: true })).toBe('os:copy')
+  expect(mapToolEventToBackboneToken({ name: 'custom_tool', isChild: true })).toBe('child:custom_tool')
+  const long = buildToolBackbone(Array.from({ length: 50 }, (_, i) => ({ name: `tool_${i}` })))
+  expect(long).toHaveLength(32)
+})
+
+test('extractFileExtensions and extractExplicitRefs dedupe, sort and cap at 16', () => {
+  const exts = extractFileExtensions(['b.PDF a.md c.txt', 'a.md .xlsx report.docx', ...Array.from({ length: 25 }, (_, i) => `f.ext${i}`)])
+  expect(exts).toEqual([...exts].sort())
+  expect(exts.length).toBeLessThanOrEqual(16)
+  expect(extractFileExtensions(['b.pdf a.md'])).toEqual(['.md', '.pdf'])
+
+  const refs = extractExplicitRefs('main-session', [
+    '请 @AgentOne 参考 expert-team:FundAudit 和 @agentone',
+    'expert-team:fundaudit',
+    'mcp:github',
+  ])
+  expect(refs).toEqual(['@agentone', 'expert-team:fundaudit', 'mcp:github'])
+  const osRefs = extractExplicitRefs('os-activity', ['app:excel', 'app:code', '@ignored', 'app:excel'])
+  expect(osRefs).toEqual(['app:code', 'app:excel'])
+  const manyRefs = extractExplicitRefs('main-session', Array.from({ length: 20 }, (_, i) => `@user${String(i).padStart(2, '0')}`))
+  expect(manyRefs).toHaveLength(16)
+})
+
+test('jaccard, computeClusterSimilarity weights and detectStructuredConstraints follow frozen rules', () => {
+  expect(jaccard([], [])).toBe(0)
+  expect(jaccard(['a', 'a', 'b'], ['b', 'c'])).toBeCloseTo(1 / 3)
+  expect(jaccard([], ['a'])).toBe(0)
+
+  const weighted = computeClusterSimilarity(
+    { sourceKind: 'main-session', toolBackbone: ['read:.md', 'edit:.md'], intentTokens: ['a', 'b'], hasStructuredConstraints: true },
+    { sourceKind: 'main-session', toolBackbone: ['read:.md'], intentTokens: ['a', 'c'], hasStructuredConstraints: true },
+  )
+  // backbone J = 1/2, intent J = 1/3 -> score = 0.45*0.5 + 0.55/3 ≈ 0.408 (< 0.52), threshold stays 0.52
+  expect(weighted.score).toBeCloseTo(0.45 * 0.5 + 0.55 * (1 / 3))
+  expect(weighted.threshold).toBe(0.52)
+
+  expect(detectStructuredConstraints('格式')).toBe(false)
+  const longConstraint = '请严格按照要求输出表格，字段包括名称、编号、日期与备注，不要遗漏任何一列内容，必须包含汇总行。'
+  expect([...longConstraint].length).toBeGreaterThanOrEqual(40)
+  expect(detectStructuredConstraints(longConstraint)).toBe(true)
+  expect(detectStructuredConstraints('1. 第一步\n2. 第二步')).toBe(true)
+  expect(detectStructuredConstraints('普通一句话，没有列表也没有约束关键词')).toBe(false)
+})
+
+test('isClusterEligible respects 14-day rolling window, constraint-only quality gate and cross-day OS spacing', () => {
+  const now = new Date(2026, 11, 27, 12, 0, 0).getTime()
+  const mkMain = (sid: string, ageMs: number, constraints: boolean): ObservedTaskUnit => ({
+    id: `${sid}-${ageMs}`,
+    sourceKind: 'main-session',
+    sessionId: sid,
+    turnAnchorId: 't',
+    completedAt: now - ageMs,
+    endpointTier: 'remote',
+    intentSummary: 's',
+    intentTokens: ['表格', '模板'],
+    toolBackbone: constraints ? [] : ['read:.md'],
+    fileExtensions: [],
+    explicitRefs: [],
+    hasStructuredConstraints: constraints,
+    clusterId: 'c',
+  })
+  // 3 个满足质量门的会话但均超出 14 天滚动窗口 → 不达标
+  expect(isClusterEligible([
+    mkMain('s1', 15 * 86_400_000, true),
+    mkMain('s2', 16 * 86_400_000, true),
+    mkMain('s3', 17 * 86_400_000, true),
+  ], now)).toBeUndefined()
+  // 无工具但 hasStructuredConstraints=true 满足质量门
+  expect(isClusterEligible([
+    mkMain('s1', 1_000, true),
+    mkMain('s2', 2_000, true),
+    mkMain('s3', 3_000, true),
+  ], now)).toBe('cross-session')
+  // 同会话 5 次无工具但满足约束质量门 → single-session
+  expect(isClusterEligible(Array.from({ length: 5 }, (_, i) => mkMain('s1', i * 1_000, true)), now)).toBe('single-session')
+
+  // OS 跨自然日：相邻间隔均 < 10 分钟，但落在 3 个不同本地自然日 → 3 个独立片段
+  // （用本地时区构造年月日时分，避免 Date.UTC 跨日在不同 TZ 下落到同一/不同本地日）
+  const osAt = (id: string, at: number): ObservedTaskUnit => ({
+    id,
+    sourceKind: 'os-activity',
+    sessionId: `os-episode:${id}`,
+    turnAnchorId: id,
+    completedAt: at,
+    intentSummary: 'os',
+    intentTokens: ['excel'],
+    toolBackbone: ['app:excel', 'os:copy', 'os:paste'],
+    fileExtensions: [],
+    explicitRefs: [],
+    osAppIds: ['excel', 'code'],
+    hasStructuredConstraints: false,
+    clusterId: 'os-activity:c',
+  })
+  const crossDayUnits = [
+    osAt('d1', new Date(2026, 11, 26, 23, 58, 0).getTime()),
+    osAt('d2', new Date(2026, 11, 27, 0, 2, 0).getTime()), // 距上条仅 4 分钟，但跨本地自然日
+    osAt('d3', new Date(2026, 11, 28, 0, 1, 0).getTime()), // 距上条跨本地自然日（同日片段间距另测）
+  ]
+  expect(isClusterEligible(crossDayUnits, new Date(2026, 11, 28, 1, 0, 0).getTime())).toBe('cross-session')
+  // 同日第二条与第三条仅隔 3 分钟：跨时段通道不计，单时段 3 分钟通道仅 2 次 → 不达标
+  const sameDayExtra = osAt('d2b', new Date(2026, 11, 27, 0, 5, 0).getTime())
+  expect(isClusterEligible([crossDayUnits[0]!, crossDayUnits[1]!, sameDayExtra], new Date(2026, 11, 27, 1, 0, 0).getTime())).toBeUndefined()
+})
+
+test('store.record isolates modalities, merges similar units and splits dissimilar units deterministically', async () => {
+  const dir = makeTempDir()
+  const nowMs = Date.UTC(2026, 11, 27, 12, 0, 0)
+  const store = createDiscoveryIndexStore({ profileDir: dir, now: () => nowMs })
+  await store.load()
+  const base = {
+    sessionId: 's1',
+    turnAnchorId: 't1',
+    completedAt: nowMs,
+    endpointTier: 'local-lan' as const,
+    intentSummary: '整理周报摘要',
+    intentTokens: ['整理', '周报', '摘要'],
+    toolBackbone: ['read:.md', 'edit:.md'],
+    fileExtensions: ['.md'],
+    explicitRefs: [],
+    hasStructuredConstraints: false,
+  }
+  const a = store.record({ ...base, sourceKind: 'main-session' })
+  const b = store.record({ ...base, sourceKind: 'main-session', sessionId: 's2', intentTokens: ['整理', '周报', '摘要'] })
+  const crossModality = store.record({ ...base, sourceKind: 'os-activity', osAppIds: ['a', 'b'] })
+  const different = store.record({
+    ...base,
+    sourceKind: 'main-session',
+    intentSummary: '部署服务到集群',
+    intentTokens: ['部署', '服务', '集群'],
+    toolBackbone: ['bash:deny'],
+  })
+  expect(b.clusterId).toBe(a.clusterId)
+  expect(crossModality.clusterId).not.toBe(a.clusterId)
+  expect(different.clusterId).not.toBe(a.clusterId)
+  expect(store.snapshotClusterSamples(a.clusterId)).toHaveLength(2)
+  expect(store.snapshotClusterSamples(a.clusterId, 1)).toHaveLength(1)
+  expect(crossModality.sourceKind).toBe('os-activity')
+  store.dispose()
+})
+
+test('findEligibleClusters honors cooldowns, suppression, pending fingerprints and existing-skill similarity', async () => {
+  const dir = makeTempDir()
+  const nowMs = Date.UTC(2026, 11, 27, 12, 0, 0)
+  const store = createDiscoveryIndexStore({ profileDir: dir, now: () => nowMs })
+  await store.load()
+  for (const sid of ['s1', 's2', 's3']) {
+    store.record({
+      sourceKind: 'main-session',
+      sessionId: sid,
+      turnAnchorId: 't1',
+      completedAt: nowMs - 1_000,
+      endpointTier: 'remote',
+      intentSummary: '整理周报摘要',
+      intentTokens: ['整理', '理周', '周报', '报摘', '摘要'],
+      toolBackbone: ['read:.md', 'edit:.md'],
+      fileExtensions: [],
+      explicitRefs: [],
+      hasStructuredConstraints: false,
+    })
+  }
+  const baseQuery = {
+    existingSkills: [],
+    cooldowns: {},
+    suppressed: new Set<string>(),
+    pendingFingerprints: new Set<string>(),
+    pendingCount: 0,
+    nowMs,
+  }
+  const list = store.findEligibleClusters(baseQuery)
+  expect(list).toHaveLength(1)
+  const item = list[0]!
+  expect(item.triggerKind).toBe('cross-session')
+  expect(item.sessionCount).toBe(3)
+  expect(item.hitCount).toBe(3)
+  expect(item.endpointTier).toBe('remote')
+  expect(item.latestSourceSessionId).toBeDefined()
+  expect(item.sampleTitles).toEqual(['整理周报摘要', '整理周报摘要', '整理周报摘要'])
+
+  expect(store.findEligibleClusters({ ...baseQuery, cooldowns: { [item.clusterId]: nowMs + 1_000 } })).toEqual([])
+  expect(store.findEligibleClusters({ ...baseQuery, cooldowns: { [item.clusterId]: nowMs - 1 } })).toHaveLength(1)
+  expect(store.findEligibleClusters({ ...baseQuery, suppressed: new Set([item.clusterId]) })).toEqual([])
+  expect(store.findEligibleClusters({ ...baseQuery, pendingFingerprints: new Set([item.clusterId]) })).toEqual([])
+  store.dispose()
+})
+
+test('store enforces 2,000-record cap and 30-day retention, persists with 0o600 and reloads', async () => {
+  expect(MAX_OBSERVATIONS).toBe(2_000)
+  expect(RETENTION_MS).toBe(30 * 86_400_000)
+  const dir = makeTempDir()
+  let nowMs = Date.UTC(2026, 11, 27, 12, 0, 0)
+  const store: DiscoveryIndexStore = createDiscoveryIndexStore({ profileDir: dir, now: () => nowMs })
+  await store.load()
+
+  // 过期 31 天与恰好 29 天的记录：每次 record 都按 now() 裁剪
+  const expired = store.record({
+    sourceKind: 'main-session',
+    sessionId: 'expired-session',
+    turnAnchorId: 'old',
+    completedAt: nowMs - 31 * 86_400_000,
+    endpointTier: 'remote',
+    intentSummary: 'expired',
+    intentTokens: ['expired'],
+    toolBackbone: ['read:.md', 'edit:.md'],
+    fileExtensions: [],
+    explicitRefs: [],
+    hasStructuredConstraints: false,
+  })
+  const fresh = store.record({
+    sourceKind: 'main-session',
+    sessionId: 'fresh-session',
+    turnAnchorId: 'new',
+    completedAt: nowMs - 29 * 86_400_000,
+    endpointTier: 'remote',
+    intentSummary: 'fresh',
+    intentTokens: ['fresh'],
+    toolBackbone: ['read:.md', 'edit:.md'],
+    fileExtensions: [],
+    explicitRefs: [],
+    hasStructuredConstraints: false,
+  })
+  expect(store.snapshotClusterSamples(expired.clusterId).some((u) => u.sessionId === 'expired-session')).toBe(false)
+  expect(store.snapshotClusterSamples(fresh.clusterId).some((u) => u.id === fresh.id)).toBe(true)
+
+  // 再写入 2,050 条较新记录（每条不同 intentSummary 且递增 completedAt），验证最多保留最新 2,000 条
+  for (let i = 0; i < 2_050; i += 1) {
+    store.record({
+      sourceKind: 'main-session',
+      sessionId: `bulk-${i}`,
+      turnAnchorId: `turn-${i}`,
+      completedAt: nowMs - 60_000 + i * 10,
+      endpointTier: 'remote',
+      intentSummary: `批量记录 ${i}`,
+      intentTokens: ['bulk', `t${i}`],
+      toolBackbone: ['read:.md', 'edit:.md'],
+      fileExtensions: [],
+      explicitRefs: [],
+      hasStructuredConstraints: false,
+    })
+  }
+  await store.flush()
+  const persisted = readPersisted(dir)
+  expect(persisted.schemaVersion).toBe(1)
+  expect(persisted.units).toHaveLength(MAX_OBSERVATIONS)
+  const persistedIds = new Set(persisted.units.map((u) => u.id))
+  expect(persistedIds.has(fresh.id)).toBe(false) // 29 天前的老记录被 2,000 条新记录挤出
+  expect(persistedIds.has(expired.id)).toBe(false)
+  expect(persisted.units.some((u) => u.sessionId === 'bulk-0')).toBe(false)
+  expect(persisted.units.some((u) => u.sessionId === 'bulk-2049')).toBe(true)
+  for (let i = 1; i < persisted.units.length; i += 1) {
+    expect(persisted.units[i]!.completedAt).toBeGreaterThanOrEqual(persisted.units[i - 1]!.completedAt)
+  }
+
+  if (process.platform !== 'win32') {
+    const mode = statSync(join(dir, 'skill-discovery', 'observations.json')).mode & 0o777
+    expect(mode).toBe(0o600)
+  }
+
+  // 磁盘重载后内容一致
+  const reloaded = createDiscoveryIndexStore({ profileDir: dir, now: () => nowMs })
+  await reloaded.load()
+  // 抽样校验最新 cluster 对应样本在重载后仍存在
+  const sampleSid = persisted.units[persisted.units.length - 1]!.sessionId
+  expect(reloaded.snapshotClusterSamples(persisted.units[persisted.units.length - 1]!.clusterId).some((u) => u.sessionId === sampleSid)).toBe(true)
+  reloaded.dispose()
+
+  // 时间推进超过 30 天后新增记录触发留存裁剪
+  nowMs += 31 * 86_400_000
+  store.record({
+    sourceKind: 'main-session',
+    sessionId: 'after-advance',
+    turnAnchorId: 't',
+    completedAt: nowMs,
+    endpointTier: 'remote',
+    intentSummary: 'later',
+    intentTokens: ['later'],
+    toolBackbone: ['read:.md', 'edit:.md'],
+    fileExtensions: [],
+    explicitRefs: [],
+    hasStructuredConstraints: false,
+  })
+  await store.flush()
+  const afterAdvance = readPersisted(dir)
+  expect(afterAdvance.units).toHaveLength(1)
+  expect(afterAdvance.units[0]!.sessionId).toBe('after-advance')
+  store.dispose()
+})
+
+test('removeSession deletes direct and child-contributed records, returns count and persists removal', async () => {
+  const dir = makeTempDir()
+  const nowMs = Date.UTC(2026, 11, 27, 12, 0, 0)
+  const store = createDiscoveryIndexStore({ profileDir: dir, now: () => nowMs })
+  await store.load()
+  const mk = (sid: string, anchor: string, children?: string[]) => store.record({
+    sourceKind: 'main-session',
+    sessionId: sid,
+    turnAnchorId: anchor,
+    completedAt: nowMs,
+    endpointTier: 'local-lan',
+    intentSummary: '整理周报',
+    intentTokens: ['整理', '理周', '周报'],
+    toolBackbone: ['read:.md', 'edit:.md'],
+    fileExtensions: ['.md'],
+    explicitRefs: [],
+    hasStructuredConstraints: false,
+    ...(children ? { contributingChildSessionIds: children } : {}),
+  })
+  const direct = mk('root-a', 't1')
+  const parentOfChild = mk('root-b', 't2', ['child-x'])
+  const other = mk('root-c', 't3')
+  expect(store.removeSession('nonexistent')).toBe(0)
+  expect(store.removeSession('root-a')).toBe(1)
+  expect(store.snapshotClusterSamples(direct.clusterId).map((u) => u.id).sort()).toEqual([parentOfChild.id, other.id].sort())
+  expect(store.removeSession('child-x')).toBe(1)
+  expect(store.snapshotClusterSamples(direct.clusterId).map((u) => u.id)).toEqual([other.id])
+  await store.flush()
+  store.dispose()
+
+  const reloaded = createDiscoveryIndexStore({ profileDir: dir, now: () => nowMs })
+  await reloaded.load()
+  expect(reloaded.snapshotClusterSamples(other.clusterId).map((u) => u.id)).toEqual([other.id])
+  expect(reloaded.removeSession('root-c')).toBe(1)
+  expect(reloaded.snapshotClusterSamples(other.clusterId)).toEqual([])
+  reloaded.dispose()
+})
+
+test('corrupt observations file is backed up with original bytes and rebuilt as an empty index', async () => {
+  const dir = makeTempDir()
+  const nowMs = Date.UTC(2026, 11, 27, 12, 0, 0)
+  const store = createDiscoveryIndexStore({ profileDir: dir, now: () => nowMs })
+  await store.load()
+  store.record({
+    sourceKind: 'main-session',
+    sessionId: 's1',
+    turnAnchorId: 't1',
+    completedAt: nowMs,
+    endpointTier: 'remote',
+    intentSummary: 's',
+    intentTokens: ['a', 'b'],
+    toolBackbone: ['read:.md', 'edit:.md'],
+    fileExtensions: [],
+    explicitRefs: [],
+    hasStructuredConstraints: false,
+  })
+  await store.flush()
+  store.dispose()
+
+  const storeDir = join(dir, 'skill-discovery')
+  const obsPath = join(storeDir, 'observations.json')
+  writeFileSync(obsPath, '{"schemaVersion":99,"units":broken', 'utf8')
+  const recovered = createDiscoveryIndexStore({ profileDir: dir, now: () => nowMs })
+  await recovered.load()
+  expect(recovered.findEligibleClusters({
+    existingSkills: [],
+    cooldowns: {},
+    suppressed: new Set(),
+    pendingFingerprints: new Set(),
+    pendingCount: 0,
+    nowMs,
+  })).toEqual([])
+  recovered.dispose()
+
+  const backups = readdirSync(storeDir).filter((name) => name.startsWith('observations.corrupt.') && name.endsWith('.json'))
+  expect(backups.length).toBeGreaterThanOrEqual(1)
+  expect(readFileSync(join(storeDir, backups[0]!), 'utf8')).toBe('{"schemaVersion":99,"units":broken')
+  expect(readPersisted(dir)).toEqual({ schemaVersion: 1, units: [] })
+})
+
+test('load refuses symlinked observations.json without touching target', async () => {
+  if (process.platform === 'win32') return
+  const dir = makeTempDir()
+  const storeDir = join(dir, 'skill-discovery')
+  mkdirSync(storeDir, { recursive: true })
+  const target = join(dir, 'target.json')
+  writeFileSync(target, '{"schemaVersion":1,"units":[]}', 'utf8')
+  symlinkSync(target, join(storeDir, 'observations.json'))
+  const store = createDiscoveryIndexStore({ profileDir: dir, now: () => Date.UTC(2026, 11, 27) })
+  await expect(store.load()).rejects.toThrow(/symlink/u)
+  expect(readFileSync(target, 'utf8')).toBe('{"schemaVersion":1,"units":[]}')
+  store.dispose()
+})
+
+test('flush bypasses the 2s debounce for immediate durability and clean flush completes well under 100ms', async () => {
+  expect(FLUSH_DEBOUNCE_MS).toBe(2_000)
+  const dir = makeTempDir()
+  const nowMs = Date.UTC(2026, 11, 27, 12, 0, 0)
+  const store = createDiscoveryIndexStore({ profileDir: dir, now: () => nowMs })
+  await store.load()
+  for (let i = 0; i < 100; i += 1) {
+    store.record({
+      sourceKind: 'main-session',
+      sessionId: `s-${i}`,
+      turnAnchorId: `t-${i}`,
+      completedAt: nowMs,
+      endpointTier: 'local-lan',
+      intentSummary: `汇总 ${i}`,
+      intentTokens: ['汇总', `k${i}`],
+      toolBackbone: ['read:.md', 'edit:.md'],
+      fileExtensions: [],
+      explicitRefs: [],
+      hasStructuredConstraints: false,
+    })
+  }
+  const t0 = performance.now()
+  await store.flush()
+  const dirtyFlushMs = performance.now() - t0
+  // flush() 必须立即取消 2s 防抖并落盘：远小于防抖窗口（不依赖紧墙钟阈值避免 CI 抖动）
+  expect(dirtyFlushMs).toBeLessThan(FLUSH_DEBOUNCE_MS)
+  expect(readPersisted(dir).units).toHaveLength(100)
+
+  // 干净状态的 flush 是纯微任务路径（无磁盘 I/O），验证 ≤100ms 退出预算语义
+  const cleanStart = performance.now()
+  await store.flush()
+  expect(performance.now() - cleanStart).toBeLessThan(100)
+  store.dispose()
+})
+
+test('debounced auto-flush persists dirty records without explicit flush()', async () => {
+  const dir = makeTempDir()
+  const nowMs = Date.UTC(2026, 11, 27, 12, 0, 0)
+  const store = createDiscoveryIndexStore({ profileDir: dir, now: () => nowMs })
+  await store.load()
+  store.record({
+    sourceKind: 'main-session',
+    sessionId: 'auto-s',
+    turnAnchorId: 'auto-t',
+    completedAt: nowMs,
+    endpointTier: 'remote',
+    intentSummary: 'auto',
+    intentTokens: ['auto'],
+    toolBackbone: ['read:.md', 'edit:.md'],
+    fileExtensions: [],
+    explicitRefs: [],
+    hasStructuredConstraints: false,
+  })
+  // 尚未到 2s 防抖时磁盘文件可能尚不存在；使用 vi.waitFor 等待防抖自动落盘完成，避免固定 sleep 竞态
+  await vi.waitFor(() => {
+    const persisted = readPersisted(dir)
+    expect(persisted.units.map((u) => u.sessionId)).toEqual(['auto-s'])
+  }, { timeout: 6_000, interval: 100 })
+  store.dispose()
+}, 10_000)
