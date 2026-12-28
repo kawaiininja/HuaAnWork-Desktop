@@ -244,6 +244,8 @@ export async function sendToAgent(
     skillName = undefined
   }
   let text = objectString(params, 'text') ?? ''
+  // 自动技能发现采集用的原始用户输入：任何技能模板/创建流程/@ 包装改写 text 之前固定留存。
+  const rawDiscoveryText = text
   const parsedAt = skillName ? undefined : parseAtInvoke(text)
   const atName = rawAtName ?? parsedAt?.name
   const atKind = objectAtKind(params)
@@ -590,6 +592,14 @@ export async function sendToAgent(
     // I-3：确定性默认会话被删后经空标签首条发送重建时，`dispatchAt` / `followup` 先于
     // `rememberSessionKnowledgeMount` 产生引用；在回合开始前同步退掉旧删除墓碑。
     sessionCitationTombstoneRetirer?.(routeCtx.profileDir, sessionId, routeCtx.logger)
+
+    // 自动技能发现：在进入 invokeSkillText / dispatchAt 包装之前通知原始输入、回合锚点与显式技能名。
+    notifySessionDiscoveryTurnStart({
+      sessionId,
+      rawText: rawDiscoveryText,
+      turnAnchorId: followupId,
+      ...(skillName !== undefined && skillName.length > 0 ? { explicitSkillName: skillName } : {}),
+    })
 
     if (atName && atKind === 'expert-team') {
       // typed 团队目标:只走专家团启动,typed token 永不回退成同名 `@<slug>` 智能体。
@@ -1062,6 +1072,7 @@ export function releaseSessionRuntime(ctx: SessionRuntimeContext | undefined, se
   }
   // 删盘异步投递;精简测试桩未注入 cleaner 时降级 no-op(规格 §9.1)。
   postSessionKnowledgeCleanup(sessionId)
+  postSessionDiscoveryCleanup(sessionId)
 }
 
 /**
@@ -1325,6 +1336,81 @@ export function setReevaluateKbOrganize(fn: (() => void) | undefined): void {
   reevaluateKbOrganize = fn
 }
 
+/** 自动技能发现重评估函数(index.ts 注入);未注入时 drainUserQueue 保持原三段顺序。 */
+let reevaluateSkillDiscovery: (() => void) | undefined
+
+/** 注入自动技能发现重评估函数;传 undefined 复位。 */
+export function setReevaluateSkillDiscovery(fn: (() => void) | undefined): void {
+  reevaluateSkillDiscovery = fn
+}
+
+/**
+ * 会话自动技能发现的异步级联清理入口(`releaseSessionRuntime` 末尾投递,统一覆盖
+ * `session.remove`、`project.remove` 与 `task.remove` 三条删会话路径)。
+ */
+let sessionDiscoveryCleaner: ((sessionId: string) => void | Promise<void>) | undefined
+
+/** 注入自动技能发现清理器;返回按函数身份校验的 disposer,旧退场不得摘掉新 cleaner。 */
+export function setSessionDiscoveryCleaner(
+  cleaner: ((sessionId: string) => void | Promise<void>) | undefined,
+): () => void {
+  sessionDiscoveryCleaner = cleaner
+  let disposed = false
+  return () => {
+    if (disposed) return
+    disposed = true
+    if (sessionDiscoveryCleaner === cleaner) sessionDiscoveryCleaner = undefined
+  }
+}
+
+/** 投递异步级联清理:同步抛错与异步 rejection 都不回滚也不中断删除会话。 */
+function postSessionDiscoveryCleanup(sessionId: string): void {
+  const cleaner = sessionDiscoveryCleaner
+  if (cleaner === undefined) return
+  try {
+    const pending = cleaner(sessionId)
+    if (pending !== undefined) {
+      void pending.catch(() => undefined)
+    }
+  } catch {
+    // 清理器同步失败不阻断会话删除。
+  }
+}
+
+/** `sendToAgent` 在 `invokeSkillText` 包装前透传给 `collector.onTurnStart` 的输入。 */
+export type SessionDiscoveryTurnStartInput = {
+  sessionId: string
+  rawText: string
+  turnAnchorId?: string
+  explicitSkillName?: string
+}
+
+let sessionDiscoveryTurnObserver: ((input: SessionDiscoveryTurnStartInput) => void) | undefined
+
+/** 注入回合开始观察器;返回按函数身份校验的 disposer。 */
+export function setSessionDiscoveryTurnObserver(
+  observer: ((input: SessionDiscoveryTurnStartInput) => void) | undefined,
+): () => void {
+  sessionDiscoveryTurnObserver = observer
+  let disposed = false
+  return () => {
+    if (disposed) return
+    disposed = true
+    if (sessionDiscoveryTurnObserver === observer) sessionDiscoveryTurnObserver = undefined
+  }
+}
+
+/** 同步通知回合开始观察器;观察器抛错绝不阻断 `sendToAgent` 主链路。 */
+function notifySessionDiscoveryTurnStart(input: SessionDiscoveryTurnStartInput): void {
+  const observer = sessionDiscoveryTurnObserver
+  if (observer === undefined) return
+  try {
+    observer(input)
+  } catch {
+    // 旁路观察异常不影响正常发送。
+  }
+}
+
 /**
  * 会话知识库的异步删盘入口(M1-3)。`releaseSessionRuntime` 保持同步 `void`,只投递
  * 宿主注入的串行清理队列;精简测试桩/第三方 Host 未注入时降级 no-op。
@@ -1363,7 +1449,7 @@ function postSessionKnowledgeCleanup(sessionId: string): void {
 }
 
 /**
- * 只消费一次用户队列,再评估一次到期自动化,最后重评估整理槽,不释放任何回合名额
+ * 只消费一次用户队列,再评估一次到期自动化,随后重评估整理槽与自动技能发现,不释放任何回合名额
  * (F1/GUI 3.4:settings.set 调大并发上限后的主动排空——等待项无需活动回合
  * release 即可出队;调度器按当前上限与根写者自检,名额已满时是 no-op)。
  * 返回本轮真正出队的 `queueItemId`;启动所有权已交给 `startQueuedItem`,既有调用方
@@ -1376,6 +1462,7 @@ export function drainUserQueue(ctx: SessionRuntimeContext, routeCtx: RouteContex
   for (const item of started) void startQueuedItem(ctx, routeCtx, item)
   reevaluateDueAutomations?.()
   reevaluateKbOrganize?.()
+  reevaluateSkillDiscovery?.()
   return started.map((item) => item.queueItemId)
 }
 

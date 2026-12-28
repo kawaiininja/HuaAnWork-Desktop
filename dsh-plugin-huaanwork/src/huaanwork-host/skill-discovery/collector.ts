@@ -1,0 +1,711 @@
+/**
+ * 应用内主会话 + 子会话上卷采集器与 OS 片段采集器（spec §6.1–§6.4）。
+ *
+ * - 根会话解析只走公开 `sessionChainOf`（绝不引用 bridge 私有 `childActivityOf`）。
+ * - 正向终态白名单：仅 `turn/end` `reasonKind === 'completed'` 且本回合（含任一上卷子会话）
+ *   无 `agent/error` 污点、子会话无异常终态才结算；`agent/status: idle` 不在事件契约内，
+ *   没有 `turn/end: completed` 绝不入账。
+ * - 业务 2 项（自动化/`huaanworkUnattended` 沿 `sessionChainOf` 溯源、知识库整理槽）+
+ *   技术自保 4 项（发现槽自身、非成功/污染终态、磁盘技能/智能体草稿含损坏 JSON、显式 `/name`
+ *   或 `skill` 工具命中）排除；低信号闲聊去噪。
+ * - 有界内存：`MAX_TRACKED_SESSIONS = 256`（按最近活跃淘汰）、单回合 `64` 条工具事件、
+ *   `session/disposed` 即时回收、`dispose()` 清理全部缓冲与定时器。
+ * - 所有 `ObservedTaskUnit` 字段在投递 `indexStore.record` 前由纯函数预计算并脱敏；
+ *   异步重评单飞合并、损坏状态 fail-closed、`dispose`/`isEnabled` 变化门控。
+ */
+
+import { randomUUID } from 'node:crypto'
+import { maskSecrets } from '../../mask-secrets.ts'
+import { AUTO_SESSION_PREFIX, LEGACY_CHAT_AUTO_SESSION_PREFIX } from '../automation-session-ids.ts'
+import { parentSessionOf, sessionChainOf } from '../child-sessions.ts'
+import { isKbOrganizeSessionId } from '../knowledge/session-ids.ts'
+import { hasAgentCreationDraftOnDisk, hasSkillCreationDraftOnDisk } from '../skill-creation-drafts.ts'
+import type { SkillDiscoveryTurnActivityEvent } from './activity.ts'
+import {
+  buildIntentSummary,
+  buildToolBackbone,
+  detectStructuredConstraints,
+  extractExplicitRefs,
+  extractFileExtensions,
+  extractIntentTokens,
+  type DiscoveryIndexStore,
+  type EligibleCluster,
+  type ToolBackboneInput,
+} from './index-store.ts'
+import { isSkillDiscoverySessionId } from './session-ids.ts'
+import type { SkillSuggestionStore } from './suggestion-store.ts'
+import type { ObservedTaskUnit, OsActivityBatch, OsActivityEvent } from './types.ts'
+
+export const MAX_TRACKED_SESSIONS = 256
+export const MAX_TOOL_EVENTS_PER_TURN = 64
+
+const OS_IDLE_GAP_MS = 30_000
+const OS_MAX_DURATION_MS = 5 * 60_000
+const OS_MAX_FOLDED_STEPS = 64
+/** 纯重复折叠事件在 5 分钟窗口内的原始缓冲兜底上限，防内存无界增长。 */
+const OS_MAX_RAW_EVENTS_PER_EPISODE = 2_048
+const MAX_PROMPT_HINTS = 8
+const MAX_TOOL_ARG_CHARS = 1_024
+const MAX_TOOL_NAME_CHARS = 200
+const MAX_COMMITTED_ANCHORS = 256
+const MAX_OS_SUMMARY_EVENTS = 200
+const MAX_OS_TITLE_CODE_POINTS = 60
+const REMOVAL_FLUSH_TIMEOUT_MS = 1_000
+
+/** 与 Task 7 `os-observer/sanitizer.ts` 捕获侧黑名单同口径的 Host 侧纵深防御。 */
+const SENSITIVE_OS_APP_NAMES: ReadonlySet<string> = new Set([
+  '1password',
+  'bitwarden',
+  'keepass',
+  'keepassxc',
+  'keychain access',
+  'keychain-access',
+  'passwords',
+  'lastpass',
+  'dashlane',
+  'loginwindow',
+  'securityagent',
+  'credentialuibroker',
+  'consent',
+  'consent.exe',
+])
+
+const SENSITIVE_OS_TITLE_RE =
+  /inprivate|incognito|private\s+browsing|无痕|隐私|password|vault|keychain|payment|checkout|信用卡|银行卡|支付密码/iu
+
+export interface DiscoveryCollectorDeps {
+  profileDir: string
+  isEnabled: () => boolean
+  indexStore: DiscoveryIndexStore
+  suggestionStore: SkillSuggestionStore
+  listExistingSkills: () => Promise<ReadonlyArray<{ name: string; description: string }>>
+  isUnattended: (sessionId: string) => boolean
+  ownsChildRun: (sessionId: string) => boolean
+  resolveEndpointTier: (sessionId: string) => 'local-lan' | 'remote'
+  onCandidateReady: (cluster: EligibleCluster) => void
+  onSuggestionsChanged: () => void
+  now?: () => number
+}
+
+export type DiscoveryCollector = {
+  onTurnStart(input: { sessionId: string; rawText: string; turnAnchorId?: string; explicitSkillName?: string }): void
+  handleTurnActivity(event: SkillDiscoveryTurnActivityEvent): void
+  onOsActivityBatch(batch: OsActivityBatch): void
+  onSessionRemoved(sessionId: string): Promise<void>
+  triggerReevaluation(reason: string): Promise<void>
+  dispose(): void
+}
+
+type ActiveTurnState = {
+  rawText: string
+  turnAnchorId: string
+  hitEnabledSkill: boolean
+  hadAgentError: boolean
+  hasChildSessions: boolean
+  contributingChildSessionIds: Set<string>
+  toolEvents: ToolBackboneInput[]
+  promptHints: string[]
+  mcpRefItems: string[]
+  endpointTier: 'local-lan' | 'remote'
+  lastActiveAt: number
+}
+
+export function isRetainableOsEpisode(
+  events: readonly OsActivityEvent[],
+  foldedBackbone: readonly string[],
+): boolean {
+  if (foldedBackbone.length < 2) return false
+  const distinctApps = new Set(events.map((e) => e.appId).filter(Boolean))
+  if (distinctApps.size >= 2) return true
+  const semanticKinds = new Set(
+    events
+      .map((e) => e.action)
+      .filter((action) => action.startsWith('os:'))
+      .map((action) => action.split(':').slice(0, 2).join(':')),
+  )
+  return semanticKinds.size >= 2
+}
+
+// collector 内部订阅 Task 2 `ctx.huaanworkOnTurnActivity` 的根会话解析唯一入口：
+function resolveRootSessionId(sessionId: string): string {
+  const chain = sessionChainOf(sessionId)
+  return chain.at(-1) ?? sessionId
+}
+
+function localDayKey(ms: number): string {
+  const d = new Date(ms)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+function codePointSlice(text: string, max: number): string {
+  const chars = [...text]
+  return chars.length > max ? chars.slice(0, max).join('') : text
+}
+
+function parseToolArgs(args: unknown): Record<string, unknown> {
+  let value: unknown = args
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value)
+    } catch {
+      return {}
+    }
+  }
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return {}
+  return value as Record<string, unknown>
+}
+
+function boundedCommand(raw: string): string {
+  return raw.length > MAX_TOOL_ARG_CHARS ? raw.slice(0, MAX_TOOL_ARG_CHARS) : raw
+}
+
+function extractToolBackboneInput(toolName: string, args: unknown, isChild: boolean): ToolBackboneInput {
+  const obj = parseToolArgs(args)
+  let path: string | undefined
+  for (const key of ['file_path', 'path', 'filePath', 'file', 'notebook_path']) {
+    const value = obj[key]
+    if (typeof value === 'string' && value.trim().length > 0) {
+      const flat = value.replace(/\s+/g, ' ').trim()
+      path = flat.length > MAX_TOOL_ARG_CHARS ? flat.slice(flat.length - MAX_TOOL_ARG_CHARS) : flat
+      break
+    }
+  }
+  let command: string | undefined
+  if (typeof obj['command'] === 'string' && obj['command'].length > 0) {
+    command = boundedCommand(obj['command'])
+  } else if ((toolName === 'bash' || toolName === 'pwsh') && typeof obj['cmd'] === 'string' && obj['cmd'].length > 0) {
+    command = boundedCommand(obj['cmd'])
+  }
+  return {
+    name: toolName.slice(0, MAX_TOOL_NAME_CHARS),
+    isChild,
+    ...(path !== undefined ? { path } : {}),
+    ...(command !== undefined ? { command } : {}),
+  }
+}
+
+function extractChildPromptHint(args: unknown): string | undefined {
+  const obj = parseToolArgs(args)
+  for (const key of ['prompt', 'task', 'description']) {
+    const value = obj[key]
+    if (typeof value === 'string' && value.trim().length > 0) {
+      const masked = maskSecrets(value.replace(/\s+/g, ' ').trim())
+      return codePointSlice(masked, MAX_TOOL_ARG_CHARS)
+    }
+  }
+  return undefined
+}
+
+function normalizeOsBackboneToken(event: OsActivityEvent): string {
+  const action = event.action
+  if (action.startsWith('os:typing-burst')) return 'os:typing-burst'
+  if (action.startsWith('app:')) {
+    return action.length > 4 ? action : `app:${event.appId.trim().toLowerCase()}`
+  }
+  return action
+}
+
+function isBlacklistedOsEvent(event: OsActivityEvent): boolean {
+  const rawApp = event.appId.trim().toLowerCase()
+  const slugApp = rawApp.replace(/[^a-z0-9._-]+/g, '-')
+  if (
+    SENSITIVE_OS_APP_NAMES.has(rawApp) ||
+    SENSITIVE_OS_APP_NAMES.has(slugApp) ||
+    rawApp.includes('huaanwork') ||
+    slugApp.includes('huaanwork')
+  ) {
+    return true
+  }
+  return SENSITIVE_OS_TITLE_RE.test(event.windowTitle)
+}
+
+export function createDiscoveryCollector(deps: DiscoveryCollectorDeps): DiscoveryCollector {
+  const now = deps.now ?? (() => Date.now())
+  let disposed = false
+  let osIdleTimer: ReturnType<typeof setTimeout> | undefined
+  let reevalInFlight: Promise<void> | undefined
+  let reevalQueued = false
+  const activeTurns = new Map<string, ActiveTurnState>()
+  const lastCommittedAnchors = new Map<string, string>()
+
+  let osEvents: OsActivityEvent[] = []
+  let osFoldedSteps: string[] = []
+  let osLastEventTs = 0
+  let episodeSeqDay = ''
+  let episodeSeq = 0
+
+  const safeEndpointTier = (sessionId: string): 'local-lan' | 'remote' => {
+    try {
+      return deps.resolveEndpointTier(sessionId) === 'local-lan' ? 'local-lan' : 'remote'
+    } catch {
+      return 'remote'
+    }
+  }
+
+  const safeOwnsChild = (sessionId: string): boolean => {
+    try {
+      return deps.ownsChildRun(sessionId)
+    } catch {
+      return false
+    }
+  }
+
+  const isExcludedSession = (sessionId: string): boolean => {
+    // sessionChainOf 已含 self..root 且防环/限深；把 rootId 也并入检查以防超深链漏掉根前缀。
+    const chain = sessionChainOf(sessionId)
+    const ids = new Set<string>([sessionId, ...chain, resolveRootSessionId(sessionId)])
+    for (const id of ids) {
+      if (id.startsWith(AUTO_SESSION_PREFIX) || id.startsWith(LEGACY_CHAT_AUTO_SESSION_PREFIX)) return true
+      if (isKbOrganizeSessionId(id) || isSkillDiscoverySessionId(id)) return true
+      try {
+        if (deps.isUnattended(id)) return true
+      } catch {
+        // 无人值守判据读取异常时 fail-closed 排除，避免自动化污染普通发现池。
+        return true
+      }
+    }
+    return false
+  }
+
+  const hasDraftOnDisk = (sessionId: string): boolean => {
+    try {
+      return (
+        hasSkillCreationDraftOnDisk(deps.profileDir, sessionId) ||
+        hasAgentCreationDraftOnDisk(deps.profileDir, sessionId)
+      )
+    } catch {
+      return true
+    }
+  }
+
+  const touchTurn = (rootId: string, turn: ActiveTurnState): void => {
+    activeTurns.delete(rootId)
+    activeTurns.set(rootId, turn)
+  }
+
+  const evictOverflowTurns = (): void => {
+    while (activeTurns.size > MAX_TRACKED_SESSIONS) {
+      const oldest = activeTurns.keys().next().value
+      if (oldest === undefined) return
+      activeTurns.delete(oldest)
+    }
+  }
+
+  const ensureActiveTurn = (rootId: string, timestamp: number): ActiveTurnState => {
+    const existing = activeTurns.get(rootId)
+    if (existing) {
+      existing.lastActiveAt = Math.max(existing.lastActiveAt, timestamp)
+      touchTurn(rootId, existing)
+      return existing
+    }
+    const fresh: ActiveTurnState = {
+      rawText: '',
+      turnAnchorId: `turn-${randomUUID()}`,
+      hitEnabledSkill: false,
+      hadAgentError: false,
+      hasChildSessions: false,
+      contributingChildSessionIds: new Set(),
+      toolEvents: [],
+      promptHints: [],
+      mcpRefItems: [],
+      endpointTier: safeEndpointTier(rootId),
+      lastActiveAt: timestamp,
+    }
+    activeTurns.set(rootId, fresh)
+    evictOverflowTurns()
+    return fresh
+  }
+
+  const onTurnStart = (input: {
+    sessionId: string
+    rawText: string
+    turnAnchorId?: string
+    explicitSkillName?: string
+  }): void => {
+    if (disposed || !deps.isEnabled()) return
+    const sessionId = input.sessionId
+    if (typeof sessionId !== 'string' || sessionId.length === 0) return
+    const rootId = resolveRootSessionId(sessionId)
+    if (isExcludedSession(rootId)) return
+    if (sessionId !== rootId && isExcludedSession(sessionId)) return
+    const explicitSkillName =
+      typeof input.explicitSkillName === 'string' && input.explicitSkillName.trim().length > 0
+        ? input.explicitSkillName
+        : undefined
+    const turn: ActiveTurnState = {
+      rawText: typeof input.rawText === 'string' ? input.rawText : '',
+      turnAnchorId:
+        input.turnAnchorId !== undefined && input.turnAnchorId.length > 0
+          ? input.turnAnchorId
+          : `turn-${randomUUID()}`,
+      hitEnabledSkill: explicitSkillName !== undefined,
+      hadAgentError: false,
+      hasChildSessions: false,
+      contributingChildSessionIds: new Set(),
+      toolEvents: [],
+      promptHints: [],
+      mcpRefItems: [],
+      endpointTier: safeEndpointTier(rootId),
+      lastActiveAt: now(),
+    }
+    // 新一轮用户发送开启新回合状态，绝不继承上一轮未结算污点或锚点。
+    activeTurns.set(rootId, turn)
+    touchTurn(rootId, turn)
+    evictOverflowTurns()
+  }
+
+  const runReevaluationPass = async (): Promise<void> => {
+    if (disposed || !deps.isEnabled()) return
+    const [snapshot, existingSkills] = await Promise.all([
+      deps.suggestionStore.readEligibilitySnapshot(),
+      deps.listExistingSkills(),
+    ])
+    if (disposed || !deps.isEnabled()) return
+    if (snapshot.stateCorrupt !== undefined) return // fail-closed：绝不用空过滤表放行候选
+    const eligible = deps.indexStore.findEligibleClusters({
+      existingSkills,
+      cooldowns: snapshot.cooldowns,
+      suppressed: snapshot.suppressed,
+      pendingFingerprints: snapshot.pendingFingerprints,
+      pendingCount: snapshot.pendingCount,
+      nowMs: now(),
+    })
+    for (const cluster of eligible) {
+      if (disposed || !deps.isEnabled()) break
+      deps.onCandidateReady(cluster)
+    }
+  }
+
+  const triggerReevaluation = (_reason: string): Promise<void> => {
+    if (disposed || !deps.isEnabled()) return Promise.resolve()
+    if (reevalInFlight) {
+      reevalQueued = true
+      return reevalInFlight
+    }
+    reevalInFlight = (async () => {
+      try {
+        do {
+          reevalQueued = false
+          await runReevaluationPass()
+        } while (!disposed && reevalQueued)
+      } catch {
+        // 单次重评失败静默吸收，避免 fire-and-forget 触发 unhandledRejection
+      } finally {
+        reevalInFlight = undefined
+      }
+    })()
+    return reevalInFlight
+  }
+
+  const commitMainSessionTurn = (rootId: string, turn: ActiveTurnState, completedAt: number): void => {
+    try {
+      const maskedRaw = maskSecrets(turn.rawText)
+      // 在 buildIntentSummary 折叠换行之前做结构化约束判定，保留多行列表/表格事实。
+      const hasStructuredConstraints = detectStructuredConstraints(maskedRaw)
+      const summarySource =
+        turn.rawText.trim().length > 0
+          ? turn.rawText
+          : turn.promptHints.length > 0
+            ? turn.promptHints.join(' ')
+            : turn.toolEvents.map((t) => t.name).join(' ')
+      const intentSummary = buildIntentSummary(summarySource)
+      const toolBackbone = buildToolBackbone(turn.toolEvents)
+
+      // 低信号去噪：无工具、无子会话、去噪文本 < 20 字符且无结构化约束（四项同时成立才丢）。
+      if (
+        turn.toolEvents.length === 0 &&
+        !turn.hasChildSessions &&
+        [...intentSummary].length < 20 &&
+        !hasStructuredConstraints
+      ) {
+        return
+      }
+
+      // 同一根会话 + 回合锚点只结算一次。
+      if (lastCommittedAnchors.get(rootId) === turn.turnAnchorId) return
+      lastCommittedAnchors.delete(rootId)
+      lastCommittedAnchors.set(rootId, turn.turnAnchorId)
+      while (lastCommittedAnchors.size > MAX_COMMITTED_ANCHORS) {
+        const oldest = lastCommittedAnchors.keys().next().value
+        if (oldest === undefined) break
+        lastCommittedAnchors.delete(oldest)
+      }
+
+      const endpointTier: 'local-lan' | 'remote' =
+        turn.endpointTier === 'local-lan' || safeEndpointTier(rootId) === 'local-lan' ? 'local-lan' : 'remote'
+      const fileExtSources = [
+        maskedRaw,
+        ...turn.toolEvents.flatMap((t) => (t.path !== undefined ? [t.path] : [])),
+      ]
+      const refTexts = [maskedRaw, ...turn.promptHints, ...turn.mcpRefItems]
+      const draftUnit: Omit<ObservedTaskUnit, 'id' | 'clusterId'> = {
+        sourceKind: 'main-session',
+        sessionId: rootId,
+        turnAnchorId: turn.turnAnchorId,
+        completedAt,
+        endpointTier,
+        hasChildSessions: turn.hasChildSessions,
+        ...(turn.contributingChildSessionIds.size > 0
+          ? { contributingChildSessionIds: [...turn.contributingChildSessionIds].sort() }
+          : {}),
+        intentSummary,
+        intentTokens: extractIntentTokens(intentSummary),
+        toolBackbone,
+        fileExtensions: extractFileExtensions(fileExtSources),
+        explicitRefs: extractExplicitRefs('main-session', refTexts),
+        hasStructuredConstraints,
+      }
+      deps.indexStore.record(draftUnit)
+    } catch {
+      // 单条轨迹预计算或入库失败绝不外溢到会话事件流。
+      return
+    }
+    void triggerReevaluation('turn-completed')
+  }
+
+  const handleTurnActivity = (event: SkillDiscoveryTurnActivityEvent): void => {
+    if (event.kind === 'session/disposed') {
+      const rootId = resolveRootSessionId(event.sessionId)
+      if (rootId === event.sessionId) {
+        activeTurns.delete(rootId)
+        lastCommittedAnchors.delete(rootId)
+      }
+      return
+    }
+    if (disposed || !deps.isEnabled()) return
+    const rootId = resolveRootSessionId(event.sessionId)
+    if (isExcludedSession(rootId)) return
+    if (event.sessionId !== rootId && isExcludedSession(event.sessionId)) return
+
+    if (event.kind === 'agent/error') {
+      const turn = ensureActiveTurn(rootId, event.timestamp)
+      turn.hadAgentError = true
+      touchTurn(rootId, turn)
+      return
+    }
+
+    if (event.kind === 'tool/start') {
+      const turn = ensureActiveTurn(rootId, event.timestamp)
+      const isChildEvent =
+        event.sessionId !== rootId &&
+        (event.isChild || safeOwnsChild(event.sessionId) || parentSessionOf(event.sessionId) !== undefined)
+      if (isChildEvent) {
+        turn.hasChildSessions = true
+        turn.contributingChildSessionIds.add(event.sessionId)
+        if (turn.promptHints.length < MAX_PROMPT_HINTS) {
+          const hint = extractChildPromptHint(event.arguments)
+          if (hint !== undefined && !turn.promptHints.includes(hint)) turn.promptHints.push(hint)
+        }
+      }
+      if (safeEndpointTier(event.sessionId) === 'local-lan') {
+        turn.endpointTier = 'local-lan'
+      }
+      if (event.toolName === 'skill') {
+        turn.hitEnabledSkill = true
+      }
+      if (turn.toolEvents.length < MAX_TOOL_EVENTS_PER_TURN) {
+        turn.toolEvents.push(extractToolBackboneInput(event.toolName, event.arguments, isChildEvent))
+        if (event.toolName.startsWith('mcp__')) {
+          const server = event.toolName.slice(5).split('__')[0] ?? ''
+          if (server.length > 0) turn.mcpRefItems.push(`mcp:${server.toLowerCase()}`)
+        }
+      }
+      return
+    }
+
+    // event.kind === 'turn/end'
+    if (event.isChild || event.sessionId !== rootId) {
+      // 子会话异常终态只污染根回合污点，不提前结算根回合。
+      if (event.reasonKind !== 'completed') {
+        const turn = activeTurns.get(rootId)
+        if (turn) turn.hadAgentError = true
+      }
+      return
+    }
+    const turn = activeTurns.get(rootId)
+    activeTurns.delete(rootId)
+    if (!turn) return
+    if (event.reasonKind !== 'completed' || turn.hadAgentError) return
+    if (turn.hitEnabledSkill || hasDraftOnDisk(rootId)) return
+    commitMainSessionTurn(rootId, turn, event.timestamp)
+  }
+
+  const clearOsTimer = (): void => {
+    if (osIdleTimer !== undefined) {
+      clearTimeout(osIdleTimer)
+      osIdleTimer = undefined
+    }
+  }
+
+  const settleOsEpisode = (): void => {
+    clearOsTimer()
+    if (osEvents.length === 0) {
+      osFoldedSteps = []
+      return
+    }
+    const events = osEvents
+    const folded = osFoldedSteps
+    osEvents = []
+    osFoldedSteps = []
+
+    try {
+      const toolBackbone = buildToolBackbone(events.map((e) => ({ name: normalizeOsBackboneToken(e) })))
+      if (!isRetainableOsEpisode(events, folded)) return
+
+      const lastEvent = events[events.length - 1]
+      const completedAt = lastEvent !== undefined && Number.isFinite(lastEvent.timestamp) ? lastEvent.timestamp : now()
+      const dayKey = localDayKey(completedAt)
+      if (episodeSeqDay !== dayKey) {
+        episodeSeqDay = dayKey
+        episodeSeq = 0
+      }
+      episodeSeq += 1
+
+      const appIds = [...new Set(events.map((e) => e.appId).filter(Boolean))].sort()
+      const segments: string[] = []
+      let lastSegmentApp = ''
+      for (const event of events.slice(0, MAX_OS_SUMMARY_EVENTS)) {
+        const app = event.appId.trim()
+        if (!app || app === lastSegmentApp) continue
+        lastSegmentApp = app
+        const title = codePointSlice(maskSecrets(event.windowTitle).replace(/\s+/g, ' ').trim(), MAX_OS_TITLE_CODE_POINTS)
+        segments.push(title.length > 0 ? `${app}(${title})` : app)
+      }
+      const intentSummary = buildIntentSummary(`os: ${segments.join(' -> ')}`)
+      const draftUnit: Omit<ObservedTaskUnit, 'id' | 'clusterId'> = {
+        sourceKind: 'os-activity',
+        sessionId: `os-episode:${dayKey}:${episodeSeq}`,
+        turnAnchorId: randomUUID(),
+        completedAt,
+        osAppIds: appIds,
+        intentSummary,
+        intentTokens: extractIntentTokens(intentSummary),
+        toolBackbone,
+        fileExtensions: extractFileExtensions(events.slice(0, 500).map((e) => maskSecrets(e.windowTitle))),
+        explicitRefs: extractExplicitRefs(
+          'os-activity',
+          appIds.map((app) => (app.startsWith('app:') ? app : `app:${app}`)),
+        ),
+        hasStructuredConstraints: detectStructuredConstraints(intentSummary),
+      }
+      deps.indexStore.record(draftUnit)
+    } catch {
+      return
+    }
+    void triggerReevaluation('os-episode')
+  }
+
+  const scheduleOsIdleTimer = (): void => {
+    clearOsTimer()
+    if (disposed || osEvents.length === 0) return
+    osIdleTimer = setTimeout(() => {
+      osIdleTimer = undefined
+      settleOsEpisode()
+    }, OS_IDLE_GAP_MS)
+    osIdleTimer.unref?.()
+  }
+
+  const onOsActivityBatch = (batch: OsActivityBatch): void => {
+    if (disposed) return
+    if (!deps.isEnabled()) {
+      clearOsTimer()
+      osEvents = []
+      osFoldedSteps = []
+      return
+    }
+    if (!batch || !Array.isArray(batch.events)) return
+    const sorted = [...batch.events].sort((a, b) => a.timestamp - b.timestamp)
+    for (const event of sorted) {
+      if (!event || typeof event.timestamp !== 'number' || !Number.isFinite(event.timestamp)) continue
+      if (isBlacklistedOsEvent(event)) continue
+      if (osEvents.length > 0) {
+        const lastTs = osLastEventTs
+        const first = osEvents[0]
+        const firstTs = first !== undefined ? first.timestamp : lastTs
+        const token = normalizeOsBackboneToken(event)
+        const lastFolded = osFoldedSteps[osFoldedSteps.length - 1]
+        const startsNewFold = token !== lastFolded
+        if (
+          event.timestamp - lastTs >= OS_IDLE_GAP_MS ||
+          event.timestamp - firstTs >= OS_MAX_DURATION_MS ||
+          (startsNewFold && osFoldedSteps.length >= OS_MAX_FOLDED_STEPS) ||
+          osEvents.length >= OS_MAX_RAW_EVENTS_PER_EPISODE
+        ) {
+          settleOsEpisode()
+        }
+      }
+      osEvents.push(event)
+      osLastEventTs = event.timestamp
+      const token = normalizeOsBackboneToken(event)
+      if (osFoldedSteps[osFoldedSteps.length - 1] !== token) {
+        osFoldedSteps.push(token)
+      }
+      scheduleOsIdleTimer()
+    }
+  }
+
+  const flushIndexBestEffort = async (): Promise<void> => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      await Promise.race([
+        deps.indexStore.flush().catch(() => undefined),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, REMOVAL_FLUSH_TIMEOUT_MS)
+          timer.unref?.()
+        }),
+      ])
+    } catch {
+      // best-effort 持久化：删除隐私数据绝不因 flush 失败而回滚
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+    }
+  }
+
+  const onSessionRemoved = async (sessionId: string): Promise<void> => {
+    if (typeof sessionId !== 'string' || sessionId.length === 0) return
+    // 隐私清理不受 isEnabled 门控：关闭开关或删除会话时同样级联清除已采轨迹与受影响候选。
+    activeTurns.delete(sessionId)
+    lastCommittedAnchors.delete(sessionId)
+    for (const turn of activeTurns.values()) {
+      turn.contributingChildSessionIds.delete(sessionId)
+    }
+
+    let removedUnits = 0
+    let removedSuggestions = 0
+    try {
+      removedUnits = deps.indexStore.removeSession(sessionId)
+      if (removedUnits > 0) await flushIndexBestEffort()
+    } catch {
+      // 索引清理失败不阻断暂存候选撤销
+    }
+    try {
+      removedSuggestions = await deps.suggestionStore.reconcileSessionRemoval(sessionId)
+    } catch {
+      // 暂存清理失败不抛出给 releaseSessionRuntime 删除链路
+    }
+    if (removedUnits > 0 || removedSuggestions > 0) {
+      try {
+        deps.onSuggestionsChanged()
+      } catch {
+        // 广播回调异常不影响已完成的删除清理
+      }
+    }
+  }
+
+  return {
+    onTurnStart,
+    handleTurnActivity,
+    onOsActivityBatch,
+    onSessionRemoved,
+    triggerReevaluation,
+    dispose() {
+      disposed = true
+      reevalQueued = false
+      clearOsTimer()
+      osEvents = []
+      osFoldedSteps = []
+      activeTurns.clear()
+      lastCommittedAnchors.clear()
+    },
+  }
+}
