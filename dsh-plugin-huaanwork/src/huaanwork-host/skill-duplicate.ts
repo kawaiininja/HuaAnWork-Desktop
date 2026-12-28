@@ -75,6 +75,8 @@ export async function duplicateLocalSkill(
       throw new SkillDuplicateError('skill-name-taken', `已存在同名技能 ${targetName}`)
     }
     await stageSkillDirectory(profileDir, targetName, files, '.skill-duplicate-')
+    // 审计确认(10 处 writeSkillLocalEntry 之一):另存为是独立新技能,显式清除/不拷贝
+    // discoverySuggestionId(也不拷贝 creationDraftId/creationSessionId),避免抢占原建议的幂等凭证。
     writeSkillLocalEntry(profileDir, targetName, {
       origin: { kind: 'created' },
       contentDigest: createSkillDigest(files),

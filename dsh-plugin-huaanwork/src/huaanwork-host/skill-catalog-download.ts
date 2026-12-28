@@ -273,6 +273,9 @@ export async function downloadSkillToMine(
             digest: prepared.digest,
           }
       // Preserve the publish snapshot on update; a download is not an upload.
+      // 审计确认:既有 `origin.kind === 'created'`(含带 discoverySuggestionId 的发现落盘技能)到达此处前
+      // 已被上方 `local !== undefined` 分支的 `sameSource` 一律判为 `conflict` 并抛 `local-skill-conflict`
+      // 阻断(bundled 分支要求 origin.kind==='bundled',catalog 分支要求 origin.kind==='catalog'),故不会覆盖既有 created 条目。
       const prior = readSkillLocalState(profileDir).skills[request.name]
       writeSkillLocalEntry(profileDir, request.name, {
         origin,
