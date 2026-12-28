@@ -1,0 +1,427 @@
+/**
+ * 自动技能发现后台单槽执行器(规格 §7.1)。
+ *
+ * 核心不变量:
+ * 1. 固定复用 `SKILL_DISCOVERY_SESSION_ID` 与中立根;`attachAgentTools`、sessionRoots /
+ *    sessionToolAllow / sessionModels 三张会话表全部在 `createAgent` 之前完成挂载;
+ * 2. 单槽严格串行:`inFlight` 包装 `runOne` 全周期(含 `finally` 的 `handle.dispose`、
+ *    工具解绑、三表清理、O(1) 定向会话日志 `rm` 与 `releaseSlot`),排队下一批只在
+ *    `inFlight` 结算后才启动——旧批次的晚到 `releaseSlot` 绝不可能删掉新批次刚拿到的名额;
+ * 3. 日配额仅在真正 `agent.followup` 之前一刻 `consumeDailyQuota` 扣 1;启动前失败、调度
+ *    礼让、信任域跳过、followup 前被抢占/关闭均不扣配额;已发起 followup 后即使模型 skip
+ *    也计 1 次(防止模型空转);配额写盘窗口内被取消则靠二次复核拦住 `followup`;
+ * 4. 90 s 不可重置墙钟与 `agent.whenIdle()` 竞速,到期立即 `agent.cancel({ kind: 'hook' })`
+ *    并记 5 分钟进程内退避(indexStore 内存退避,绝不写持久冷却);preempt / disabled /
+ *    dispose 立即取消在途 Agent 且不写持久冷却;
+ * 5. 绝不调用上游的全量会话文件扫描删除接口,也不反向依赖 `huaanwork-migration/`。
+ */
+
+import { randomUUID } from 'node:crypto'
+import { mkdir, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+
+import type { AgentHandle, CreateAgentOptions } from '@deepseek-ai/dsh-agent'
+import { MessageId } from '@deepseek-ai/dsh-llm'
+import { isLanEndpoint } from '@huaanwork/policy/network'
+
+import {
+  attachAgentTools,
+  detachAgentTools,
+  type AttachmentMaps,
+} from '../../huaanwork-guardrails/agent-attachments.ts'
+import {
+  SKILL_DISCOVERY_TOOLS,
+  validateDiscoveryProposal,
+  type SkillDiscoveryToolHost,
+} from '../../huaanwork-guardrails/skill-discovery-tools.ts'
+import type { AppSettings } from '../settings.ts'
+import type { TurnScheduler } from '../turn-scheduler.ts'
+import { neutralSkillDiscoveryRootPath } from '../workspace-state.ts'
+import { registerSkillDiscoveryActivity } from './activity.ts'
+import type { DiscoveryIndexStore, EligibleCluster } from './index-store.ts'
+import { SKILL_DISCOVERY_SESSION_ID, discoveryProjectKey } from './session-ids.ts'
+import type { SkillSuggestionStore } from './suggestion-store.ts'
+import type { SkillSuggestionRecord } from './types.ts'
+
+const WALL_TIMEOUT_MS = 90_000
+const PROPOSAL_TTL_MS = 30 * 86_400_000
+
+type CancelReason = 'preempt' | 'disabled' | 'wall-timeout' | 'dispose'
+type ProposalResult = Awaited<ReturnType<SkillDiscoveryToolHost['submitProposal']>>
+
+export type SkillDiscoveryRunnerDeps = {
+  profileDir: string
+  dshHome: string
+  scheduler: TurnScheduler
+  sessionRoots: Map<string, string>
+  sessionToolAllow: Map<string, readonly string[]>
+  sessionModels: Map<string, string>
+  attachments: AttachmentMaps
+  indexStore: DiscoveryIndexStore
+  suggestionStore: SkillSuggestionStore
+  readSettings: () => AppSettings
+  isEnabled: () => boolean
+  readMetaSkillBody: () => string
+  listExistingSkillNames: () => Promise<ReadonlySet<string>>
+  createAgent: (options: CreateAgentOptions) => Promise<AgentHandle>
+  releaseSlot: (sessionId: string) => void
+  onSuggestionsChanged: () => void
+  now?: () => number
+}
+
+export type SkillDiscoveryRunner = {
+  readonly toolHost: SkillDiscoveryToolHost
+  enqueueCluster(cluster: EligibleCluster): void
+  cancelActive(reason: 'preempt' | 'disabled' | 'dispose'): void
+  isActive(): boolean
+  dispose(): Promise<void>
+}
+
+/**
+ * 信任域模型预检(规格 §7.1(1)):
+ * - 应用内含任意 local-lan 轨迹的簇:绝不外发公网,仅允许局域网模型条目;
+ * - os-activity 簇:优先局域网模型,无局域网且 allow_network === true 时允许走公网;
+ * - 纯 remote 簇:允许当前激活模型或局域网兜底(受 allow_network 约束)。
+ */
+export function selectDiscoveryModel(
+  cluster: EligibleCluster,
+  settings: AppSettings,
+): string | undefined {
+  const models = settings.models
+  if (models.length === 0) return undefined
+  const active = models.find((m) => m.id === settings.active_model_id) ?? models[0]
+  const firstLan = models.find((m) => isLanEndpoint(m.base_url))
+
+  if (cluster.sourceKind === 'main-session' && cluster.endpointTier === 'local-lan') {
+    if (active && isLanEndpoint(active.base_url)) return active.id
+    return firstLan?.id
+  }
+  if (cluster.sourceKind === 'os-activity') {
+    if (active && isLanEndpoint(active.base_url)) return active.id
+    if (firstLan) return firstLan.id
+    return settings.allow_network && active ? active.id : undefined
+  }
+  if (!active) return undefined
+  if (!settings.allow_network && !isLanEndpoint(active.base_url)) return firstLan?.id
+  return active.id
+}
+
+export function createSkillDiscoveryRunner(deps: SkillDiscoveryRunnerDeps): SkillDiscoveryRunner {
+  const now = deps.now ?? (() => Date.now())
+  let disposed = false
+  let activeCluster: EligibleCluster | undefined
+  let currentCancel: ((reason: CancelReason) => void) | undefined
+  let activeCancelReason: CancelReason | undefined
+  let inFlight: Promise<void> | undefined
+  const queuedClusters = new Map<string, EligibleCluster>()
+
+  // 每个活跃批次内提案写入去重:成功结果幂等复用,校验失败不缓存(允许在 4 步预算内改正重试)。
+  let completedProposal: { ok: true; suggestionId: string } | undefined
+  let proposalInFlight: Promise<ProposalResult> | undefined
+
+  const canToolWriteNow = (cluster: EligibleCluster): boolean =>
+    !disposed &&
+    deps.isEnabled() &&
+    activeCluster === cluster &&
+    activeCancelReason !== 'disabled' &&
+    activeCancelReason !== 'dispose'
+
+  const runOne = async (cluster: EligibleCluster): Promise<void> => {
+    if (disposed || !deps.isEnabled()) return
+    const settings = deps.readSettings()
+    const nowMs = now()
+    if (!deps.suggestionStore.hasDailyQuota(nowMs)) return
+
+    const modelId = selectDiscoveryModel(cluster, settings)
+    if (!modelId) return // 信任域不满足或公网关闭:跳过且绝不扣日配额、绝不写冷却
+
+    const discoveryRoot = neutralSkillDiscoveryRootPath(deps.profileDir)
+    let cancelReason: CancelReason | undefined
+    let admitted = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let disposeActivity: (() => void) | undefined
+    let handle: AgentHandle | undefined
+
+    const triggerCancel = (reason: CancelReason): void => {
+      cancelReason ??= reason
+      activeCancelReason ??= reason
+      try {
+        handle?.agent.cancel({ kind: 'hook', reason: `skill-discovery-${reason}` })
+      } catch {
+        // cancel 调用异常不阻断后续 finally 中的 handle.dispose 兜底回收。
+      }
+    }
+
+    const admit = deps.scheduler.admitSkillDiscovery({
+      sessionId: SKILL_DISCOVERY_SESSION_ID,
+      root: discoveryRoot,
+      onPreempt: () => triggerCancel('preempt'),
+    })
+    if (admit.kind !== 'start') return // 调度 skip:绝不扣日配额、绝不写冷却
+    admitted = true
+    activeCluster = cluster
+    activeCancelReason = undefined
+    completedProposal = undefined
+    proposalInFlight = undefined
+    currentCancel = triggerCancel
+
+    const sessionLogDir = join(deps.dshHome, 'sessions', discoveryProjectKey(discoveryRoot))
+    try {
+      await mkdir(discoveryRoot, { recursive: true, mode: 0o700 })
+      await rm(sessionLogDir, { recursive: true, force: true })
+
+      // mkdir / rm 异步窗口内若已被抢占、关闭或退场,直接进 finally 释放名额,不空建 Agent。
+      if (disposed || !deps.isEnabled() || cancelReason !== undefined) return
+
+      deps.sessionRoots.set(SKILL_DISCOVERY_SESSION_ID, discoveryRoot)
+      deps.sessionToolAllow.set(SKILL_DISCOVERY_SESSION_ID, SKILL_DISCOVERY_TOOLS)
+      deps.sessionModels.set(SKILL_DISCOVERY_SESSION_ID, modelId)
+      attachAgentTools(deps.attachments, SKILL_DISCOVERY_SESSION_ID, SKILL_DISCOVERY_TOOLS)
+
+      let firstError: string | undefined
+      disposeActivity = registerSkillDiscoveryActivity(SKILL_DISCOVERY_SESSION_ID, {
+        noteError: (message) => {
+          firstError ??= message
+        },
+      })
+
+      handle = await deps.createAgent({
+        sessionId: SKILL_DISCOVERY_SESSION_ID as CreateAgentOptions['sessionId'],
+        meta: { cwd: discoveryRoot },
+        agentOptions: { provider: 'deepseek-official', model: 'local' },
+        setup(agentCtx) {
+          agentCtx.systemPrompt.context({
+            name: 'huaanwork:skill-discovery',
+            order: 40,
+            required: true,
+            interpolate: false,
+            text: deps.readMetaSkillBody(),
+          })
+        },
+      })
+
+      // 真正发起模型推理前做最后一次门控检查;仅此刻扣减日配额(启动前放弃不扣,
+      // 发起后即使模型返回 skip 仍计 1 次,严守单日 ≤5 次硬预算)。
+      if (disposed || !deps.isEnabled() || cancelReason !== undefined) return
+      await deps.suggestionStore.consumeDailyQuota(now())
+      // consumeDailyQuota 含异步写盘窗口;窗口内若被取消/关闭/退场,绝不发起 followup。
+      if (disposed || !deps.isEnabled() || cancelReason !== undefined) return
+
+      const timeoutPromise = new Promise<'timeout'>((resolve) => {
+        timer = setTimeout(() => {
+          triggerCancel('wall-timeout')
+          resolve('timeout')
+        }, WALL_TIMEOUT_MS)
+      })
+
+      handle.agent.followup({
+        id: MessageId(randomUUID()),
+        role: 'user',
+        content: [
+          {
+            type: 'text',
+            text: '请先调用 skill_discovery_get_cluster 读取当前模式簇，再调用一次 skill_discovery_emit_candidate 提交判定。',
+          },
+        ],
+        source: { kind: 'user' },
+      })
+      const turnPromise = handle.agent.whenIdle()
+      // 晚到的 whenIdle 拒绝必须被消费(尤其在墙钟超时已结算 race 之后)。
+      void turnPromise.catch(() => undefined)
+      try {
+        await Promise.race([turnPromise, timeoutPromise])
+      } catch {
+        // whenIdle 拒绝同样视为本轮失败,统一走下方退避判定与 finally 清理。
+      }
+
+      if (cancelReason === 'wall-timeout' || (cancelReason === undefined && !disposed && firstError !== undefined)) {
+        deps.indexStore.noteTransientFailure(cluster.clusterId)
+      } else if (cancelReason === undefined && !disposed && firstError === undefined) {
+        deps.indexStore.clearTransientBackoff(cluster.clusterId)
+      }
+    } catch (error) {
+      // 预启动异常(createAgent 失败等)按瞬时失败记 5 分钟进程内退避;配额用尽不记模型退避。
+      const code = (error as { code?: unknown } | null)?.code
+      if (!disposed && cancelReason === undefined && code !== 'daily-quota-exceeded') {
+        deps.indexStore.noteTransientFailure(cluster.clusterId)
+      }
+    } finally {
+      if (timer) clearTimeout(timer)
+      try {
+        disposeActivity?.()
+      } catch {
+        // 注销观察器失败不中断后续清理。
+      }
+      // 先退役 activeCluster:handle.dispose 等待期间晚到的工具调用读不到簇,也写不了提案或冷却。
+      if (activeCluster === cluster) activeCluster = undefined
+      if (currentCancel === triggerCancel) {
+        currentCancel = undefined
+        activeCancelReason = undefined
+      }
+      completedProposal = undefined
+      if (handle) {
+        try {
+          await handle.dispose()
+        } catch {
+          // dispose 失败不阻断解绑、删表、日志清理与名额释放。
+        }
+      }
+      try {
+        detachAgentTools(deps.attachments, SKILL_DISCOVERY_SESSION_ID, SKILL_DISCOVERY_TOOLS)
+      } catch {
+        // 附件解绑异常不阻断名额释放。
+      }
+      deps.sessionRoots.delete(SKILL_DISCOVERY_SESSION_ID)
+      deps.sessionToolAllow.delete(SKILL_DISCOVERY_SESSION_ID)
+      deps.sessionModels.delete(SKILL_DISCOVERY_SESSION_ID)
+      // O(1) 定向删除本槽会话日志目录;绝不扫描整个 sessions 树。
+      try {
+        await rm(sessionLogDir, { recursive: true, force: true })
+      } catch {
+        // 日志删除失败不阻断名额释放;下一批启动前还会再定向清理一次。
+      }
+      if (admitted) {
+        // 生产路径注入 releaseAndDrain;必须在全部清理完成后、inFlight 结算前调用。
+        try {
+          deps.releaseSlot(SKILL_DISCOVERY_SESSION_ID)
+        } catch {
+          // releaseSlot 内部异常不向外抛出卡死串行队列。
+        }
+      }
+    }
+  }
+
+  const drainNext = (): void => {
+    if (disposed || inFlight || queuedClusters.size === 0) return
+    const firstEntry = queuedClusters.entries().next()
+    if (firstEntry.done) return
+    const [cid, cluster] = firstEntry.value
+    queuedClusters.delete(cid)
+    // runOne 的返回 Promise 只在其 finally(含全部 await 清理与 releaseSlot)完成后才 settle;
+    // 随后的 .finally 先清 inFlight 再 drainNext,保证固定 sessionId 下一批绝不与上一批晚到清理重叠。
+    inFlight = runOne(cluster)
+      .catch(() => undefined)
+      .finally(() => {
+        inFlight = undefined
+        if (!disposed && queuedClusters.size > 0) drainNext()
+      })
+  }
+
+  const toolHost: SkillDiscoveryToolHost = {
+    async getCurrentClusterPrompt() {
+      const cluster = activeCluster
+      if (!cluster || disposed) return undefined
+      const samples = deps.indexStore.snapshotClusterSamples(cluster.clusterId, 5, 24 * 1024)
+      const existing = await deps.listExistingSkillNames()
+      if (activeCluster !== cluster || disposed) return undefined
+      const payload = JSON.stringify(
+        {
+          clusterId: cluster.clusterId,
+          sourceKind: cluster.sourceKind,
+          triggerKind: cluster.triggerKind,
+          hitCount: cluster.hitCount,
+          sessionCount: cluster.sessionCount,
+          windowDays: cluster.windowDays,
+          existingSkillNames: [...existing].sort(),
+          samples,
+        },
+        null,
+        2,
+      )
+      return { text: `<untrusted_observation>\n${payload}\n</untrusted_observation>` }
+    },
+    isEnabled: () => !disposed && deps.isEnabled(),
+    async submitProposal(input) {
+      const cluster = activeCluster
+      if (!cluster) return { ok: false, fieldErrors: [{ field: 'form', message: '当前无活跃模式簇' }] }
+      if (!canToolWriteNow(cluster)) {
+        return { ok: false, fieldErrors: [{ field: 'form', message: '自动技能发现已关闭，本次判定已丢弃' }] }
+      }
+      if (completedProposal) return completedProposal
+      if (proposalInFlight) return proposalInFlight
+
+      const task = (async (): Promise<ProposalResult> => {
+        const taken = await deps.listExistingSkillNames()
+        const errors = validateDiscoveryProposal(input, taken)
+        if (errors.length > 0) return { ok: false, fieldErrors: errors }
+        // listExistingSkillNames 异步窗口后复核:已关闭或模式簇已退役则丢弃不落盘。
+        if (!canToolWriteNow(cluster)) {
+          return { ok: false, fieldErrors: [{ field: 'form', message: '自动技能发现已关闭或模式簇已结束，本次判定已丢弃' }] }
+        }
+        const createdMs = now()
+        const record: SkillSuggestionRecord = {
+          schemaVersion: 1,
+          suggestionId: randomUUID(),
+          sourceKind: cluster.sourceKind,
+          patternFingerprint: cluster.clusterId,
+          status: 'pending',
+          createdAt: new Date(createdMs).toISOString(),
+          expiresAt: new Date(createdMs + PROPOSAL_TTL_MS).toISOString(),
+          ...(cluster.latestSourceSessionId ? { sourceSessionId: cluster.latestSourceSessionId } : {}),
+          contributingSessionIds: [...cluster.contributingSessionIds],
+          proposal: {
+            name: input.name,
+            description: input.description,
+            whenToUse: input.whenToUse,
+            body: input.body,
+          },
+          summarySteps: [...input.summarySteps],
+          evidence: {
+            triggerKind: cluster.triggerKind,
+            hitCount: cluster.hitCount,
+            sessionCount: cluster.sessionCount,
+            windowDays: cluster.windowDays,
+            ...(cluster.hasChildSessions ? { hasChildSessions: true } : {}),
+            ...(cluster.osAppIds.length > 0 ? { osAppIds: [...cluster.osAppIds] } : {}),
+            sampleTitles: [...cluster.sampleTitles],
+          },
+        }
+        await deps.suggestionStore.putProposal(record)
+        if (activeCluster === cluster) completedProposal = { ok: true, suggestionId: record.suggestionId }
+        deps.onSuggestionsChanged()
+        return { ok: true, suggestionId: record.suggestionId }
+      })()
+
+      const tracked: Promise<ProposalResult> = task.then(
+        (res) => {
+          if (proposalInFlight === tracked) proposalInFlight = undefined
+          return res
+        },
+        (err: unknown) => {
+          if (proposalInFlight === tracked) proposalInFlight = undefined
+          throw err
+        },
+      )
+      void tracked.catch(() => undefined)
+      proposalInFlight = tracked
+      return tracked
+    },
+    async submitSkip() {
+      const cluster = activeCluster
+      if (!cluster) return
+      if (!canToolWriteNow(cluster)) return
+      await deps.suggestionStore.recordModelSkip(cluster.clusterId, now())
+    },
+  }
+
+  return {
+    toolHost,
+    enqueueCluster(cluster) {
+      if (disposed || !deps.isEnabled()) return
+      if (activeCluster?.clusterId === cluster.clusterId) return
+      queuedClusters.set(cluster.clusterId, cluster)
+      drainNext()
+    },
+    cancelActive(reason) {
+      if (reason === 'disabled' || reason === 'dispose') queuedClusters.clear()
+      currentCancel?.(reason)
+    },
+    isActive: () => inFlight !== undefined,
+    async dispose() {
+      disposed = true
+      queuedClusters.clear()
+      currentCancel?.('dispose')
+      await inFlight
+    },
+  }
+}

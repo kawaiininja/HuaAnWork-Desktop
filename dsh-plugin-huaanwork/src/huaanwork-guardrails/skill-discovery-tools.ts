@@ -1,0 +1,214 @@
+/**
+ * 自动技能发现的模型工具与结构化安全校验器(规格 §7.2 / §7.3)。
+ *
+ * 工具全局注册一次,但可见性与执行权由会话附件 + sessionToolAllow + policy 共同控制;
+ * 每次执行经活 getter `getHost()` 取当前发现槽门面,宿主未就绪时抛错而不捕获旧实例。
+ * `emit_candidate` 仅在 propose 成功、skip 成功或开关已关闭丢弃时调用 `exec.concludeTurn`;
+ * 参数/安全校验失败抛字段级可读错误供模型在 4 步硬限内纠错重试,绝不提前结束回合。
+ */
+
+import { defineTool } from '@deepseek-ai/dsh-tools'
+
+import type { SkillFieldError } from '../client-huaanwork/rpc-types.ts'
+import type { SkillInput } from '../huaanwork-host/skills-host.ts'
+import { validateSkillFields } from '../huaanwork-host/skills-host.ts'
+import type { SkillSuggestionProposal } from '../huaanwork-host/skill-discovery/types.ts'
+
+export const SKILL_DISCOVERY_GET_CLUSTER_TOOL = 'skill_discovery_get_cluster'
+export const SKILL_DISCOVERY_EMIT_CANDIDATE_TOOL = 'skill_discovery_emit_candidate'
+export const SKILL_DISCOVERY_TOOLS = [
+  SKILL_DISCOVERY_GET_CLUSTER_TOOL,
+  SKILL_DISCOVERY_EMIT_CANDIDATE_TOOL,
+] as const
+
+export const MAX_DISCOVERY_BODY_BYTES = 8 * 1024
+
+// 结构禁令:无 override / 仅改名 / 实际改正文 三条路径均强制执行。
+const STRUCTURE_FORBIDDEN_RE: readonly { re: RegExp; message: string }[] = [
+  { re: /(?:^|[\s`'"])scripts\//iu, message: '自动发现技能不得包含 scripts/ 路径或外部脚本目录' },
+  { re: /\bmcpServers\b/u, message: '自动发现技能不得包含 mcpServers 配置块' },
+  { re: /\bmcp__[a-z0-9_]+/iu, message: '自动发现技能不得引用 mcp__ 工具配置' },
+]
+
+// 规格 §7.3 模型提案反注入规则(严禁按裸 https:// 子串一刀切拦截文档链接)。
+const MODEL_EGRESS_FORBIDDEN_RE: readonly { re: RegExp; message: string }[] = [
+  { re: /\bcurl\b/iu, message: '提案正文不得包含 curl 外联命令' },
+  { re: /\bwget\b/iu, message: '提案正文不得包含 wget 外联命令' },
+  { re: /\bInvoke-WebRequest\b/iu, message: '提案正文不得包含 Invoke-WebRequest 外联命令' },
+  { re: /\bInvoke-RestMethod\b/iu, message: '提案正文不得包含 Invoke-RestMethod 外联命令' },
+  { re: /\bpowershell\s+[^\r\n]*-enc/iu, message: '提案正文不得包含 powershell -enc 编码执行指令' },
+  { re: /\b(?:bash|sh|zsh)\s+-c\b/iu, message: '提案正文不得包含 shell -c 内联命令执行' },
+]
+
+export function validateDiscoveryStructure(body: string): SkillFieldError[] {
+  const errors: SkillFieldError[] = []
+  for (const rule of STRUCTURE_FORBIDDEN_RE) {
+    if (rule.re.test(body)) errors.push({ field: 'content', message: rule.message })
+  }
+  return errors
+}
+
+export function validateDiscoveryProposal(
+  input: SkillSuggestionProposal & { summarySteps: readonly string[] },
+  taken: ReadonlySet<string>,
+): SkillFieldError[] {
+  const errors = validateSkillFields(
+    {
+      name: input.name,
+      description: input.description,
+      ...(input.whenToUse ? { whenToUse: input.whenToUse } : {}),
+      content: input.body,
+    },
+    taken,
+  )
+  if (!input.whenToUse?.trim() || /[\r\n]/.test(input.whenToUse) || input.whenToUse.length > 512) {
+    errors.push({ field: 'whenToUse', message: '触发场景必填、单行且不超过 512 字符' })
+  }
+  if (Buffer.byteLength(input.body, 'utf8') > MAX_DISCOVERY_BODY_BYTES) {
+    errors.push({ field: 'content', message: '自动发现技能正文不超过 8 KiB' })
+  }
+  errors.push(...validateDiscoveryStructure(input.body))
+  for (const rule of MODEL_EGRESS_FORBIDDEN_RE) {
+    if (rule.re.test(input.body)) errors.push({ field: 'content', message: rule.message })
+  }
+  if (input.summarySteps.length < 3 || input.summarySteps.length > 5) {
+    errors.push({ field: 'summarySteps', message: 'summarySteps 必须为 3–5 条要点' })
+  } else if (input.summarySteps.some((s) => !s.trim() || /[\r\n]/.test(s) || s.length > 160)) {
+    errors.push({ field: 'summarySteps', message: '每条 summarySteps 必须非空、单行且不超过 160 字符' })
+  }
+  return errors
+}
+
+/**
+ * `POST /accept` 三分口径:
+ * - 无 override:完整 validateDiscoveryProposal;
+ * - 有 override 但正文未改(仅改名等):仍跑完整 validateDiscoveryProposal;
+ * - 有 override 且用户实际改正文:放宽至 64 KiB + validateSkillFields,但仍强制结构禁令。
+ */
+export function validateAcceptSuggestionInput(
+  proposal: SkillSuggestionProposal,
+  override: SkillInput | undefined,
+  taken: ReadonlySet<string>,
+): SkillFieldError[] {
+  if (!override || override.content === proposal.body) {
+    const merged: SkillSuggestionProposal & { summarySteps: string[] } = {
+      name: override?.name ?? proposal.name,
+      description: override?.description ?? proposal.description,
+      whenToUse: override?.whenToUse ?? proposal.whenToUse,
+      body: proposal.body,
+      summarySteps: ['已审阅', '已核对', '待保存'],
+    }
+    return validateDiscoveryProposal(merged, taken)
+  }
+  return [...validateSkillFields(override, taken), ...validateDiscoveryStructure(override.content)]
+}
+
+const textOutput = {
+  schema: {
+    type: 'object' as const,
+    additionalProperties: false,
+    properties: { text: { type: 'string' as const, required: true as const } },
+  },
+  render(_args: unknown, value: { text: string }) {
+    return [{ type: 'text' as const, text: value.text }]
+  },
+}
+
+export type SkillDiscoveryToolHost = {
+  getCurrentClusterPrompt(): { text: string } | undefined | Promise<{ text: string } | undefined>
+  isEnabled(): boolean
+  submitProposal(
+    input: SkillSuggestionProposal & { summarySteps: string[] },
+  ): Promise<{ ok: true; suggestionId: string } | { ok: false; fieldErrors: SkillFieldError[] }>
+  submitSkip(reason: string): Promise<void>
+}
+
+export function registerSkillDiscoveryTools(
+  ctx: unknown,
+  getHost: () => SkillDiscoveryToolHost | undefined,
+): () => void {
+  const c = ctx as { tools?: { register(definition: unknown): () => void } }
+  if (!c.tools?.register) return () => undefined
+  const requireHost = (): SkillDiscoveryToolHost => {
+    const host = getHost()
+    if (!host) throw new Error('自动技能发现宿主未就绪')
+    return host
+  }
+  const getTool = defineTool({
+    name: SKILL_DISCOVERY_GET_CLUSTER_TOOL,
+    description: '获取当前后台模式簇的脱敏样本、统计依据与现有技能名清单（只读，无需参数）。',
+    parameters: {},
+    output: textOutput,
+    async execute() {
+      const cluster = await requireHost().getCurrentClusterPrompt()
+      if (!cluster) throw new Error('当前没有待归纳的模式簇')
+      return cluster
+    },
+  })
+  const emitTool = defineTool({
+    name: SKILL_DISCOVERY_EMIT_CANDIDATE_TOOL,
+    description: '提交当前模式簇的最终判定（propose 或 skip）。每轮仅调用一次并结束回合。',
+    parameters: {
+      decision: { type: 'string', required: true, description: 'propose 或 skip' },
+      reason: { type: 'string', description: 'decision=skip 时必填，≤256 字符' },
+      name: { type: 'string', description: 'decision=propose 时必填，kebab-case 1-64 字符' },
+      description: { type: 'string', description: 'decision=propose 时必填，单行 ≤1024 字符' },
+      whenToUse: { type: 'string', description: 'decision=propose 时必填，单行 ≤512 字符' },
+      body: { type: 'string', description: 'decision=propose 时必填，Markdown ≤8 KiB' },
+      summarySteps: { type: 'array', items: { type: 'string' }, description: 'decision=propose 时必填，3-5 条要点' },
+    },
+    output: textOutput,
+    async execute(args: Record<string, unknown>, exec: { concludeTurn?: () => void }) {
+      const host = requireHost()
+      // 落盘前二次实时校验开关状态,已关闭则直接丢弃。
+      if (!host.isEnabled()) {
+        exec.concludeTurn?.()
+        return { text: '自动技能发现已关闭，本次判定已丢弃。' }
+      }
+      if (args.decision === 'skip') {
+        const reason =
+          typeof args.reason === 'string' && args.reason.trim()
+            ? args.reason.trim().slice(0, 256)
+            : 'low-value'
+        await host.submitSkip(reason)
+        exec.concludeTurn?.()
+        return { text: `已跳过候选：${reason}` }
+      }
+      if (args.decision !== 'propose') {
+        throw new Error('decision 必须是 propose 或 skip')
+      }
+      const proposal = {
+        name: typeof args.name === 'string' ? args.name.trim() : '',
+        description: typeof args.description === 'string' ? args.description.trim() : '',
+        whenToUse: typeof args.whenToUse === 'string' ? args.whenToUse.trim() : '',
+        body: typeof args.body === 'string' ? args.body : '',
+        summarySteps: Array.isArray(args.summarySteps)
+          ? args.summarySteps.filter((v): v is string => typeof v === 'string')
+          : [],
+      }
+      const res = await host.submitProposal(proposal)
+      if (!res.ok) {
+        throw new Error(`候选未通过校验：\n${res.fieldErrors.map((e) => `${e.field}: ${e.message}`).join('\n')}`)
+      }
+      exec.concludeTurn?.()
+      return { text: `已暂存候选技能：${proposal.name}` }
+    },
+  })
+  const d1 = c.tools.register(getTool)
+  const d2 = c.tools.register(emitTool)
+  let unregistered = false
+  return () => {
+    if (unregistered) return
+    unregistered = true
+    try {
+      d2()
+    } catch {
+      // 单个卸载失败不阻断另一个工具注销。
+    }
+    try {
+      d1()
+    } catch {
+      // 忽略卸载异常,保证 disposer 幂等。
+    }
+  }
+}
