@@ -1580,6 +1580,7 @@ describe('OS observer headless and native-hook boundary invariants', () => {
     const entries = readdirSync(osObserverDir).filter(name => !name.startsWith('.')).sort()
     expect(entries).toEqual([
       'foreground-window.ts',
+      'os-observer-worker.ts',
       'permissions.ts',
       'protocol.ts',
       'sanitizer.ts',
@@ -1603,6 +1604,16 @@ describe('OS observer headless and native-hook boundary invariants', () => {
       expect(source, rel).not.toContain('permissions.ts')
       expect(source, rel).not.toContain('uiohook-napi')
     }
+
+    // The utilityProcess worker entry is the sole uiohook-napi consumer; it must stay free of
+    // static electron/permissions imports and load uiohook-napi lazily only inside start().
+    const workerSource = readSource('os-observer/os-observer-worker.ts')
+    expect(workerSource).not.toMatch(/from\s+['"]electron['"]/)
+    expect(workerSource).not.toMatch(/require\(\s*['"]electron['"]\s*\)/)
+    expect(workerSource).not.toContain('permissions.ts')
+    expect(workerSource).not.toMatch(/from\s+['"]uiohook-napi['"]/)
+    expect(workerSource).not.toMatch(/require\(\s*['"]uiohook-napi['"]\s*\)/)
+    expect(workerSource).toContain("await import('uiohook-napi')")
 
     // koffi is only used by foreground-window (lazy createRequire) and permissions (lazy preflight);
     // pure logic/lifecycle modules never touch it, and foreground-window has no static koffi import.
@@ -1628,8 +1639,11 @@ describe('OS observer headless and native-hook boundary invariants', () => {
       dependencies?: Record<string, string>
       devDependencies?: Record<string, string>
     }
-    expect(manifest.dependencies?.['uiohook-napi']).toBeUndefined()
+    // uiohook-napi is an external runtime dependency used solely by the isolated utilityProcess worker;
+    // pure modules, Host/skill-discovery code, and permissions.ts must never reference it.
+    expect(manifest.dependencies?.['uiohook-napi']).toBeDefined()
     expect(manifest.devDependencies?.['uiohook-napi']).toBeUndefined()
+    expect(readSource('os-observer/permissions.ts')).not.toContain('uiohook-napi')
   })
 
   it('imports Host bridge and all skill-discovery Host modules in plain headless Node without electron hooks', async () => {
