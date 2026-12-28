@@ -10,6 +10,7 @@ import type {
   KnowledgeNativeCapability,
 } from './runtime.ts'
 import type { ArtifactRef } from './client-huaanwork/rpc-types.ts'
+import type { OsActivityBatch, OsObserverStatus } from './huaanwork-host/skill-discovery/types.ts'
 import { isArtifactFrameName } from './artifact-window.ts'
 import { HostRpc } from './host-rpc.ts'
 import { validateRenderPdfPagesInput, validateScaleImageInput } from './knowledge-offscreen.ts'
@@ -53,6 +54,17 @@ export interface SystemResumeRuntime extends DesktopRuntime {
   subscribeSystemResume?(listener: () => void): () => void
 }
 
+/**
+ * OS 级操作观察桥（窄可选接口，不并入 DesktopRuntime）：Host 只经此桥通信，
+ * 绝不直接加载原生钩子，也不引用仅限 Electron Main 的权限设置模块。
+ */
+export interface OsObserverRuntime extends DesktopRuntime {
+  subscribeOsActivity?(listener: (batch: OsActivityBatch) => void): () => void
+  getOsObserverStatus?(): Promise<OsObserverStatus>
+  syncOsObserverState?(input: { enabled: boolean; disclosureAcked: boolean }): Promise<OsObserverStatus>
+  openOsPermissionSettings?(): Promise<{ opened: boolean; detail?: string }>
+}
+
 export const KEEP_AWAKE_UNAVAILABLE_MESSAGE = 'huaanwork-host: desktopRuntime 缺少 setKeepAwake()(保持唤醒需要 Electron powerSaveBlocker;请使用 ElectronDesktopRuntime)'
 
 export class KeepAwakeUnavailableError extends Error {
@@ -80,7 +92,7 @@ export function runtimeSnapshot(runtime: DesktopRuntime): RuntimeSnapshot {
 export function createHostRuntime(
   rpc: HostRpc,
   snapshot: RuntimeSnapshot,
-): ConfirmedRestartRuntime & KeepAwakeRuntime & ArtifactNativeCapability & KnowledgeNativeCapability & SystemResumeRuntime {
+): ConfirmedRestartRuntime & KeepAwakeRuntime & ArtifactNativeCapability & KnowledgeNativeCapability & SystemResumeRuntime & OsObserverRuntime {
   let sequence = 0
   let locale = snapshot.locale
   const calls = new Set<Promise<unknown>>()
@@ -128,7 +140,7 @@ export function createHostRuntime(
     renderPdfPages: (input, signal) =>
       send('native:renderKnowledgePdfPages', [input], signal, KNOWLEDGE_NATIVE_RPC_TIMEOUT_MS),
   }
-  const runtime: ConfirmedRestartRuntime & KeepAwakeRuntime & ArtifactNativeCapability & KnowledgeNativeCapability & SystemResumeRuntime = {
+  const runtime: ConfirmedRestartRuntime & KeepAwakeRuntime & ArtifactNativeCapability & KnowledgeNativeCapability & SystemResumeRuntime & OsObserverRuntime = {
     platform: snapshot.platform,
     get locale() { return locale },
     ...artifactNativeMethods,
@@ -230,6 +242,28 @@ export function createHostRuntime(
         void send('native:unsubscribeSystemResume', [callback.id])
       }
     },
+    subscribeOsActivity(listener: (batch: OsActivityBatch) => void): () => void {
+      let active = true
+      const callback = callbacks({
+        batch: (batch: OsActivityBatch) => {
+          if (active) listener(batch)
+        },
+      })
+      void send('native:subscribeOsActivity', [callback.id]).catch(() => {
+        if (!active) return
+        active = false
+        callback.release()
+      })
+      return () => {
+        if (!active) return
+        active = false
+        callback.release()
+        void send('native:unsubscribeOsActivity', [callback.id])
+      }
+    },
+    getOsObserverStatus: () => send<OsObserverStatus>('native:getOsObserverStatus'),
+    syncOsObserverState: input => send<OsObserverStatus>('native:syncOsObserverState', [input]),
+    openOsPermissionSettings: () => send<{ opened: boolean; detail?: string }>('native:openOsPermissionSettings'),
     prepareToQuit() { void send('native:prepareToQuit') },
     openProfileCreateWindow(options) {
       const callback = callbacks({
@@ -335,6 +369,8 @@ export function bindNativeRuntime(rpc: HostRpc, runtime: DesktopRuntime): HostNa
   const preferences = new Map<string, { locale: any; theme: any }>()
   /** 已挂载的系统休眠订阅:回调 ID → 卸载函数,`detachHostResources` 统一释放。 */
   const resumeSubscriptions = new Map<string, () => void>()
+  /** 已挂载的 OS 活动订阅：回调 ID → 卸载函数，detachHostResources 统一释放。 */
+  const osActivitySubscriptions = new Map<string, () => void>()
   const releases: (() => void)[] = []
   let retainingShell = false
   let detached = false
@@ -389,6 +425,56 @@ export function bindNativeRuntime(rpc: HostRpc, runtime: DesktopRuntime): HostNa
     resumeSubscriptions.delete(id)
     release?.()
     return undefined
+  })
+  // OS 级操作观察：五个 handler 全部无条件注册；测试桩缺方法时返回 unsupported / no-op，
+  // 绝不抛 Unknown Host operation。订阅卸载在 detachHostResources 统一执行。
+  handle('native:subscribeOsActivity', ([id]) => {
+    if (typeof id !== 'string' || id === '') {
+      throw new Error('native:subscribeOsActivity requires a callback id')
+    }
+    const previous = osActivitySubscriptions.get(id)
+    osActivitySubscriptions.delete(id)
+    previous?.()
+    const subscribe = (runtime as OsObserverRuntime).subscribeOsActivity
+    if (typeof subscribe !== 'function') return undefined
+    const release = subscribe.call(runtime, (batch) => {
+      report(callback(`${id}:batch`, [batch]))
+    })
+    osActivitySubscriptions.set(id, typeof release === 'function' ? release : () => {})
+    return undefined
+  })
+  handle('native:unsubscribeOsActivity', ([id]) => {
+    if (typeof id !== 'string' || id === '') {
+      throw new Error('native:unsubscribeOsActivity requires a callback id')
+    }
+    const release = osActivitySubscriptions.get(id)
+    osActivitySubscriptions.delete(id)
+    release?.()
+    return undefined
+  })
+  handle('native:getOsObserverStatus', () => {
+    const getStatus = (runtime as OsObserverRuntime).getOsObserverStatus
+    if (typeof getStatus !== 'function') return { platform: process.platform, state: 'unsupported' }
+    return getStatus.call(runtime)
+  })
+  handle('native:syncOsObserverState', ([input]) => {
+    const sync = (runtime as OsObserverRuntime).syncOsObserverState
+    if (typeof sync !== 'function') return { platform: process.platform, state: 'unsupported' }
+    const candidate = (typeof input === 'object' && input !== null ? input : {}) as {
+      enabled?: unknown
+      disclosureAcked?: unknown
+    }
+    return sync.call(runtime, {
+      enabled: candidate.enabled === true,
+      disclosureAcked: candidate.disclosureAcked === true,
+    })
+  })
+  handle('native:openOsPermissionSettings', () => {
+    const openSettings = (runtime as OsObserverRuntime).openOsPermissionSettings
+    if (typeof openSettings !== 'function') {
+      return { opened: false, detail: '当前运行时不支持系统级权限设置跳转。' }
+    }
+    return openSettings.call(runtime)
   })
   // Artifact 原生能力只在三个方法齐备时注册;测试桩不被迫实现。
   const artifactCapability = (): ArtifactNativeCapability => {
@@ -478,6 +564,8 @@ export function bindNativeRuntime(rpc: HostRpc, runtime: DesktopRuntime): HostNa
     detached = true
     resumeSubscriptions.forEach(release => { release() })
     resumeSubscriptions.clear()
+    osActivitySubscriptions.forEach(release => { try { release() } catch { /* ignore */ } })
+    osActivitySubscriptions.clear()
     trays.forEach(tray => { tray.dispose() })
     trays.clear()
     releases.forEach(release => { release() })

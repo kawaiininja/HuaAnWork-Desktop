@@ -11,6 +11,7 @@
     "src/huaanwork-guardrails/**/*.ts",
     "src/huaanwork-host/**/*.ts",
     "src/huaanwork-migration/**/*.ts",
+    "src/os-observer/**/*.ts",
     "tests/**/*.ts",
     "tests/**/*.tsx"
   ],

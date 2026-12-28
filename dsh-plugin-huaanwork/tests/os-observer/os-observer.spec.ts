@@ -1,0 +1,1645 @@
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { MessageChannel } from 'node:worker_threads'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { DesktopShellSpec, DesktopRuntime } from '../../src/runtime.ts'
+import { HostRpc } from '../../src/host-rpc.ts'
+import {
+  bindNativeRuntime,
+  createHostRuntime,
+  runtimeSnapshot,
+  type OsObserverRuntime,
+} from '../../src/host-runtime-bridge.ts'
+import type { OsActivityBatch, OsActivityEvent, OsSemanticAction } from '../../src/huaanwork-host/skill-discovery/types.ts'
+import { UUID_V4_RE } from '../../src/huaanwork-host/skill-discovery/types.ts'
+import { resolveOsObserverWorkerPath } from '../../src/os-observer/worker-paths.ts'
+import type { WorkerInboundMessage, WorkerOutboundMessage } from '../../src/os-observer/protocol.ts'
+import {
+  createForegroundWindowProbe,
+  type ForegroundWindowProbe,
+} from '../../src/os-observer/foreground-window.ts'
+import {
+  createOsSanitizer,
+  DEFAULT_FLUSH_INTERVAL_MS,
+  DEFAULT_MAX_BATCH_SIZE,
+  MAX_WINDOW_TITLE_CODE_POINTS,
+  type OsSanitizer,
+} from '../../src/os-observer/sanitizer.ts'
+import {
+  createOsObserverSupervisor,
+  type OsObserverSupervisor,
+  type OsWorkerProcess,
+} from '../../src/os-observer/supervisor.ts'
+
+const packageRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
+const srcRoot = join(packageRoot, 'src')
+const osObserverDir = join(srcRoot, 'os-observer')
+const signal = new AbortController().signal
+
+function readSource(relativePath: string): string {
+  return readFileSync(join(srcRoot, relativePath), 'utf8')
+}
+
+function makeEvent(overrides: Partial<OsActivityEvent> & { pid?: number } = {}): OsActivityEvent & { pid?: number } {
+  return {
+    timestamp: Date.now(),
+    appId: 'Code',
+    windowTitle: 'Quarterly report - Visual Studio Code',
+    action: 'os:click',
+    ...overrides,
+  }
+}
+
+function makeBatch(label = 'batch'): OsActivityBatch {
+  return {
+    batchId: `00000000-0000-4000-8000-${label.replace(/[^0-9a-f]/g, '0').padStart(12, '0').slice(0, 12)}`,
+    sentAt: 1_700_000_000_000,
+    events: [makeEvent()],
+  }
+}
+
+class FakeWorker implements OsWorkerProcess {
+  readonly posted: WorkerInboundMessage[] = []
+  readonly kill = vi.fn((): boolean => true)
+  private readonly messageListeners = new Set<(msg: WorkerOutboundMessage) => void>()
+  private readonly exitListeners = new Set<(code: number) => void>()
+
+  constructor(private readonly onPost?: (msg: WorkerInboundMessage, self: FakeWorker) => void) {}
+
+  on(
+    event: 'message' | 'exit',
+    listener: ((msg: WorkerOutboundMessage) => void) | ((code: number) => void),
+  ): void {
+    if (event === 'message') this.messageListeners.add(listener as (msg: WorkerOutboundMessage) => void)
+    else this.exitListeners.add(listener as (code: number) => void)
+  }
+
+  off(event: 'message' | 'exit', listener: (...args: any[]) => void): void {
+    if (event === 'message') this.messageListeners.delete(listener as (msg: WorkerOutboundMessage) => void)
+    else this.exitListeners.delete(listener as (code: number) => void)
+  }
+
+  postMessage(msg: WorkerInboundMessage): void {
+    this.posted.push(msg)
+    this.onPost?.(msg, this)
+  }
+
+  emitMessage(msg: WorkerOutboundMessage): void {
+    for (const fn of [...this.messageListeners]) fn(msg)
+  }
+
+  emitExit(code: number): void {
+    for (const fn of [...this.exitListeners]) fn(code)
+  }
+
+  listenerCounts(): { message: number; exit: number } {
+    return { message: this.messageListeners.size, exit: this.exitListeners.size }
+  }
+}
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+  vi.doUnmock('electron')
+  vi.doUnmock('../../src/os-observer/permissions.ts')
+  vi.resetModules()
+})
+
+describe('os-observer sanitizer: character blinding and semantic primitives', () => {
+  it('emits typing bursts with duration and magnitude bucket only, stripping smuggled key/clipboard/pointer fields', () => {
+    vi.useFakeTimers()
+    const batches: OsActivityBatch[] = []
+    const sanitizer = createOsSanitizer({
+      selfPid: 777,
+      onBatch: batch => batches.push(batch),
+    })
+
+    const rawLike = [
+      { ...makeEvent({ action: 'os:typing-burst:short', durationMs: 220, windowTitle: 'Editor' }), keychar: 's', keys: ['h', 'e', 'l', 'l', 'o'] },
+      { ...makeEvent({ action: 'os:typing-burst:medium', durationMs: 1_400, windowTitle: 'Editor' }), clipboard: 'SECRET_CLIPBOARD_PAYLOAD', text: 'my password' },
+      { ...makeEvent({ action: 'os:typing-burst:long', durationMs: 6_000, windowTitle: 'Editor' }), x: 421, y: 133, button: 1 },
+    ]
+    for (const raw of rawLike) {
+      expect(sanitizer.push(raw as OsActivityEvent)).toBe(true)
+    }
+    sanitizer.flush()
+
+    expect(batches).toHaveLength(1)
+    expect(batches[0]!.events).toHaveLength(3)
+    expect(batches[0]!.events.map(event => event.action)).toEqual([
+      'os:typing-burst:short',
+      'os:typing-burst:medium',
+      'os:typing-burst:long',
+    ])
+    expect(batches[0]!.events.map(event => event.durationMs)).toEqual([220, 1_400, 6_000])
+    for (const event of batches[0]!.events) {
+      expect(Object.keys(event).sort()).toEqual(['action', 'appId', 'durationMs', 'timestamp', 'windowTitle'])
+    }
+    const json = JSON.stringify(batches)
+    expect(json).not.toContain('SECRET_CLIPBOARD_PAYLOAD')
+    expect(json).not.toContain('my password')
+    expect(json).not.toContain('keychar')
+    expect(json).not.toContain('clipboard')
+    expect(json).not.toContain('"x"')
+    expect(json).not.toContain('"y"')
+    expect(json).not.toContain('"keys"')
+    sanitizer.dispose()
+  })
+
+  it('passes semantic shortcuts and pointer actions, dropping mousemove and raw key/printable actions', () => {
+    vi.useFakeTimers()
+    const batches: OsActivityBatch[] = []
+    const sanitizer = createOsSanitizer({ selfPid: 42, onBatch: batch => batches.push(batch) })
+
+    const allowed: OsSemanticAction[] = [
+      'os:copy', 'os:paste', 'os:save', 'os:find', 'os:switch-app',
+      'os:click', 'os:dblclick', 'os:rclick', 'os:drag', 'os:scroll',
+      'os:shortcut:mod+65',
+    ]
+    for (const action of allowed) {
+      expect(sanitizer.push(makeEvent({ action }))).toBe(true)
+    }
+    expect(sanitizer.push(makeEvent({ action: 'app:code' }))).toBe(true)
+
+    const forbiddenActions = ['mousemove', 'mouse:move', 'keydown', 'keyup', 'a', 'Z', 'keychar:秘密', 'os:shortcut:hello world']
+    for (const action of forbiddenActions) {
+      expect(sanitizer.push(makeEvent({ action: action as OsActivityEvent['action'] }))).toBe(false)
+    }
+
+    sanitizer.flush()
+    const emittedActions = batches.flatMap(batch => batch.events.map(event => event.action))
+    expect(emittedActions).toEqual([...allowed, 'app:code'])
+    const json = JSON.stringify(batches)
+    expect(json).not.toContain('mousemove')
+    expect(json).not.toContain('mouse:move')
+    expect(json).not.toContain('秘密')
+    sanitizer.dispose()
+  })
+})
+
+describe('os-observer sanitizer: hard blacklists, title masking and truncation', () => {
+  it('drops password managers, OS credential/lock screens, self PID and HuaAnWork windows before batching', () => {
+    const onBatch = vi.fn()
+    const sanitizer = createOsSanitizer({ selfPid: 31337, onBatch })
+
+    const blockedApps = [
+      '1Password', '1Password.exe', '1password',
+      'Bitwarden', 'bitwarden.exe',
+      'KeePass', 'keepassxc', 'KeePassXC.exe',
+      'Keychain Access', 'Passwords',
+      'LastPass', 'Dashlane',
+      'loginwindow', 'SecurityAgent', 'CredentialUIBroker', 'CredentialUIBroker.exe', 'Consent.exe', 'consent',
+      'HuaAnWork', 'huaanwork', 'HuaAnWork Helper',
+    ]
+    for (const appId of blockedApps) {
+      expect(sanitizer.push(makeEvent({ appId, windowTitle: 'ordinary title' })), appId).toBe(false)
+    }
+    expect(sanitizer.push(makeEvent({ appId: 'Code', pid: 31337 }))).toBe(false)
+    expect(sanitizer.push(makeEvent({ appId: '', windowTitle: 'x' }))).toBe(false)
+    expect(sanitizer.push(makeEvent({ appId: '   ', windowTitle: 'x' }))).toBe(false)
+
+    sanitizer.flush()
+    expect(onBatch).not.toHaveBeenCalled()
+
+    expect(sanitizer.push(makeEvent({ appId: 'Code', pid: 12345 }))).toBe(true)
+    sanitizer.flush()
+    expect(onBatch).toHaveBeenCalledTimes(1)
+    expect(onBatch.mock.calls[0]![0]!.events).toHaveLength(1)
+    sanitizer.dispose()
+  })
+
+  it('drops incognito, private browsing, credential and payment window titles case-insensitively', () => {
+    const onBatch = vi.fn()
+    const sanitizer = createOsSanitizer({ selfPid: 1, onBatch })
+
+    const titles = [
+      'New InPrivate Window - Microsoft Edge',
+      'Google Chrome (Incognito)',
+      'INCOGNITO mode',
+      'Private Browsing - Mozilla Firefox',
+      'private   browsing',
+      '新建无痕窗口',
+      '隐私模式浏览',
+      'Reset your Password - Accounts',
+      'Vault - Bitwarden Web Vault',
+      'iCloud Keychain settings',
+      'Payment details',
+      'Checkout - Shop',
+      '信用卡账单确认',
+      '银行卡绑定',
+      '支付密码输入',
+    ]
+    for (const windowTitle of titles) {
+      expect(sanitizer.push(makeEvent({ appId: 'Browser', windowTitle })), windowTitle).toBe(false)
+    }
+    sanitizer.flush()
+    expect(onBatch).not.toHaveBeenCalled()
+    sanitizer.dispose()
+  })
+
+  it('masks non-blacklisted titles with maskSecrets, normalizes whitespace and caps at 128 code points', () => {
+    const batches: OsActivityBatch[] = []
+    const sanitizer = createOsSanitizer({ selfPid: 1, onBatch: batch => batches.push(batch) })
+
+    const jwt = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4ifQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c'
+    const skKey = 'sk-ABCDEFGHIJKLMNOPQRSTUVWXYZ012345'
+    const secretTitle = `Release ${skKey} and ${jwt} and api_key=liveSecretValue999`
+    const cnTitle = '评审纪要 密钥=cnSecretToken7788 结论'
+    const urlTitle = 'Portal https://alice:s3cr3tPassw0rd@example.com/docs?token=tokSecretABCDEF'
+    const longEmoji = '😀'.repeat(200)
+    const whitespace = 'hello   \n\t world'
+
+    expect(sanitizer.push(makeEvent({ appId: 'My Editor.exe', windowTitle: secretTitle }))).toBe(true)
+    expect(sanitizer.push(makeEvent({ appId: 'Notes', windowTitle: cnTitle }))).toBe(true)
+    expect(sanitizer.push(makeEvent({ appId: 'Browser', windowTitle: urlTitle }))).toBe(true)
+    expect(sanitizer.push(makeEvent({ appId: 'Emoji', windowTitle: longEmoji }))).toBe(true)
+    expect(sanitizer.push(makeEvent({ appId: 'Space', windowTitle: whitespace }))).toBe(true)
+    sanitizer.flush()
+
+    const [e1, e2, e3, e4, e5] = batches[0]!.events
+    expect(e3!.windowTitle).toContain('****')
+    expect(e1!.appId).toBe('my-editor')
+    const json = JSON.stringify(batches)
+    expect(json).not.toContain(skKey)
+    expect(json).not.toContain(jwt)
+    expect(json).not.toContain('liveSecretValue999')
+    expect(json).not.toContain('cnSecretToken7788')
+    expect(json).not.toContain('s3cr3tPassw0rd')
+    expect(json).not.toContain('tokSecretABCDEF')
+    expect(e2!.windowTitle).toContain('****')
+    expect(e1!.windowTitle).toContain('****')
+
+    expect([...e4!.windowTitle]).toHaveLength(MAX_WINDOW_TITLE_CODE_POINTS)
+    expect(e4!.windowTitle.length).toBe(MAX_WINDOW_TITLE_CODE_POINTS * 2)
+    expect(e5!.windowTitle).toBe('hello world')
+    for (const event of batches[0]!.events) {
+      expect([...event.windowTitle].length).toBeLessThanOrEqual(128)
+    }
+    sanitizer.dispose()
+  })
+})
+
+describe('os-observer sanitizer: 500 ms / 64 event batching', () => {
+  it('keeps every batch at ≤ 64 events and spaces consecutive sends by ≥ 500 ms', () => {
+    vi.useFakeTimers()
+    const batches: OsActivityBatch[] = []
+    const sanitizer = createOsSanitizer({ selfPid: 9, onBatch: batch => batches.push(batch) })
+
+    expect(DEFAULT_FLUSH_INTERVAL_MS).toBe(500)
+    expect(DEFAULT_MAX_BATCH_SIZE).toBe(64)
+    expect(MAX_WINDOW_TITLE_CODE_POINTS).toBe(128)
+
+    for (let i = 0; i < 100; i += 1) {
+      sanitizer.push(makeEvent({ timestamp: Date.now(), windowTitle: `Report page ${i}` }))
+    }
+    // First full batch of 64 is emitted immediately on the initial burst.
+    expect(batches).toHaveLength(1)
+    expect(batches[0]!.events).toHaveLength(64)
+
+    vi.advanceTimersByTime(200)
+    for (let i = 100; i < 150; i += 1) {
+      sanitizer.push(makeEvent({ timestamp: Date.now(), windowTitle: `Report page ${i}` }))
+    }
+    // Buffer now holds 86 (>64), but the 500 ms minimum send interval has not elapsed.
+    expect(batches).toHaveLength(1)
+
+    vi.advanceTimersByTime(299)
+    expect(batches).toHaveLength(1)
+
+    vi.advanceTimersByTime(1)
+    expect(batches).toHaveLength(2)
+    expect(batches[1]!.events).toHaveLength(64)
+
+    vi.advanceTimersByTime(499)
+    expect(batches).toHaveLength(2)
+
+    vi.advanceTimersByTime(1)
+    expect(batches).toHaveLength(3)
+    expect(batches[2]!.events).toHaveLength(22)
+
+    const sizes = batches.map(batch => batch.events.length)
+    expect(sizes).toEqual([64, 64, 22])
+    expect(sizes.reduce((sum, n) => sum + n, 0)).toBe(150)
+    for (let i = 1; i < batches.length; i += 1) {
+      expect(batches[i]!.sentAt - batches[i - 1]!.sentAt).toBeGreaterThanOrEqual(500)
+    }
+    const ids = new Set(batches.map(batch => batch.batchId))
+    expect(ids.size).toBe(batches.length)
+    for (const batch of batches) expect(batch.batchId).toMatch(UUID_V4_RE)
+    sanitizer.dispose()
+  })
+
+  it('keeps first partial batch deterministic with an epoch-zero injected clock and flushes immediately on demand', () => {
+    vi.useFakeTimers()
+    let clock = 0
+    const batches: OsActivityBatch[] = []
+    const sanitizer = createOsSanitizer({
+      selfPid: 9,
+      now: () => clock,
+      onBatch: batch => batches.push(batch),
+    })
+
+    sanitizer.push(makeEvent())
+    sanitizer.push(makeEvent())
+    vi.advanceTimersByTime(499)
+    clock = 499
+    expect(batches).toHaveLength(0)
+    clock = 500
+    vi.advanceTimersByTime(1)
+    expect(batches).toHaveLength(1)
+    expect(batches[0]!.events).toHaveLength(2)
+
+    sanitizer.push(makeEvent())
+    sanitizer.flush()
+    expect(batches).toHaveLength(2)
+    expect(batches[1]!.events).toHaveLength(1)
+
+    // dispose() clears timers and buffer; later ticks and pushes produce nothing.
+    sanitizer.push(makeEvent())
+    sanitizer.dispose()
+    expect(sanitizer.push(makeEvent())).toBe(false)
+    sanitizer.flush()
+    clock = 10_000
+    vi.advanceTimersByTime(10_000)
+    expect(batches).toHaveLength(2)
+  })
+})
+
+describe('os-observer worker-paths and protocol', () => {
+  it('resolves <pkgRoot>/lib/os-observer/os-observer-worker.js regardless of caller module depth', () => {
+    const expected = join(packageRoot, 'lib', 'os-observer', 'os-observer-worker.js')
+    expect(existsSync(join(packageRoot, 'package.json'))).toBe(true)
+
+    const callerPaths = [
+      join(packageRoot, 'src', 'os-observer', 'supervisor.ts'),
+      join(packageRoot, 'src', 'os-observer', 'deep', 'nested', 'caller.ts'),
+      join(packageRoot, 'lib', 'electron-runtime.js'),
+      join(packageRoot, 'lib', 'chunks', 'foo.js'),
+      join(packageRoot, 'lib', 'chunks', 'deep', 'bar.js'),
+      join(packageRoot, 'os-observer-worker.js'),
+    ]
+    const direct = resolveOsObserverWorkerPath()
+    expect(typeof direct).toBe('string')
+    expect(direct).toBe(expected)
+    for (const caller of callerPaths) {
+      const resolved = resolveOsObserverWorkerPath(pathToFileURL(caller).href)
+      expect(typeof resolved).toBe('string')
+      expect(resolved).toBe(expected)
+    }
+  })
+
+  it('defines frozen WorkerInboundMessage / WorkerOutboundMessage contracts carried over a parentPort-like channel', () => {
+    type Listener = (ev: { data: unknown }) => void
+    const inboundListeners = new Set<Listener>()
+    const outboundListeners = new Set<Listener>()
+    const workerSidePort = {
+      postMessage(msg: WorkerOutboundMessage): void {
+        for (const fn of outboundListeners) fn({ data: msg })
+      },
+      on(_event: 'message', listener: Listener): void {
+        inboundListeners.add(listener)
+      },
+    }
+    const mainSidePort = {
+      postMessage(msg: WorkerInboundMessage): void {
+        for (const fn of inboundListeners) fn({ data: msg })
+      },
+      on(_event: 'message', listener: Listener): void {
+        outboundListeners.add(listener)
+      },
+    }
+
+    const receivedInbound: WorkerInboundMessage[] = []
+    const receivedOutbound: WorkerOutboundMessage[] = []
+    workerSidePort.on('message', ev => {
+      const msg = ev.data as WorkerInboundMessage
+      const kind: string = (() => {
+        switch (msg.type) {
+          case 'start': return `start:${msg.selfPid}`
+          case 'stop': return 'stop'
+        }
+      })()
+      if (kind) receivedInbound.push(msg)
+    })
+    mainSidePort.on('message', ev => {
+      const msg = ev.data as WorkerOutboundMessage
+      const summary: string = (() => {
+        switch (msg.type) {
+          case 'ready': return 'ready'
+          case 'batch': return `batch:${msg.batch.events.length}`
+          case 'error': return `error:${msg.message}`
+        }
+      })()
+      expect(summary.length).toBeGreaterThan(0)
+      receivedOutbound.push(msg)
+    })
+
+    const start: WorkerInboundMessage = { type: 'start', selfPid: 5150 }
+    const stop: WorkerInboundMessage = { type: 'stop' }
+    mainSidePort.postMessage(start)
+    mainSidePort.postMessage(stop)
+    expect(receivedInbound).toEqual([start, stop])
+
+    const sanitizer: OsSanitizer = createOsSanitizer({ selfPid: 1, onBatch: () => undefined })
+    const sampleBatch = makeBatch('123456789abc')
+    sanitizer.dispose()
+
+    const ready: WorkerOutboundMessage = { type: 'ready' }
+    const batch: WorkerOutboundMessage = { type: 'batch', batch: sampleBatch }
+    const error: WorkerOutboundMessage = { type: 'error', message: 'hook unavailable' }
+    workerSidePort.postMessage(ready)
+    workerSidePort.postMessage(batch)
+    workerSidePort.postMessage(error)
+    expect(receivedOutbound).toEqual([ready, batch, error])
+    expect(receivedOutbound[1]).toMatchObject({ type: 'batch', batch: { events: [expect.objectContaining({ action: 'os:click' })] } })
+    workerSidePort.on('message', () => undefined)
+    expect(mainSidePort.on).toBeTypeOf('function')
+  })
+})
+
+describe('os-observer foreground-window FFI probes with injected platform stubs', () => {
+  type StubLibrary = { func(definition: string): (...args: any[]) => any }
+
+  function libraryFrom(handlers: Record<string, (...args: any[]) => any>): StubLibrary {
+    return {
+      func(definition: string) {
+        const matches = [...definition.matchAll(/([A-Za-z_]\w*)\s*\(/g)]
+        const name = matches.at(-1)?.[1]
+        if (!name || !handlers[name]) throw new Error(`Unexpected FFI symbol requested: ${definition}`)
+        return handlers[name]
+      },
+    }
+  }
+
+  function writeUtf16(buf: Buffer, text: string): number {
+    buf.write(text, 0, 'utf16le')
+    return text.length
+  }
+
+  it('Win32 uses OpenProcess(0x0400), returns uipi-skipped on OpenProcess failure / unreadable title / image failure and closes handles', () => {
+    const hProc = 12345n
+    const openProcess = vi.fn((): unknown => null)
+    const getWindowTextW = vi.fn()
+    const closeHandle = vi.fn(() => 1)
+    const queryFullProcessImageNameW = vi.fn()
+    const user32 = libraryFrom({
+      GetForegroundWindow: () => 777n,
+      GetWindowThreadProcessId: (_hwnd: unknown, out: number[]) => { out[0] = 4321; return 99 },
+      GetWindowTextW: getWindowTextW,
+    })
+    const kernel32 = libraryFrom({
+      OpenProcess: openProcess,
+      QueryFullProcessImageNameW: queryFullProcessImageNameW,
+      CloseHandle: closeHandle,
+    })
+    const loadLibrary = vi.fn((name: string) => {
+      if (name === 'user32.dll') return user32
+      if (name === 'kernel32.dll') return kernel32
+      throw new Error(`unexpected library ${name}`)
+    })
+    const probe = createForegroundWindowProbe({ platform: 'win32', loadLibrary })
+    expect(probe.query()).toEqual({ kind: 'uipi-skipped' })
+    expect(openProcess).toHaveBeenCalledWith(0x0400, 0, 4321)
+    expect(getWindowTextW).not.toHaveBeenCalled()
+    expect(closeHandle).not.toHaveBeenCalled()
+
+    // UIPI: OpenProcess denied via 0n too.
+    openProcess.mockReturnValueOnce(0n)
+    expect(probe.query()).toEqual({ kind: 'uipi-skipped' })
+
+    // OpenProcess succeeds but title unreadable (0 or negative) => uipi-skipped, handle still closed.
+    openProcess.mockReturnValue(hProc)
+    getWindowTextW.mockReturnValueOnce(0).mockReturnValueOnce(-1)
+    expect(probe.query()).toEqual({ kind: 'uipi-skipped' })
+    expect(probe.query()).toEqual({ kind: 'uipi-skipped' })
+    expect(closeHandle).toHaveBeenCalledTimes(2)
+    expect(closeHandle).toHaveBeenNthCalledWith(1, hProc)
+    expect(queryFullProcessImageNameW).not.toHaveBeenCalled()
+
+    // Image path query failure => uipi-skipped without leaking elevated process name.
+    getWindowTextW.mockImplementation((_hwnd: unknown, buf: Buffer) => writeUtf16(buf, 'Secret Admin Title'))
+    queryFullProcessImageNameW.mockReturnValueOnce(0)
+    const imgFail = probe.query()
+    expect(imgFail).toEqual({ kind: 'uipi-skipped' })
+    expect(JSON.stringify(imgFail)).not.toContain('Admin')
+    expect(closeHandle).toHaveBeenCalledTimes(3)
+
+    // Success: UTF-16LE title + process name decoding, basename strips .exe, handle closed in finally.
+    queryFullProcessImageNameW.mockImplementationOnce((_proc: unknown, _flags: number, buf: Buffer, sizeOut: number[]) => {
+      sizeOut[0] = writeUtf16(buf, 'C:\\Program Files\\Contoso\\FooBar.exe')
+      return 1
+    })
+    expect(probe.query()).toEqual({ kind: 'ok', pid: 4321, appName: 'FooBar', title: 'Secret Admin Title' })
+    expect(closeHandle).toHaveBeenCalledTimes(4)
+
+    // Forward slashes and non-ASCII path segments also decode cleanly.
+    queryFullProcessImageNameW.mockImplementationOnce((_proc: unknown, _flags: number, buf: Buffer, sizeOut: number[]) => {
+      sizeOut[0] = writeUtf16(buf, 'D:/工具/记事本.exe')
+      return 1
+    })
+    getWindowTextW.mockImplementationOnce((_hwnd: unknown, buf: Buffer) => writeUtf16(buf, '季度总结 - 记事本'))
+    expect(probe.query()).toEqual({ kind: 'ok', pid: 4321, appName: '记事本', title: '季度总结 - 记事本' })
+    expect(closeHandle).toHaveBeenCalledTimes(5)
+    probe.dispose()
+  })
+
+  it('Win32 returns unavailable (zero throw, handles closed) on missing window, invalid pid, FFI throw or library load failure', () => {
+    const closeHandle = vi.fn(() => 1)
+    const getForegroundWindow = vi.fn<() => bigint | null>(() => 888n)
+    const getWindowThreadProcessId = vi.fn((_hwnd: unknown, out: number[]) => { out[0] = 11; return 5 })
+    const getWindowTextW = vi.fn((_hwnd: unknown, buf: Buffer) => writeUtf16(buf, 'title'))
+    const user32 = libraryFrom({
+      GetForegroundWindow: () => getForegroundWindow(),
+      GetWindowThreadProcessId: (hwnd: unknown, out: number[]) => getWindowThreadProcessId(hwnd, out),
+      GetWindowTextW: (hwnd: unknown, buf: Buffer) => getWindowTextW(hwnd, buf),
+    })
+    const kernel32 = libraryFrom({
+      OpenProcess: () => 555n,
+      QueryFullProcessImageNameW: (_p: unknown, _f: number, buf: Buffer, sizeOut: number[]) => {
+        sizeOut[0] = writeUtf16(buf, 'C:\\Apps\\Editor.exe')
+        return 1
+      },
+      CloseHandle: closeHandle,
+    })
+    const loadLibrary = (name: string): StubLibrary => name === 'user32.dll' ? user32 : kernel32
+    const probe = createForegroundWindowProbe({ platform: 'win32', loadLibrary })
+
+    getForegroundWindow.mockReturnValueOnce(null)
+    expect(probe.query()).toEqual({ kind: 'unavailable' })
+    getWindowThreadProcessId.mockImplementationOnce((_hwnd: unknown, out: number[]) => { out[0] = 0; return 5 })
+    expect(probe.query()).toEqual({ kind: 'unavailable' })
+
+    getWindowTextW.mockImplementationOnce(() => { throw new Error('simulated native fault') })
+    expect(probe.query()).toEqual({ kind: 'unavailable' })
+    expect(closeHandle).toHaveBeenCalledTimes(1)
+    probe.dispose()
+
+    const throwingLoad = createForegroundWindowProbe({
+      platform: 'win32',
+      loadLibrary: () => { throw new Error('user32 unavailable') },
+    })
+    expect(throwingLoad.query()).toEqual({ kind: 'unavailable' })
+    expect(throwingLoad.dispose()).toBeUndefined()
+
+    const linuxLoad = vi.fn()
+    const linuxProbe = createForegroundWindowProbe({ platform: 'linux', loadLibrary: linuxLoad })
+    expect(linuxProbe.query()).toEqual({ kind: 'unavailable' })
+    linuxProbe.dispose()
+    expect(linuxLoad).not.toHaveBeenCalled()
+
+    const custom: ForegroundWindowProbe = { query: () => ({ kind: 'ok', pid: 7, appName: 'Custom', title: 'T' }), dispose: vi.fn() }
+    expect(createForegroundWindowProbe({ platform: 'win32', customProbe: custom })).toBe(custom)
+  })
+
+  function createDarwinFixture() {
+    const persistent: Record<string, object> = {}
+    const strings = new Map<object, string>()
+    const typeIds = new Map<object, number>()
+    const released: unknown[] = []
+    let nextId = 0
+    const newHandle = (kind: string, text?: string): object => {
+      const handle = { id: ++nextId, kind }
+      if (text !== undefined) strings.set(handle, text)
+      return handle
+    }
+
+    const state = {
+      focusedApp: { ok: true, ref: newHandle('app') } as { ok: boolean; ref?: unknown; throwError?: boolean },
+      pid: { value: 902, status: 0, throwError: false },
+      appTitle: { status: 0, ref: newHandle('appTitle'), text: 'Preview App', isString: true } as { status: number; ref?: unknown; text: string; isString: boolean },
+      focusedWindow: { status: 0, ref: newHandle('win'), throwError: false } as { status: number; ref?: unknown; throwError: boolean },
+      windowTitle: { status: 0, ref: newHandle('title'), text: 'Document 1', isString: true, throwError: false } as { status: number; ref?: unknown; text: string; isString: boolean; throwError: boolean },
+      releaseThrowsFor: undefined as object | undefined,
+    }
+    strings.set(state.appTitle.ref as object, state.appTitle.text)
+    typeIds.set(state.appTitle.ref as object, 77)
+    typeIds.set(state.windowTitle.ref as object, 77)
+    strings.set(state.windowTitle.ref as object, state.windowTitle.text)
+
+    const attrNames: string[] = []
+    const encodings: number[] = []
+    let systemWideHandle: object | undefined
+
+    const cf = libraryFrom({
+      CFStringCreateWithCString: (_alloc: unknown, cstr: string, enc: number) => {
+        encodings.push(enc)
+        const handle = newHandle('cfstr', cstr)
+        strings.set(handle, cstr)
+        typeIds.set(handle, 77)
+        persistent[cstr] = handle
+        attrNames.push(cstr)
+        return handle
+      },
+      CFStringGetCString: (ref: unknown, out: Buffer, len: number, enc: number) => {
+        encodings.push(enc)
+        const value = strings.get(ref as object)
+        if (value === undefined) return false
+        const bytes = Buffer.from(value, 'utf8')
+        if (bytes.length + 1 > len) return false
+        bytes.copy(out)
+        out[bytes.length] = 0
+        return true
+      },
+      CFGetTypeID: (ref: unknown) => typeIds.get(ref as object) ?? 999_999,
+      CFStringGetTypeID: () => 77,
+      CFRelease: (ref: unknown) => {
+        if (ref && (ref as object) === state.releaseThrowsFor) throw new Error('CFRelease fault')
+        if (ref) released.push(ref)
+      },
+    })
+
+    const ax = libraryFrom({
+      AXUIElementCreateSystemWide: () => {
+        systemWideHandle = newHandle('systemWide')
+        return systemWideHandle
+      },
+      AXUIElementCopyAttributeValue: (target: unknown, attr: unknown, out: unknown[]) => {
+        if (target === systemWideHandle) {
+          if (state.focusedApp.throwError) throw new Error('AX fault focused app')
+          if (!state.focusedApp.ok || !state.focusedApp.ref) {
+            out[0] = null
+            return -25204
+          }
+          out[0] = state.focusedApp.ref
+          return 0
+        }
+        const attrName = strings.get(attr as object)
+        if (attrName === 'AXTitle' && target === state.focusedApp.ref) {
+          if (state.appTitle.status !== 0 || !state.appTitle.ref) {
+            out[0] = null
+            return state.appTitle.status || -25204
+          }
+          strings.set(state.appTitle.ref as object, state.appTitle.text)
+          typeIds.set(state.appTitle.ref as object, state.appTitle.isString ? 77 : 999_999)
+          out[0] = state.appTitle.ref
+          return 0
+        }
+        if (attrName === 'AXFocusedWindow') {
+          if (state.focusedWindow.throwError) throw new Error('AX fault window')
+          if (state.focusedWindow.status !== 0 || !state.focusedWindow.ref) {
+            out[0] = null
+            return state.focusedWindow.status || -25205
+          }
+          out[0] = state.focusedWindow.ref
+          return 0
+        }
+        if (attrName === 'AXTitle') {
+          if (state.windowTitle.throwError) throw new Error('AX fault title')
+          if (state.windowTitle.status !== 0 || !state.windowTitle.ref) {
+            out[0] = null
+            return state.windowTitle.status || -25205
+          }
+          strings.set(state.windowTitle.ref as object, state.windowTitle.text)
+          typeIds.set(state.windowTitle.ref as object, state.windowTitle.isString ? 77 : 999_999)
+          out[0] = state.windowTitle.ref
+          return 0
+        }
+        out[0] = null
+        return -25205
+      },
+      AXUIElementGetPid: (ref: unknown, out: number[]) => {
+        if (ref !== state.focusedApp.ref || state.pid.throwError) return -25201
+        out[0] = state.pid.value
+        return state.pid.status
+      },
+    })
+
+    const loadLibrary = (path: string): StubLibrary => {
+      if (path.includes('ApplicationServices')) return ax
+      if (path.includes('CoreFoundation')) return cf
+      throw new Error(`unexpected framework ${path}`)
+    }
+    return { loadLibrary, state, released, persistent, attrNames, encodings, getSystemWide: () => systemWideHandle }
+  }
+
+  it('macOS decodes UTF-8 CFString titles and releases every temporary AX/CF handle in finally without touching persistent handles', () => {
+    const fixture = createDarwinFixture()
+    const probe = createForegroundWindowProbe({ platform: 'darwin', loadLibrary: fixture.loadLibrary })
+    expect(fixture.attrNames).toEqual(['AXFocusedApplication', 'AXFocusedWindow', 'AXTitle'])
+    expect(fixture.encodings.every(enc => enc === 0x08000100)).toBe(true)
+
+    expect(probe.query()).toEqual({ kind: 'ok', pid: 902, appName: 'Preview App', title: 'Document 1' })
+    const persistentSet = new Set<unknown>([...Object.values(fixture.persistent), fixture.getSystemWide()])
+    const firstBatchReleased = fixture.released.splice(0)
+    expect(firstBatchReleased).toHaveLength(4)
+    expect(new Set(firstBatchReleased).size).toBe(4)
+    expect(firstBatchReleased).toContain(fixture.state.focusedApp.ref)
+    expect(firstBatchReleased).toContain(fixture.state.focusedWindow.ref)
+    expect(firstBatchReleased).toContain(fixture.state.windowTitle.ref)
+    for (const ref of firstBatchReleased) expect(persistentSet.has(ref)).toBe(false)
+
+    // Window without title / title read failure keeps window handle released and returns empty title.
+    fixture.state.windowTitle.status = -25205
+    expect(probe.query()).toEqual({ kind: 'ok', pid: 902, appName: 'Preview App', title: '' })
+    expect(fixture.released).toHaveLength(3)
+    fixture.released.splice(0)
+
+    // Window title ref present but not a CFString / CFStringGetCString fails => title '' and still released.
+    fixture.state.windowTitle.status = 0
+    fixture.state.windowTitle.isString = false
+    expect(probe.query()).toEqual({ kind: 'ok', pid: 902, appName: 'Preview App', title: '' })
+    expect(fixture.released).toContain(fixture.state.windowTitle.ref)
+    expect(fixture.released).toHaveLength(4)
+    fixture.released.splice(0)
+    fixture.state.windowTitle.isString = true
+
+    // App title non-CFString (CFGetTypeID mismatch) => appName 'unknown', appTitleRef still released.
+    fixture.state.appTitle.isString = false
+    expect(probe.query()).toEqual({ kind: 'ok', pid: 902, appName: 'unknown', title: 'Document 1' })
+    expect(fixture.released).toContain(fixture.state.appTitle.ref)
+    fixture.state.appTitle.isString = true
+    probe.dispose()
+  })
+
+  it('macOS returns unavailable on AX/PID failures with finally release, survives FFI throws and releases module handles once on dispose', () => {
+    // Focused app copy fails -> no invalid handle release.
+    const f1 = createDarwinFixture()
+    f1.state.focusedApp.ok = false
+    const p1 = createForegroundWindowProbe({ platform: 'darwin', loadLibrary: f1.loadLibrary })
+    expect(p1.query()).toEqual({ kind: 'unavailable' })
+    expect(f1.released).toHaveLength(0)
+
+    // AXUIElementGetPid failure releases appRef in finally.
+    const f2 = createDarwinFixture()
+    f2.state.pid.status = -25201
+    f2.state.pid.value = 0
+    const p2 = createForegroundWindowProbe({ platform: 'darwin', loadLibrary: f2.loadLibrary })
+    expect(p2.query()).toEqual({ kind: 'unavailable' })
+    expect(f2.released).toEqual([f2.state.focusedApp.ref])
+
+    // App title query fails -> appName 'unknown' fallback and window title still read.
+    const f3 = createDarwinFixture()
+    f3.state.appTitle.status = -25205
+    const p3 = createForegroundWindowProbe({ platform: 'darwin', loadLibrary: f3.loadLibrary })
+    expect(p3.query()).toEqual({ kind: 'ok', pid: 902, appName: 'unknown', title: 'Document 1' })
+    expect(f3.released).toContain(f3.state.focusedApp.ref)
+
+    // FFI throws mid-query after appRef obtained -> unavailable, appRef still released, zero throw.
+    const f4 = createDarwinFixture()
+    f4.state.windowTitle.throwError = true
+    const p4 = createForegroundWindowProbe({ platform: 'darwin', loadLibrary: f4.loadLibrary })
+    expect(p4.query()).toEqual({ kind: 'unavailable' })
+    expect(f4.released).toContain(f4.state.focusedApp.ref)
+    expect(f4.released).toContain(f4.state.appTitle.ref)
+
+    // CFRelease throwing on one ref does not prevent remaining releases.
+    const f5 = createDarwinFixture()
+    f5.state.releaseThrowsFor = f5.state.windowTitle.ref as object
+    const p5 = createForegroundWindowProbe({ platform: 'darwin', loadLibrary: f5.loadLibrary })
+    expect(p5.query()).toEqual({ kind: 'ok', pid: 902, appName: 'Preview App', title: 'Document 1' })
+    expect(f5.released).toContain(f5.state.focusedApp.ref)
+    expect(f5.released).toContain(f5.state.focusedWindow.ref)
+
+    // dispose() releases the 4 module-level handles once, is idempotent, and disables further queries.
+    const f6 = createDarwinFixture()
+    const p6 = createForegroundWindowProbe({ platform: 'darwin', loadLibrary: f6.loadLibrary })
+    expect(p6.query()).toEqual({ kind: 'ok', pid: 902, appName: 'Preview App', title: 'Document 1' })
+    f6.released.splice(0)
+    p6.dispose()
+    const persistentHandles = new Set<unknown>([...Object.values(f6.persistent), f6.getSystemWide()])
+    expect(f6.released).toHaveLength(4)
+    expect(new Set(f6.released).size).toBe(4)
+    for (const ref of f6.released) expect(persistentHandles.has(ref)).toBe(true)
+    p6.dispose()
+    expect(f6.released).toHaveLength(4)
+    expect(p6.query()).toEqual({ kind: 'unavailable' })
+    expect(f6.released).toHaveLength(4)
+
+    const failLoad = createForegroundWindowProbe({
+      platform: 'darwin',
+      loadLibrary: () => { throw new Error('no framework') },
+    })
+    expect(failLoad.query()).toEqual({ kind: 'unavailable' })
+    failLoad.dispose()
+  })
+
+  it.runIf(process.platform === 'darwin')('macOS real koffi bindings load passively and dispose without prompts or throws', () => {
+    const probe = createForegroundWindowProbe({ platform: 'darwin' })
+    const result = probe.query()
+    expect(['ok', 'unavailable']).toContain(result.kind)
+    probe.dispose()
+    expect(probe.query()).toEqual({ kind: 'unavailable' })
+  })
+})
+
+describe('os-observer permissions with mocked electron (passive TCC probes only)', () => {
+  async function loadPermissions(electronMock: Record<string, unknown>) {
+    vi.resetModules()
+    vi.doMock('electron', () => electronMock)
+    return await import('../../src/os-observer/permissions.ts')
+  }
+
+  it('darwin probes AX via isTrustedAccessibilityClient(false) and input monitoring passively, never prompting', async () => {
+    const isTrustedAccessibilityClient = vi.fn((_prompt?: boolean) => false)
+    const openExternal = vi.fn(async () => undefined)
+    const { probeOsPermissions, openOsPermissionSettings } = await loadPermissions({
+      systemPreferences: { isTrustedAccessibilityClient },
+      shell: { openExternal },
+    })
+
+    expect(probeOsPermissions('darwin', { preflightListenEventAccess: () => true })).toEqual({
+      supported: true,
+      tccGranted: false,
+      detail: '需要授予“辅助功能”与“输入监控”权限以启用系统级操作模式监测。',
+    })
+    expect(isTrustedAccessibilityClient).toHaveBeenCalledWith(false)
+    expect(isTrustedAccessibilityClient).not.toHaveBeenCalledWith(true)
+
+    isTrustedAccessibilityClient.mockReturnValue(true)
+    const noListen = probeOsPermissions('darwin', { preflightListenEventAccess: () => false })
+    expect(noListen.supported).toBe(true)
+    expect(noListen.tccGranted).toBe(false)
+
+    const granted = probeOsPermissions('darwin', { preflightListenEventAccess: () => true })
+    expect(granted).toEqual({ supported: true, tccGranted: true })
+    expect(granted).not.toHaveProperty('detail')
+
+    // Real preflight path also stays passive and never calls isTrustedAccessibilityClient(true).
+    const realPreflight = probeOsPermissions('darwin')
+    expect(realPreflight.supported).toBe(true)
+    expect(typeof realPreflight.tccGranted).toBe('boolean')
+    expect(isTrustedAccessibilityClient).not.toHaveBeenCalledWith(true)
+
+    isTrustedAccessibilityClient.mockReturnValue(false)
+    expect(await openOsPermissionSettings('darwin')).toEqual({ opened: true })
+    expect(openExternal).toHaveBeenLastCalledWith('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility')
+
+    isTrustedAccessibilityClient.mockReturnValue(true)
+    expect(await openOsPermissionSettings('darwin')).toEqual({ opened: true })
+    expect(openExternal).toHaveBeenLastCalledWith('x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent')
+  })
+
+  it('win32 returns supported with UIPI note and never opens external URLs; linux is unsupported', async () => {
+    const isTrustedAccessibilityClient = vi.fn(() => true)
+    const openExternal = vi.fn(async () => undefined)
+    const { probeOsPermissions, openOsPermissionSettings, WINDOWS_UIPI_NOTE } = await loadPermissions({
+      systemPreferences: { isTrustedAccessibilityClient },
+      shell: { openExternal },
+    })
+    expect(WINDOWS_UIPI_NOTE).toContain('UIPI')
+
+    expect(probeOsPermissions('win32')).toEqual({ supported: true, tccGranted: true, detail: WINDOWS_UIPI_NOTE })
+    expect(await openOsPermissionSettings('win32')).toEqual({ opened: false, detail: WINDOWS_UIPI_NOTE })
+
+    expect(probeOsPermissions('linux')).toEqual({ supported: false, tccGranted: false })
+    const linuxOpen = await openOsPermissionSettings('linux')
+    expect(linuxOpen.opened).toBe(false)
+    expect(linuxOpen.detail).toBeTruthy()
+
+    expect(isTrustedAccessibilityClient).not.toHaveBeenCalled()
+    expect(openExternal).not.toHaveBeenCalled()
+  })
+})
+
+describe('os-observer supervisor: platform gates, crash isolation and <=150 ms stop', () => {
+  it('darwin without TCC stays permission-required and never forks; forking starts only after tccGranted', async () => {
+    let granted = false
+    const fork = vi.fn(() => new FakeWorker())
+    const probePermissions = vi.fn((platform: NodeJS.Platform) => ({
+      supported: true,
+      tccGranted: granted,
+      ...(platform === 'darwin' && !granted ? { detail: 'need TCC' } : {}),
+    }))
+    const supervisor = createOsObserverSupervisor({
+      platform: 'darwin',
+      selfPid: 808,
+      probePermissions,
+      fork,
+      onBatch: () => undefined,
+    })
+    expect(supervisor.getStatus()).toEqual({ platform: 'darwin', state: 'disabled' })
+
+    for (let i = 0; i < 3; i += 1) {
+      const status = await supervisor.syncState({ enabled: true, disclosureAcked: true })
+      expect(status).toEqual({ platform: 'darwin', state: 'permission-required', detail: 'need TCC' })
+    }
+    expect(fork).not.toHaveBeenCalled()
+
+    granted = true
+    const active = await supervisor.syncState({ enabled: true, disclosureAcked: true })
+    expect(active).toEqual({ platform: 'darwin', state: 'active' })
+    expect(fork).toHaveBeenCalledTimes(1)
+    await supervisor.stop()
+  })
+
+  it('win32 never forks while os_observer_disclosure_acked is false, forks once acknowledged, and stops on disclosure revoke or enabled=false', async () => {
+    vi.useFakeTimers()
+    const workers: FakeWorker[] = []
+    const fork = vi.fn(() => {
+      const w = new FakeWorker()
+      workers.push(w)
+      return w
+    })
+    const supervisor = createOsObserverSupervisor({
+      platform: 'win32',
+      selfPid: 100,
+      probePermissions: () => ({ supported: true, tccGranted: true, detail: 'UIPI note' }),
+      fork,
+      onBatch: () => undefined,
+    })
+
+    const gated = await supervisor.syncState({ enabled: true, disclosureAcked: false })
+    expect(gated.state).toBe('disclosure-required')
+    expect(fork).not.toHaveBeenCalled()
+
+    const active = await supervisor.syncState({ enabled: true, disclosureAcked: true })
+    expect(active.state).toBe('active')
+    expect(fork).toHaveBeenCalledTimes(1)
+    expect(workers[0]!.posted).toEqual([{ type: 'start', selfPid: 100 }])
+
+    // Revoking disclosure stops an already running global hook worker.
+    const revokePromise = supervisor.syncState({ enabled: true, disclosureAcked: false })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(workers[0]!.posted.at(-1)).toEqual({ type: 'stop' })
+    await vi.advanceTimersByTimeAsync(150)
+    const revoked = await revokePromise
+    expect(revoked.state).toBe('disclosure-required')
+    expect(workers[0]!.kill).toHaveBeenCalledTimes(1)
+    expect(workers[0]!.listenerCounts()).toEqual({ message: 0, exit: 0 })
+
+    // Re-enable then disable via enabled=false: sends stop immediately, kill() at <=150 ms, status disabled.
+    await supervisor.syncState({ enabled: true, disclosureAcked: true })
+    expect(fork).toHaveBeenCalledTimes(2)
+    const worker2 = workers[1]!
+    let settled = false
+    const disablePromise = supervisor.syncState({ enabled: false, disclosureAcked: true }).then(s => { settled = true; return s })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(worker2.posted.at(-1)).toEqual({ type: 'stop' })
+    expect(worker2.kill).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(149)
+    expect(worker2.kill).not.toHaveBeenCalled()
+    expect(settled).toBe(false)
+
+    await vi.advanceTimersByTimeAsync(1)
+    expect(worker2.kill).toHaveBeenCalledTimes(1)
+    expect(await disablePromise).toMatchObject({ platform: 'win32', state: 'disabled' })
+    expect(supervisor.getStatus()).toEqual({ platform: 'win32', state: 'disabled' })
+    expect(worker2.listenerCounts()).toEqual({ message: 0, exit: 0 })
+
+    // Neither late exit nor stray messages from the killed child revive it or push batches.
+    worker2.emitExit(1)
+    worker2.emitMessage({ type: 'batch', batch: makeBatch('deadbeef0001') })
+    expect(supervisor.getStatus().state).toBe('disabled')
+    expect(fork).toHaveBeenCalledTimes(2)
+  })
+
+  it('stop(150) resolves immediately when the child exits synchronously on stop and never calls kill', async () => {
+    vi.useFakeTimers()
+    let child!: FakeWorker
+    const fork = vi.fn(() => {
+      child = new FakeWorker((msg, self) => {
+        if (msg.type === 'stop') self.emitExit(0)
+      })
+      return child
+    })
+    const supervisor = createOsObserverSupervisor({
+      platform: 'win32',
+      probePermissions: () => ({ supported: true, tccGranted: true }),
+      fork,
+      onBatch: () => undefined,
+    })
+    await supervisor.syncState({ enabled: true, disclosureAcked: true })
+    await supervisor.stop(150)
+    expect(child.kill).not.toHaveBeenCalled()
+    expect(supervisor.getStatus().state).toBe('disabled')
+    expect(vi.getTimerCount()).toBe(0)
+    expect(child.listenerCounts()).toEqual({ message: 0, exit: 0 })
+  })
+
+  it('restarts crashed workers at most 3 times within 10 minutes, then enters degraded; window expiry allows restart again', async () => {
+    let nowMs = 1_000_000
+    const workers: FakeWorker[] = []
+    const fork = vi.fn(() => {
+      const w = new FakeWorker()
+      workers.push(w)
+      return w
+    })
+    const onDiagnostic = vi.fn()
+    const supervisor = createOsObserverSupervisor({
+      platform: 'win32',
+      probePermissions: () => ({ supported: true, tccGranted: true }),
+      fork,
+      onBatch: () => undefined,
+      now: () => nowMs,
+      onDiagnostic,
+    })
+
+    await supervisor.syncState({ enabled: true, disclosureAcked: true })
+    expect(fork).toHaveBeenCalledTimes(1)
+    expect(supervisor.getStatus().state).toBe('active')
+
+    for (let crash = 1; crash <= 3; crash += 1) {
+      nowMs += 10_000
+      workers[crash - 1]!.emitExit(1)
+      expect(fork, `crash ${crash} should restart`).toHaveBeenCalledTimes(crash + 1)
+      expect(supervisor.getStatus().state).toBe('active')
+    }
+    // Old worker listeners detached so double-emitting exit on an old child cannot double-restart.
+    workers[0]!.emitExit(1)
+    expect(fork).toHaveBeenCalledTimes(4)
+
+    nowMs += 10_000
+    workers[3]!.emitExit(1)
+    expect(fork).toHaveBeenCalledTimes(4)
+    const degraded = supervisor.getStatus()
+    expect(degraded.state).toBe('degraded')
+    expect(degraded.detail).toBeTruthy()
+    expect(onDiagnostic).toHaveBeenCalledTimes(1)
+    expect(onDiagnostic.mock.calls[0]![0]).toContain('崩溃')
+
+    // Passive sync while degraded does not relaunch the hook worker.
+    await supervisor.syncState({ enabled: true, disclosureAcked: true })
+    expect(fork).toHaveBeenCalledTimes(4)
+    expect(supervisor.getStatus().state).toBe('degraded')
+
+    // Disable then re-enable resets the crash budget and starts fresh.
+    await supervisor.syncState({ enabled: false, disclosureAcked: false })
+    expect(supervisor.getStatus().state).toBe('disabled')
+    await supervisor.syncState({ enabled: true, disclosureAcked: true })
+    expect(fork).toHaveBeenCalledTimes(5)
+    expect(supervisor.getStatus().state).toBe('active')
+
+    // Expire all crash timestamps (>10 minutes) and verify a new crash restarts instead of degrading.
+    nowMs += 11 * 60_000
+    workers[4]!.emitExit(1)
+    expect(fork).toHaveBeenCalledTimes(6)
+    expect(supervisor.getStatus().state).toBe('active')
+    await supervisor.stop()
+  })
+
+  it('protects a replacement worker from a late exit of a killed predecessor even without off() support', async () => {
+    // Minimal OsWorkerProcess per brief interface (no optional off): listeners stay registered on child.
+    class MinimalWorker implements OsWorkerProcess {
+      readonly posted: WorkerInboundMessage[] = []
+      readonly kill = vi.fn((): boolean => true)
+      private readonly exits: Array<(code: number) => void> = []
+      on(
+        event: 'message' | 'exit',
+        listener: ((msg: WorkerOutboundMessage) => void) | ((code: number) => void),
+      ): void {
+        if (event === 'exit') this.exits.push(listener as (code: number) => void)
+      }
+      postMessage(msg: WorkerInboundMessage): void {
+        this.posted.push(msg)
+      }
+      emitExit(code: number): void {
+        for (const fn of [...this.exits]) fn(code)
+      }
+    }
+
+    vi.useFakeTimers()
+    const workers: MinimalWorker[] = []
+    const fork = vi.fn(() => {
+      const w = new MinimalWorker()
+      workers.push(w)
+      return w
+    })
+    const supervisor = createOsObserverSupervisor({
+      platform: 'win32',
+      probePermissions: () => ({ supported: true, tccGranted: true }),
+      fork,
+      onBatch: () => undefined,
+    })
+
+    await supervisor.syncState({ enabled: true, disclosureAcked: true })
+    // Revoke disclosure: worker0 ignores stop, gets killed at 150 ms while still not emitting exit.
+    const revoke = supervisor.syncState({ enabled: true, disclosureAcked: false })
+    await vi.advanceTimersByTimeAsync(150)
+    await revoke
+    expect(workers[0]!.kill).toHaveBeenCalledTimes(1)
+    expect(fork).toHaveBeenCalledTimes(1)
+
+    // Acknowledge again: starts replacement worker1 while desiredEnabled=true.
+    await supervisor.syncState({ enabled: true, disclosureAcked: true })
+    expect(fork).toHaveBeenCalledTimes(2)
+    expect(supervisor.getStatus().state).toBe('active')
+
+    // Late exit of killed predecessor arrives now: must NOT clobber current (worker1) or trigger crash restart.
+    workers[0]!.emitExit(137)
+    expect(fork).toHaveBeenCalledTimes(2)
+    expect(supervisor.getStatus().state).toBe('active')
+
+    // Current worker1 itself still functions: its crash (off-less listener) restarts once.
+    workers[1]!.emitExit(1)
+    expect(fork).toHaveBeenCalledTimes(3)
+    expect(supervisor.getStatus().state).toBe('active')
+    const finalStop = supervisor.stop(150)
+    await vi.advanceTimersByTimeAsync(150)
+    await finalStop
+    expect(supervisor.getStatus().state).toBe('disabled')
+  })
+
+  it('bounds synchronous fork() failures without stack recursion and cancels pending retry on stop', async () => {
+    vi.useFakeTimers()
+    let failFork = true
+    const workers: FakeWorker[] = []
+    const fork = vi.fn(() => {
+      if (failFork) throw new Error('utilityProcess fork ENOENT')
+      const w = new FakeWorker((msg, self) => {
+        if (msg.type === 'stop') self.emitExit(0)
+      })
+      workers.push(w)
+      return w
+    })
+    const supervisor = createOsObserverSupervisor({
+      platform: 'win32',
+      probePermissions: () => ({ supported: true, tccGranted: true }),
+      fork,
+      onBatch: () => undefined,
+    })
+
+    // Synchronous fork failures surface degraded (never disabled/active lie), then recover to active.
+    await supervisor.syncState({ enabled: true, disclosureAcked: true })
+    expect(supervisor.getStatus().state).toBe('degraded')
+    expect(fork).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(250)
+    expect(fork).toHaveBeenCalledTimes(2)
+    expect(supervisor.getStatus().state).toBe('degraded')
+    failFork = false
+    await vi.advanceTimersByTimeAsync(250)
+    expect(fork).toHaveBeenCalledTimes(3)
+    expect(workers).toHaveLength(1)
+    expect(supervisor.getStatus()).toEqual({ platform: 'win32', state: 'active' })
+    expect(vi.getTimerCount()).toBe(0)
+
+    // Continuous failure also hits the 3-restart budget and settles into terminal degraded.
+    failFork = true
+    await supervisor.syncState({ enabled: false, disclosureAcked: false })
+    await supervisor.syncState({ enabled: true, disclosureAcked: true })
+    await vi.advanceTimersByTimeAsync(250)
+    await vi.advanceTimersByTimeAsync(250)
+    await vi.advanceTimersByTimeAsync(250)
+    expect(fork.mock.calls.length).toBe(3 + 4)
+    expect(supervisor.getStatus().state).toBe('degraded')
+    expect(vi.getTimerCount()).toBe(0)
+
+    // Disable -> enable with failing fork, then stop() cancels the scheduled retry timer cleanly.
+    await supervisor.syncState({ enabled: false, disclosureAcked: false })
+    await supervisor.syncState({ enabled: true, disclosureAcked: true })
+    const callsBeforeStop = fork.mock.calls.length
+    await supervisor.stop(150)
+    expect(supervisor.getStatus().state).toBe('disabled')
+    expect(vi.getTimerCount()).toBe(0)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(fork.mock.calls.length).toBe(callsBeforeStop)
+  })
+
+  it('serializes overlapping syncState and stop transitions, drops stopped-worker batches and surfaces unsupported gates', async () => {
+    const events: string[] = []
+    const batches: OsActivityBatch[] = []
+    let seq = 0
+    const workers: FakeWorker[] = []
+    const fork = vi.fn(() => {
+      const index = ++seq
+      const w = new FakeWorker((msg, self) => {
+        events.push(`child${index}:${msg.type}`)
+        if (msg.type === 'stop') setTimeout(() => self.emitExit(0), 40)
+      })
+      workers.push(w)
+      events.push(`fork${index}`)
+      return w
+    })
+    const supervisor: OsObserverSupervisor = createOsObserverSupervisor({
+      platform: 'darwin',
+      probePermissions: () => ({ supported: true, tccGranted: true }),
+      fork,
+      onBatch: batch => batches.push(batch),
+    })
+
+    await supervisor.syncState({ enabled: true, disclosureAcked: true })
+    workers[0]!.emitMessage({ type: 'batch', batch: makeBatch('b1') })
+    expect(batches).toHaveLength(1)
+
+    // Overlap stop with re-enable: worker2 must only be forked after worker1 exits.
+    const pStop = supervisor.stop(150)
+    const pEnable = supervisor.syncState({ enabled: true, disclosureAcked: true })
+    const [_, activeAfter] = await Promise.all([pStop, pEnable])
+    expect(activeAfter.state).toBe('active')
+    expect(fork).toHaveBeenCalledTimes(2)
+    expect(events.indexOf('child1:stop')).toBeLessThan(events.indexOf('fork2'))
+
+    // Batch from old stopped worker is ignored.
+    workers[0]!.emitMessage({ type: 'batch', batch: makeBatch('stale') })
+    expect(batches).toHaveLength(1)
+    workers[1]!.emitMessage({ type: 'ready' })
+    workers[1]!.emitMessage({ type: 'error', message: 'native failed' })
+    expect(batches).toHaveLength(1)
+
+    // Unsupported gate stops active worker and reports unsupported; throwing probe also fails closed (no fork).
+    const unsupported = await supervisor.syncState({ enabled: true, disclosureAcked: true }).then(async () => {
+      return await createOsObserverSupervisor({
+        platform: 'linux',
+        probePermissions: () => ({ supported: false, tccGranted: false }),
+        fork,
+        onBatch: () => undefined,
+      }).syncState({ enabled: true, disclosureAcked: true })
+    })
+    expect(unsupported.state).toBe('unsupported')
+
+    const throwingProbeFork = vi.fn(() => new FakeWorker())
+    const failClosed = createOsObserverSupervisor({
+      platform: 'darwin',
+      probePermissions: () => { throw new Error('tcc probe crash') },
+      fork: throwingProbeFork,
+      onBatch: () => undefined,
+    })
+    const fcStatus = await failClosed.syncState({ enabled: true, disclosureAcked: true })
+    expect(['unsupported', 'permission-required']).toContain(fcStatus.state)
+    expect(throwingProbeFork).not.toHaveBeenCalled()
+
+    await supervisor.stop()
+    expect(supervisor.getStatus().state).toBe('disabled')
+    expect(workers.every(w => w.listenerCounts().message === 0 && w.listenerCounts().exit === 0)).toBe(true)
+  })
+})
+
+describe('host-runtime-bridge OsObserverRuntime seam', () => {
+  it('Host side forwards OS RPC calls and callback stream with idempotent disposer and failure cleanup', async () => {
+    const calls: { method: string; args: unknown[] }[] = []
+    const hostHandlers = new Map<string, (...args: any[]) => unknown>()
+    const child = {
+      call: <T = unknown>(method: string, args: unknown[] = []) => {
+        calls.push({ method, args })
+        if (method === 'native:getOsObserverStatus') return Promise.resolve({ platform: 'darwin', state: 'active' } as T)
+        if (method === 'native:syncOsObserverState') return Promise.resolve({ platform: 'darwin', state: 'permission-required' } as T)
+        if (method === 'native:openOsPermissionSettings') return Promise.resolve({ opened: true } as T)
+        return Promise.resolve(undefined as T)
+      },
+      handle: (name: string, handler: (...args: any[]) => unknown) => {
+        hostHandlers.set(name, handler)
+        return () => { hostHandlers.delete(name) }
+      },
+    } as unknown as HostRpc
+
+    const runtime = createHostRuntime(child, {
+      platform: 'darwin',
+      locale: 'en',
+      updates: { isPackaged: false, canDownload: false, currentVersion: '1.0.0', statePath: '/tmp/update' },
+    })
+    expect(runtime.subscribeOsActivity).toBeTypeOf('function')
+    const listener = vi.fn()
+    const release = runtime.subscribeOsActivity!(listener)
+    expect(calls[0]).toEqual({ method: 'native:subscribeOsActivity', args: ['callback:1'] })
+    const batchCallback = hostHandlers.get('callback:1:batch')
+    expect(batchCallback).toBeTypeOf('function')
+    const batch = makeBatch('cafe')
+    await batchCallback!([batch], signal)
+    expect(listener).toHaveBeenCalledWith(batch)
+
+    release()
+    release()
+    expect(calls.filter(c => c.method === 'native:unsubscribeOsActivity')).toEqual([
+      { method: 'native:unsubscribeOsActivity', args: ['callback:1'] },
+    ])
+    expect(hostHandlers.has('callback:1:batch')).toBe(false)
+
+    expect(await runtime.getOsObserverStatus!()).toEqual({ platform: 'darwin', state: 'active' })
+    expect(await runtime.syncOsObserverState!({ enabled: true, disclosureAcked: false })).toEqual({
+      platform: 'darwin', state: 'permission-required',
+    })
+    expect(calls.find(c => c.method === 'native:syncOsObserverState')?.args).toEqual([{ enabled: true, disclosureAcked: false }])
+    expect(await runtime.openOsPermissionSettings!()).toEqual({ opened: true })
+
+    // Subscribe RPC rejection cleans local callback and stderr is written once; later dispose is no-op.
+    const stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    const failingHandlers = new Map<string, (...args: any[]) => unknown>()
+    const failingMethods: string[] = []
+    const failingChild = {
+      call: (method: string) => {
+        failingMethods.push(method)
+        return Promise.reject(new Error('subscribe failed'))
+      },
+      handle: (name: string, handler: (...args: any[]) => unknown) => {
+        failingHandlers.set(name, handler)
+        return () => { failingHandlers.delete(name) }
+      },
+    } as unknown as HostRpc
+    const failingRuntime = createHostRuntime(failingChild, {
+      platform: 'linux', locale: 'en',
+      updates: { isPackaged: false, canDownload: false, currentVersion: '1.0.0', statePath: '/tmp/update' },
+    })
+    const rel = failingRuntime.subscribeOsActivity!(vi.fn())
+    await Promise.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(failingHandlers.size).toBe(0)
+    expect(stderrSpy).toHaveBeenCalledTimes(1)
+    rel()
+    expect(failingMethods).toEqual(['native:subscribeOsActivity'])
+  })
+
+  it('Main side registers all five handlers unconditionally, pushes batches, replaces same-id subscriptions and cleans on detach', async () => {
+    const mainHandlers = new Map<string, (args: any[], signal: AbortSignal) => unknown>()
+    const parentCalls: unknown[][] = []
+    const parent = {
+      call: vi.fn((...args: unknown[]) => { parentCalls.push(args); return Promise.resolve(undefined) }),
+      handle: (name: string, handler: (args: any[], signal: AbortSignal) => unknown) => {
+        mainHandlers.set(name, handler)
+        return () => { mainHandlers.delete(name) }
+      },
+    } as unknown as HostRpc
+
+    const nativeListeners = new Map<string, (batch: OsActivityBatch) => void>()
+    const disposers: ReturnType<typeof vi.fn>[] = []
+    let idSeq = 0
+    const native: DesktopRuntime & OsObserverRuntime = {
+      platform: 'darwin', locale: 'en',
+      updates: { isPackaged: false, canDownload: false, currentVersion: '1.0.0', statePath: '/tmp/update' },
+      schedule: () => async () => {},
+      registerTrayItem: () => ({ refresh() {}, dispose() {} }),
+      subscribeOsActivity: (listener: (batch: OsActivityBatch) => void) => {
+        const key = `sub${++idSeq}`
+        nativeListeners.set(key, listener)
+        const dispose = vi.fn(() => { nativeListeners.delete(key) })
+        disposers.push(dispose)
+        return dispose
+      },
+      getOsObserverStatus: async () => ({ platform: 'darwin', state: 'active' }),
+      syncOsObserverState: async (input: { enabled: boolean; disclosureAcked: boolean }) => ({ platform: 'darwin', state: input.enabled && input.disclosureAcked ? 'active' : 'disabled' }),
+      openOsPermissionSettings: async () => ({ opened: true }),
+    } as unknown as DesktopRuntime & OsObserverRuntime
+
+    const binding = bindNativeRuntime(parent, native)
+    try {
+      for (const method of [
+        'native:subscribeOsActivity',
+        'native:unsubscribeOsActivity',
+        'native:getOsObserverStatus',
+        'native:syncOsObserverState',
+        'native:openOsPermissionSettings',
+      ]) {
+        expect(mainHandlers.has(method), method).toBe(true)
+      }
+      expect(() => mainHandlers.get('native:subscribeOsActivity')!([''], signal)).toThrow()
+      expect(() => mainHandlers.get('native:unsubscribeOsActivity')!([42], signal)).toThrow()
+
+      await mainHandlers.get('native:subscribeOsActivity')!(['cbA'], signal)
+      expect(nativeListeners.size).toBe(1)
+      const batch = makeBatch('push01')
+      nativeListeners.get('sub1')!(batch)
+      await Promise.resolve()
+      expect(parentCalls).toContainEqual(['cbA:batch', [batch]])
+
+      // Same id replaces prior subscription and releases old disposer.
+      await mainHandlers.get('native:subscribeOsActivity')!(['cbA'], signal)
+      expect(disposers[0]).toHaveBeenCalledTimes(1)
+      expect(nativeListeners.size).toBe(1)
+      expect(nativeListeners.has('sub1')).toBe(false)
+
+      await mainHandlers.get('native:unsubscribeOsActivity')!(['cbA'], signal)
+      expect(disposers[1]).toHaveBeenCalledTimes(1)
+      await mainHandlers.get('native:unsubscribeOsActivity')!(['cbA'], signal)
+      expect(disposers[1]).toHaveBeenCalledTimes(1)
+
+      expect(await mainHandlers.get('native:getOsObserverStatus')!([], signal)).toEqual({ platform: 'darwin', state: 'active' })
+      expect(await mainHandlers.get('native:syncOsObserverState')!([{ enabled: true, disclosureAcked: true }], signal)).toEqual({
+        platform: 'darwin', state: 'active',
+      })
+      expect(await mainHandlers.get('native:openOsPermissionSettings')!([], signal)).toEqual({ opened: true })
+
+      // Multiple live subscriptions all released on binding.release() (detachHostResources).
+      await mainHandlers.get('native:subscribeOsActivity')!(['cb1'], signal)
+      await mainHandlers.get('native:subscribeOsActivity')!(['cb2'], signal)
+      expect(nativeListeners.size).toBe(2)
+      await binding.release()
+      expect(nativeListeners.size).toBe(0)
+      expect(disposers[2]).toHaveBeenCalledTimes(1)
+      expect(disposers[3]).toHaveBeenCalledTimes(1)
+      expect(mainHandlers.size).toBe(0)
+    } finally {
+      await binding.release()
+    }
+  })
+
+  it('bare DesktopRuntime stubs return unsupported status and no-op disposer end-to-end over HostRpc without electron or uiohook', async () => {
+    const { port1, port2 } = new MessageChannel()
+    const [parent, child] = [port1, port2].map(port => new HostRpc({
+      send: value => port.postMessage(value),
+      listen: receive => { port.on('message', receive); return () => { port.off('message', receive) } },
+    })) as [HostRpc, HostRpc]
+    const bare = {
+      platform: process.platform,
+      locale: 'en',
+      updates: { isPackaged: false, canDownload: false, currentVersion: '2.0.0', statePath: '/tmp/update' },
+      schedule: () => async () => {},
+      registerTrayItem: () => ({ refresh() {}, dispose() {} }),
+    } as unknown as DesktopRuntime
+    const binding = bindNativeRuntime(parent, bare)
+    try {
+      const runtime = createHostRuntime(child, runtimeSnapshot(bare))
+      expect(await runtime.getOsObserverStatus!()).toEqual({ platform: process.platform, state: 'unsupported' })
+      expect(await runtime.syncOsObserverState!({ enabled: true, disclosureAcked: true })).toEqual({
+        platform: process.platform, state: 'unsupported',
+      })
+      expect(await runtime.openOsPermissionSettings!()).toEqual({
+        opened: false, detail: '当前运行时不支持系统级权限设置跳转。',
+      })
+      const listener = vi.fn()
+      const dispose = runtime.subscribeOsActivity!(listener)
+      expect(dispose).toBeTypeOf('function')
+      dispose()
+      dispose()
+      await new Promise(resolve => setTimeout(resolve, 20))
+      expect(listener).not.toHaveBeenCalled()
+    } finally {
+      await binding.release()
+      parent.close()
+      child.close()
+      port1.close()
+      port2.close()
+    }
+  })
+})
+
+describe('ElectronDesktopRuntime OsObserverRuntime integration (mocked electron and permissions)', () => {
+  it('wires supervisor, utilityProcess.fork, 4 bridge methods, non-blocking prepareToQuit and awaited shell disposer stop', async () => {
+    vi.resetModules()
+    const children: FakeWorker[] = []
+    const forkSpy = vi.fn(() => {
+      const index = children.length
+      const child = new FakeWorker((msg, self) => {
+        if (msg.type === 'stop' && index === 1) setTimeout(() => self.emitExit(0), 25)
+        if (msg.type === 'stop' && index === 0) setTimeout(() => self.emitExit(0), 5)
+      })
+      children.push(child)
+      return child
+    })
+    const isTrustedAccessibilityClient = vi.fn(() => true)
+    const openExternal = vi.fn(async () => undefined)
+    vi.doMock('electron', () => ({
+      app: {
+        getPath: () => '/tmp/huaanwork-os-observer-test',
+        getName: () => 'HuaAnWork',
+        isPackaged: false,
+        on: () => {},
+        off: () => {},
+        once: () => {},
+        removeListener: () => {},
+      },
+      BrowserWindow: class {},
+      WebContentsView: class {},
+      Tray: class {},
+      Menu: { buildFromTemplate: vi.fn(() => ({})), setApplicationMenu: vi.fn() },
+      dialog: { showOpenDialog: vi.fn(), showMessageBox: vi.fn(), showSaveDialog: vi.fn() },
+      nativeImage: { createFromPath: vi.fn(() => ({ isEmpty: () => true })), createFromNamedImage: vi.fn() },
+      nativeTheme: { themeSource: 'system' },
+      net: { fetch: vi.fn(), request: vi.fn() },
+      Notification: class { static isSupported(): boolean { return false } },
+      powerMonitor: { on: vi.fn(), off: vi.fn() },
+      powerSaveBlocker: { start: vi.fn(() => 1), stop: vi.fn(), isStarted: vi.fn(() => false) },
+      screen: { getAllDisplays: () => [], on: vi.fn(), off: vi.fn() },
+      session: { defaultSession: { webRequest: { onBeforeSendHeaders: () => {} } }, fromPartition: () => ({ webRequest: { onBeforeSendHeaders: () => {} } }) },
+      shell: { openExternal },
+      systemPreferences: { isTrustedAccessibilityClient },
+      utilityProcess: { fork: forkSpy },
+    }))
+    const probePermissions = vi.fn(() => ({ supported: true, tccGranted: true }))
+    const openPermissionSettings = vi.fn(async () => ({ opened: true }))
+    vi.doMock('../../src/os-observer/permissions.ts', () => ({
+      probeOsPermissions: probePermissions,
+      openOsPermissionSettings: openPermissionSettings,
+      WINDOWS_UIPI_NOTE: 'UIPI note',
+    }))
+
+    const { ElectronDesktopRuntime } = await import('../../src/electron-runtime.ts')
+    const runtime = new ElectronDesktopRuntime(async () => {})
+
+    expect(await runtime.getOsObserverStatus()).toEqual({ platform: process.platform, state: 'disabled' })
+
+    const status = await runtime.syncOsObserverState({ enabled: true, disclosureAcked: true })
+    expect(status).toEqual({ platform: process.platform, state: 'active' })
+    expect(forkSpy).toHaveBeenCalledTimes(1)
+    expect(forkSpy).toHaveBeenCalledWith(
+      resolveOsObserverWorkerPath(),
+      [],
+      { serviceName: 'huaanwork-os-observer' },
+    )
+    expect(probePermissions).toHaveBeenCalled()
+
+    // Subscription wrapper semantics: independent dispose, idempotent dispose, only active listeners notified.
+    const batch = makeBatch('1234567890ab')
+    const l1 = vi.fn()
+    const l2 = vi.fn()
+    const off1 = runtime.subscribeOsActivity(l1)
+    runtime.subscribeOsActivity(l2)
+    off1()
+    off1()
+    children[0]!.emitMessage({ type: 'batch', batch })
+    expect(l1).not.toHaveBeenCalled()
+    expect(l2).toHaveBeenCalledWith(batch)
+    l2.mockClear()
+
+    // prepareToQuit is synchronous void and enqueues non-blocking stop without waiting for child exit.
+    const prepResult: unknown = runtime.prepareToQuit()
+    expect(prepResult).toBeUndefined()
+    await vi.waitFor(() => {
+      expect(children[0]!.posted.at(-1)).toEqual({ type: 'stop' })
+    })
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(children[0]!.kill).not.toHaveBeenCalled()
+    expect((await runtime.getOsObserverStatus()).state).toBe('disabled')
+
+    // Restart cleanly, then verify shell disposer awaits child exit (well inside 1 s quit budget).
+    await runtime.syncOsObserverState({ enabled: true, disclosureAcked: true })
+    const spec = {
+      url: 'http://127.0.0.1:43123/',
+      mode: 'compatibility',
+      readThemeSource: () => 'system',
+      readLocalePreference: () => undefined,
+      requestQuit: () => {},
+      requestModeChange: async () => {},
+    } as unknown as DesktopShellSpec
+    const dispose = runtime.schedule(spec)
+    const startedAt = Date.now()
+    let settled = false
+    const disposePromise = dispose().then(() => { settled = true })
+    await new Promise(resolve => setTimeout(resolve, 5))
+    expect(children[1]!.posted.at(-1)).toEqual({ type: 'stop' })
+    expect(settled).toBe(false)
+    await disposePromise
+    const elapsed = Date.now() - startedAt
+    expect(elapsed).toBeLessThan(1_000)
+    expect(children[1]!.kill).not.toHaveBeenCalled()
+    expect(await runtime.getOsObserverStatus()).toEqual({ platform: process.platform, state: 'disabled' })
+    expect(await runtime.openOsPermissionSettings()).toEqual({ opened: true })
+    expect(openPermissionSettings).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('OS observer headless and native-hook boundary invariants', () => {
+  it('never imports electron in pure modules, never imports permissions from Host/supervisor, and never touches uiohook-napi', () => {
+    const entries = readdirSync(osObserverDir).filter(name => !name.startsWith('.')).sort()
+    expect(entries).toEqual([
+      'foreground-window.ts',
+      'permissions.ts',
+      'protocol.ts',
+      'sanitizer.ts',
+      'supervisor.ts',
+      'worker-paths.ts',
+    ])
+
+    const pureModules = [
+      'os-observer/worker-paths.ts',
+      'os-observer/protocol.ts',
+      'os-observer/foreground-window.ts',
+      'os-observer/sanitizer.ts',
+      'os-observer/supervisor.ts',
+      'host-runtime-bridge.ts',
+    ]
+    for (const rel of pureModules) {
+      const source = readSource(rel)
+      expect(source, rel).not.toMatch(/from\s+['"]electron['"]/)
+      expect(source, rel).not.toMatch(/import\s*\(\s*['"]electron['"]/)
+      expect(source, rel).not.toMatch(/require\(\s*['"]electron['"]\s*\)/)
+      expect(source, rel).not.toContain('permissions.ts')
+      expect(source, rel).not.toContain('uiohook-napi')
+    }
+
+    // koffi is only used by foreground-window (lazy createRequire) and permissions (lazy preflight);
+    // pure logic/lifecycle modules never touch it, and foreground-window has no static koffi import.
+    for (const rel of [
+      'os-observer/worker-paths.ts',
+      'os-observer/protocol.ts',
+      'os-observer/sanitizer.ts',
+      'os-observer/supervisor.ts',
+    ]) {
+      expect(readSource(rel)).not.toMatch(/['"]koffi['"]/)
+    }
+    expect(readSource('os-observer/foreground-window.ts')).not.toMatch(/from\s+['"]koffi['"]/)
+    expect(readSource('os-observer/foreground-window.ts')).not.toMatch(/(?<!typeof\s)\bimport\s*\(\s*['"]koffi['"]/)
+    // Never spawn osascript or shell commands for foreground inspection.
+    expect(readSource('os-observer/foreground-window.ts')).not.toContain('node:child_process')
+
+    // No Host module or task file loads uiohook-napi.
+    const skillDiscoveryDir = join(srcRoot, 'huaanwork-host', 'skill-discovery')
+    for (const file of readdirSync(skillDiscoveryDir).filter(name => name.endsWith('.ts'))) {
+      expect(readFileSync(join(skillDiscoveryDir, file), 'utf8'), file).not.toContain('uiohook-napi')
+    }
+    const manifest = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8')) as {
+      dependencies?: Record<string, string>
+      devDependencies?: Record<string, string>
+    }
+    expect(manifest.dependencies?.['uiohook-napi']).toBeUndefined()
+    expect(manifest.devDependencies?.['uiohook-napi']).toBeUndefined()
+  })
+
+  it('imports Host bridge and all skill-discovery Host modules in plain headless Node without electron hooks', async () => {
+    const modules = [
+      '../../src/host-runtime-bridge.ts',
+      '../../src/os-observer/supervisor.ts',
+      '../../src/os-observer/sanitizer.ts',
+      '../../src/os-observer/foreground-window.ts',
+      '../../src/os-observer/worker-paths.ts',
+      '../../src/os-observer/protocol.ts',
+      '../../src/huaanwork-host/skill-discovery/types.ts',
+      '../../src/huaanwork-host/skill-discovery/activity.ts',
+      '../../src/huaanwork-host/skill-discovery/collector.ts',
+    ]
+    for (const specifier of modules) {
+      const mod = await import(specifier)
+      expect(mod, specifier).toBeDefined()
+    }
+  })
+})

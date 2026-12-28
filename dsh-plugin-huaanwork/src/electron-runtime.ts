@@ -12,6 +12,7 @@ import {
   powerSaveBlocker,
   session,
   shell,
+  utilityProcess,
 } from 'electron'
 import type { WebContents } from 'electron'
 import { spawn } from 'node:child_process'
@@ -70,7 +71,18 @@ import {
 } from './knowledge-offscreen.ts'
 import type { ArtifactRef } from './client-huaanwork/rpc-types.ts'
 import type { RendererBootReport } from './renderer-boot-contract.ts'
-import type { SystemResumeRuntime } from './host-runtime-bridge.ts'
+import type { OsObserverRuntime, SystemResumeRuntime } from './host-runtime-bridge.ts'
+import type { OsActivityBatch, OsObserverStatus } from './huaanwork-host/skill-discovery/types.ts'
+import {
+  createOsObserverSupervisor,
+  type OsObserverSupervisor,
+  type OsWorkerProcess,
+} from './os-observer/supervisor.ts'
+import { resolveOsObserverWorkerPath } from './os-observer/worker-paths.ts'
+import {
+  openOsPermissionSettings as openSystemPermissionSettings,
+  probeOsPermissions,
+} from './os-observer/permissions.ts'
 import {
   DesktopRendererHealthGate,
   type DesktopRendererHealthGateOptions,
@@ -345,7 +357,7 @@ export function requestDesktopArtifact(url: string, init: RequestInit): Promise<
 }
 
 /** Native adapter used by the DSH Desktop launcher and owned by its Cordis shell plugin. */
-export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCapability, KnowledgeNativeCapability, SystemResumeRuntime {
+export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCapability, KnowledgeNativeCapability, SystemResumeRuntime, OsObserverRuntime {
   setupOnboarding?: import('./setup-onboarding-bridge.ts').DesktopOnboardingBridge
   readonly platform: DesktopPlatform
   private readonly platformStrategy: ElectronPlatformStrategy
@@ -389,6 +401,8 @@ export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCap
   private knowledgeOffscreenAssets: readonly KnowledgeOffscreenAssetPayload[] | undefined
   /** 页内渲染器 IIFE 源码缓存(进程级静态构建产物,与用户文档数据无关)。 */
   private knowledgeOffscreenRendererSource: string | undefined
+  private readonly osActivityListeners = new Set<(batch: OsActivityBatch) => void>()
+  private readonly osObserverSupervisor: OsObserverSupervisor
 
   constructor(
     private readonly restart: (target?: 'recovery' | 'safe-mode') => Promise<void>,
@@ -425,6 +439,19 @@ export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCap
       downloadAndOpen: (version, signal, channel, installerSha256) => this.downloadAndOpenUpdate(version, signal, channel, installerSha256),
       notify: notification => { this.showNotification(notification) },
     }
+    this.osObserverSupervisor = createOsObserverSupervisor({
+      platform: process.platform,
+      selfPid: process.pid,
+      probePermissions: probeOsPermissions,
+      fork: () =>
+        utilityProcess.fork(resolveOsObserverWorkerPath(), [], {
+          serviceName: 'huaanwork-os-observer',
+        }) as unknown as OsWorkerProcess,
+      onBatch: (batch) => {
+        for (const fn of [...this.osActivityListeners]) fn(batch)
+      },
+      onDiagnostic: message => { this.logError(message) },
+    })
   }
 
   /** Log an Electron-scope error to the sink, falling back to stderr without a logger. */
@@ -532,6 +559,7 @@ export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCap
       if (disposed || this.activeShellDisposer !== dispose) return
       disposed = true
       this.cancelKnowledgeVisionTasks()
+      try { await this.osObserverSupervisor.stop(150) } catch { /* 有界停机绝不阻塞窗口清理 */ }
       try {
         await this.mountTask
       } finally {
@@ -976,6 +1004,36 @@ export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCap
       active = false
       powerMonitor.off('resume', handler)
     }
+  }
+
+  /**
+   * OS 活动订阅（窄接口 OsObserverRuntime）：每次订阅独立包装函数与 active 闩，
+   * 幂等卸载只移除自身，不会误伤复用同一 listener 的其他订阅。
+   */
+  subscribeOsActivity(listener: (batch: OsActivityBatch) => void): () => void {
+    let active = true
+    const handler = (batch: OsActivityBatch): void => {
+      if (!active) return
+      listener(batch)
+    }
+    this.osActivityListeners.add(handler)
+    return () => {
+      if (!active) return
+      active = false
+      this.osActivityListeners.delete(handler)
+    }
+  }
+
+  getOsObserverStatus(): Promise<OsObserverStatus> {
+    return Promise.resolve(this.osObserverSupervisor.getStatus())
+  }
+
+  syncOsObserverState(input: { enabled: boolean; disclosureAcked: boolean }): Promise<OsObserverStatus> {
+    return this.osObserverSupervisor.syncState(input)
+  }
+
+  openOsPermissionSettings(): Promise<{ opened: boolean; detail?: string }> {
+    return openSystemPermissionSettings(process.platform)
   }
 
   /** 弹原生重启确认框,只回传用户裁决;是否/何时 restart 由调用方决定。 */
@@ -1460,6 +1518,8 @@ export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCap
     this.quitting = true
     this.releaseArtifactWindow()
     this.cancelKnowledgeVisionTasks()
+    // 同步 void：立即非阻塞发出停机信号，回收完成由 createShellDisposer 兜底 await。
+    void this.osObserverSupervisor.stop(150)
     this.generation?.stopRendererRecovery()
     this.generation?.closePlatformLogin()
     this.stopRendererBootMonitoring()

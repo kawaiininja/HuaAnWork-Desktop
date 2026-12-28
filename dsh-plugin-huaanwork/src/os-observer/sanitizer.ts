@@ -1,0 +1,171 @@
+/**
+ * OS 语义事件脱敏与限流聚合器（纯逻辑，零 `'electron'` / 零原生钩子依赖）。
+ *
+ * 职责：
+ * - 只放行冻结的四类语义原语动作（快捷键/指针/打字突发/`app:<id>`/`os:shortcut:<norm>`），
+ *   并重新构造仅含白名单字段的事件对象，剥除任何夹带的明文按键、剪贴板或坐标字段；
+ * - 捕获侧硬黑名单（密码管理器、登录锁屏/UAC/凭据代理、无痕/凭据/支付标题、HuaAnWork 自窗与自身 PID）；
+ * - 窗口标题 `maskSecrets` 脱敏 + 空白归一 + ≤ 128 Unicode code points 截断；
+ * - 每批 ≤ 64 事件、相邻批次发送间隔 ≥ 500 ms 聚合。
+ */
+
+import { randomUUID } from 'node:crypto'
+import { maskSecrets } from '../mask-secrets.ts'
+import type { OsActivityBatch, OsActivityEvent } from '../huaanwork-host/skill-discovery/types.ts'
+
+export const MAX_WINDOW_TITLE_CODE_POINTS = 128
+export const DEFAULT_FLUSH_INTERVAL_MS = 500
+export const DEFAULT_MAX_BATCH_SIZE = 64
+
+export const SENSITIVE_APP_NAMES: ReadonlySet<string> = new Set([
+  '1password',
+  'bitwarden',
+  'keepass',
+  'keepassxc',
+  'keychain access',
+  'passwords',
+  'lastpass',
+  'dashlane',
+  'loginwindow',
+  'securityagent',
+  'credentialuibroker',
+  'consent',
+  'consent.exe',
+  'huaanwork',
+])
+
+export const SENSITIVE_TITLE_RE =
+  /inprivate|incognito|private\s+browsing|无痕|隐私|password|vault|keychain|payment|checkout|信用卡|银行卡|支付密码/iu
+
+const KNOWN_SEMANTIC_ACTIONS: ReadonlySet<string> = new Set([
+  'os:copy',
+  'os:paste',
+  'os:save',
+  'os:find',
+  'os:switch-app',
+  'os:typing-burst:short',
+  'os:typing-burst:medium',
+  'os:typing-burst:long',
+  'os:click',
+  'os:dblclick',
+  'os:rclick',
+  'os:drag',
+  'os:scroll',
+])
+
+export type OsSanitizerOptions = {
+  selfPid: number
+  onBatch: (batch: OsActivityBatch) => void
+  now?: () => number
+  flushIntervalMs?: number
+  maxBatchSize?: number
+}
+
+export type OsSanitizer = {
+  push(event: OsActivityEvent & { pid?: number }): boolean
+  flush(): void
+  dispose(): void
+}
+
+function normalizeAppName(appId: string): string {
+  return appId.trim().toLowerCase().replace(/\.exe$/u, '')
+}
+
+function sanitizeTitle(title: string): string {
+  const masked = maskSecrets(title).replace(/\s+/g, ' ').trim()
+  const chars = [...masked]
+  return chars.length > MAX_WINDOW_TITLE_CODE_POINTS
+    ? chars.slice(0, MAX_WINDOW_TITLE_CODE_POINTS).join('')
+    : masked
+}
+
+function isAllowedAction(action: unknown): action is OsActivityEvent['action'] {
+  if (typeof action !== 'string') return false
+  if (KNOWN_SEMANTIC_ACTIONS.has(action)) return true
+  if (/^os:shortcut:[^\s]{1,64}$/u.test(action)) return true
+  return /^app:[a-z0-9._-]+$/iu.test(action)
+}
+
+export function createOsSanitizer(options: OsSanitizerOptions): OsSanitizer {
+  const now = options.now ?? (() => Date.now())
+  const flushIntervalMs = options.flushIntervalMs ?? DEFAULT_FLUSH_INTERVAL_MS
+  const maxBatchSize = Math.max(1, options.maxBatchSize ?? DEFAULT_MAX_BATCH_SIZE)
+  let buffer: OsActivityEvent[] = []
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let lastSentAt: number | undefined
+  let firstBufferedAt: number | undefined
+  let disposed = false
+
+  const clearTimer = (): void => {
+    if (timer) {
+      clearTimeout(timer)
+      timer = undefined
+    }
+  }
+
+  const scheduleFlush = (): void => {
+    if (timer || disposed || buffer.length === 0) return
+    const base = lastSentAt ?? firstBufferedAt ?? now()
+    const waitMs = Math.max(0, flushIntervalMs - (now() - base))
+    timer = setTimeout(() => {
+      timer = undefined
+      emitBatch()
+    }, waitMs)
+    timer.unref?.()
+  }
+
+  const emitBatch = (): void => {
+    clearTimer()
+    if (buffer.length === 0) return
+    const events = buffer.splice(0, maxBatchSize)
+    lastSentAt = now()
+    if (buffer.length === 0) firstBufferedAt = undefined
+    options.onBatch({
+      batchId: randomUUID(),
+      sentAt: lastSentAt,
+      events,
+    })
+    if (buffer.length > 0 && !disposed) scheduleFlush()
+  }
+
+  return {
+    push(event) {
+      if (disposed) return false
+      if (!event || typeof event !== 'object') return false
+      if (typeof event.appId !== 'string' || typeof event.windowTitle !== 'string') return false
+      if (event.pid !== undefined && event.pid === options.selfPid) return false
+      if (!isAllowedAction(event.action)) return false
+
+      const normApp = normalizeAppName(event.appId)
+      if (!normApp || SENSITIVE_APP_NAMES.has(normApp) || normApp.includes('huaanwork')) return false
+      if (SENSITIVE_TITLE_RE.test(event.windowTitle)) return false
+
+      const sanitized: OsActivityEvent = {
+        timestamp: Number.isFinite(event.timestamp) ? event.timestamp : now(),
+        appId: normApp.replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'app',
+        windowTitle: sanitizeTitle(event.windowTitle),
+        action: event.action,
+        ...(typeof event.durationMs === 'number' && Number.isFinite(event.durationMs)
+          ? { durationMs: Math.max(0, event.durationMs) }
+          : {}),
+      }
+      if (buffer.length === 0) firstBufferedAt = now()
+      buffer.push(sanitized)
+      if (buffer.length >= maxBatchSize && (lastSentAt === undefined || now() - lastSentAt >= flushIntervalMs)) {
+        emitBatch()
+      } else {
+        scheduleFlush()
+      }
+      return true
+    },
+    flush() {
+      emitBatch()
+    },
+    dispose() {
+      disposed = true
+      clearTimer()
+      buffer = []
+      firstBufferedAt = undefined
+    },
+  }
+}
