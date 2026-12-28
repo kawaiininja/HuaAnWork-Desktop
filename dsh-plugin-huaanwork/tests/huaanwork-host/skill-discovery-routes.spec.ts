@@ -50,12 +50,16 @@ import {
 } from '../../src/huaanwork-host/skills-host.ts'
 import { readUserSkillToggles } from '../../src/huaanwork-host/skill-local-state.ts'
 import { createTurnScheduler } from '../../src/huaanwork-host/turn-scheduler.ts'
+import { setKnowledgeHost } from '../../src/huaanwork-host/knowledge/host-ref.ts'
+import type { KnowledgeHost } from '../../src/huaanwork-host/knowledge/host.ts'
 import type {
   OsActivityBatch,
   OsObserverStatus,
   SkillSuggestionRecord,
 } from '../../src/huaanwork-host/skill-discovery/types.ts'
 import { UUID_V4_RE } from '../../src/huaanwork-host/skill-discovery/types.ts'
+import * as indexStoreModule from '../../src/huaanwork-host/skill-discovery/index-store.ts'
+import * as suggestionStoreModule from '../../src/huaanwork-host/skill-discovery/suggestion-store.ts'
 import {
   createSkillSuggestionStore,
   type SkillSuggestionStore,
@@ -442,6 +446,14 @@ function eventsOfType(ctxEmit: ReturnType<typeof vi.fn>, eventName: string): Rpc
   return ctxEmit.mock.calls
     .map((call) => call[0] as RpcEvent)
     .filter((e) => e.event === eventName)
+}
+
+function deferredVoid(): { promise: Promise<void>; resolve: () => void } {
+  let resolve!: () => void
+  const promise = new Promise<void>((res) => {
+    resolve = res
+  })
+  return { promise, resolve }
 }
 
 function listSnapshot(rootDir: string): Record<string, string> {
@@ -1425,6 +1437,123 @@ describe('settings.set hot linkage', () => {
 })
 
 // ============================================================================
+// 5b. OS 桥 RPC 异常故障隔离（I-2，规格 §10.6(6)）
+// ============================================================================
+
+describe('OS bridge RPC failure isolation', () => {
+  test('getOsObserverStatus reject 时 GET /list 仍返回 200、本地暂存候选与降级 osObserverStatus', async () => {
+    const h = await makeHarness({ settingsPatch: { skill_discovery_enabled: true } })
+    const idA = randomUUID()
+    const idB = randomUUID()
+    await h.store.putProposal(
+      makeRecord(idA, { proposal: { name: 'sd-local-a', description: 'a', whenToUse: 'w', body: 'body-a' } }),
+    )
+    await h.store.putProposal(
+      makeRecord(idB, {
+        patternFingerprint: 'fp-other-b',
+        proposal: { name: 'sd-local-b', description: 'b', whenToUse: 'w', body: 'body-b' },
+      }),
+    )
+    const beforeFiles = listSnapshot(h.profileDir)
+
+    h.os.getStatusSpy.mockRejectedValue(new Error('native:getOsObserverStatus IPC disconnected'))
+    const res = await callHttp(h, 'GET', '/huaanwork/skill-suggestion/list')
+
+    expect(res.status).toBe(200)
+    const items = res.body['items'] as Array<{ suggestionId: string }>
+    expect(items.map((item) => item.suggestionId).sort()).toEqual([idA, idB].sort())
+    expect(res.body['enabled']).toBe(true)
+    expect(res.body['suppressedCount']).toBe(0)
+    expect(Array.isArray(res.body['activeDraftSessionIds'])).toBe(true)
+    expect(res.body['osObserverStatus']).toEqual({ platform: process.platform, state: 'unsupported' })
+    // list 仍纯只读不删盘。
+    expect(listSnapshot(h.profileDir)).toEqual(beforeFiles)
+
+    // 同步抛错的非标准桥实现同样被隔离。
+    h.os.getStatusSpy.mockImplementation(() => {
+      throw new Error('sync bridge failure')
+    })
+    const res2 = await callHttp(h, 'GET', '/huaanwork/skill-suggestion/list')
+    expect(res2.status).toBe(200)
+    expect((res2.body['items'] as unknown[]).length).toBe(2)
+  })
+
+  test('syncOsObserverState reject 时 PUT /settings 仍返回 200、发现设置落盘生效且后续知识库 notifySettingsChanged 执行', async () => {
+    const h = await makeHarness({
+      settingsPatch: { skill_discovery_enabled: true, os_observer_disclosure_acked: false, allow_network: false },
+    })
+    const knowledgeNotify = vi.fn()
+    disposers.push(setKnowledgeHost({ notifySettingsChanged: knowledgeNotify } as unknown as KnowledgeHost))
+    const reevalSpy = vi.spyOn(h.host.collector, 'triggerReevaluation').mockResolvedValue(undefined)
+    h.os.syncSpy.mockRejectedValue(new Error('native:syncOsObserverState RPC timeout'))
+
+    // 开启态修改共享键 models + allow_network：同时触发 onSettingsChanged 与知识库 notifySettingsChanged。
+    const res = await callHttp(h, 'PUT', '/huaanwork/settings', {
+      skill_discovery_enabled: true,
+      allow_network: true,
+      models: [LAN_MODEL, REMOTE_MODEL],
+    })
+    expect(res.status).toBe(200)
+    expect(res.body['skill_discovery_enabled']).toBe(true)
+    expect(res.body['allow_network']).toBe(true)
+    expect(h.os.syncSpy).toHaveBeenCalledWith({ enabled: true, disclosureAcked: false })
+    expect(knowledgeNotify).toHaveBeenCalledTimes(1)
+    expect(reevalSpy).toHaveBeenCalledWith('settings-changed')
+    const diskAfterEnable = readHuaanworkSettingsSync(h.profileDir)
+    expect(diskAfterEnable.allow_network).toBe(true)
+    expect(diskAfterEnable.models.map((m) => m.id)).toEqual([LAN_MODEL.id, REMOTE_MODEL.id])
+
+    // true→false 关闭沿 + 共享键 allow_network：onDisabled 内 syncOs 拒绝也不得阻断 200 与知识库联动，且不触发重评。
+    knowledgeNotify.mockClear()
+    reevalSpy.mockClear()
+    const disableRes = await callHttp(h, 'PUT', '/huaanwork/settings', {
+      skill_discovery_enabled: false,
+      allow_network: false,
+    })
+    expect(disableRes.status).toBe(200)
+    expect(disableRes.body['skill_discovery_enabled']).toBe(false)
+    expect(disableRes.body['allow_network']).toBe(false)
+    expect(readHuaanworkSettingsSync(h.profileDir).skill_discovery_enabled).toBe(false)
+    expect(knowledgeNotify).toHaveBeenCalledTimes(1)
+    expect(h.os.syncSpy).toHaveBeenLastCalledWith({ enabled: false, disclosureAcked: false })
+    expect(reevalSpy).not.toHaveBeenCalledWith('settings-changed')
+
+    // 直接调用 onDisabled 同样尽力而为不向外抛错。
+    await expect(h.host.onDisabled()).resolves.toBeUndefined()
+  })
+
+  test('syncOsObserverState reject 时 ack-os-disclosure 已落盘不误报失败：返回 200 ok:true 与降级 osObserverStatus', async () => {
+    const h = await makeHarness({
+      settingsPatch: { skill_discovery_enabled: true, os_observer_disclosure_acked: false, theme: 'dark' },
+    })
+    h.os.syncSpy.mockRejectedValue(new Error('Main process unavailable'))
+
+    const res = await callHttp(h, 'POST', '/huaanwork/skill-suggestion/ack-os-disclosure', {})
+    expect(res.status).toBe(200)
+    expect(res.body['ok']).toBe(true)
+    expect(res.body['osObserverStatus']).toEqual({ platform: process.platform, state: 'unsupported' })
+
+    const onDisk = readHuaanworkSettingsSync(h.profileDir)
+    expect(onDisk.os_observer_disclosure_acked).toBe(true)
+    expect(onDisk.skill_discovery_enabled).toBe(true)
+    expect(onDisk.theme).toBe('dark')
+    expect(h.os.syncSpy).toHaveBeenCalledWith({ enabled: true, disclosureAcked: true })
+  })
+
+  test('真实 writeDisclosureAcked 落盘失败仍如实报错（不吞持久化错误）', async () => {
+    const h = await makeHarness({ settingsPatch: { skill_discovery_enabled: true, os_observer_disclosure_acked: false } })
+    // 把 profileDir 下的设置路径用同名目录占位，使 writeHuaanworkSettings 真实写盘失败（EISDIR）。
+    const settingsFile = join(h.profileDir, 'huaanwork-settings.json')
+    rmSync(settingsFile, { force: true })
+    mkdirSync(settingsFile, { recursive: true })
+    const res = await callHttp(h, 'POST', '/huaanwork/skill-suggestion/ack-os-disclosure', {})
+    expect(res.status).toBeGreaterThanOrEqual(400)
+    expect(res.body['ok']).not.toBe(true)
+    expect(h.os.syncSpy).not.toHaveBeenCalled()
+  })
+})
+
+// ============================================================================
 // 6. queue-slot-freed 真实重评、OS 订阅与 dispose 有界收尾
 // ============================================================================
 
@@ -1615,6 +1744,228 @@ describe('host lifecycle, queue-slot reevaluation and bounded dispose', () => {
     expect(listed.items).toEqual([])
     expect(listed.enabled).toBe(true)
     expect(listed.stateCorrupt).toBeUndefined()
+  })
+
+  test('I-1 慢 I/O 交错：dispose() 发生在 purgeExpiredItems 挂起期间时，start 恢复后不订阅 OS、不同步 OS、不重评', async () => {
+    const originalCreateStore = suggestionStoreModule.createSkillSuggestionStore
+    const purgeGate = deferredVoid()
+    const purgeRealDone = deferredVoid()
+    let indexLoadCalls = 0
+    const originalCreateIndex = indexStoreModule.createDiscoveryIndexStore
+
+    vi.spyOn(suggestionStoreModule, 'createSkillSuggestionStore').mockImplementation((opts) => {
+      const real = originalCreateStore(opts)
+      return {
+        ...real,
+        async purgeExpiredItems(): Promise<number> {
+          const count = await real.purgeExpiredItems()
+          purgeRealDone.resolve()
+          await purgeGate.promise
+          return count
+        },
+      }
+    })
+    vi.spyOn(indexStoreModule, 'createDiscoveryIndexStore').mockImplementation((opts) => {
+      const real = originalCreateIndex(opts)
+      return {
+        ...real,
+        async load(): Promise<void> {
+          indexLoadCalls += 1
+          return real.load()
+        },
+      }
+    })
+
+    const h = await makeHarness({ settingsPatch: { skill_discovery_enabled: true } })
+    const reevalSpy = vi.spyOn(h.host.collector, 'triggerReevaluation').mockResolvedValue(undefined)
+
+    const startPromise = h.host.start()
+    await purgeRealDone.promise
+    expect(h.os.subscribeSpy).not.toHaveBeenCalled()
+
+    // 在 start() 仍挂起于第一个磁盘 await 时完整退场。
+    await h.host.dispose()
+    expect(h.os.unsubscribeSpy).not.toHaveBeenCalled()
+
+    // 慢 I/O 此时才返回：start() 恢复后必须立即退出。
+    purgeGate.resolve()
+    await expect(startPromise).resolves.toBeUndefined()
+
+    expect(indexLoadCalls).toBe(0)
+    expect(h.os.subscribeSpy).not.toHaveBeenCalled()
+    expect(h.os.unsubscribeSpy).not.toHaveBeenCalled()
+    expect(h.os.activeListenerCount()).toBe(0)
+    expect(h.os.syncCalls).toEqual([])
+    expect(h.os.syncSpy).not.toHaveBeenCalled()
+    expect(reevalSpy).not.toHaveBeenCalled()
+  })
+
+  test('I-1 慢 I/O 交错：dispose() 发生在 indexStore.load 挂起期间时，start 恢复后不订阅 OS 且不再同步 OS', async () => {
+    const originalCreateIndex = indexStoreModule.createDiscoveryIndexStore
+    const loadGate = deferredVoid()
+    const loadRealDone = deferredVoid()
+
+    vi.spyOn(indexStoreModule, 'createDiscoveryIndexStore').mockImplementation((opts) => {
+      const real = originalCreateIndex(opts)
+      return {
+        ...real,
+        async load(): Promise<void> {
+          await real.load()
+          loadRealDone.resolve()
+          await loadGate.promise
+        },
+      }
+    })
+
+    const h = await makeHarness({ settingsPatch: { skill_discovery_enabled: true } })
+    const reevalSpy = vi.spyOn(h.host.collector, 'triggerReevaluation').mockResolvedValue(undefined)
+
+    const startPromise = h.host.start()
+    await loadRealDone.promise
+    expect(h.os.subscribeSpy).not.toHaveBeenCalled()
+
+    await h.host.dispose()
+    loadGate.resolve()
+    await expect(startPromise).resolves.toBeUndefined()
+
+    expect(h.os.subscribeSpy).not.toHaveBeenCalled()
+    expect(h.os.unsubscribeSpy).not.toHaveBeenCalled()
+    expect(h.os.activeListenerCount()).toBe(0)
+    expect(h.os.syncCalls).toEqual([])
+    expect(h.os.syncSpy).not.toHaveBeenCalled()
+    expect(reevalSpy).not.toHaveBeenCalled()
+
+    // dispose 已完成后再次 start() 同样直接 no-op。
+    await h.host.start()
+    expect(h.os.subscribeSpy).not.toHaveBeenCalled()
+    expect(h.os.syncSpy).not.toHaveBeenCalled()
+  })
+
+  test('I-1 订阅重入竞态：subscribeOsActivity 内部同步触发 dispose() 时，刚建立的订阅被立即退订且不再 syncOs', async () => {
+    const h = await makeHarness({ settingsPatch: { skill_discovery_enabled: true } })
+    const reevalSpy = vi.spyOn(h.host.collector, 'triggerReevaluation').mockResolvedValue(undefined)
+    const osBatchSpy = vi.spyOn(h.host.collector, 'onOsActivityBatch')
+    const originalSubscribe = h.os.subscribeSpy.getMockImplementation() as (
+      listener: (batch: OsActivityBatch) => void,
+    ) => () => void
+
+    h.os.subscribeSpy.mockImplementation((listener: (batch: OsActivityBatch) => void) => {
+      const unsubscribe = originalSubscribe(listener)
+      // 模拟订阅建立过程中同步重入退场：此时 unsubscribeOsActivity 外层变量尚未赋值。
+      void h.host.dispose()
+      return unsubscribe
+    })
+
+    await expect(h.host.start()).resolves.toBeUndefined()
+    // 并发/重复 dispose 幂等且等待同一轮清理完成。
+    await Promise.all([h.host.dispose(), h.host.dispose()])
+
+    expect(h.os.subscribeSpy).toHaveBeenCalledTimes(1)
+    expect(h.os.unsubscribeSpy).toHaveBeenCalledTimes(1)
+    expect(h.os.activeListenerCount()).toBe(0)
+    expect(h.os.syncCalls).toEqual([])
+    expect(h.os.syncSpy).not.toHaveBeenCalled()
+    expect(reevalSpy).not.toHaveBeenCalledWith('startup')
+
+    h.os.pushBatch({
+      batchId: 'post-dispose-batch',
+      sentAt: Date.now(),
+      events: [{ timestamp: Date.now(), appId: 'com.apple.TextEdit', windowTitle: 'n', action: 'os:save' }],
+    })
+    expect(osBatchSpy).not.toHaveBeenCalled()
+  })
+
+  test('I-1 慢 OS RPC 交错：dispose() 发生在 start() 的 syncOs 挂起期间时，订阅由 dispose 回收且不再触发 startup 重评', async () => {
+    const h = await makeHarness({ settingsPatch: { skill_discovery_enabled: true } })
+    const reevalSpy = vi.spyOn(h.host.collector, 'triggerReevaluation').mockResolvedValue(undefined)
+    const syncGate = deferredVoid()
+    const syncEntered = deferredVoid()
+
+    h.os.syncSpy.mockImplementation(async () => {
+      syncEntered.resolve()
+      await syncGate.promise
+      return { platform: 'darwin', state: 'disabled' }
+    })
+
+    const startPromise = h.host.start()
+    await syncEntered.promise
+    // 订阅已建立，start() 正等待慢 syncOs RPC。
+    expect(h.os.subscribeSpy).toHaveBeenCalledTimes(1)
+    expect(h.os.activeListenerCount()).toBe(1)
+
+    await h.host.dispose()
+    expect(h.os.unsubscribeSpy).toHaveBeenCalledTimes(1)
+    expect(h.os.activeListenerCount()).toBe(0)
+
+    syncGate.resolve()
+    await expect(startPromise).resolves.toBeUndefined()
+
+    expect(h.os.unsubscribeSpy).toHaveBeenCalledTimes(1)
+    expect(h.os.activeListenerCount()).toBe(0)
+    expect(reevalSpy).not.toHaveBeenCalledWith('startup')
+    expect(reevalSpy).not.toHaveBeenCalled()
+  })
+
+  test('I-1 真实 index.ts 装配交错：fire-and-forget start() 挂起于慢 load 时 ctx.fiber.dispose() 退场，恢复后零订阅零同步', async () => {
+    const originalCreateIndex = indexStoreModule.createDiscoveryIndexStore
+    const loadGate = deferredVoid()
+    const loadRealDone = deferredVoid()
+    vi.spyOn(indexStoreModule, 'createDiscoveryIndexStore').mockImplementation((opts) => {
+      const real = originalCreateIndex(opts)
+      return {
+        ...real,
+        async load(): Promise<void> {
+          await real.load()
+          loadRealDone.resolve()
+          await loadGate.promise
+        },
+      }
+    })
+
+    const rootDir = mkdtempSync(join(tmpdir(), 'hw-sd-index-race-'))
+    tmpRoots.push(rootDir)
+    const profileDir = join(rootDir, 'profile')
+    const dshHome = join(rootDir, 'home')
+    mkdirSync(profileDir, { recursive: true })
+    mkdirSync(dshHome, { recursive: true })
+    writeFileSync(
+      join(profileDir, 'huaanwork-settings.json'),
+      `${JSON.stringify(mergeSettings(emptySettings(), { skill_discovery_enabled: true }), null, 2)}\n`,
+      'utf8',
+    )
+
+    const os = makeFakeOsBridge({ platform: 'darwin', state: 'active' })
+    const desktopRuntime = {
+      requestConfirmedRestart: async () => true,
+      subscribeOsActivity: os.runtime.subscribeOsActivity?.bind(os.runtime),
+      getOsObserverStatus: os.runtime.getOsObserverStatus?.bind(os.runtime),
+      syncOsObserverState: os.runtime.syncOsObserverState?.bind(os.runtime),
+      openOsPermissionSettings: os.runtime.openOsPermissionSettings?.bind(os.runtime),
+    }
+
+    const ctx = new Context()
+    ctx.provide('webServer', { port: 0, register: () => () => {}, registerUpgrade: () => () => {} } as never)
+    ctx.provide('desktopRuntime', desktopRuntime as never)
+    await applyHuaanworkHost(ctx, {
+      dshHome,
+      profileDir,
+      workspaceRoot: join(profileDir, 'workspace'),
+      automationScheduler: { disabled: true },
+    })
+
+    await loadRealDone.promise
+    await ctx.fiber.dispose()
+    expect(getSkillDiscoveryHost()).toBeUndefined()
+
+    loadGate.resolve()
+    // 给微任务与 Promise 链充分结算机会。
+    await new Promise((resolve) => setTimeout(resolve, 30))
+
+    expect(os.subscribeSpy).not.toHaveBeenCalled()
+    expect(os.unsubscribeSpy).not.toHaveBeenCalled()
+    expect(os.activeListenerCount()).toBe(0)
+    expect(os.syncCalls).toEqual([])
+    expect(os.syncSpy).not.toHaveBeenCalled()
   })
 })
 

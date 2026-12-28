@@ -9,8 +9,10 @@
  *   - `missing-dir`：返回幂等凭证失效字段错误并保留暂存（改名无效，检索键是 `suggestionId`）；
  *   - `none`：按三分口径校验后走 `createSkillFromSuggestion` 唯一正式写盘。
  * - 路由方法一律使用调用方传入的 `ctx.emit`（target emit）每通道只广播一次，不回落 `deps.emit` 双发。
- * - 开关关闭立即 `runner.cancelActive('disabled')` 并同步 OS 观察器；退场先取消采集与在途槽、退订 OS 活动，
- *   再以 ≤100 ms 有界 `Promise.race` 执行 `indexStore.flush().catch(() => undefined)` 后 `indexStore.dispose()`。
+ * - 开关关闭立即 `runner.cancelActive('disabled')` 并尽力而为同步 OS 观察器（OS RPC 异常隔离不外溢）；
+ *   `start()`/`dispose()` 通过闭包 `disposed` 标志防交错泄漏（退场后不再订阅 OS、不同步 OS、不重评）；
+ *   退场先取消采集与在途槽、退订 OS 活动，再以 ≤100 ms 有界 `Promise.race` 执行
+ *   `indexStore.flush().catch(() => undefined)` 后 `indexStore.dispose()`。
  */
 
 import { readdir } from 'node:fs/promises'
@@ -214,18 +216,30 @@ export function createSkillDiscoveryHost(deps: {
   })
 
   let unsubscribeOsActivity: (() => void) | undefined
+  let disposed = false
+  let disposePromise: Promise<void> | undefined
   const defaultOsStatus = (): OsObserverStatus => ({ platform: process.platform, state: 'unsupported' })
   const readOsStatus = async (): Promise<OsObserverStatus> => {
-    if (typeof deps.osObserverRuntime?.getOsObserverStatus !== 'function') return defaultOsStatus()
-    return await deps.osObserverRuntime.getOsObserverStatus()
+    try {
+      if (typeof deps.osObserverRuntime?.getOsObserverStatus !== 'function') return defaultOsStatus()
+      return await deps.osObserverRuntime.getOsObserverStatus()
+    } catch {
+      // OS 桥 RPC 断连/超时不得拖垮纯本地候选列表（规格 §10.6(6) 故障隔离）。
+      return defaultOsStatus()
+    }
   }
+  // 尽力而为同步 OS 状态且不向外抛错：OS 桥异常不阻断 settings.set 的知识库联动或已落盘的披露确认。
   const syncOs = async (): Promise<OsObserverStatus> => {
-    const s = deps.readSettings()
-    if (typeof deps.osObserverRuntime?.syncOsObserverState !== 'function') return defaultOsStatus()
-    return await deps.osObserverRuntime.syncOsObserverState({
-      enabled: s.skill_discovery_enabled,
-      disclosureAcked: s.os_observer_disclosure_acked,
-    })
+    try {
+      const s = deps.readSettings()
+      if (typeof deps.osObserverRuntime?.syncOsObserverState !== 'function') return defaultOsStatus()
+      return await deps.osObserverRuntime.syncOsObserverState({
+        enabled: s.skill_discovery_enabled,
+        disclosureAcked: s.os_observer_disclosure_acked,
+      })
+    } catch {
+      return defaultOsStatus()
+    }
   }
 
   const onDisabled = async () => {
@@ -237,14 +251,30 @@ export function createSkillDiscoveryHost(deps: {
     collector,
     toolHost: runner.toolHost,
     async start() {
+      if (disposed) return
       await suggestionStore.purgeExpiredItems().catch(() => undefined)
+      if (disposed) return
       await indexStore.load().catch(() => undefined)
+      if (disposed) return
       if (typeof deps.osObserverRuntime?.subscribeOsActivity === 'function') {
-        unsubscribeOsActivity = deps.osObserverRuntime.subscribeOsActivity((batch) => {
-          collector.onOsActivityBatch(batch)
+        const unsubscribe = deps.osObserverRuntime.subscribeOsActivity((batch) => {
+          if (!disposed) collector.onOsActivityBatch(batch)
         })
+        unsubscribeOsActivity = unsubscribe
+        if (disposed) {
+          // 订阅期间与 dispose() 交错（含订阅调用内同步重入退场）：立即回收本次订阅并停止后续 syncOs。
+          try {
+            unsubscribe()
+          } catch {
+            // 退订异常不阻断退场。
+          }
+          if (unsubscribeOsActivity === unsubscribe) unsubscribeOsActivity = undefined
+          return
+        }
       }
+      if (disposed) return
       await syncOs().catch(() => undefined)
+      if (disposed) return
       void collector.triggerReevaluation('startup')
     },
     async list(profileDir) {
@@ -352,33 +382,39 @@ export function createSkillDiscoveryHost(deps: {
       if (next.skill_discovery_enabled) void collector.triggerReevaluation('settings-changed')
     },
     onDisabled,
-    async dispose() {
-      try {
-        unsubscribeOsActivity?.()
-      } catch {
-        // OS 订阅退订异常不阻断采集/执行槽清理。
-      }
-      unsubscribeOsActivity = undefined
-      collector.dispose()
-      try {
-        await runner.dispose()
-      } catch {
-        // 执行器退场异常不阻断索引 flush 与释放。
-      }
-      // Task 4 复审裁定：flush 腿先 `.catch(() => undefined)` 防拒绝逃逸中止清理，并限制在 100 ms 内完成。
-      let timer: ReturnType<typeof setTimeout> | undefined
-      try {
-        await Promise.race([
-          indexStore.flush().catch(() => undefined),
-          new Promise<void>((resolve) => {
-            timer = setTimeout(resolve, 100)
-            timer.unref?.()
-          }),
-        ])
-      } finally {
-        if (timer !== undefined) clearTimeout(timer)
-        indexStore.dispose()
-      }
+    dispose() {
+      if (disposePromise) return disposePromise
+      // 同步入口第一时间置位 disposed，阻止在途 start() 在退场后继续订阅 OS 或调用 syncOs。
+      disposed = true
+      disposePromise = (async () => {
+        try {
+          unsubscribeOsActivity?.()
+        } catch {
+          // OS 订阅退订异常不阻断采集/执行槽清理。
+        }
+        unsubscribeOsActivity = undefined
+        collector.dispose()
+        try {
+          await runner.dispose()
+        } catch {
+          // 执行器退场异常不阻断索引 flush 与释放。
+        }
+        // Task 4 复审裁定：flush 腿先 `.catch(() => undefined)` 防拒绝逃逸中止清理，并限制在 100 ms 内完成。
+        let timer: ReturnType<typeof setTimeout> | undefined
+        try {
+          await Promise.race([
+            indexStore.flush().catch(() => undefined),
+            new Promise<void>((resolve) => {
+              timer = setTimeout(resolve, 100)
+              timer.unref?.()
+            }),
+          ])
+        } finally {
+          if (timer !== undefined) clearTimeout(timer)
+          indexStore.dispose()
+        }
+      })()
+      return disposePromise
     },
   }
 }
