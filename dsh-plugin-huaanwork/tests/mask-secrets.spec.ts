@@ -63,6 +63,67 @@ describe('maskSecrets', () => {
     expect(masked).not.toContain('abc123')
   })
 
+  it('masks JWT tokens in full, including short segments', () => {
+    const jwt = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc123XYZ_-'
+    expect(maskSecrets(jwt)).toBe('eyJ****')
+    const masked = maskSecrets(`raw ${jwt} end`)
+    expect(masked).toBe('raw eyJ**** end')
+    expect(masked).not.toContain('eyJzdWIiOiIxMjM0NTY3ODkwIn0')
+    expect(masked).not.toContain('abc123XYZ_-')
+    expect(masked).not.toContain('hbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9')
+  })
+
+  it('masks AWS access key IDs keeping only the 3-char prefix', () => {
+    expect(maskSecrets('AKIAIOSFODNN7EXAMPLE')).toBe('AKI****')
+    expect(maskSecrets('ASIAIOSFODNN7EXAMPLE')).toBe('ASI****')
+    const masked = maskSecrets('aws AKIAIOSFODNN7EXAMPLE and ASIAIOSFODNN7EXAMPLE')
+    expect(masked).not.toContain('IOSFODNN7EXAMPLE')
+  })
+
+  it('masks credentials and sensitive query params in non-HTTP DSNs', () => {
+    const postgres = maskSecrets('postgres://admin:s3cr3t@db.internal:5432/app')
+    expect(postgres).toBe('postgres://****:****@db.internal:5432/app')
+    expect(postgres).not.toContain('s3cr3t')
+
+    const redis = maskSecrets('redis://:pass123@10.0.0.5:6379/0')
+    expect(redis).toBe('redis://:****@10.0.0.5:6379/0')
+    expect(redis).not.toContain('pass123')
+
+    const mongo = maskSecrets('mongodb+srv://u:p@cluster.example/db')
+    expect(mongo).toBe('mongodb+srv://****:****@cluster.example/db')
+
+    const withQuery = maskSecrets('mysql://root:pw123@db.internal:3306/app?password=q2w3e4&sslmode=require')
+    expect(withQuery).toBe('mysql://****:****@db.internal:3306/app?password=****&sslmode=require')
+    expect(withQuery).not.toContain('q2w3e4')
+  })
+
+  it('masks multi-line PEM private key blocks as a whole', () => {
+    const pem = [
+      '-----BEGIN RSA PRIVATE KEY-----',
+      'MIItestPrivateKeyBodyLineOne',
+      'MIItestPrivateKeyBodyLineTwo',
+      '-----END RSA PRIVATE KEY-----',
+    ].join('\n')
+    const masked = maskSecrets(`before\n${pem}\nafter`)
+    expect(masked).toBe('before\n[REDACTED_PRIVATE_KEY]\nafter')
+    expect(masked).not.toContain('MIItestPrivateKeyBodyLine')
+    expect(masked).not.toContain('PRIVATE KEY-----')
+  })
+
+  it('masks Chinese password, passphrase, and secret key expressions', () => {
+    const dbPassword = maskSecrets('数据库密码：MyP@ssw0rd!')
+    expect(dbPassword).toBe('数据库密码：****')
+    expect(dbPassword).not.toContain('MyP@ssw0rd!')
+
+    const prodSecret = maskSecrets('生产密钥=abc987654')
+    expect(prodSecret).toBe('生产密钥=****')
+    expect(prodSecret).not.toContain('abc987654')
+
+    const loginPassphrase = maskSecrets('登录口令: secret_42')
+    expect(loginPassphrase).toBe('登录口令: ****')
+    expect(loginPassphrase).not.toContain('secret_42')
+  })
+
   it('leaves ordinary prose untouched', () => {
     expect(maskSecrets('hello world, profile "desktop"')).toBe('hello world, profile "desktop"')
   })

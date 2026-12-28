@@ -59,6 +59,10 @@ export type AppSettings = {
   knowledge_vision_model_id: string
   /** 知识库 Embedding 配置：缺省 enabled=false、地址/模型/密钥为空（零请求）。 */
   knowledge_embedding: KnowledgeEmbeddingSettings
+  /** 自动技能发现总开关：缺省 true，显式 false 关闭后台技能发现。 */
+  skill_discovery_enabled: boolean
+  /** OS 级观察披露确认：仅显式 true 视为已确认，缺省 false。 */
+  os_observer_disclosure_acked: boolean
 }
 
 export const DEFAULT_BASE_URL = 'http://127.0.0.1:11434/v1'
@@ -98,6 +102,8 @@ export const defaultSettings: AppSettings = {
   max_concurrent_turns: DEFAULT_MAX_CONCURRENT_TURNS,
   knowledge_vision_model_id: '',
   knowledge_embedding: { ...DEFAULT_KNOWLEDGE_EMBEDDING },
+  skill_discovery_enabled: true,
+  os_observer_disclosure_acked: false,
 }
 
 export function emptySettings(): AppSettings {
@@ -264,6 +270,8 @@ export function parseSettings(raw: unknown): AppSettings {
     knowledge_vision_model_id:
       typeof rec.knowledge_vision_model_id === 'string' ? rec.knowledge_vision_model_id.trim() : '',
     knowledge_embedding: parseKnowledgeEmbedding(rec.knowledge_embedding),
+    skill_discovery_enabled: rec.skill_discovery_enabled !== false,
+    os_observer_disclosure_acked: rec.os_observer_disclosure_acked === true,
     ...mirrorActive(models, asString(rec.active_model_id)),
   }
 }
@@ -364,6 +372,12 @@ export function mergeSettings(current: AppSettings, params: unknown): AppSetting
     max_concurrent_turns: maxConcurrentTurns,
     knowledge_vision_model_id: knowledgeVisionModelId,
     knowledge_embedding: knowledgeEmbedding,
+    skill_discovery_enabled:
+      typeof rec.skill_discovery_enabled === 'boolean' ? rec.skill_discovery_enabled : current.skill_discovery_enabled,
+    os_observer_disclosure_acked:
+      typeof rec.os_observer_disclosure_acked === 'boolean'
+        ? rec.os_observer_disclosure_acked
+        : current.os_observer_disclosure_acked,
     ...mirrorActive(models, activeId),
   }
 }
