@@ -82,8 +82,8 @@ function sanitizeTitle(title: string): string {
 function isAllowedAction(action: unknown): action is OsActivityEvent['action'] {
   if (typeof action !== 'string') return false
   if (KNOWN_SEMANTIC_ACTIONS.has(action)) return true
-  if (/^os:shortcut:[^\s]{1,64}$/u.test(action)) return true
-  return /^app:[a-z0-9._-]+$/iu.test(action)
+  if (/^os:shortcut:(?:mod\+)?[a-z0-9]+(?:\+[a-z0-9]+)*$/u.test(action)) return true
+  return /^app:[a-z0-9._-]{1,64}$/u.test(action)
 }
 
 export function createOsSanitizer(options: OsSanitizerOptions): OsSanitizer {

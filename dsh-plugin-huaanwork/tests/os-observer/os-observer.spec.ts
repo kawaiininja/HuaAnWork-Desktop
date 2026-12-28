@@ -162,7 +162,12 @@ describe('os-observer sanitizer: character blinding and semantic primitives', ()
     }
     expect(sanitizer.push(makeEvent({ action: 'app:code' }))).toBe(true)
 
-    const forbiddenActions = ['mousemove', 'mouse:move', 'keydown', 'keyup', 'a', 'Z', 'keychar:秘密', 'os:shortcut:hello world']
+    const forbiddenActions = [
+      'mousemove', 'mouse:move', 'keydown', 'keyup', 'a', 'Z', 'keychar:秘密', 'os:shortcut:hello world',
+      'os:shortcut:密码', 'os:shortcut:\u200b密码', 'os:shortcut:密码abc', 'os:shortcut:\x07secret',
+      'os:shortcut:mod+', 'os:shortcut:',
+      'app:Code', 'app:', `app:${'a'.repeat(65)}`,
+    ]
     for (const action of forbiddenActions) {
       expect(sanitizer.push(makeEvent({ action: action as OsActivityEvent['action'] }))).toBe(false)
     }
@@ -174,6 +179,8 @@ describe('os-observer sanitizer: character blinding and semantic primitives', ()
     expect(json).not.toContain('mousemove')
     expect(json).not.toContain('mouse:move')
     expect(json).not.toContain('秘密')
+    expect(json).not.toContain('密码')
+    expect(json).not.toContain('app:Code')
     sanitizer.dispose()
   })
 })
