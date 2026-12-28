@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, test, vi } from 'vitest'
@@ -25,7 +25,9 @@ import type { ObservedTaskUnit } from '../../src/huaanwork-host/skill-discovery/
 const tempDirs: string[] = []
 afterEach(() => {
   vi.useRealTimers()
-  while (tempDirs.length > 0) rmSync(tempDirs.pop()!, { recursive: true, force: true })
+  while (tempDirs.length > 0) {
+    rmSync(tempDirs.pop()!, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 })
+  }
 })
 
 function makeTempDir(): string {
@@ -231,6 +233,7 @@ test('createDiscoveryIndexStore supports eligibility filtering, transient backof
   const recovered = createDiscoveryIndexStore({ profileDir: dir, now: () => nowMs })
   await recovered.load()
   expect(recovered.snapshotClusterSamples(cid)).toEqual([])
+  await recovered.flush()
   recovered.dispose()
 })
 
@@ -381,6 +384,7 @@ test('store.record isolates modalities, merges similar units and splits dissimil
   expect(store.snapshotClusterSamples(a.clusterId)).toHaveLength(2)
   expect(store.snapshotClusterSamples(a.clusterId, 1)).toHaveLength(1)
   expect(crossModality.sourceKind).toBe('os-activity')
+  await store.flush()
   store.dispose()
 })
 
@@ -426,6 +430,7 @@ test('findEligibleClusters honors cooldowns, suppression, pending fingerprints a
   expect(store.findEligibleClusters({ ...baseQuery, cooldowns: { [item.clusterId]: nowMs - 1 } })).toHaveLength(1)
   expect(store.findEligibleClusters({ ...baseQuery, suppressed: new Set([item.clusterId]) })).toEqual([])
   expect(store.findEligibleClusters({ ...baseQuery, pendingFingerprints: new Set([item.clusterId]) })).toEqual([])
+  await store.flush()
   store.dispose()
 })
 
@@ -507,6 +512,7 @@ test('store enforces 2,000-record cap and 30-day retention, persists with 0o600 
   // 抽样校验最新 cluster 对应样本在重载后仍存在
   const sampleSid = persisted.units[persisted.units.length - 1]!.sessionId
   expect(reloaded.snapshotClusterSamples(persisted.units[persisted.units.length - 1]!.clusterId).some((u) => u.sessionId === sampleSid)).toBe(true)
+  await reloaded.flush()
   reloaded.dispose()
 
   // 时间推进超过 30 天后新增记录触发留存裁剪
@@ -566,6 +572,7 @@ test('removeSession deletes direct and child-contributed records, returns count 
   expect(reloaded.snapshotClusterSamples(other.clusterId).map((u) => u.id)).toEqual([other.id])
   expect(reloaded.removeSession('root-c')).toBe(1)
   expect(reloaded.snapshotClusterSamples(other.clusterId)).toEqual([])
+  await reloaded.flush()
   reloaded.dispose()
 })
 
@@ -603,6 +610,7 @@ test('corrupt observations file is backed up with original bytes and rebuilt as 
     pendingCount: 0,
     nowMs,
   })).toEqual([])
+  await recovered.flush()
   recovered.dispose()
 
   const backups = readdirSync(storeDir).filter((name) => name.startsWith('observations.corrupt.') && name.endsWith('.json'))
@@ -625,39 +633,78 @@ test('load refuses symlinked observations.json without touching target', async (
   store.dispose()
 })
 
-test('flush bypasses the 2s debounce for immediate durability and clean flush completes well under 100ms', async () => {
+function mkStoreDraft(
+  sessionId: string,
+  overrides: Partial<Omit<ObservedTaskUnit, 'id' | 'clusterId'>> = {},
+): Omit<ObservedTaskUnit, 'id' | 'clusterId'> {
+  return {
+    sourceKind: 'main-session',
+    sessionId,
+    turnAnchorId: `t-${sessionId}`,
+    completedAt: Date.UTC(2026, 11, 27, 12, 0, 0),
+    endpointTier: 'remote',
+    intentSummary: `摘要 ${sessionId}`,
+    intentTokens: ['周报', '汇总'],
+    toolBackbone: ['read:.md', 'edit:.md'],
+    fileExtensions: ['.md'],
+    explicitRefs: [],
+    hasStructuredConstraints: false,
+    ...overrides,
+  }
+}
+
+test('warm dirty flush meets <100ms median budget and clean flush is immediate; bulk flush bypasses debounce', async () => {
   expect(FLUSH_DEBOUNCE_MS).toBe(2_000)
   const dir = makeTempDir()
   const nowMs = Date.UTC(2026, 11, 27, 12, 0, 0)
   const store = createDiscoveryIndexStore({ profileDir: dir, now: () => nowMs })
   await store.load()
-  for (let i = 0; i < 100; i += 1) {
-    store.record({
-      sourceKind: 'main-session',
-      sessionId: `s-${i}`,
-      turnAnchorId: `t-${i}`,
-      completedAt: nowMs,
-      endpointTier: 'local-lan',
-      intentSummary: `汇总 ${i}`,
-      intentTokens: ['汇总', `k${i}`],
-      toolBackbone: ['read:.md', 'edit:.md'],
-      fileExtensions: [],
-      explicitRefs: [],
-      hasStructuredConstraints: false,
-    })
-  }
-  const t0 = performance.now()
+
+  // 预热 storeDir 与 observations.json 已存在的真实小负载脏写路径
+  store.record(mkStoreDraft('warm-0'))
   await store.flush()
-  const dirtyFlushMs = performance.now() - t0
-  // flush() 必须立即取消 2s 防抖并落盘：远小于防抖窗口（不依赖紧墙钟阈值避免 CI 抖动）
-  expect(dirtyFlushMs).toBeLessThan(FLUSH_DEBOUNCE_MS)
-  expect(readPersisted(dir).units).toHaveLength(100)
+  const dirtySamples: number[] = []
+  for (let round = 1; round <= 5; round += 1) {
+    store.record(mkStoreDraft(`warm-${round}`))
+    const start = performance.now()
+    await store.flush()
+    dirtySamples.push(performance.now() - start)
+  }
+  // 5 次真实小负载脏写 flush 中位数满足 ≤100ms 预算（容忍至多 2 次随机 OS 调度停顿），且每次均远小于 2s 防抖
+  const sortedSamples = [...dirtySamples].sort((a, b) => a - b)
+  expect(sortedSamples[2]!).toBeLessThan(100)
+  for (const sample of dirtySamples) expect(sample).toBeLessThan(FLUSH_DEBOUNCE_MS)
+  expect(readPersisted(dir).units).toHaveLength(6)
 
   // 干净状态的 flush 是纯微任务路径（无磁盘 I/O），验证 ≤100ms 退出预算语义
   const cleanStart = performance.now()
   await store.flush()
   expect(performance.now() - cleanStart).toBeLessThan(100)
+
+  // 100 条批量脏 flush 同样立即取消防抖落盘（以 < 2s 防抖窗口作非抖动上界）
+  for (let i = 0; i < 100; i += 1) store.record(mkStoreDraft(`bulk-${i}`))
+  const t0 = performance.now()
+  await store.flush()
+  expect(performance.now() - t0).toBeLessThan(FLUSH_DEBOUNCE_MS)
+  expect(readPersisted(dir).units).toHaveLength(106)
   store.dispose()
+})
+
+test('dispose cancels debounce without background writes and post-dispose mutations do not dirty disk', async () => {
+  const dir = makeTempDir()
+  const nowMs = Date.UTC(2026, 11, 27, 12, 0, 0)
+  const store = createDiscoveryIndexStore({ profileDir: dir, now: () => nowMs })
+  await store.load()
+  store.record(mkStoreDraft('before-dispose'))
+  // 未显式 flush 直接 dispose：必须立即取消防抖且绝不发起后台写盘（不干扰随后的目录删除）
+  store.dispose()
+  await new Promise((resolve) => setTimeout(resolve, 120))
+  expect(existsSync(join(dir, 'skill-discovery', 'observations.json'))).toBe(false)
+
+  // dispose 后再 record：不会置脏也不会调度写盘
+  store.record(mkStoreDraft('after-dispose'))
+  await new Promise((resolve) => setTimeout(resolve, 120))
+  expect(existsSync(join(dir, 'skill-discovery', 'observations.json'))).toBe(false)
 })
 
 test('debounced auto-flush persists dirty records without explicit flush()', async () => {
@@ -683,5 +730,144 @@ test('debounced auto-flush persists dirty records without explicit flush()', asy
     const persisted = readPersisted(dir)
     expect(persisted.units.map((u) => u.sessionId)).toEqual(['auto-s'])
   }, { timeout: 6_000, interval: 100 })
+  await store.flush()
   store.dispose()
 }, 10_000)
+
+test('cluster endpointTier is local-lan when any retained member (even 20d old) is local-lan', async () => {
+  const dir = makeTempDir()
+  const nowMs = Date.UTC(2026, 11, 27, 12, 0, 0)
+  const store = createDiscoveryIndexStore({ profileDir: dir, now: () => nowMs })
+  await store.load()
+
+  const lanUnit = store.record(mkStoreDraft('lan-old', {
+    completedAt: nowMs - 20 * 86_400_000,
+    endpointTier: 'local-lan',
+    intentSummary: '局域网内部周报整理',
+  }))
+  for (const sid of ['r1', 'r2', 'r3']) {
+    store.record(mkStoreDraft(sid, { completedAt: nowMs, endpointTier: 'remote' }))
+  }
+  const baseQuery = {
+    existingSkills: [],
+    cooldowns: {},
+    suppressed: new Set<string>(),
+    pendingFingerprints: new Set<string>(),
+    pendingCount: 0,
+    nowMs,
+  }
+  const eligible = store.findEligibleClusters(baseQuery)
+  expect(eligible).toHaveLength(1)
+  expect(eligible[0]!.triggerKind).toBe('cross-session')
+  expect(eligible[0]!.endpointTier).toBe('local-lan')
+  const cid = eligible[0]!.clusterId
+  // snapshotClusterSamples 可导出的 5 条样本确实包含那条 20 天前的 local-lan 样本
+  const samples = store.snapshotClusterSamples(cid, 5)
+  expect(samples).toHaveLength(4)
+  expect(samples.some((u) => u.endpointTier === 'local-lan')).toBe(true)
+  expect(samples.some((u) => u.id === lanUnit.id)).toBe(true)
+
+  // 对照：另一条完全不含 local-lan 的达标 remote 簇仍报告 remote（不因同存储其他簇而误标）
+  for (const sid of ['rr1', 'rr2', 'rr3']) {
+    store.record(mkStoreDraft(sid, {
+      completedAt: nowMs,
+      endpointTier: 'remote',
+      intentSummary: '代码仓库依赖升级',
+      intentTokens: ['依赖', '升级'],
+      toolBackbone: ['grep', 'edit:.json'],
+    }))
+  }
+  const afterControl = store.findEligibleClusters(baseQuery)
+  const control = afterControl.find((c) => c.clusterId !== cid)
+  expect(control).toBeDefined()
+  expect(control!.endpointTier).toBe('remote')
+  await store.flush()
+  store.dispose()
+})
+
+test('writeNow failure restores dirty, failed debounce has no unhandledRejection, retry persists all', async () => {
+  const dir = makeTempDir()
+  const nowMs = Date.UTC(2026, 11, 27, 12, 0, 0)
+  const store = createDiscoveryIndexStore({ profileDir: dir, now: () => nowMs })
+  await store.load()
+
+  // 无模块 mock 的真实文件系统写盘失败注入：在 observations.json 路径放非空目录，
+  // 使 writeFileAtomic 的 rename(file -> 非空目录) 必然失败（POSIX EISDIR/ENOTEMPTY，root 也不可绕过），
+  // 且 writeFileAtomic 内部 catch 会清理临时 .tmp 文件。
+  const storeDir = join(dir, 'skill-discovery')
+  const obsPath = join(storeDir, 'observations.json')
+  mkdirSync(obsPath, { recursive: true })
+  writeFileSync(join(obsPath, 'blocker'), 'block', 'utf8')
+
+  store.record(mkStoreDraft('u1'))
+  // 1) 显式 flush 必须把写盘错误抛给调用方（证明 writeNow 进入失败 catch 并重抛）
+  await expect(store.flush()).rejects.toThrow()
+
+  // 并发 flush 遇写失败：重叠分支不抛陈旧错误，而是对未落盘的 dirty 重试并再次失败
+  const failedPair = await Promise.allSettled([store.flush(), store.flush()])
+  expect(failedPair.map((r) => r.status)).toEqual(['rejected', 'rejected'])
+
+  store.record(mkStoreDraft('u2'))
+  // 2) 防抖后台写盘失败不得触发 unhandledRejection（定时器回调内 .catch 兜住，dirty 保留）
+  const unhandled: unknown[] = []
+  const onUnhandled = (reason: unknown): void => {
+    unhandled.push(reason)
+  }
+  process.on('unhandledRejection', onUnhandled)
+  try {
+    await new Promise((resolve) => setTimeout(resolve, FLUSH_DEBOUNCE_MS + 400))
+    expect(statSync(obsPath).isDirectory()).toBe(true)
+    // 3) 移除阻断后显式 flush 成功，此前失败记录全部补写落盘
+    rmSync(obsPath, { recursive: true, force: true })
+    const recoveredPair = await Promise.allSettled([store.flush(), store.flush()])
+    expect(recoveredPair.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled'])
+    await store.flush()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(unhandled).toEqual([])
+  } finally {
+    process.off('unhandledRejection', onUnhandled)
+  }
+
+  const persisted = readPersisted(dir)
+  expect(persisted.units.map((u) => u.sessionId).sort()).toEqual(['u1', 'u2'])
+  expect(readdirSync(storeDir)).toEqual(['observations.json'])
+  store.dispose()
+}, 15_000)
+
+test('concurrent Promise.all flush overlap and mid-flight record() persist every unit once', async () => {
+  const dir = makeTempDir()
+  const nowMs = Date.UTC(2026, 11, 27, 12, 0, 0)
+  const store = createDiscoveryIndexStore({ profileDir: dir, now: () => nowMs })
+  await store.load()
+
+  const expectedSessions = new Set<string>()
+  for (let i = 0; i < 20; i += 1) {
+    store.record(mkStoreDraft(`pre-${i}`))
+    expectedSessions.add(`pre-${i}`)
+  }
+  // 同步背靠背发起三个 flush：后两个进入 `if (flushing)` 重叠分支；无中途 record 时 `!dirty` 早退
+  await Promise.all([store.flush(), store.flush(), store.flush()])
+  expect(readPersisted(dir).units.map((u) => u.sessionId).sort()).toEqual([...expectedSessions].sort())
+
+  // f1 在首个 await lstat 处挂起（写盘必在途），紧接同步 record 20 条（dirty 重新置 true），
+  // f2 在 await flushing 后进入 `!dirty === false` 分支并执行第二次 writeNow
+  const f1 = store.flush()
+  const f2 = store.flush()
+  for (let i = 0; i < 20; i += 1) {
+    store.record(mkStoreDraft(`mid-${i}`))
+    expectedSessions.add(`mid-${i}`)
+  }
+  await Promise.all([f1, f2])
+
+  // 收尾再 record 一条并连续 flush，验证并发交错后定时器与 dirty 状态完全收敛
+  store.record(mkStoreDraft('post-0'))
+  expectedSessions.add('post-0')
+  await store.flush()
+  await store.flush()
+
+  const persisted = readPersisted(dir)
+  expect(persisted.units).toHaveLength(expectedSessions.size)
+  expect(new Set(persisted.units.map((u) => u.sessionId))).toEqual(expectedSessions)
+  expect(readdirSync(join(dir, 'skill-discovery'))).toEqual(['observations.json'])
+  store.dispose()
+})

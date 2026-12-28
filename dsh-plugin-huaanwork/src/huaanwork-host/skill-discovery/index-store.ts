@@ -327,7 +327,12 @@ export type DiscoveryIndexStore = {
     maxSamples?: number,
     maxBytes?: number,
   ): ObservedTaskUnit[]
+  /** 立即取消防抖定时器并持久化当前脏数据；Promise resolve 时已写盘完成。 */
   flush(): Promise<void>
+  /**
+   * 同步取消防抖定时器并终止后续自动写盘调度；**返回时不保证脏数据已持久化，也不发起后台写盘**。
+   * 所有调用方（含 Host 退出路径与测试清理）必须先 `await store.flush()` 再调用 `store.dispose()`。
+   */
   dispose(): void
 }
 
@@ -413,8 +418,8 @@ export function createDiscoveryIndexStore(options: {
   }
 
   const scheduleFlush = (): void => {
-    dirty = true
     if (disposed) return
+    dirty = true
     if (flushTimer) return
     flushTimer = setTimeout(() => {
       flushTimer = undefined
@@ -430,7 +435,11 @@ export function createDiscoveryIndexStore(options: {
       flushTimer = undefined
     }
     if (flushing) {
-      await flushing
+      try {
+        await flushing
+      } catch {
+        // 前一次并发写盘失败已在 writeNow 内恢复 dirty；若仍有脏数据由本次调用重试
+      }
       if (!dirty) return
     }
     const current = writeNow()
@@ -540,14 +549,15 @@ export function createDiscoveryIndexStore(options: {
         const sessionSet = new Set<string>()
         const contributingSet = new Set<string>()
         const appSet = new Set<string>()
-        let hasLan = false
+        // 信任域按全部留存成员计算（snapshotClusterSamples 也从全部 members 取样，含 14 天窗口外的
+        // 30 天留存记录），确保导出样本里含 local-lan 轨迹时簇必标 local-lan（spec §7.1(1) 信任域不升级）。
+        const hasLan = members.some((u) => u.endpointTier === 'local-lan')
         let hasChildSessions = false
         for (const u of recent) {
           sessionSet.add(u.sessionId)
           contributingSet.add(u.sessionId)
           for (const cid of u.contributingChildSessionIds ?? []) contributingSet.add(cid)
           for (const appId of u.osAppIds ?? []) appSet.add(appId)
-          if (u.endpointTier === 'local-lan') hasLan = true
           if (u.hasChildSessions || (u.contributingChildSessionIds?.length ?? 0) > 0) hasChildSessions = true
         }
         const latestMain = recent.find((u) => u.sourceKind === 'main-session')
@@ -620,8 +630,8 @@ export function createDiscoveryIndexStore(options: {
         clearTimeout(flushTimer)
         flushTimer = undefined
       }
-      // 同步返回不阻塞退出路径；若仍有未落盘脏数据则立即发起一次后台原子 flush
-      if (dirty) void flush().catch(() => {})
+      // 不在 dispose 内发起未等待的后台 flush（避免与调用方退出/目录清理产生未等待竞态）。
+      // 调用方须先 `await flush()` 再 `dispose()`；dispose 返回不保证脏数据已落盘。
     },
   }
 }
