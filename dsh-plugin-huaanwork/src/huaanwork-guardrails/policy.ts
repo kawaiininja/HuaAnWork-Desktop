@@ -12,6 +12,7 @@ import { sessionWorkspaceRoot } from "./sandbox-cwd.ts";
 import { parentSessionOf } from "../huaanwork-host/child-sessions.ts";
 import { isKbOrganizeSessionId } from "../huaanwork-host/knowledge/session-ids.ts";
 import { KB_QUERY_TOOLS } from "../huaanwork-host/knowledge/tool-names.ts";
+import { isSkillDiscoverySessionId } from "../huaanwork-host/skill-discovery/session-ids.ts";
 
 /**
  * 按会话挂载的创建/运行工具:智能体创建挂 agent_propose/agent_commit,`@slug` 运行
@@ -50,6 +51,8 @@ const SESSION_ATTACHED_TOOLS: ReadonlySet<string> = new Set([
   "kb_org_get_delta",
   "kb_org_read_doc",
   "kb_org_mark_organized",
+  "skill_discovery_get_cluster",
+  "skill_discovery_emit_candidate",
   ...KB_QUERY_TOOLS,
 ]);
 
@@ -153,6 +156,8 @@ export function apply(ctx: Context): void {
     if (sessionDenial !== undefined) return { kind: "deny", reason: `huaanwork-policy: ${sessionDenial}` };
     const rootDenial = organizerRootDenial(ctx, execution);
     if (rootDenial !== undefined) return { kind: "deny", reason: `huaanwork-policy: ${rootDenial}` };
+    const discoveryMissingRoot = discoveryRootDenial(ctx, execution);
+    if (discoveryMissingRoot !== undefined) return { kind: "deny", reason: `huaanwork-policy: ${discoveryMissingRoot}` };
     const traversalDenial = organizerParentTraversalDenial(execution);
     if (traversalDenial !== undefined) return { kind: "deny", reason: `huaanwork-policy: ${traversalDenial}` };
     const organizerDenial = organizerWriteDenial(ctx, execution);
@@ -183,6 +188,8 @@ export function apply(ctx: Context): void {
     if (sessionDenial !== undefined) return `huaanwork-guard: ${sessionDenial}`;
     const rootDenial = organizerRootDenial(ctx, execution);
     if (rootDenial !== undefined) return `huaanwork-guard: ${rootDenial}`;
+    const discoveryMissingRoot = discoveryRootDenial(ctx, execution);
+    if (discoveryMissingRoot !== undefined) return `huaanwork-guard: ${discoveryMissingRoot}`;
     const traversalDenial = organizerParentTraversalDenial(execution);
     if (traversalDenial !== undefined) return `huaanwork-guard: ${traversalDenial}`;
     const organizerDenial = organizerWriteDenial(ctx, execution);
@@ -247,6 +254,24 @@ function organizerRootDenial(
   if (!isKbOrganizeSessionId(sessionId)) return undefined;
   const root = ctx.huaanworkSessionRoots?.get(sessionId);
   return root !== undefined && root.length > 0 ? undefined : REASON_ORGANIZER_ROOT_MISSING;
+}
+
+/** 发现槽缺少登记可写根时的具名拒绝原因(含稳定错误码 `skill-discovery-root-missing`)。 */
+export const REASON_DISCOVERY_ROOT_MISSING =
+  "skill-discovery-root-missing：自动技能发现会话缺少登记的可写根，无法判定路径边界，本次调用拒绝";
+
+/**
+ * 发现槽缺登记根的具名拒绝,与 `organizerRootDenial` 对称,在两层策略缝里先于 `toToolCall` 执行。
+ * 不抛未捕获异常穿透监听层;只认本会话的非空 `huaanworkSessionRoots` 直查条目。
+ */
+function discoveryRootDenial(
+  ctx: Pick<Context, "huaanworkSessionRoots">,
+  execution: ToolExecution,
+): string | undefined {
+  const sessionId = sessionIdOfAgentRef(execution.agent) ?? "";
+  if (!isSkillDiscoverySessionId(sessionId)) return undefined;
+  const root = ctx.huaanworkSessionRoots?.get(sessionId);
+  return root !== undefined && root.length > 0 ? undefined : REASON_DISCOVERY_ROOT_MISSING;
 }
 
 /** 整理槽 fs 工具要核对的路径参数键(与 `@huaanwork/policy` 的 `pathsAreInside` 同集合)。 */

@@ -31,6 +31,17 @@ export function isKbOrganizeSessionId(id: string | undefined): boolean {
 }
 
 /**
+ * 自动技能发现后台单槽会话 id 前缀(固定槽 `huaanwork-skill-discovery-slot`)。
+ * 客户端与宿主进程隔离, 保持独立声明; 值与 src/huaanwork-host/skill-discovery/session-ids.ts 保持同步。
+ */
+export const SKILL_DISCOVERY_SESSION_PREFIX = "huaanwork-skill-discovery-";
+
+/** 自动技能发现后台会话不是用户会话:不进侧栏,也不写进任何对话标签的事件流。 */
+export function isSkillDiscoverySessionId(id: string | undefined): boolean {
+  return typeof id === "string" && id.startsWith(SKILL_DISCOVERY_SESSION_PREFIX);
+}
+
+/**
  * 自动化运行会话不进侧栏常规会话列表——它们由「任务」区运行 tab 与「自动化」页「运行记录」展示。
  * 同时识别旧 chat 通道运行前缀（huaanwork-chat-auto-）：正常已被 sidecar 启动清扫删除，
  * 匹配它只为兜住清扫失败的残留目录，避免以幽灵历史条目混入「任务」区/项目卡。
@@ -86,6 +97,7 @@ export function unscopedSessions<S extends SessionLike, P extends ProjectLike>(
       sessionHasContent(session) &&
       !isAutomationSessionId(session.id) &&
       !isKbOrganizeSessionId(session.id) &&
+      !isSkillDiscoverySessionId(session.id) &&
       !projects.some((project) => cwdWithinRoot(session.cwd, project.root)),
   );
 }

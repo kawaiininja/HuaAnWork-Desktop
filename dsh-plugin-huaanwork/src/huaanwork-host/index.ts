@@ -52,7 +52,7 @@ import { createSkillCreationHost, setSkillCreationHost } from './skill-creation.
 import { readHuaanworkSettingsSync } from './settings.ts'
 import { configureSkillCatalog } from './skill-catalog-client.ts'
 import { listProjects, listTasks, runsDir } from './stores.ts'
-import { clearPendingWorkspaceRoot, neutralAutomationsBaseDir, neutralKnowledgeBaseDir, neutralSessionsBaseDir, neutralWorkspaceRoot } from './workspace-state.ts'
+import { clearPendingWorkspaceRoot, neutralAutomationsBaseDir, neutralKnowledgeBaseDir, neutralSessionsBaseDir, neutralSkillDiscoveryRootPath, neutralWorkspaceRoot } from './workspace-state.ts'
 import { createKnowledgeHost } from './knowledge/host.ts'
 import { setKnowledgeHost } from './knowledge/host-ref.ts'
 import { setKnowledgeOrganizer } from './knowledge/organizer-ref.ts'
@@ -301,6 +301,8 @@ export async function apply(ctx: Context, config: HuaanworkHostConfig): Promise<
         // M1-1：知识库中立根是 wiki/整理会话的 cwd 归属地；登记项目根可能是它的
         // 祖先（profileDir 之上），前缀比较会误命中——规格 §1.3 要求永不清扫。
         neutralKnowledgeBaseDir(config.profileDir),
+        // 自动技能发现中立根同理:祖先项目根前缀比较不得误清扫发现槽目录。
+        neutralSkillDiscoveryRootPath(config.profileDir),
       ],
     )
     if (sweptProjectLegacy.ran && (sweptProjectLegacy.removed > 0 || sweptProjectLegacy.skipped > 0)) {

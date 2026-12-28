@@ -68,6 +68,7 @@ import { getKnowledgeHost } from './knowledge/host-ref.ts'
 import type { SessionKnowledgeMount } from './knowledge/session-store.ts'
 import { KB_QUERY_TOOLS } from './knowledge/tool-names.ts'
 import { isKbOrganizeSessionId } from './knowledge/session-ids.ts'
+import { isSkillDiscoverySessionId } from './skill-discovery/session-ids.ts'
 import { readHuaanworkSettings } from './settings.ts'
 import { resolveSessionModel } from './session-models.ts'
 import { listProjects, listTasks, setTaskModel } from './stores.ts'
@@ -1204,8 +1205,9 @@ function objectAtKind(params: unknown): 'expert-team' | undefined {
  */
 export { resolveFollowupClientMessageId }
 
-/** 会话来源:整理槽(`huaanwork-kb-org-`)为 `'knowledge'`,自动化运行会话(`huaanwork-auto-`)为 `'automation'`,其余为 `'advanced'`。 */
-export function turnOriginForSession(sessionId: string): 'automation' | 'knowledge' | 'advanced' {
+/** 会话来源:整理槽(`huaanwork-kb-org-`)为 `'knowledge'`,发现槽(`huaanwork-skill-discovery-`)防御性为 `'skill-discovery'`,自动化运行会话(`huaanwork-auto-`)为 `'automation'`,其余为 `'advanced'`。 */
+export function turnOriginForSession(sessionId: string): 'automation' | 'knowledge' | 'skill-discovery' | 'advanced' {
+  if (isSkillDiscoverySessionId(sessionId)) return 'skill-discovery'
   if (sessionId.startsWith(AUTO_SESSION_PREFIX)) return 'automation'
   return isKbOrganizeSessionId(sessionId) ? 'knowledge' : 'advanced'
 }
@@ -1824,9 +1826,13 @@ export function sessionCancel(ctx: SessionRuntimeContext, routeCtx: RouteContext
 
 export async function sessionList(routeCtx: RouteContext, root: string | undefined): Promise<SessionSummary[]> {
   const sessions = await listSessions(join(routeCtx.dshHome, 'sessions'))
-  // 整理槽不是用户会话:侧栏列表永不展示(与子代理日志同一层级过滤)。
+  // 整理槽与发现槽都不是用户会话:侧栏列表永不展示(与子代理日志同一层级过滤)。
   const topLevel = sessions.filter(
-    (session) => session.origin !== 'subagent' && !session.parentSession && !isKbOrganizeSessionId(session.id),
+    (session) =>
+      session.origin !== 'subagent'
+      && !session.parentSession
+      && !isKbOrganizeSessionId(session.id)
+      && !isSkillDiscoverySessionId(session.id),
   )
   return root ? topLevel.filter((session) => sessionWithinRoot(session, root)) : topLevel
 }

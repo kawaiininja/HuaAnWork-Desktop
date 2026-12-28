@@ -18,6 +18,12 @@ import {
   noteKnowledgeOrganizerError,
 } from "../huaanwork-host/knowledge/organizer-activity.ts";
 import { isKbOrganizeSessionId } from "../huaanwork-host/knowledge/session-ids.ts";
+import {
+  noteSkillDiscoveryError,
+  type SkillDiscoveryTurnActivityEvent,
+  type SkillDiscoveryTurnActivityListener,
+} from "../huaanwork-host/skill-discovery/activity.ts";
+import { isSkillDiscoverySessionId } from "../huaanwork-host/skill-discovery/session-ids.ts";
 import type { SubagentRunRegistry } from "../huaanwork-host/subagent-runs.ts";
 import type { ExpertTeamRunRegistry } from "../huaanwork-host/expert-team/runs.ts";
 import {
@@ -103,6 +109,8 @@ type Context = SystemSkillLeaseHost & {
   huaanworkSubagentRuns?: ChildRunActivity;
   /** 专家团运行 registry(hook/parent 等非用户 cancel 来源的 abort 兜底);幂等。 */
   huaanworkExpertTeamRuns?: Pick<ExpertTeamRunRegistry, "cancelBySession">;
+  /** 自动技能发现采集器活动回调(发现槽与整理槽自身除外,child 早退前转发)。 */
+  huaanworkOnTurnActivity?: SkillDiscoveryTurnActivityListener | undefined;
   on(event: string, listener: (...args: never[]) => unknown, options?: boolean | { global?: boolean; prepend?: boolean }): void;
 };
 
@@ -138,6 +146,7 @@ export function apply(ctx: Context): void {
       releaseSystemSkillLease(ctx, id, { clearGoal: true });
       // 会话删除(Host 正常退出/级联清理)同样终止团队运行;幂等,重复信号只清理一次。
       cancelExpertTeamRuns(ctx, id);
+      forwardTurnActivity(ctx, { kind: "session/disposed", sessionId: id, timestamp: Date.now() });
     }
   }) as never, { global: true });
 
@@ -151,13 +160,24 @@ export function apply(ctx: Context): void {
     (async (execution: ToolExecution, next: () => Promise<ToolResult>) => {
       const sessionId = sessionIdOfAgentRef(execution.agent);
       const child = childActivityOf(ctx, sessionId);
+      if (sessionId !== undefined) {
+        forwardTurnActivity(ctx, {
+          kind: "tool/start",
+          sessionId,
+          toolName: execution.name,
+          ...(execution.arguments !== undefined ? { arguments: execution.arguments } : {}),
+          isChild: child !== undefined,
+          timestamp: Date.now(),
+        });
+      }
       // 整理槽(规格 §8.1):工具照常执行一次,活动心跳先进观察器,UI 事件一律不广播。
       const organizer = child === undefined && isKbOrganizeSessionId(sessionId);
+      const discovery = isSkillDiscoverySessionId(sessionId);
       const tool = { name: execution.name, ...(execution.callId === undefined ? {} : { callId: execution.callId }) };
       if (child === undefined) {
         if (organizer) {
           noteKnowledgeOrganizerActivity(sessionId, "tool/start");
-        } else {
+        } else if (!discovery) {
           const roundKey = roundKeyFor(roundKeys, sessionId);
           const anchor = sessionId === undefined ? undefined : ctx.huaanworkTurnAnchors?.current(sessionId);
           emit(ctx, {
@@ -194,7 +214,7 @@ export function apply(ctx: Context): void {
         if (execution.name === "git_diff" || DIFF_AFTER.has(execution.name)) {
           noteKnowledgeOrganizerActivity(sessionId, "diff");
         }
-      } else {
+      } else if (!discovery) {
         emit(ctx, {
           event: "tool/end",
           name: execution.name,
@@ -218,8 +238,18 @@ export function apply(ctx: Context): void {
   // 压缩收尾信号：compaction/end 只写会话日志，不经 llm/stream。无 error 才算压缩完成，失败不提示。
   ctx.on("session/event", ((session: { id?: string } | undefined, event: { type?: string; data?: unknown } | undefined) => {
     const sessionId = typeof session?.id === "string" && session.id ? session.id : undefined;
+    const child = childActivityOf(ctx, sessionId);
+    // turn/end 必须在已知 child 的提前 return 之前转发给采集观察器。
+    if (event?.type === "turn/end" && sessionId !== undefined) {
+      const reasonKind = typeof objectValue(objectValue(event.data).reason).kind === "string"
+        ? (objectValue(objectValue(event.data).reason).kind as string)
+        : undefined;
+      forwardTurnActivity(ctx, { kind: "turn/end", sessionId, reasonKind, isChild: child !== undefined, timestamp: Date.now() });
+    }
     // 已知 child 的目标/压缩事件不进父消息流:run 投影不消费它们,父会话也不该被改写。
-    if (childActivityOf(ctx, sessionId) !== undefined) return;
+    if (child !== undefined) return;
+    // 发现槽不广播 compaction/done 等会话流事件,也不持有租约或团队运行。
+    if (isSkillDiscoverySessionId(sessionId)) return;
     const scope = sessionId === undefined ? {} : { sessionId };
     if (event?.type === "step/start") {
       const seq = (event as { seq?: number } | undefined)?.seq;
@@ -293,6 +323,7 @@ export function apply(ctx: Context): void {
     }
     // 整理槽的正常收尾由整理执行器自己结算,不向用户对话流广播 session/end。
     if (isKbOrganizeSessionId(sessionId)) return;
+    if (isSkillDiscoverySessionId(sessionId)) return;
     // 正常完成轮次的轮间 idle:仅 goal.phase === 'active' 的会话保留系统技能租约。
     if (sessionId !== undefined) releaseSystemSkillLeaseOnIdle(ctx, sessionId);
     emit(ctx, { event: "session/end", ok: true, ...(sessionId === undefined ? {} : { sessionId }) });
@@ -301,9 +332,23 @@ export function apply(ctx: Context): void {
   ctx.on("agent/error", ((payload: { error?: unknown; agent?: AgentRef }) => {
     const sessionId = sessionIdOfAgentRef(payload.agent);
     const child = childActivityOf(ctx, sessionId);
+    if (sessionId !== undefined) {
+      forwardTurnActivity(ctx, {
+        kind: "agent/error",
+        sessionId,
+        message: childErrorMessage(payload?.error),
+        isChild: child !== undefined,
+        timestamp: Date.now(),
+      });
+    }
     if (child !== undefined) {
       // 子代理错误只留清理过的一行文案;终态由权威 result/end 决定,不在此结束回合。
       child.runs.noteChildError(child.childId, childErrorMessage(payload?.error));
+      return;
+    }
+    // 发现槽:错误只交给当前批次 observer(含 abort 形状),不广播 session/end,不动租约/团队。
+    if (isSkillDiscoverySessionId(sessionId)) {
+      noteSkillDiscoveryError(sessionId, errorMessage(payload?.error));
       return;
     }
     // 整理槽:错误只交给当前批次 observer(含 abort 形状,由 organizer 判定是否只是取消),
@@ -347,6 +392,7 @@ async function* mapTokens(
   const roundKey = roundKeyFor(roundKeys, sessionId);
   const roundField = roundKey === undefined ? {} : { roundKey };
   const organizer = isKbOrganizeSessionId(sessionId);
+  const discovery = isSkillDiscoverySessionId(sessionId);
   const child = purpose === undefined ? childActivityOf(ctx, sessionId) : undefined;
   for await (const chunk of stream) {
     if (purpose === undefined) {
@@ -364,6 +410,8 @@ async function* mapTokens(
         ) {
           noteKnowledgeOrganizerActivity(sessionId, "reasoning");
         }
+      } else if (discovery) {
+        // 发现槽:模型流完整消费并原样 yield,不广播 token / reasoning。
       } else if (child === undefined) {
         if (chunk?.type === "text-delta" && typeof chunk.text === "string" && chunk.text.length > 0) {
           emit(ctx, { event: "token", text: chunk.text, ...(sessionId === undefined ? {} : { sessionId }), ...roundField });
@@ -408,6 +456,22 @@ function childActivityOf(
   const runs = ctx.huaanworkSubagentRuns;
   if (runs === undefined || !runs.ownsChild(sessionId)) return undefined;
   return { runs, childId: sessionId };
+}
+
+/**
+ * 把普通会话 / 已知子会话的回合活动旁路转发给自动技能发现采集器。
+ * 发现槽与整理槽自身绝不转发;观察器异常静默吞掉,绝不中断主会话或子代理事件流。
+ */
+function forwardTurnActivity(
+  ctx: Context,
+  event: SkillDiscoveryTurnActivityEvent,
+): void {
+  if (isSkillDiscoverySessionId(event.sessionId) || isKbOrganizeSessionId(event.sessionId)) return;
+  try {
+    ctx.huaanworkOnTurnActivity?.(event);
+  } catch {
+    // 观察旁路异常不得中断主会话或子代理事件流。
+  }
 }
 
 /**

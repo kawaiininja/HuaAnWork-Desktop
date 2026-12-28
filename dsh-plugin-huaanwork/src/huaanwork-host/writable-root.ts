@@ -4,10 +4,15 @@ import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { isKbOrganizeSessionId, kbIdFromOrganizeSessionId } from './knowledge/session-ids.ts'
 import { sessionIdFor } from './session-id.ts'
 import {
+  SKILL_DISCOVERY_SESSION_ID,
+  isSkillDiscoverySessionId,
+} from './skill-discovery/session-ids.ts'
+import {
   neutralAutomationRootPath,
   neutralAutomationsBaseDir,
   neutralKnowledgeWikiRootPath,
   neutralSessionRootPath,
+  neutralSkillDiscoveryRootPath,
   neutralWorkspaceRoot,
   neutralWorkspaceRootPath,
 } from './workspace-state.ts'
@@ -82,6 +87,16 @@ export function writableRootForSession(input: {
       throw new Error(`knowledge-organize-root-unregistered: ${sessionId}`)
     }
     return resolve(neutralKnowledgeWikiRootPath(profileDir, kbId))
+  }
+
+  // 自动技能发现单槽:只认固定槽 ID 且中立根目录已就绪;非法后缀或未就绪一律 fail closed,
+  // 绝不回落任务绑定、项目根或共享 <profile>/workspace。
+  if (isSkillDiscoverySessionId(sessionId)) {
+    const discoveryRoot = resolve(neutralSkillDiscoveryRootPath(profileDir))
+    if (sessionId !== SKILL_DISCOVERY_SESSION_ID || !existsSync(discoveryRoot) || !statSync(discoveryRoot).isDirectory()) {
+      throw new Error(`skill-discovery-root-unregistered: ${sessionId}`)
+    }
+    return discoveryRoot
   }
 
   const boundTask = tasks.find((task) => task.sessionId === sessionId)

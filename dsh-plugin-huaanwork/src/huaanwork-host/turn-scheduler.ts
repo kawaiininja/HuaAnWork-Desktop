@@ -57,8 +57,13 @@ export type AdmitKbOrganizeResult =
   | { kind: 'start'; root: string }
   | { kind: 'skip'; reason: 'root-busy' | 'cap-full' | 'kb-busy' | 'queue-non-empty' }
 
+/** 发现槽准入:全局最多一个 `skill-discovery` 写者,向用户队列与整理槽礼让。 */
+export type AdmitSkillDiscoveryResult =
+  | { kind: 'start'; root: string }
+  | { kind: 'skip'; reason: 'queue-non-empty' | 'root-busy' | 'discovery-busy' | 'kb-busy' | 'cap-full' }
+
 type RootWriter = {
-  kind: 'user' | 'agent-automation' | 'script-automation' | 'kb-organize'
+  kind: 'user' | 'agent-automation' | 'script-automation' | 'kb-organize' | 'skill-discovery'
   sessionId: string
   runId?: string
   /** 自动化写者的来源任务 id;用户写者没有。供删除前的活跃快照覆盖 admit→enqueue 窗口。 */
@@ -103,6 +108,16 @@ export type TurnScheduler = {
     /** 用户回合因全局名额满而抢占时调用,整理侧据此停止当前组织回合。 */
     onPreempt: () => void
   }): AdmitKbOrganizeResult
+  /**
+   * 自动技能发现单槽准入:全局最多一个 `skill-discovery` 写者,可写根独占。
+   * 用户队列非空或已有 `kb-organize` 时礼让;`admitKbOrganize` 不主动抢占发现槽(C6-M3)。
+   */
+  admitSkillDiscovery(input: {
+    sessionId: string
+    root: string
+    /** 用户回合因全局名额满而优先抢占发现槽时调用。 */
+    onPreempt: () => void
+  }): AdmitSkillDiscoveryResult
   admitAutomation(input: {
     automationId: string
     sessionId: string
@@ -173,6 +188,14 @@ export function createTurnScheduler(options: {
     return undefined
   }
 
+  /** 当前活跃的发现写者;全局单槽,不存在时返回 undefined。 */
+  function activeSkillDiscovery(): { root: string; writer: RootWriter } | undefined {
+    for (const [root, writer] of rootWriters) {
+      if (writer.kind === 'skill-discovery') return { root, writer }
+    }
+    return undefined
+  }
+
   /** 入队一条用户消息;`enqueuedAt` 取当前时刻,出队按它排先后。 */
   function enqueueUser(input: {
     sessionId: string
@@ -218,13 +241,13 @@ export function createTurnScheduler(options: {
       // 只有“用户自己的根空闲、但全局名额满”才是被整理写者挡住的理由;同根忙碌只排队,
       // 不无谓取消整理(规格 §8.2(3))。
       if (!rootWriters.has(root) && activeTurns >= options.maxConcurrentTurns()) {
-        const organizer = activeKbOrganize()
-        if (organizer !== undefined) {
-          // 已接受的窗口:整理写者在这里移出 rootWriters,但旧 agent 的 dispose 还没完成;
-          // 随后 drainQueue 可以把与它同根的用户回合准入,不另加根锁(inFlightOrganizeByKb
-          // 只串行整理槽的 create/delete,不挡用户回合)。
-          organizer.writer.onPreempt?.()
-          rootWriters.delete(organizer.root)
+        // 抢占优先级:发现槽先于整理槽(activeSkillDiscovery() ?? activeKbOrganize())。
+        const preemptTarget = activeSkillDiscovery() ?? activeKbOrganize()
+        if (preemptTarget !== undefined) {
+          // 已接受的窗口:写者在这里移出 rootWriters,但旧 agent 的 dispose 还没完成;
+          // 随后 drainQueue 可以把与它同根的用户回合准入(整理槽另有 inFlightOrganizeByKb 串行)。
+          preemptTarget.writer.onPreempt?.()
+          rootWriters.delete(preemptTarget.root)
           activeTurns -= 1
           preempted = true
         }
@@ -259,6 +282,22 @@ export function createTurnScheduler(options: {
         kind: 'kb-organize',
         sessionId: input.sessionId,
         kbId: input.kbId,
+        onPreempt: input.onPreempt,
+      })
+      activeTurns += 1
+      return { kind: 'start', root }
+    },
+
+    admitSkillDiscovery(input) {
+      const root = resolvePath(input.root)
+      if (queue.length > 0) return { kind: 'skip', reason: 'queue-non-empty' }
+      if (rootWriters.has(root)) return { kind: 'skip', reason: 'root-busy' }
+      if (activeSkillDiscovery() !== undefined) return { kind: 'skip', reason: 'discovery-busy' }
+      if (activeKbOrganize() !== undefined) return { kind: 'skip', reason: 'kb-busy' }
+      if (activeTurns >= options.maxConcurrentTurns()) return { kind: 'skip', reason: 'cap-full' }
+      rootWriters.set(root, {
+        kind: 'skill-discovery',
+        sessionId: input.sessionId,
         onPreempt: input.onPreempt,
       })
       activeTurns += 1
@@ -377,8 +416,8 @@ export function createTurnScheduler(options: {
 
     soleCapWriterSessionId() {
       const sessionIds = [...rootWriters.values()]
-        // 整理写者占名额但不是“唯一能力写者”:它不能让能力槽被当成唯一用户回合。
-        .filter((writer) => countsTowardCap(writer.kind) && writer.kind !== 'kb-organize')
+        // 整理写者与发现写者占名额但不是“唯一能力写者”:它们不能让能力槽被当成唯一用户回合。
+        .filter((writer) => countsTowardCap(writer.kind) && writer.kind !== 'kb-organize' && writer.kind !== 'skill-discovery')
         .map((writer) => writer.sessionId)
       return sessionIds.length === 1 ? sessionIds[0] : undefined
     },
