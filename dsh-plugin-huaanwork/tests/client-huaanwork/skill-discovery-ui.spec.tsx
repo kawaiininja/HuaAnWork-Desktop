@@ -76,6 +76,7 @@ const WINDOWS_POINT_4 = "点击「暂不开启」不影响应用内主会话与�
 const CLEAR_CONFIRM_COPY =
   "清空后不会保存任何技能，也不会永久屏蔽这些操作模式；若后续再次高频重复，仍可能重新生成建议。";
 const DEFAULT_DISABLED_GUIDE = "为保障安全，新沉淀技能默认未启用，确认后可一键开启";
+const CONFIRMED_ACK_UIPI_COPY = "管理员提权窗口受 UIPI 限制自动跳过（普通权限即可运行，不弹 UAC）。";
 
 type MockBackend = {
   settings: Record<string, unknown>;
@@ -276,6 +277,13 @@ function buttonWithText(scope: ParentNode, text: string): HTMLButtonElement {
 function findButtonWithText(scope: ParentNode, text: string): HTMLButtonElement | undefined {
   return Array.from(scope.querySelectorAll<HTMLButtonElement>("button")).find(
     (button) => normalize(button.textContent ?? "") === text,
+  );
+}
+
+/** Settings「已确认披露后」专属 UIPI 提示行（精确整行匹配，避免与披露卡正文中的 UIPI 字样混淆）。 */
+function confirmedAckUipiNote(scope: ParentNode): HTMLElement | undefined {
+  return Array.from(scope.querySelectorAll<HTMLElement>(".skill-discovery-os-box p.hint")).find(
+    (el) => normalize(el.textContent ?? "") === CONFIRMED_ACK_UIPI_COPY,
   );
 }
 
@@ -1015,6 +1023,78 @@ describe("SkillsView 自动技能发现双入口与披露", () => {
     expect(container.textContent).not.toContain("state.json 解析失败");
   });
 
+  it("stateCorrupt alert and 重置过滤状态 reappear when list returns the exact same stateCorrupt after a clean reset", async () => {
+    const CORRUPT = "state.json 解析失败：Unexpected end of JSON input";
+    let currentCorrupt: string | undefined = CORRUPT;
+    backend.suggestions.items = [];
+    backend.listResponse = () => {
+      const base = structuredClone(backend.suggestions);
+      delete base.stateCorrupt;
+      return currentCorrupt ? { ...base, stateCorrupt: currentCorrupt } : base;
+    };
+    backend.onResetFilters = () => {
+      // 与宿主一致：resetFilters 成功会写入干净 state.json，下一次 list 的 stateCorrupt 清除。
+      currentCorrupt = undefined;
+      return { ok: true, recoveredFromCorrupt: true };
+    };
+
+    const { container } = await renderElement(<SkillsView initialTab="mine" />);
+    await flush(5);
+
+    expect(queryByRole(container, "alert")?.textContent).toContain(CORRUPT);
+    expect(buttonWithText(container, "重置过滤状态").disabled).toBe(false);
+
+    // 第一次重置成功：list 恢复干净，告警与重置按钮消失。
+    await clickExactText(container, "重置过滤状态");
+    expect(methodCalls("skillSuggestion.resetFilters")).toHaveLength(1);
+    expect(queryByRole(container, "alert")).toBeNull();
+    expect(findButtonWithText(container, "重置过滤状态")).toBeUndefined();
+    expect(container.textContent).not.toContain(CORRUPT);
+
+    // 同一 SkillsView 挂载实例内（仅切内部页签触发重新拉取 list，不卸载组件），出现完全相同的 stateCorrupt。
+    currentCorrupt = CORRUPT;
+    await click(skillsFilterTab(container, "技能中心"));
+    await click(skillsFilterTab(container, "我的技能"));
+    await flush(5);
+
+    const alertAgain = queryByRole(container, "alert");
+    expect(alertAgain).not.toBeNull();
+    expect(alertAgain!.textContent).toContain(CORRUPT);
+    expect(buttonWithText(container, "重置过滤状态").disabled).toBe(false);
+  });
+
+  it("authoritative suggestions prop re-shows identical recurring stateCorrupt in the same SkillsView mount", async () => {
+    const CORRUPT = "state.json schemaVersion 必须为 1";
+    const base: SkillSuggestionListResult = {
+      ...structuredClone(backend.suggestions),
+      items: [],
+      stateCorrupt: CORRUPT,
+    };
+    const onRefreshSuggestions = vi.fn(async () => undefined);
+    const { container, rerender } = await renderElement(
+      <SkillsView initialTab="mine" suggestions={base} onRefreshSuggestions={onRefreshSuggestions} />,
+    );
+    await flush(4);
+    expect(queryByRole(container, "alert")?.textContent).toContain(CORRUPT);
+
+    await clickExactText(container, "重置过滤状态");
+    expect(methodCalls("skillSuggestion.resetFilters")).toHaveLength(1);
+    expect(onRefreshSuggestions).toHaveBeenCalled();
+
+    const clean: SkillSuggestionListResult = { ...base, suppressedCount: 0 };
+    delete clean.stateCorrupt;
+    await rerender(<SkillsView initialTab="mine" suggestions={clean} onRefreshSuggestions={onRefreshSuggestions} />);
+    expect(queryByRole(container, "alert")).toBeNull();
+    expect(findButtonWithText(container, "重置过滤状态")).toBeUndefined();
+
+    const recurring: SkillSuggestionListResult = { ...clean, stateCorrupt: CORRUPT };
+    await rerender(<SkillsView initialTab="mine" suggestions={recurring} onRefreshSuggestions={onRefreshSuggestions} />);
+    const alertAgain = queryByRole(container, "alert");
+    expect(alertAgain).not.toBeNull();
+    expect(alertAgain!.textContent).toContain(CORRUPT);
+    expect(buttonWithText(container, "重置过滤状态").disabled).toBe(false);
+  });
+
   it("一键清空 opens confirmation with exact frozen copy and only calls clearPending after explicit confirm", async () => {
     backend.suggestions.items = [
       makeSuggestion(),
@@ -1127,10 +1207,56 @@ describe("Settings → 权限 自动技能发现契约", () => {
     expect(skillSuggestionCheckbox(view).checked).toBe(true);
     expect(buttonWithText(view, "开启系统级监测")).toBeDefined();
     expect(findButtonWithText(view, "暂不开启")).toBeDefined();
-    // 未确认披露时不得展示“确认后 UIPI 跳过”已完成态。
+    // 未确认披露时不得展示“确认后 UIPI 跳过”已完成态（data-os-observer-state 来自 list，故同时断言真实 UIPI 节点与入口）。
     expect(view.querySelector<HTMLElement>("[data-os-observer-state]")?.getAttribute("data-os-observer-state")).toBe(
       "disclosure-required",
     );
+    expect(confirmedAckUipiNote(view)).toBeUndefined();
+    expect(buttonWithText(view, "开启系统级监测").disabled).toBe(false);
+  });
+
+  it("os_observer_disclosure_acked === true gates the confirmed-ack UIPI note in non-active OS states (missing/false hidden, true shown) and keeps 开启系统级监测 available", async () => {
+    const osBoxOf = (view: ParentNode): HTMLElement => {
+      const el = view.querySelector<HTMLElement>(".skill-discovery-os-box[data-os-observer-state]");
+      if (!el) throw new Error("missing .skill-discovery-os-box");
+      return el;
+    };
+
+    // 非 active 状态（disabled / degraded）避开 `osDisclosureAcked || state === "active"` 右值分支干扰。
+    for (const state of ["disabled", "degraded"] as const) {
+      // 缺字段：按 === true 回显未确认（false），不渲染确认后 UIPI 提示行。
+      delete backend.settings.os_observer_disclosure_acked;
+      backend.suggestions.osObserverStatus = { platform: "win32", state };
+      const missingView = await mountSettingsAt("permissions");
+      expect(osBoxOf(missingView).getAttribute("data-os-observer-state")).toBe(state);
+      expect(confirmedAckUipiNote(missingView)).toBeUndefined();
+      expect(osBoxOf(missingView).textContent).not.toContain("UIPI");
+
+      // 显式 false：同样不渲染确认后 UIPI 提示行。
+      backend.settings.os_observer_disclosure_acked = false;
+      const falseView = await mountSettingsAt("permissions");
+      expect(osBoxOf(falseView).getAttribute("data-os-observer-state")).toBe(state);
+      expect(confirmedAckUipiNote(falseView)).toBeUndefined();
+      expect(osBoxOf(falseView).textContent).not.toContain("UIPI");
+
+      // 显式 true：仅凭 osDisclosureAcked（非 active）即渲染确认后 UIPI 提示行。
+      backend.settings.os_observer_disclosure_acked = true;
+      const trueView = await mountSettingsAt("permissions");
+      expect(osBoxOf(trueView).getAttribute("data-os-observer-state")).toBe(state);
+      expect(confirmedAckUipiNote(trueView)).toBeDefined();
+      expect(osBoxOf(trueView).textContent).toContain(CONFIRMED_ACK_UIPI_COPY);
+    }
+
+    // 未确认（缺字段 / 显式 false）时披露态「开启系统级监测」入口仍在且可点击。
+    for (const acked of [undefined, false] as const) {
+      if (acked === undefined) delete backend.settings.os_observer_disclosure_acked;
+      else backend.settings.os_observer_disclosure_acked = acked;
+      backend.suggestions.osObserverStatus = { platform: "win32", state: "disclosure-required" };
+      const view = await mountSettingsAt("permissions");
+      expect(osBoxOf(view).getAttribute("data-os-observer-state")).toBe("disclosure-required");
+      expect(confirmedAckUipiNote(view)).toBeUndefined();
+      expect(buttonWithText(view, "开启系统级监测").disabled).toBe(false);
+    }
   });
 
   it("shows 自动发现可复用技能 toggle calling settings.set, suppressed count reset, OS status actions and sensitive-app/privacy copy", async () => {

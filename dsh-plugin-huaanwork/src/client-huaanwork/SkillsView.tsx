@@ -148,7 +148,6 @@ export default function SkillsView({
   const [conflictIds, setConflictIds] = useState<ReadonlySet<string>>(new Set());
   const [editingSuggestion, setEditingSuggestion] = useState<{ item: SkillSuggestionItem; focusName?: boolean } | null>(null);
   const [disclosureCollapsed, setDisclosureCollapsed] = useState(false);
-  const [clearedCorrupt, setClearedCorrupt] = useState<string | null>(null);
   const [osActionBusy, setOsActionBusy] = useState(false);
   const [osGuideNote, setOsGuideNote] = useState("");
   const [discoveryToggleBusy, setDiscoveryToggleBusy] = useState(false);
@@ -164,7 +163,6 @@ export default function SkillsView({
   const suggestionSuppressedCount = overlay.suppressedCount ?? baseSuggestions?.suppressedCount ?? 0;
   const osStatus = overlay.osObserverStatus ?? baseSuggestions?.osObserverStatus;
   const rawStateCorrupt = baseSuggestions?.stateCorrupt;
-  const effectiveStateCorrupt = rawStateCorrupt && rawStateCorrupt !== clearedCorrupt ? rawStateCorrupt : undefined;
   const suggestionItems = (Array.isArray(baseSuggestions?.items) ? baseSuggestions.items : []).filter(
     (item) => item && typeof item.suggestionId === "string" && !removedIds.has(item.suggestionId),
   );
@@ -486,7 +484,6 @@ export default function SkillsView({
 
   const handleResetFilters = async () => {
     if (filterResetBusy) return;
-    const corruptAtStart = rawStateCorrupt;
     setFilterResetBusy(true);
     try {
       const result = await rpcCall<SkillSuggestionResetFiltersResult>("skillSuggestion.resetFilters", {});
@@ -494,7 +491,6 @@ export default function SkillsView({
         setMineError("重置过滤状态失败，请稍后重试");
         return;
       }
-      if (corruptAtStart) setClearedCorrupt(corruptAtStart);
       applySuggestionPatch({ suppressedCount: 0 });
       await refreshSuggestions();
     } catch (cause) {
@@ -743,9 +739,9 @@ export default function SkillsView({
       ) : null}
       {tab === "mine" ? (
         <div className="skill-discovery-mine-top">
-          {effectiveStateCorrupt ? (
+          {rawStateCorrupt ? (
             <div className="banner warn skill-discovery-corrupt" role="alert">
-              <span>技能发现过滤状态异常：{effectiveStateCorrupt}</span>
+              <span>技能发现过滤状态异常：{rawStateCorrupt}</span>
               <button
                 type="button"
                 className="filter-tab"
