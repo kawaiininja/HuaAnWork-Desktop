@@ -194,13 +194,18 @@ export const FORBIDDEN_UNPACKED_RUNTIME_ENTRIES = [
   'node_modules/yaml/dist/index.js',
 ] as const
 
-/** Prebuilt Node-API modules required when the Windows package skips native source rebuilds. */
+/**
+ * Prebuilt Node-API modules required when the Windows package skips native source rebuilds.
+ * 名字沿用 node-pty 时代的历史命名,实际覆盖 Windows 免编译原生产物全集:ripgrep、node-pty
+ * 与 OS 观察器的 uiohook-napi。少了 uiohook 预编译产物,装机后整条 OS 观察通道会在运行时才失效。
+ */
 export const REQUIRED_WINDOWS_X64_NODE_PTY_ENTRIES = [
   'node_modules/@vscode/ripgrep-win32-x64/bin/rg.exe',
   'node_modules/node-pty/prebuilds/win32-x64/conpty.node',
   'node_modules/node-pty/prebuilds/win32-x64/conpty_console_list.node',
   'node_modules/node-pty/prebuilds/win32-x64/conpty/OpenConsole.exe',
   'node_modules/node-pty/prebuilds/win32-x64/conpty/conpty.dll',
+  'node_modules/uiohook-napi/prebuilds/win32-x64/uiohook-napi.node',
 ] as const
 
 /** ABI-pinned fs-ext bindings selected by non-universal macOS and Linux packages. */
@@ -219,6 +224,16 @@ export const REQUIRED_POSIX_FS_EXT_ENTRIES = {
 export const REQUIRED_MACOS_UNIVERSAL_ENTRIES = [
   ...MACOS_UNIVERSAL_NATIVE_ENTRIES.map(entry => entry.path),
 ] as const
+
+/**
+ * uiohook-napi bindings selected by single-architecture macOS packages.
+ * universal 清单只在 `arch === 4` 生效,而 `package:dir` 与 PR CI 的
+ * `DSH_MAC_SMOKE_ARCH=arm64` 走单架构分支,漏查会让缺产物的包一路通过到装机。
+ */
+export const REQUIRED_MACOS_SINGLE_ARCH_UIOHOOK_ENTRIES = {
+  x64: 'node_modules/uiohook-napi/prebuilds/darwin-x64/uiohook-napi.node',
+  arm64: 'node_modules/uiohook-napi/prebuilds/darwin-arm64/uiohook-napi.node',
+} as const
 
 /** Minimal raw ASAR header surface returned by @electron/asar. */
 export interface RawAsarHeader {
@@ -812,6 +827,13 @@ export function verifyPackagedRuntime(
         ? REQUIRED_POSIX_FS_EXT_ENTRIES[context.electronPlatformName].arm64
         : undefined
     : undefined
+  const darwinUiohookEntry = context.electronPlatformName === 'darwin'
+    ? context.arch === 1
+      ? REQUIRED_MACOS_SINGLE_ARCH_UIOHOOK_ENTRIES.x64
+      : context.arch === 3
+        ? REQUIRED_MACOS_SINGLE_ARCH_UIOHOOK_ENTRIES.arm64
+        : undefined
+    : undefined
   const requiredPhysicalEntries = context.electronPlatformName === 'win32'
     ? [
         ...desktopPhysicalEntries,
@@ -819,9 +841,11 @@ export function verifyPackagedRuntime(
       ]
     : context.electronPlatformName === 'darwin' && context.arch === 4
       ? [...desktopPhysicalEntries, ...REQUIRED_MACOS_UNIVERSAL_ENTRIES]
-      : posixFsExtEntry === undefined
-        ? desktopPhysicalEntries
-        : [...desktopPhysicalEntries, posixFsExtEntry]
+      : [
+          ...desktopPhysicalEntries,
+          ...(posixFsExtEntry === undefined ? [] : [posixFsExtEntry]),
+          ...(darwinUiohookEntry === undefined ? [] : [darwinUiohookEntry]),
+        ]
   const runtimeRoot = hasAsar ? resolvePackagedUnpackedRoot(context) : resolvePackagedApplicationRoot(context)
   const requiredEntries = hasAsar
     ? requiredPhysicalEntries
@@ -836,12 +860,14 @@ export function verifyPackagedRuntime(
       `dsh-plugin-desktop: packaged runtime at ${runtimeRoot} is missing required physical entries: ${missing.join(', ')}`,
     )
   }
-  if (context.electronPlatformName === 'darwin' && context.arch === 4) {
+  // 单架构包同样禁止 `build/Release` 主机产物遮蔽 prebuilds:prepare-uiohook-native 只写
+  // prebuilds/,装机后 require 落到 build/Release 会绕过补丁与 ABI 校验。
+  if (context.electronPlatformName === 'darwin') {
     const forbidden = FORBIDDEN_MACOS_UNIVERSAL_ENTRIES
       .filter(entry => exists(join(runtimeRoot, entry)))
     if (forbidden.length > 0) {
       throw new Error(
-        `dsh-plugin-desktop: universal macOS runtime at ${runtimeRoot} contains host-architecture build output: ${forbidden.join(', ')}`,
+        `dsh-plugin-desktop: macOS runtime at ${runtimeRoot} contains host-architecture build output: ${forbidden.join(', ')}`,
       )
     }
   }
