@@ -954,6 +954,7 @@ describe('published package surface', () => {
       'skills/**',
       '!node_modules/node-pty/build/**',
       '!node_modules/fs-ext/build/**',
+      '!node_modules/uiohook-napi/build/**',
       '!**/node_modules/@napi-rs/canvas/**',
       '!**/node_modules/@napi-rs/canvas-*/**',
     ])
@@ -1017,9 +1018,11 @@ describe('published package surface', () => {
     expect(manifest.scripts?.build).toContain('node scripts/generate-mac-app-icon.mjs')
     expect(manifest.scripts?.build).toContain('node scripts/gen-windows-ico.mjs')
     expect(manifest.scripts?.['prepare:electron-native']).toBe('node scripts/prepare-fs-ext.ts')
+    expect(manifest.scripts?.['prepare:os-observer-native']).toBe('node scripts/prepare-uiohook-native.ts')
     expect(manifest.scripts?.dev).toContain('yarn run prepare:electron-native')
+    expect(manifest.scripts?.dev).toContain('yarn run prepare:os-observer-native')
     expect(manifest.scripts?.['package:dir'])
-      .toBe('yarn run build && yarn run prepare:electron-native && node scripts/package-dir.mjs')
+      .toBe('yarn run build && yarn run prepare:electron-native && yarn run prepare:os-observer-native && node scripts/package-dir.mjs')
     expect(packageDir).toContain("CSC_IDENTITY_AUTO_DISCOVERY: 'false'")
     expect(packageDir).toContain("'--config.forceCodeSigning=false'")
     expect(packageDir).toContain("'--config.mac.identity=null'")
@@ -1098,6 +1101,7 @@ describe('published package surface', () => {
     expect(manifest.build?.mac?.x64ArchFiles).toContain('uiohook-napi/prebuilds/darwin-*')
     expect(manifest.build?.files).toContain('!node_modules/node-pty/build/**')
     expect(manifest.build?.files).toContain('!node_modules/fs-ext/build/**')
+    expect(manifest.build?.files).toContain('!node_modules/uiohook-napi/build/**')
     expect(manifest.devDependencies?.['@electron/asar']).toBe('3.4.1')
     expect(manifest.devDependencies?.['@electron/fuses']).toBe('1.8.0')
     expect(manifest.devDependencies?.['builder-util']).toBe('26.15.3')

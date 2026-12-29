@@ -31,6 +31,10 @@ export type ForegroundWindowProbeOptions = {
 // 确保对更高完整性级别（管理员提权）进程稳定返回 NULL / ERROR_ACCESS_DENIED，触发静默跳过。
 const PROCESS_QUERY_INFORMATION = 0x0400
 const K_CF_STRING_ENCODING_UTF8 = 0x08000100
+// kAXErrorCannotComplete: AX server cold-start returns this until WindowServer state is warmed.
+const K_AX_ERROR_CANNOT_COMPLETE = -25204
+const K_CG_WINDOW_LIST_OPTION_ON_SCREEN_ONLY = 1
+const K_CG_NULL_WINDOW_ID = 0
 
 const defaultLoadLibrary: LoadForegroundLibrary = (name) => {
   const koffi = createRequire(import.meta.url)('koffi') as typeof import('koffi').default
@@ -120,10 +124,38 @@ function createDarwinProbe(loadLibrary: LoadForegroundLibrary): ForegroundWindow
   let attrFocusedWindow: unknown = cfStringCreate(null, 'AXFocusedWindow', K_CF_STRING_ENCODING_UTF8)
   let attrTitle: unknown = cfStringCreate(null, 'AXTitle', K_CF_STRING_ENCODING_UTF8)
   let disposed = false
+  let warmUpDone = false
+  let cgWindowListCopyWindowInfo: ((option: number, relativeToWindow: number) => unknown) | undefined
 
   const safeRelease = (ref: unknown): void => {
     if (!ref) return
     try { cfRelease(ref) } catch { /* 单个句柄释放异常不能阻塞其余句柄释放 */ }
+  }
+
+  // 冷启动预热：进程内首次 AXFocusedApplication 返回 -25204 时调用一次 CGWindowListCopyWindowInfo，
+  // 唤醒 WindowServer/AX 会话状态后立即 CFRelease 返回的 CFArray，再重试一次 AX 查询。
+  // 不在 worker 外部靠运气调用；预热与重试全程在 query 的 try/catch 与句柄 finally 释放内完成。
+  const warmUpWindowServer = (): void => {
+    if (warmUpDone) return
+    warmUpDone = true
+    let listRef: unknown = null
+    try {
+      const existing = cgWindowListCopyWindowInfo
+      const copyWindowInfo = existing ?? (() => {
+        const cg = loadLibrary('/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics')
+        const fn = cg.func('void *CGWindowListCopyWindowInfo(uint32, uint32)') as (
+          option: number,
+          relativeToWindow: number,
+        ) => unknown
+        cgWindowListCopyWindowInfo = fn
+        return fn
+      })()
+      listRef = copyWindowInfo(K_CG_WINDOW_LIST_OPTION_ON_SCREEN_ONLY, K_CG_NULL_WINDOW_ID)
+    } catch {
+      // 预热为尽力而为：失败仍走重试与 unavailable 降级，绝不抛出。
+    } finally {
+      safeRelease(listRef)
+    }
   }
 
   const readCfString = (ref: unknown): string => {
@@ -141,7 +173,13 @@ function createDarwinProbe(loadLibrary: LoadForegroundLibrary): ForegroundWindow
       }
       try {
         const appOut: unknown[] = [null]
-        if (axCopyAttributeValue(systemWide, attrFocusedApp, appOut) !== 0 || !appOut[0]) {
+        let focusedAppStatus = axCopyAttributeValue(systemWide, attrFocusedApp, appOut) as number
+        if (focusedAppStatus === K_AX_ERROR_CANNOT_COMPLETE && !warmUpDone) {
+          warmUpWindowServer()
+          appOut[0] = null
+          focusedAppStatus = axCopyAttributeValue(systemWide, attrFocusedApp, appOut) as number
+        }
+        if (focusedAppStatus !== 0 || !appOut[0]) {
           return { kind: 'unavailable' }
         }
         const appRef = appOut[0]

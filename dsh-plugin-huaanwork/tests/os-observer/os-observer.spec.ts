@@ -61,11 +61,23 @@ function makeBatch(label = 'batch'): OsActivityBatch {
 
 class FakeWorker implements OsWorkerProcess {
   readonly posted: WorkerInboundMessage[] = []
-  readonly kill = vi.fn((): boolean => true)
+  readonly kill: ReturnType<typeof vi.fn<() => boolean>>
   private readonly messageListeners = new Set<(msg: WorkerOutboundMessage) => void>()
   private readonly exitListeners = new Set<(code: number) => void>()
+  private readonly autoReady: boolean
 
-  constructor(private readonly onPost?: (msg: WorkerInboundMessage, self: FakeWorker) => void) {}
+  constructor(
+    private readonly onPost?: (msg: WorkerInboundMessage, self: FakeWorker) => void,
+    options: { autoReady?: boolean } = {},
+  ) {
+    this.autoReady = options.autoReady ?? true
+    // Like a real utilityProcess SIGKILL, default kill() triggers an OS exit event.
+    // Tests simulating an unkillable/wedged process override kill.mockImplementation.
+    this.kill = vi.fn((): boolean => {
+      this.emitExit(137)
+      return true
+    })
+  }
 
   on(
     event: 'message' | 'exit',
@@ -83,6 +95,9 @@ class FakeWorker implements OsWorkerProcess {
   postMessage(msg: WorkerInboundMessage): void {
     this.posted.push(msg)
     this.onPost?.(msg, this)
+    if (this.autoReady && msg.type === 'start' && this.exitListeners.size > 0) {
+      this.emitMessage({ type: 'ready' })
+    }
   }
 
   emitMessage(msg: WorkerOutboundMessage): void {
@@ -821,6 +836,209 @@ describe('os-observer foreground-window FFI probes with injected platform stubs'
     failLoad.dispose()
   })
 
+  function createDarwinColdStartFixture() {
+    const handleKinds = new Map<object, string>()
+    const strings = new Map<object, string>()
+    const typeIds = new Map<object, number>()
+    let nextId = 0
+    const newHandle = (kind: string, text?: string): object => {
+      const handle = { id: ++nextId, kind }
+      handleKinds.set(handle, kind)
+      if (text !== undefined) strings.set(handle, text)
+      return handle
+    }
+
+    const appRef = newHandle('app')
+    const appTitleRef = newHandle('appTitle', '文本编辑')
+    const winRef = newHandle('win')
+    const titleRef = newHandle('title', 't13a-冷启动.txt')
+    typeIds.set(appTitleRef, 77)
+    typeIds.set(titleRef, 77)
+
+    const state = {
+      focusedAppStatuses: [-25204, 0] as number[],
+      cgMode: 'array' as 'array' | 'null' | 'throw' | 'load-fail',
+    }
+    const events: string[] = []
+    const released: unknown[] = []
+    let statusCursor = 0
+    let axFocusedAppCalls = 0
+    let cgCalls = 0
+    let systemWideHandle: object | undefined
+
+    const cf = libraryFrom({
+      CFStringCreateWithCString: (_alloc: unknown, cstr: string, _enc: number) => {
+        const handle = newHandle('attr:' + cstr, cstr)
+        typeIds.set(handle, 77)
+        return handle
+      },
+      CFStringGetCString: (ref: unknown, out: Buffer, len: number, _enc: number) => {
+        const value = strings.get(ref as object)
+        if (value === undefined) return false
+        const bytes = Buffer.from(value, 'utf8')
+        if (bytes.length + 1 > len) return false
+        bytes.copy(out)
+        out[bytes.length] = 0
+        return true
+      },
+      CFGetTypeID: (ref: unknown) => typeIds.get(ref as object) ?? 999_999,
+      CFStringGetTypeID: () => 77,
+      CFRelease: (ref: unknown) => {
+        if (!ref) return
+        const kind = handleKinds.get(ref as object) ?? 'unknown'
+        events.push(`release:${kind}`)
+        released.push(ref)
+      },
+    })
+
+    const ax = libraryFrom({
+      AXUIElementCreateSystemWide: () => {
+        systemWideHandle = newHandle('systemWide')
+        return systemWideHandle
+      },
+      AXUIElementCopyAttributeValue: (target: unknown, attr: unknown, out: unknown[]) => {
+        if (target === systemWideHandle) {
+          axFocusedAppCalls += 1
+          events.push(`ax:focused-app#${String(axFocusedAppCalls)}`)
+          const status = state.focusedAppStatuses[Math.min(statusCursor, state.focusedAppStatuses.length - 1)] ?? -25204
+          statusCursor += 1
+          if (status !== 0) {
+            out[0] = null
+            return status
+          }
+          out[0] = appRef
+          return 0
+        }
+        const attrName = strings.get(attr as object)
+        if (attrName === 'AXTitle' && target === appRef) {
+          out[0] = appTitleRef
+          return 0
+        }
+        if (attrName === 'AXFocusedWindow') {
+          out[0] = winRef
+          return 0
+        }
+        if (attrName === 'AXTitle' && target === winRef) {
+          out[0] = titleRef
+          return 0
+        }
+        out[0] = null
+        return -25205
+      },
+      AXUIElementGetPid: (_ref: unknown, out: number[]) => {
+        out[0] = 4242
+        return 0
+      },
+    })
+
+    const loadLibrary = (path: string): StubLibrary => {
+      if (path.includes('CoreGraphics')) {
+        if (state.cgMode === 'load-fail') throw new Error('CoreGraphics load failed')
+        return libraryFrom({
+          CGWindowListCopyWindowInfo: (option: number, relativeTo: number) => {
+            cgCalls += 1
+            events.push(`cg:list(${String(option)},${String(relativeTo)})`)
+            if (state.cgMode === 'throw') throw new Error('CGWindowList fault')
+            if (state.cgMode === 'null') return null
+            return newHandle('cgList')
+          },
+        })
+      }
+      if (path.includes('ApplicationServices')) return ax
+      if (path.includes('CoreFoundation')) return cf
+      throw new Error(`unexpected framework ${path}`)
+    }
+
+    return {
+      loadLibrary,
+      state,
+      events,
+      released,
+      getPersistent: () => ({ systemWideHandle, appRef, appTitleRef, winRef, titleRef }),
+      getAxCalls: () => axFocusedAppCalls,
+      getCgCalls: () => cgCalls,
+    }
+  }
+
+  it('macOS warms CoreGraphics once on cold-start AX -25204, retries and releases every CG/AX handle', () => {
+    const fixture = createDarwinColdStartFixture()
+    const probe = createForegroundWindowProbe({ platform: 'darwin', loadLibrary: fixture.loadLibrary })
+
+    expect(probe.query()).toEqual({ kind: 'ok', pid: 4242, appName: '文本编辑', title: 't13a-冷启动.txt' })
+
+    // Exact order: AXFocusedApplication (-25204) -> CGWindowList warm-up -> CG array CFRelease -> AX retry.
+    const ax1 = fixture.events.indexOf('ax:focused-app#1')
+    const ax2 = fixture.events.indexOf('ax:focused-app#2')
+    const cgIndex = fixture.events.findIndex(e => e.startsWith('cg:list('))
+    const cgRelease = fixture.events.findIndex(e => e.startsWith('release:cgList'))
+    expect(ax1).toBeGreaterThanOrEqual(0)
+    expect(cgIndex).toBeGreaterThan(ax1)
+    expect(cgRelease).toBeGreaterThan(cgIndex)
+    expect(ax2).toBeGreaterThan(cgRelease)
+
+    // All 4 query temporaries + 1 warm-up CFArray released; module handles stay alive.
+    expect(fixture.released).toHaveLength(5)
+    const p = fixture.getPersistent()
+    expect(fixture.released).toContain(p.appRef)
+    expect(fixture.released).toContain(p.appTitleRef)
+    expect(fixture.released).toContain(p.winRef)
+    expect(fixture.released).toContain(p.titleRef)
+    expect(fixture.released).not.toContain(p.systemWideHandle)
+    expect(fixture.events.filter(e => e.startsWith('release:attr:'))).toHaveLength(0)
+    fixture.released.splice(0)
+
+    // Second healthy query needs no second warm-up.
+    expect(probe.query()).toEqual({ kind: 'ok', pid: 4242, appName: '文本编辑', title: 't13a-冷启动.txt' })
+    expect(fixture.getCgCalls()).toBe(1)
+    expect(fixture.released).toHaveLength(4)
+    probe.dispose()
+  })
+
+  it('macOS skips CGWindowList warm-up when AXFocusedApplication succeeds or fails without -25204', () => {
+    const healthy = createDarwinColdStartFixture()
+    healthy.state.focusedAppStatuses = [0]
+    const p1 = createForegroundWindowProbe({ platform: 'darwin', loadLibrary: healthy.loadLibrary })
+    expect(p1.query()).toMatchObject({ kind: 'ok' })
+    expect(healthy.getCgCalls()).toBe(0)
+    expect(healthy.getAxCalls()).toBe(1)
+    p1.dispose()
+
+    const noValue = createDarwinColdStartFixture()
+    noValue.state.focusedAppStatuses = [-25212] // kAXErrorNoValue: genuinely no focused app
+    const p2 = createForegroundWindowProbe({ platform: 'darwin', loadLibrary: noValue.loadLibrary })
+    expect(p2.query()).toEqual({ kind: 'unavailable' })
+    expect(noValue.getCgCalls()).toBe(0)
+    expect(noValue.getAxCalls()).toBe(1)
+    p2.dispose()
+  })
+
+  it('macOS stays unavailable and zero-throw on permanent -25204 or failed warm-up with zero handle leaks', () => {
+    // Permanent -25204 even after warm-up: warm-up runs at most once per probe, zero handle leaks.
+    const permanent = createDarwinColdStartFixture()
+    permanent.state.focusedAppStatuses = [-25204]
+    const probe = createForegroundWindowProbe({ platform: 'darwin', loadLibrary: permanent.loadLibrary })
+    for (let round = 0; round < 3; round += 1) {
+      expect(probe.query()).toEqual({ kind: 'unavailable' })
+    }
+    expect(permanent.getCgCalls()).toBe(1)
+    // First query: initial AX + retry = 2 calls; next two queries: 1 AX call each.
+    expect(permanent.getAxCalls()).toBe(4)
+    // Only the single warm-up CFArray handle was ever obtained, and it was released exactly once.
+    expect(permanent.released).toHaveLength(1)
+
+    for (const cgMode of ['null', 'throw', 'load-fail'] as const) {
+      const failing = createDarwinColdStartFixture()
+      failing.state.focusedAppStatuses = [-25204]
+      failing.state.cgMode = cgMode
+      const p = createForegroundWindowProbe({ platform: 'darwin', loadLibrary: failing.loadLibrary })
+      expect(p.query()).toEqual({ kind: 'unavailable' })
+      expect(p.query()).toEqual({ kind: 'unavailable' })
+      expect(failing.released).toHaveLength(0)
+      expect(failing.getCgCalls()).toBe(cgMode === 'load-fail' ? 0 : 1)
+      p.dispose()
+    }
+  })
+
   it.runIf(process.platform === 'darwin')('macOS real koffi bindings load passively and dispose without prompts or throws', () => {
     const probe = createForegroundWindowProbe({ platform: 'darwin' })
     const result = probe.query()
@@ -965,22 +1183,29 @@ describe('os-observer supervisor: platform gates, crash isolation and <=150 ms s
     expect(workers[0]!.kill).toHaveBeenCalledTimes(1)
     expect(workers[0]!.listenerCounts()).toEqual({ message: 0, exit: 0 })
 
-    // Re-enable then disable via enabled=false: sends stop immediately, kill() at <=150 ms, status disabled.
+    // Re-enable then disable via enabled=false: stop posted immediately, kill() strictly before 150 ms total budget.
     await supervisor.syncState({ enabled: true, disclosureAcked: true })
     expect(fork).toHaveBeenCalledTimes(2)
     const worker2 = workers[1]!
     let settled = false
-    const disablePromise = supervisor.syncState({ enabled: false, disclosureAcked: true }).then(s => { settled = true; return s })
+    let settledAt = -1
+    const startedAt = Date.now()
+    const disablePromise = supervisor.syncState({ enabled: false, disclosureAcked: true }).then(s => {
+      settled = true
+      settledAt = Date.now() - startedAt
+      return s
+    })
     await vi.advanceTimersByTimeAsync(0)
     expect(worker2.posted.at(-1)).toEqual({ type: 'stop' })
     expect(worker2.kill).not.toHaveBeenCalled()
 
-    await vi.advanceTimersByTimeAsync(149)
-    expect(worker2.kill).not.toHaveBeenCalled()
-    expect(settled).toBe(false)
-
-    await vi.advanceTimersByTimeAsync(1)
+    // Step up to 140 ms: kill must fire before the 150 ms budget (leaving exit-reap reserve), and simulated exit settles it.
+    for (let elapsed = 10; elapsed <= 140 && worker2.kill.mock.calls.length === 0; elapsed += 10) {
+      await vi.advanceTimersByTimeAsync(10)
+    }
     expect(worker2.kill).toHaveBeenCalledTimes(1)
+    expect(settled).toBe(true)
+    expect(settledAt).toBeLessThan(150)
     expect(await disablePromise).toMatchObject({ platform: 'win32', state: 'disabled' })
     expect(supervisor.getStatus()).toEqual({ platform: 'win32', state: 'disabled' })
     expect(worker2.listenerCounts()).toEqual({ message: 0, exit: 0 })
@@ -1082,14 +1307,19 @@ describe('os-observer supervisor: platform gates, crash isolation and <=150 ms s
       readonly posted: WorkerInboundMessage[] = []
       readonly kill = vi.fn((): boolean => true)
       private readonly exits: Array<(code: number) => void> = []
+      private readonly messages: Array<(msg: WorkerOutboundMessage) => void> = []
       on(
         event: 'message' | 'exit',
         listener: ((msg: WorkerOutboundMessage) => void) | ((code: number) => void),
       ): void {
         if (event === 'exit') this.exits.push(listener as (code: number) => void)
+        else this.messages.push(listener as (msg: WorkerOutboundMessage) => void)
       }
       postMessage(msg: WorkerInboundMessage): void {
         this.posted.push(msg)
+        if (msg.type === 'start') {
+          for (const fn of [...this.messages]) fn({ type: 'ready' })
+        }
       }
       emitExit(code: number): void {
         for (const fn of [...this.exits]) fn(code)
@@ -1111,11 +1341,17 @@ describe('os-observer supervisor: platform gates, crash isolation and <=150 ms s
     })
 
     await supervisor.syncState({ enabled: true, disclosureAcked: true })
-    // Revoke disclosure: worker0 ignores stop, gets killed at 150 ms while still not emitting exit.
-    const revoke = supervisor.syncState({ enabled: true, disclosureAcked: false })
+    // Revoke disclosure: worker0 ignores stop, gets killed before 150 ms, and stop must still wait for real exit.
+    let revokedSettled = false
+    const revoke = supervisor.syncState({ enabled: true, disclosureAcked: false }).then(value => {
+      revokedSettled = true
+      return value
+    })
     await vi.advanceTimersByTimeAsync(150)
-    await revoke
     expect(workers[0]!.kill).toHaveBeenCalledTimes(1)
+    expect(revokedSettled).toBe(false)
+    workers[0]!.emitExit(137)
+    await revoke
     expect(fork).toHaveBeenCalledTimes(1)
 
     // Acknowledge again: starts replacement worker1 while desiredEnabled=true.
@@ -1134,6 +1370,7 @@ describe('os-observer supervisor: platform gates, crash isolation and <=150 ms s
     expect(supervisor.getStatus().state).toBe('active')
     const finalStop = supervisor.stop(150)
     await vi.advanceTimersByTimeAsync(150)
+    workers[2]!.emitExit(0)
     await finalStop
     expect(supervisor.getStatus().state).toBe('disabled')
   })
@@ -1259,6 +1496,275 @@ describe('os-observer supervisor: platform gates, crash isolation and <=150 ms s
     await supervisor.stop()
     expect(supervisor.getStatus().state).toBe('disabled')
     expect(workers.every(w => w.listenerCounts().message === 0 && w.listenerCounts().exit === 0)).toBe(true)
+  })
+
+  it('never reports active before explicit native ready, and batches alone do not imply active', async () => {
+    vi.useFakeTimers()
+    const workers: FakeWorker[] = []
+    const fork = vi.fn(() => {
+      const w = new FakeWorker(undefined, { autoReady: false })
+      workers.push(w)
+      return w
+    })
+    const supervisor = createOsObserverSupervisor({
+      platform: 'darwin',
+      selfPid: 555,
+      probePermissions: () => ({ supported: true, tccGranted: true }),
+      fork,
+      onBatch: () => undefined,
+    })
+
+    const pending = supervisor.syncState({ enabled: true, disclosureAcked: true })
+    await vi.advanceTimersByTimeAsync(20)
+
+    expect(fork).toHaveBeenCalledTimes(1)
+    expect(workers[0]!.posted).toContainEqual({ type: 'start', selfPid: 555 })
+    expect(supervisor.getStatus().state).not.toBe('active')
+
+    workers[0]!.emitMessage({ type: 'batch', batch: makeBatch('pre-ready') })
+    expect(supervisor.getStatus().state).not.toBe('active')
+
+    workers[0]!.emitMessage({ type: 'ready' })
+    expect(supervisor.getStatus()).toEqual({ platform: 'darwin', state: 'active' })
+    expect((await pending).state).toBe('active')
+    expect(vi.getTimerCount()).toBe(0)
+
+    const stopped = supervisor.stop(150)
+    await vi.advanceTimersByTimeAsync(150)
+    await stopped
+    expect(supervisor.getStatus().state).toBe('disabled')
+  })
+
+  it('handles native startup error as degraded with bounded diagnostic and ignores late ready from the failed worker', async () => {
+    vi.useFakeTimers()
+    let child!: FakeWorker
+    const fork = vi.fn(() => {
+      child = new FakeWorker(undefined, { autoReady: false })
+      return child
+    })
+    const supervisor = createOsObserverSupervisor({
+      platform: 'darwin',
+      probePermissions: () => ({ supported: true, tccGranted: true }),
+      fork,
+      onBatch: () => undefined,
+    })
+
+    const pending = supervisor.syncState({ enabled: true, disclosureAcked: true })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(supervisor.getStatus().state).not.toBe('active')
+
+    child.emitMessage({
+      type: 'error',
+      message: `UIOHOOK_ERROR_CREATE_EVENT_PORT: Failed to create apple event port. ${'x'.repeat(8_000)}\nforged-line`,
+    })
+    await vi.advanceTimersByTimeAsync(0)
+
+    const status = await pending
+    expect(status.state).toBe('degraded')
+    expect(supervisor.getStatus().state).toBe('degraded')
+    expect(status.detail).toBeTruthy()
+    expect(status.detail).toContain('UIOHOOK_ERROR_CREATE_EVENT_PORT')
+    expect(status.detail!.length).toBeLessThan(400)
+    expect(status.detail).not.toContain('\n')
+    expect(child.listenerCounts()).toEqual({ message: 0, exit: 0 })
+
+    // A late/duplicate ready from the failed child must never mark the supervisor active.
+    child.emitMessage({ type: 'ready' })
+    expect(supervisor.getStatus().state).not.toBe('active')
+
+    const stopPromise = supervisor.stop(150)
+    await vi.advanceTimersByTimeAsync(0)
+    await stopPromise
+    expect(supervisor.getStatus().state).toBe('disabled')
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('degrades when a worker exits before native ready and recovers to active only after a retried worker reports ready', async () => {
+    vi.useFakeTimers()
+    const workers: FakeWorker[] = []
+    const fork = vi.fn(() => {
+      const w = new FakeWorker(undefined, { autoReady: false })
+      workers.push(w)
+      return w
+    })
+    const supervisor = createOsObserverSupervisor({
+      platform: 'win32',
+      probePermissions: () => ({ supported: true, tccGranted: true }),
+      fork,
+      onBatch: () => undefined,
+    })
+
+    const pending = supervisor.syncState({ enabled: true, disclosureAcked: true })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(supervisor.getStatus().state).not.toBe('active')
+
+    workers[0]!.emitExit(1)
+    await vi.advanceTimersByTimeAsync(0)
+    const failed = await pending
+    expect(failed.state).toBe('degraded')
+    expect(failed.detail).toBeTruthy()
+    expect(supervisor.getStatus().state).toBe('degraded')
+    expect(workers[0]!.listenerCounts()).toEqual({ message: 0, exit: 0 })
+
+    // Advance through the bounded retry delay: a retried worker forks and stays non-active until ready.
+    await vi.advanceTimersByTimeAsync(250)
+    expect(fork.mock.calls.length).toBeGreaterThanOrEqual(2)
+    const retryWorker = workers.at(-1)!
+    expect(retryWorker).not.toBe(workers[0])
+    expect(supervisor.getStatus().state).not.toBe('active')
+    retryWorker.emitMessage({ type: 'ready' })
+    expect(supervisor.getStatus().state).toBe('active')
+
+    const stopPromise = supervisor.stop(150)
+    await vi.advanceTimersByTimeAsync(150)
+    await stopPromise
+    expect(supervisor.getStatus().state).toBe('disabled')
+  })
+
+  it('bounds a hung pre-ready worker with a startup timeout and kill instead of ever reporting active', async () => {
+    vi.useFakeTimers()
+    const workers: FakeWorker[] = []
+    const fork = vi.fn(() => {
+      const w = new FakeWorker(undefined, { autoReady: false })
+      w.kill.mockImplementation(() => true) // wedged process ignores kill too until supervisor times out
+      workers.push(w)
+      return w
+    })
+    const supervisor = createOsObserverSupervisor({
+      platform: 'darwin',
+      probePermissions: () => ({ supported: true, tccGranted: true }),
+      fork,
+      onBatch: () => undefined,
+    })
+
+    const pending = supervisor.syncState({ enabled: true, disclosureAcked: true })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(supervisor.getStatus().state).not.toBe('active')
+
+    await vi.advanceTimersByTimeAsync(10_000)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(workers[0]!.kill).toHaveBeenCalled()
+    expect(supervisor.getStatus().state).toBe('degraded')
+    expect(supervisor.getStatus().detail).toBeTruthy()
+
+    const stopPromise = supervisor.stop(150)
+    await vi.advanceTimersByTimeAsync(200)
+    for (const w of workers) w.emitExit(1)
+    await vi.advanceTimersByTimeAsync(200)
+    await stopPromise
+    expect((await pending).state).toBe('degraded')
+    expect(supervisor.getStatus().state).toBe('disabled')
+  })
+
+  it('stop(150) kills a stuck worker strictly before the budget and resolves only after real exit within budget', async () => {
+    vi.useFakeTimers()
+    let child!: FakeWorker
+    let killAt = -1
+    const fork = vi.fn(() => {
+      child = new FakeWorker(() => {
+        // Ignores graceful { type: 'stop' } completely.
+      })
+      child.kill.mockImplementation(() => {
+        killAt = Date.now()
+        // Simulate real OS teardown after SIGKILL taking 10 ms before exit arrives.
+        setTimeout(() => child.emitExit(137), 10)
+        return true
+      })
+      return child
+    })
+    const supervisor = createOsObserverSupervisor({
+      platform: 'darwin',
+      probePermissions: () => ({ supported: true, tccGranted: true }),
+      fork,
+      onBatch: () => undefined,
+    })
+    await supervisor.syncState({ enabled: true, disclosureAcked: true })
+    expect(supervisor.getStatus().state).toBe('active')
+
+    const start = Date.now()
+    let settledAt = -1
+    let settled = false
+    const stopPromise = supervisor.stop(150).then(() => {
+      settled = true
+      settledAt = Date.now() - start
+    })
+
+    // Advance in 5 ms steps until kill() fires.
+    for (let step = 0; step < 40 && killAt < 0; step += 1) {
+      await vi.advanceTimersByTimeAsync(5)
+    }
+    expect(killAt).toBeGreaterThanOrEqual(0)
+    expect(killAt - start).toBeLessThan(150)
+    expect(killAt - start).toBeGreaterThan(0)
+    // Exit timer (+10 ms) has not fired yet: Promise must NOT have settled at kill() time.
+    expect(settled).toBe(false)
+
+    await vi.advanceTimersByTimeAsync(20)
+    expect(settled).toBe(true)
+    expect(settledAt).toBeLessThan(150)
+    await stopPromise
+    expect(child.kill).toHaveBeenCalledTimes(1)
+    expect(supervisor.getStatus().state).toBe('disabled')
+    expect(child.listenerCounts()).toEqual({ message: 0, exit: 0 })
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('stop(150) never settles while a killed process has not exited, then settles on real exit and cleans listeners', async () => {
+    vi.useFakeTimers()
+    let child!: FakeWorker
+    const fork = vi.fn(() => {
+      child = new FakeWorker() // ignores stop
+      child.kill.mockImplementation(() => true) // wedged: no exit follows kill
+      return child
+    })
+    const supervisor = createOsObserverSupervisor({
+      platform: 'win32',
+      probePermissions: () => ({ supported: true, tccGranted: true }),
+      fork,
+      onBatch: () => undefined,
+    })
+    await supervisor.syncState({ enabled: true, disclosureAcked: true })
+
+    let settled = false
+    const stopPromise = supervisor.stop(150).then(() => { settled = true })
+    await vi.advanceTimersByTimeAsync(500)
+    expect(child.kill).toHaveBeenCalledTimes(1)
+    expect(settled).toBe(false)
+
+    child.emitExit(1)
+    await stopPromise
+    expect(settled).toBe(true)
+    expect(supervisor.getStatus().state).toBe('disabled')
+    expect(child.listenerCounts()).toEqual({ message: 0, exit: 0 })
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('healthy fast exit within milliseconds settles without kill and without extra stop overhead', async () => {
+    vi.useFakeTimers()
+    let child!: FakeWorker
+    const fork = vi.fn(() => {
+      child = new FakeWorker((msg, self) => {
+        if (msg.type === 'stop') setTimeout(() => self.emitExit(0), 5)
+      })
+      return child
+    })
+    const supervisor = createOsObserverSupervisor({
+      platform: 'darwin',
+      probePermissions: () => ({ supported: true, tccGranted: true }),
+      fork,
+      onBatch: () => undefined,
+    })
+    await supervisor.syncState({ enabled: true, disclosureAcked: true })
+
+    const start = Date.now()
+    const stopPromise = supervisor.stop(150)
+    await vi.advanceTimersByTimeAsync(5)
+    await stopPromise
+    expect(Date.now() - start).toBeLessThanOrEqual(20)
+    expect(child.kill).not.toHaveBeenCalled()
+    expect(supervisor.getStatus().state).toBe('disabled')
+    expect(child.listenerCounts()).toEqual({ message: 0, exit: 0 })
+    expect(vi.getTimerCount()).toBe(0)
   })
 })
 

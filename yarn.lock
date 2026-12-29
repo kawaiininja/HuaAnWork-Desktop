@@ -17105,13 +17105,23 @@ __metadata:
   languageName: node
   linkType: hard
 
-"uiohook-napi@npm:^1.5.5":
+"uiohook-napi@npm:1.5.5":
   version: 1.5.5
   resolution: "uiohook-napi@npm:1.5.5"
   dependencies:
     node-gyp: "npm:latest"
     node-gyp-build: "npm:^4.8.4"
   checksum: 10c0/4ed33da8ae677922a7dfed141b1e9508e877c2999bc8ef6f25e4e28ba08fdf77296e7f44abc4dbbf331b6e905ecd42109da87a9bd48b56a04e9459d4c45b8e90
+  languageName: node
+  linkType: hard
+
+"uiohook-napi@patch:uiohook-napi@npm%3A1.5.5#./patches/uiohook-napi@1.5.5.patch::locator=deepseek-harness-desktop%40workspace%3A.":
+  version: 1.5.5
+  resolution: "uiohook-napi@patch:uiohook-napi@npm%3A1.5.5#./patches/uiohook-napi@1.5.5.patch::version=1.5.5&hash=8dffdb&locator=deepseek-harness-desktop%40workspace%3A."
+  dependencies:
+    node-gyp: "npm:latest"
+    node-gyp-build: "npm:^4.8.4"
+  checksum: 10c0/fe18e2a70b516a19542f72f3a188aa1dc57b0e7abf2aca1acec9431d9574764657fec10ea03d2493fa69990e48ca7c72034cd4697c3f9c06bc4c7579577bfa2e
   languageName: node
   linkType: hard
 

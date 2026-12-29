@@ -6,8 +6,7 @@ import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { withoutMacReleaseSecrets } from './release-preflight.ts'
-import { macSmokeArchitecture, prepareInstalledMacUniversalRuntime } from './mac-universal.ts'
-import { prepareFsExtForElectron } from './prepare-fs-ext.ts'
+import { createMacUniversalPrepareRuntime, macSmokeArchitecture } from './mac-universal.ts'
 import { electronBuilderEnvironment } from './electron-builder-environment.ts'
 
 /** Injectable native macOS packaging boundary used by focused tests. */
@@ -74,11 +73,7 @@ function defaultOptions(): MacSmokePackageOptions {
     desktopRoot,
     outputDir,
     resetOutput: () => rmSync(outputDir, { recursive: true, force: true }),
-    prepareRuntime: () => {
-      prepareFsExtForElectron({ platform: 'darwin', arch: 'arm64', desktopRoot })
-      prepareFsExtForElectron({ platform: 'darwin', arch: 'x64', desktopRoot })
-      prepareInstalledMacUniversalRuntime(desktopRoot)
-    },
+    prepareRuntime: createMacUniversalPrepareRuntime(desktopRoot),
     builderCli: require.resolve('electron-builder/cli.js'),
     verifier: fileURLToPath(new URL('./verify-mac-smoke.ts', import.meta.url)),
     nodeExecutable: process.execPath,
