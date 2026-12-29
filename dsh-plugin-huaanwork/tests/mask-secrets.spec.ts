@@ -139,12 +139,14 @@ describe('maskSecrets', () => {
     expect(ant).not.toContain('A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6')
   })
 
-  it('masks long base64url tokens with underscores or hyphens via the hardened fallback', () => {
-    // 含 _ 的长 token:旧 \b 兜底在 _ 处无尾边界而失效;连字符切段同理。
+  it('masks long base64url tokens with underscores, and known-prefix hyphenated keys', () => {
+    // 含 _ 的长 token:旧 \b 兜底在 _ 处无尾边界而失效,故用 lookaround 定界并纳入 _。
     const underscore = maskSecrets('token A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6_T3st end')
     expect(underscore).not.toContain('A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6_T3st')
-    const hyphen = maskSecrets('id A1b2-C3d4-E5f6-G7h8-I9j0-K1l2-M3n4-O5p6 end')
-    expect(hyphen).not.toContain('A1b2-C3d4-E5f6-G7h8-I9j0-K1l2-M3n4-O5p6')
+    // 带连字符的真实密钥都有可识别前缀,由 sk- 规则覆盖;兜底**不**纳入 -,否则会整段吞掉
+    // 带 UUID 的会话 id 等可 grep 日志标识符(见下方 preserves hyphenated log identifiers 与 logging-integration)。
+    const prefixed = maskSecrets('key=sk-ant-api03-A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6_9QxWvA')
+    expect(prefixed).not.toContain('A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6_9QxWvA')
   })
 
   it('masks DSN credentials even when followed by Chinese punctuation or wrapped in backticks', () => {
@@ -205,6 +207,18 @@ describe('maskSecrets', () => {
       'hello world, profile "desktop"',
     ]) {
       expect(maskSecrets(ordinary), `should not mask: ${ordinary}`).toBe(ordinary)
+    }
+  })
+
+  // 回归:长 token 兜底若把 - 纳入字符类,会整段吞掉带 UUID 的会话 id 并经 slice(0,3) 变成 ws-****,
+  // 破坏 logging-integration 断言的「可 grep 故障定位标识符」。连字符分隔的标识符必须原样保留。
+  it('preserves hyphenated log identifiers (session ids, cluster ids, derived app ids) verbatim', () => {
+    for (const identifier of [
+      'agent turn failed (session ws-1-session-9f2c1a7e-3b44-4c10-9e55-7a1d2f6b8c30, turn 3, step 2) [REQUEST_EXTENSION]',
+      '会话 huaanwork-skill-discovery-slot 与 os-episode:2026-12-29:1',
+      'cluster-os-activity:8eace9c57e5c891f 与 app-65d1c37c27e5',
+    ]) {
+      expect(maskSecrets(identifier), `should not mask: ${identifier}`).toBe(identifier)
     }
   })
 })

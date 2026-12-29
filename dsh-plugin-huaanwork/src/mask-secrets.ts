@@ -39,8 +39,10 @@ const SECRET_PATTERNS: readonly RegExp[] = [
   JWT_TOKEN, // JWT tokens (eyJ header.payload.signature) -> eyJ****
   AWS_ACCESS_KEY, // AWS access key IDs (AKIA/ASIA/...) -> 3-char prefix + ****
   /\bsk-[A-Za-z0-9_-]{12,}/gu, // OpenAI/DeepSeek/Anthropic-style sk- keys(含 -/_ 的现代前缀)
-  // 长 hex/base64url token:允许 -/_,用 lookaround 定界(旧 \b 在 token 含 _ 时无尾边界、被连字符切成 <32 段时失效)。
-  /(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{32,}(?![A-Za-z0-9_-])/gu,
+  // 长 base64url token:允许 _ 但**不允许 -**。旧 \b 在 token 含 _ 时无尾边界故失效,需 lookaround 定界;
+  // 但把 - 纳入字符类会整段吞掉带 UUID 的会话 id(ws-1-session-<uuid>)等可 grep 的日志标识符,
+  // 经 slice(0,3) 变成 ws-**** 而破坏故障定位。带连字符的真实密钥几乎都有可识别前缀(sk- 已由上一条覆盖)。
+  /(?<![A-Za-z0-9_-])[A-Za-z0-9_]{32,}(?![A-Za-z0-9_-])/gu,
   /Bearer\s+[A-Za-z0-9._-]+/giu, // Authorization bearer tokens
   /Basic\s+[A-Za-z0-9+/]+={0,2}/giu, // Authorization basic credentials
 ]
