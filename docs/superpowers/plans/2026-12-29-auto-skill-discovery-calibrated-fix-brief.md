@@ -1,7 +1,7 @@
 # 自动技能发现 — 校准后修复 brief（2026-12-29）
 
 - 分支 `feat/auto-skill-discovery`，worktree `.claude/worktrees/feat+auto-skill-discovery`
-- FIX_BASE `8dc14524fd6a2911619c378d8bc358df2c215b3f`
+- 评审 HEAD `8dc14524fd6a2911619c378d8bc358df2c215b3f`；**派发 FIX_BASE `767ab5fd04753fc40d9cfd56137b322928d82a9f`**（其上多一个校准 docs 提交，产品/测试代码与评审 HEAD 相同）
 - 校准依据：`docs/superpowers/plans/2026-12-29-auto-skill-discovery-meta-skill-code-review.md` **§七**（逐条 verdict + 控制器自证依据）。**精确值以该文档与本文为准，不要凭记忆复述。**
 - 原评审 9 Critical 经独立反证后只有 **C1** 站得住 Critical；`C8-5`/`I9`/`I13-3`/`M7-present-as` **整条驳回**，`C4-a`/`C7-2` 定性驳回，`C9` 机制错误。**不要修被驳回的项。**
 
@@ -23,7 +23,8 @@
 | --- | --- |
 | **A.OS** | `dsh-plugin-huaanwork/src/os-observer/**`、`dsh-plugin-huaanwork/src/electron-runtime.ts`、`dsh-plugin-huaanwork/tests/os-observer/**` |
 | **B.UI** | `dsh-plugin-huaanwork/src/client-huaanwork/**`（含 `styles.css`、`styles.generated.ts`）、`dsh-plugin-huaanwork/tests/client-huaanwork/**` |
-| **C.CI** | 根 `package.json`、`.github/workflows/ci.yml`、`dsh-plugin-huaanwork/package.json`、`dsh-plugin-huaanwork/scripts/verify-packaged-runtime.ts`、`docs/tech-debt.md` |
+| **C.CI** | 根 `package.json`、`scripts/expected-root-gate-scripts.json`（根链的手写镜像夹具，必须同步）、`.github/workflows/ci.yml`、`dsh-plugin-huaanwork/package.json`、`dsh-plugin-huaanwork/scripts/verify-packaged-runtime.ts`、`docs/tech-debt.md` |
+| **控制器（跨席）** | `dsh-plugin-huaanwork/tests/verify-packaged-runtime.spec.ts`（C2 的手写镜像夹具 + 正负回归；C.CI 无 `tests/**` 所有权）|
 | **D.GUARD** | `dsh-plugin-huaanwork/src/mask-secrets.ts`、`dsh-plugin-huaanwork/src/huaanwork-guardrails/skill-discovery-tools.ts`、`dsh-plugin-huaanwork/src/huaanwork-host/routes.ts`、`dsh-plugin-huaanwork/tests/mask-secrets*`、`dsh-plugin-huaanwork/tests/huaanwork-host/routes.spec.ts`、以及 `tests/huaanwork-host/skill-discovery-runner.spec.ts` 中**仅校验器相关用例**（见 D 节） |
 | **E.ENGINE** | `dsh-plugin-huaanwork/src/huaanwork-host/skill-discovery/{runner,host,collector,index-store,suggestion-store}.ts`、`dsh-plugin-huaanwork/src/huaanwork-host/{sessions,turn-scheduler,settings,writable-root,workspace-state}.ts`、`dsh-plugin-huaanwork/src/huaanwork-host/index.ts`、`dsh-plugin-huaanwork/tests/huaanwork-host/skill-discovery-*.spec.ts`（**除 D 拥有的校验器用例**） |
 
