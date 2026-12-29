@@ -6,9 +6,13 @@
  * macOS 侧每次查询在 `finally` 释放全部临时 CF/AX/CG 句柄，`dispose()` 释放模块级句柄。
  * macOS 以权限级 AX 查询为主；`AXFocusedApplication` 失败（含默认 Chromium/Electron 未启用
  * renderer accessibility 时返回的 `-25212 = kAXErrorNoValue`）时回退到
- * `CGWindowListCopyWindowInfo`（屏上、前到后、首个 layer-0 窗口）读取 owner PID/名称与窗口标题。
- * 回退结果与 AX 结果经过同一脱敏/黑名单路径；若回退无法取得非空窗口标题（例如无屏幕录制权限
- * 时 kCGWindowName 缺失），则 fail-closed 返回 `unavailable`，绝不产出可绕过敏感标题检测的结果。
+ * `CGWindowListCopyWindowInfo`（屏上、前到后、首个 layer-0 窗口）取得最前窗口 owner PID 与名称，
+ * 再通过直接按 PID 创建的 `AXUIElementCreateApplication` 读取该应用 `AXFocusedWindow` 的 `AXTitle`
+ * 作为窗口标题（同样不弹 TCC 弹窗）。不使用 `kCGWindowName`：实测默认 Chromium 的 CG 窗口名只有
+ * 页面标题（如 `文档.txt`），不含 `（无痕）`/`InPrivate` 等完整窗口标题后缀，单独采用会绕过敏感
+ * 标题检测；直接应用 AX 标题则与系统窗口标题一致（如 `文档.txt - Google Chrome for Testing（无痕）`）。
+ * 回退结果与 AX 结果经过同一脱敏/黑名单路径；若无法取得非空直接 AX 窗口标题，则 fail-closed
+ * 返回 `unavailable`，绝不产出可绕过敏感标题检测的结果。
  */
 
 import { createRequire } from 'node:module'
@@ -44,7 +48,6 @@ const K_CG_NULL_WINDOW_ID = 0
 const K_CF_NUMBER_SINT32_TYPE = 3
 const CG_WINDOW_OWNER_PID_KEY = 'kCGWindowOwnerPID'
 const CG_WINDOW_OWNER_NAME_KEY = 'kCGWindowOwnerName'
-const CG_WINDOW_NAME_KEY = 'kCGWindowName'
 const CG_WINDOW_LAYER_KEY = 'kCGWindowLayer'
 
 const defaultLoadLibrary: LoadForegroundLibrary = (name) => {
@@ -146,9 +149,9 @@ function createDarwinProbe(loadLibrary: LoadForegroundLibrary): ForegroundWindow
     numberGetSInt32(numberRef: unknown, out: Buffer): boolean
   }
   let cgFallbackApi: CgFallbackApi | undefined
+  let axCreateApplication: ((pid: number) => unknown) | undefined
   let cgKeyOwnerPid: unknown = null
   let cgKeyOwnerName: unknown = null
-  let cgKeyWindowName: unknown = null
   let cgKeyWindowLayer: unknown = null
 
   const safeRelease = (ref: unknown): void => {
@@ -223,9 +226,15 @@ function createDarwinProbe(loadLibrary: LoadForegroundLibrary): ForegroundWindow
   const ensureCgKeys = (): boolean => {
     if (!cgKeyOwnerPid) cgKeyOwnerPid = cfStringCreate(null, CG_WINDOW_OWNER_PID_KEY, K_CF_STRING_ENCODING_UTF8)
     if (!cgKeyOwnerName) cgKeyOwnerName = cfStringCreate(null, CG_WINDOW_OWNER_NAME_KEY, K_CF_STRING_ENCODING_UTF8)
-    if (!cgKeyWindowName) cgKeyWindowName = cfStringCreate(null, CG_WINDOW_NAME_KEY, K_CF_STRING_ENCODING_UTF8)
     if (!cgKeyWindowLayer) cgKeyWindowLayer = cfStringCreate(null, CG_WINDOW_LAYER_KEY, K_CF_STRING_ENCODING_UTF8)
-    return Boolean(cgKeyOwnerPid && cgKeyOwnerName && cgKeyWindowName && cgKeyWindowLayer)
+    return Boolean(cgKeyOwnerPid && cgKeyOwnerName && cgKeyWindowLayer)
+  }
+
+  const loadAxCreateApplication = (): ((pid: number) => unknown) => {
+    if (axCreateApplication) return axCreateApplication
+    const fn = ax.func('void *AXUIElementCreateApplication(int32)') as (pid: number) => unknown
+    axCreateApplication = fn
+    return fn
   }
 
   const readCfInt32 = (api: CgFallbackApi, ref: unknown): number | undefined => {
@@ -314,11 +323,33 @@ function createDarwinProbe(loadLibrary: LoadForegroundLibrary): ForegroundWindow
         const pid = readCfInt32(api, api.dictionaryGetValue(windowDict, cgKeyOwnerPid))
         if (pid === undefined || !Number.isInteger(pid) || pid <= 0) return { kind: 'unavailable' }
         const appName = readCfString(api.dictionaryGetValue(windowDict, cgKeyOwnerName)) || 'unknown'
-        const title = readCfString(api.dictionaryGetValue(windowDict, cgKeyWindowName))
-        // 隐私不变量：无可用非空标题（无屏幕录制权限 / 受保护 / 无痕窗口元数据缺失）一律 fail-closed，
-        // 绝不发出可绕过敏感标题黑名单的结果。
-        if (title.trim().length === 0) return { kind: 'unavailable' }
-        return { kind: 'ok', pid, appName, title }
+        // 窗口标题来自直接应用 AX（按 PID 的 AXFocusedWindow/AXTitle），与系统窗口标题一致并携带
+        // 无痕/InPrivate 等敏感后缀；CG 的 kCGWindowName 只有页面标题，单用会绕过敏感标题检测。
+        let appEl: unknown = null
+        let winEl: unknown = null
+        let titleRef: unknown = null
+        try {
+          appEl = loadAxCreateApplication()(pid)
+          if (!appEl) return { kind: 'unavailable' }
+          const winOut: unknown[] = [null]
+          if (axCopyAttributeValue(appEl, attrFocusedWindow, winOut) !== 0 || !winOut[0]) {
+            return { kind: 'unavailable' }
+          }
+          winEl = winOut[0]
+          const titleOut: unknown[] = [null]
+          if (axCopyAttributeValue(winEl, attrTitle, titleOut) !== 0 || !titleOut[0]) {
+            return { kind: 'unavailable' }
+          }
+          titleRef = titleOut[0]
+          const title = readCfString(titleRef)
+          // 隐私不变量：无可用非空标题（直接 AX 不可用 / 受保护窗口标题为空）一律 fail-closed。
+          if (title.trim().length === 0) return { kind: 'unavailable' }
+          return { kind: 'ok', pid, appName, title }
+        } finally {
+          safeRelease(titleRef)
+          safeRelease(winEl)
+          safeRelease(appEl)
+        }
       }
       return { kind: 'unavailable' }
     } catch {
@@ -346,7 +377,6 @@ function createDarwinProbe(loadLibrary: LoadForegroundLibrary): ForegroundWindow
       const systemWideHandle = systemWide
       const ownerPidKey = cgKeyOwnerPid
       const ownerNameKey = cgKeyOwnerName
-      const windowNameKey = cgKeyWindowName
       const windowLayerKey = cgKeyWindowLayer
       attrTitle = null
       attrFocusedWindow = null
@@ -354,7 +384,6 @@ function createDarwinProbe(loadLibrary: LoadForegroundLibrary): ForegroundWindow
       systemWide = null
       cgKeyOwnerPid = null
       cgKeyOwnerName = null
-      cgKeyWindowName = null
       cgKeyWindowLayer = null
       safeRelease(title)
       safeRelease(focusedWindow)
@@ -362,7 +391,6 @@ function createDarwinProbe(loadLibrary: LoadForegroundLibrary): ForegroundWindow
       safeRelease(systemWideHandle)
       safeRelease(ownerPidKey)
       safeRelease(ownerNameKey)
-      safeRelease(windowNameKey)
       safeRelease(windowLayerKey)
     },
   }
