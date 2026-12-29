@@ -50,6 +50,10 @@ import {
 } from '../../src/huaanwork-host/skills-host.ts'
 import { readUserSkillToggles } from '../../src/huaanwork-host/skill-local-state.ts'
 import { createTurnScheduler } from '../../src/huaanwork-host/turn-scheduler.ts'
+import { createSubagentRunRegistry } from '../../src/huaanwork-host/subagent-runs.ts'
+import { createTurnAnchorStore } from '../../src/huaanwork-host/turn-anchors.ts'
+import type { ObservedTaskUnit } from '../../src/huaanwork-host/skill-discovery/types.ts'
+import type { DiscoveryIndexStore } from '../../src/huaanwork-host/skill-discovery/index-store.ts'
 import { setKnowledgeHost } from '../../src/huaanwork-host/knowledge/host-ref.ts'
 import type { KnowledgeHost } from '../../src/huaanwork-host/knowledge/host.ts'
 import type {
@@ -2065,5 +2069,262 @@ describe('index.ts composition', () => {
     expect(registered.some((t) => t.name === SKILL_DISCOVERY_GET_CLUSTER_TOOL)).toBe(false)
     expect(registered.some((t) => t.name === SKILL_DISCOVERY_EMIT_CANDIDATE_TOOL)).toBe(false)
     expect(getSkillDiscoveryHost()).toBeUndefined()
+  })
+})
+
+// ============================================================================
+// Task 13B：createSkillDiscoveryHost 与 applyHuaanworkHost 的活跃子代理/锚点依赖装配
+// ============================================================================
+
+describe('active-child collaboration wiring (createSkillDiscoveryHost + applyHuaanworkHost)', () => {
+  const WIRING_PROMPT =
+    '请调用 @report-auditor 核查这份年度运营报告的附表与正文口径差异，汇总子代理发现后生成 Markdown 审查报告'
+
+  function captureIndexRecords(): {
+    recorded: ObservedTaskUnit[]
+    stores: DiscoveryIndexStore[]
+    loadDone: Promise<void>
+  } {
+    const originalCreateIndex = indexStoreModule.createDiscoveryIndexStore
+    const recorded: ObservedTaskUnit[] = []
+    const stores: DiscoveryIndexStore[] = []
+    let resolveLoad: () => void = () => undefined
+    const loadDone = new Promise<void>((resolve) => {
+      resolveLoad = resolve
+    })
+    vi.spyOn(indexStoreModule, 'createDiscoveryIndexStore').mockImplementation((opts) => {
+      const real = originalCreateIndex(opts)
+      stores.push(real)
+      return {
+        ...real,
+        async load(): Promise<void> {
+          await real.load()
+          resolveLoad()
+        },
+        record(draft: Omit<ObservedTaskUnit, 'id' | 'clusterId'>): ObservedTaskUnit {
+          const unit = real.record(draft)
+          recorded.push(unit)
+          return unit
+        },
+      }
+    })
+    return { recorded, stores, loadDone }
+  }
+
+  function readDiskUnits(profileDir: string): ObservedTaskUnit[] {
+    const file = join(profileDir, 'skill-discovery', 'observations.json')
+    if (!existsSync(file)) return []
+    return (JSON.parse(readFileSync(file, 'utf8')) as { units: ObservedTaskUnit[] }).units
+  }
+
+  test('createSkillDiscoveryHost forwards hasActiveChildRuns and currentTurnAnchorId into collector', async () => {
+    const rootDir = mkdtempSync(join(tmpdir(), 'hw-sd-wire-host-'))
+    tmpRoots.push(rootDir)
+    const profileDir = join(rootDir, 'profile')
+    const dshHome = join(rootDir, 'home')
+    mkdirSync(profileDir, { recursive: true })
+    mkdirSync(dshHome, { recursive: true })
+    writeFileSync(
+      join(profileDir, 'huaanwork-settings.json'),
+      `${JSON.stringify(mergeSettings(emptySettings(), { skill_discovery_enabled: true }), null, 2)}\n`,
+      'utf8',
+    )
+
+    const runs = createSubagentRunRegistry({ emit: () => undefined, activityFlushMs: 0 })
+    const anchors = createTurnAnchorStore()
+    const capture = captureIndexRecords()
+    const deps: HostDeps = {
+      profileDir,
+      dshHome,
+      scheduler: createTurnScheduler({ maxConcurrentTurns: () => 2, modelExists: () => true }),
+      sessionRoots: new Map(),
+      sessionToolAllow: new Map(),
+      sessionModels: new Map(),
+      attachments: emptyAttachments(),
+      ownsChildRun: (id) => runs.ownsChild(id),
+      hasActiveChildRuns: (rootId) =>
+        runs.snapshot(rootId).runs.some((r) => r.phase !== 'completed' && r.phase !== 'failed' && r.phase !== 'stopped'),
+      currentTurnAnchorId: (sessionId) => anchors.current(sessionId)?.clientMessageId,
+      isUnattended: () => false,
+      createAgent: makeFakeAgentBridge().createAgent,
+      releaseSlot: () => undefined,
+      readSettings: () => readHuaanworkSettingsSync(profileDir),
+      writeDisclosureAcked: async () => undefined,
+      readMetaSkillBody: () => 'meta',
+      listExistingSkills: async () => [],
+      resolveEndpointTier: () => 'remote',
+      osObserverRuntime: makeFakeOsBridge().runtime,
+      emit: () => undefined,
+    }
+    const host = createSkillDiscoveryHost(deps)
+    activeHosts.push(host)
+    await host.start()
+
+    const root = 'facade-wire-root'
+    const child = 'facade-wire-child'
+    const anchorId = 'facade-wire-anchor'
+    anchors.register({ sessionId: root, clientMessageId: anchorId, origin: 'advanced' })
+    anchors.notePreStep(root, [{ role: 'user', id: anchorId, source: { kind: 'user' } }], new Date().toISOString())
+
+    host.collector.onTurnStart({ sessionId: root, rawText: WIRING_PROMPT, turnAnchorId: anchorId })
+    const runId = runs.begin({ parentSessionId: root, kind: 'legacy', label: '@report-auditor', clientMessageId: anchorId })
+    runs.reserveChild(runId, child)
+    registerChildSession(root, child)
+    host.collector.handleTurnActivity({
+      kind: 'tool/start', sessionId: child, toolName: 'glob', arguments: { pattern: '*.md' }, isChild: true, timestamp: Date.now(),
+    })
+    host.collector.handleTurnActivity({
+      kind: 'turn/end', sessionId: root, reasonKind: 'completed', isChild: false, timestamp: Date.now(),
+    })
+    // 若 host.ts 未把 hasActiveChildRuns 传给 collector，这里会提前 record 1 条。
+    expect(capture.recorded).toHaveLength(0)
+
+    runs.settleResult(runId, { stopReason: 'completed' })
+    forgetChildSession(child)
+    anchors.notePreStep(
+      root,
+      [{ role: 'user', id: 'settle-facade', source: { kind: 'subagent-settled' } }],
+      new Date().toISOString(),
+    )
+    host.collector.handleTurnActivity({
+      kind: 'tool/start', sessionId: root, toolName: 'write', arguments: { file_path: 'report.md' }, isChild: false, timestamp: Date.now(),
+    })
+    host.collector.handleTurnActivity({
+      kind: 'turn/end', sessionId: root, reasonKind: 'completed', isChild: false, timestamp: Date.now(),
+    })
+
+    expect(capture.recorded).toHaveLength(1)
+    expect(capture.recorded[0]).toMatchObject({
+      sessionId: root,
+      turnAnchorId: anchorId,
+      intentSummary: WIRING_PROMPT,
+      hasChildSessions: true,
+      contributingChildSessionIds: [child],
+      toolBackbone: ['child:search', 'edit:.md'],
+    })
+
+    // currentTurnAnchorId 转发证明：无显式 onTurnStart 的自动建状态采用 store 当前锚点。
+    anchors.notePreStep(
+      'facade-auto-anchor-root',
+      [{ role: 'user', id: 'facade-store-anchor-42', source: { kind: 'user' } }],
+      new Date().toISOString(),
+    )
+    host.collector.handleTurnActivity({
+      kind: 'tool/start', sessionId: 'facade-auto-anchor-root', toolName: 'read', arguments: { file_path: 'a.md' }, isChild: false, timestamp: Date.now(),
+    })
+    host.collector.handleTurnActivity({
+      kind: 'turn/end', sessionId: 'facade-auto-anchor-root', reasonKind: 'completed', isChild: false, timestamp: Date.now(),
+    })
+    expect(capture.recorded).toHaveLength(2)
+    expect(capture.recorded[1]!.turnAnchorId).toBe('facade-store-anchor-42')
+
+    await capture.stores[0]!.flush()
+    expect(readDiskUnits(profileDir)).toHaveLength(2)
+  })
+
+  test('applyHuaanworkHost wires ctx.huaanworkSubagentRuns non-terminal phases and ctx.huaanworkTurnAnchors', async () => {
+    const rootDir = mkdtempSync(join(tmpdir(), 'hw-sd-wire-index-'))
+    tmpRoots.push(rootDir)
+    const profileDir = join(rootDir, 'profile')
+    const dshHome = join(rootDir, 'home')
+    mkdirSync(profileDir, { recursive: true })
+    mkdirSync(dshHome, { recursive: true })
+    writeFileSync(
+      join(profileDir, 'huaanwork-settings.json'),
+      `${JSON.stringify(mergeSettings(emptySettings(), { skill_discovery_enabled: true }), null, 2)}\n`,
+      'utf8',
+    )
+
+    const capture = captureIndexRecords()
+    const ctx = new Context()
+    disposers.push(() => ctx.fiber.dispose())
+    ctx.provide('webServer', { port: 0, register: () => () => {}, registerUpgrade: () => () => {} } as never)
+    ctx.provide('desktopRuntime', { requestConfirmedRestart: async () => true } as never)
+    await applyHuaanworkHost(ctx, {
+      dshHome,
+      profileDir,
+      workspaceRoot: join(profileDir, 'workspace'),
+      automationScheduler: { disabled: true },
+    })
+
+    await capture.loadDone
+    const mounted = getSkillDiscoveryHost()
+    expect(mounted).toBeDefined()
+    expect(typeof ctx.huaanworkOnTurnActivity).toBe('function')
+    const emitActivity = (event: Parameters<NonNullable<typeof ctx.huaanworkOnTurnActivity>>[0]): void => {
+      ctx.huaanworkOnTurnActivity?.(event)
+    }
+
+    // 使用 apply 真实创建的 registry 与 anchor store，而非测试私有替身。
+    const runs = ctx.huaanworkSubagentRuns
+    const anchors = ctx.huaanworkTurnAnchors
+    const root = 'apply-wire-root'
+    const child = 'apply-wire-child'
+    const anchorId = 'apply-wire-anchor'
+    anchors.register({ sessionId: root, clientMessageId: anchorId, origin: 'advanced' })
+    anchors.notePreStep(root, [{ role: 'user', id: anchorId, source: { kind: 'user' } }], new Date().toISOString())
+    mounted!.collector.onTurnStart({ sessionId: root, rawText: WIRING_PROMPT, turnAnchorId: anchorId })
+
+    const runId = runs.begin({ parentSessionId: root, kind: 'legacy', label: '@report-auditor', clientMessageId: anchorId })
+    runs.reserveChild(runId, child)
+    registerChildSession(root, child)
+    runs.noteReasoning(child)
+    expect(runs.get(runId)?.phase).toBe('reasoning')
+
+    emitActivity({
+      kind: 'tool/start', sessionId: child, toolName: 'glob', arguments: { pattern: 'notes/*.md' }, isChild: true, timestamp: Date.now(),
+    })
+    emitActivity({
+      kind: 'turn/end', sessionId: root, reasonKind: 'completed', isChild: false, timestamp: Date.now(),
+    })
+    // index.ts 未接 hasActiveChildRuns 时此处会提前提交 fragment 1。
+    expect(capture.recorded).toHaveLength(0)
+
+    emitActivity({
+      kind: 'tool/start', sessionId: child, toolName: 'read', arguments: { file_path: 'notes/n1.md' }, isChild: true, timestamp: Date.now(),
+    })
+    runs.settleResult(runId, { stopReason: 'completed' })
+    expect(runs.get(runId)?.phase).toBe('completed')
+    forgetChildSession(child)
+    anchors.notePreStep(
+      root,
+      [{ role: 'user', id: 'apply-settle-notice', source: { kind: 'subagent-settled' } }],
+      new Date().toISOString(),
+    )
+    emitActivity({
+      kind: 'tool/start', sessionId: root, toolName: 'write', arguments: { file_path: 'final-report.md' }, isChild: false, timestamp: Date.now(),
+    })
+    emitActivity({
+      kind: 'turn/end', sessionId: root, reasonKind: 'completed', isChild: false, timestamp: Date.now(),
+    })
+
+    expect(capture.recorded).toHaveLength(1)
+    expect(capture.recorded[0]).toMatchObject({
+      sessionId: root,
+      turnAnchorId: anchorId,
+      intentSummary: WIRING_PROMPT,
+      hasChildSessions: true,
+      contributingChildSessionIds: [child],
+      toolBackbone: ['child:search', 'child:read:.md', 'edit:.md'],
+    })
+
+    // index.ts 未接 currentTurnAnchorId 时，自动建状态会使用随机 turn-uuid 而非 store 锚点。
+    const autoRoot = 'apply-auto-anchor-root'
+    anchors.notePreStep(
+      autoRoot,
+      [{ role: 'user', id: 'apply-store-anchor-77', source: { kind: 'user' } }],
+      new Date().toISOString(),
+    )
+    emitActivity({
+      kind: 'tool/start', sessionId: autoRoot, toolName: 'read', arguments: { file_path: 'auto.md' }, isChild: false, timestamp: Date.now(),
+    })
+    emitActivity({
+      kind: 'turn/end', sessionId: autoRoot, reasonKind: 'completed', isChild: false, timestamp: Date.now(),
+    })
+    expect(capture.recorded).toHaveLength(2)
+    expect(capture.recorded[1]!.turnAnchorId).toBe('apply-store-anchor-77')
+
+    await capture.stores[0]!.flush()
+    expect(readDiskUnits(profileDir)).toHaveLength(2)
   })
 })

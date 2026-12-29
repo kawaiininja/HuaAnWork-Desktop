@@ -147,6 +147,8 @@ export function createSkillDiscoveryHost(deps: {
   sessionModels: Map<string, string>
   attachments: AttachmentMaps
   ownsChildRun: (id: string) => boolean
+  hasActiveChildRuns?: (rootSessionId: string) => boolean
+  currentTurnAnchorId?: (sessionId: string) => string | undefined
   isUnattended: (id: string) => boolean
   createAgent: (options: CreateAgentOptions) => Promise<AgentHandle>
   releaseSlot: (sessionId: string) => void
@@ -208,6 +210,8 @@ export function createSkillDiscoveryHost(deps: {
     listExistingSkills,
     isUnattended: deps.isUnattended,
     ownsChildRun: deps.ownsChildRun,
+    ...(deps.hasActiveChildRuns !== undefined ? { hasActiveChildRuns: deps.hasActiveChildRuns } : {}),
+    ...(deps.currentTurnAnchorId !== undefined ? { currentTurnAnchorId: deps.currentTurnAnchorId } : {}),
     resolveEndpointTier: deps.resolveEndpointTier,
     onCandidateReady: (cluster) => runner.enqueueCluster(cluster),
     onSuggestionsChanged: () => {

@@ -83,6 +83,8 @@ export interface DiscoveryCollectorDeps {
   listExistingSkills: () => Promise<ReadonlyArray<{ name: string; description: string }>>
   isUnattended: (sessionId: string) => boolean
   ownsChildRun: (sessionId: string) => boolean
+  hasActiveChildRuns?: (rootSessionId: string) => boolean
+  currentTurnAnchorId?: (sessionId: string) => string | undefined
   resolveEndpointTier: (sessionId: string) => 'local-lan' | 'remote'
   onCandidateReady: (cluster: EligibleCluster) => void
   onSuggestionsChanged: () => void
@@ -257,6 +259,26 @@ export function createDiscoveryCollector(deps: DiscoveryCollectorDeps): Discover
     }
   }
 
+  // 根会话子代理活跃状态读取异常时按仍活跃处理（返回 true）：宁可延后等后续根 turn/end，绝不把协作劈开成碎片。
+  const safeHasActiveChildRuns = (rootSessionId: string): boolean => {
+    if (deps.hasActiveChildRuns === undefined) return false
+    try {
+      return deps.hasActiveChildRuns(rootSessionId) === true
+    } catch {
+      return true
+    }
+  }
+
+  const safeCurrentTurnAnchorId = (sessionId: string): string | undefined => {
+    if (deps.currentTurnAnchorId === undefined) return undefined
+    try {
+      const id = deps.currentTurnAnchorId(sessionId)
+      return typeof id === 'string' && id.length > 0 ? id : undefined
+    } catch {
+      return undefined
+    }
+  }
+
   const isExcludedSession = (sessionId: string): boolean => {
     // sessionChainOf 已含 self..root 且防环/限深；把 rootId 也并入检查以防超深链漏掉根前缀。
     const chain = sessionChainOf(sessionId)
@@ -337,7 +359,7 @@ export function createDiscoveryCollector(deps: DiscoveryCollectorDeps): Discover
     }
     const fresh: ActiveTurnState = {
       rawText: '',
-      turnAnchorId: `turn-${randomUUID()}`,
+      turnAnchorId: safeCurrentTurnAnchorId(rootId) ?? `turn-${randomUUID()}`,
       hitEnabledSkill: false,
       hadAgentError: false,
       hasChildSessions: false,
@@ -572,9 +594,19 @@ export function createDiscoveryCollector(deps: DiscoveryCollectorDeps): Discover
       return
     }
     const turn = activeTurns.get(rootId)
-    activeTurns.delete(rootId)
     if (!turn) return
-    if (event.reasonKind !== 'completed' || turn.hadAgentError) return
+    if (event.reasonKind !== 'completed' || turn.hadAgentError) {
+      activeTurns.delete(rootId)
+      return
+    }
+    // 根 dispatch turn 可能在子代理仍活跃时 completed；此时只保留并 touch 原回合状态，
+    // 等子代理终态后的根续接 turn/end: completed 再一次结算（不查 draft、不另开随机锚点）。
+    if (safeHasActiveChildRuns(rootId)) {
+      turn.lastActiveAt = Math.max(turn.lastActiveAt, event.timestamp)
+      touchTurn(rootId, turn)
+      return
+    }
+    activeTurns.delete(rootId)
     if (turn.hitEnabledSkill || hasDraftOnDisk(rootId)) return
     commitMainSessionTurn(rootId, turn, event.timestamp)
   }

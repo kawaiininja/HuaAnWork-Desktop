@@ -25,6 +25,9 @@ import {
   type SessionRuntimeContext,
 } from '../../src/huaanwork-host/sessions.ts'
 import { writeHuaanworkSettings } from '../../src/huaanwork-host/settings.ts'
+import type { SubagentRunPhase } from '../../src/client-huaanwork/rpc-types.ts'
+import { createSubagentRunRegistry, type SubagentRunRegistry } from '../../src/huaanwork-host/subagent-runs.ts'
+import { createTurnAnchorStore, type TurnAnchorStore } from '../../src/huaanwork-host/turn-anchors.ts'
 import { bindTaskSession, createProject, createTask } from '../../src/huaanwork-host/stores.ts'
 import {
   createDiscoveryCollector,
@@ -1543,5 +1546,571 @@ describe('sessions.ts discovery cleaner / turn observer / drain hooks', () => {
     setSessionDiscoveryCleaner(undefined)
     releaseSessionRuntime(undefined, 'no-ctx-after-reset')
     expect(seen).toEqual(['no-ctx-session'])
+  })
+})
+
+// ============================================================================
+// Task 13B：@agent / 专家团逻辑协作按根会话上卷（真实 SubagentRunRegistry + TurnAnchorStore）
+// ============================================================================
+
+const NON_TERMINAL_RUN_PHASES: ReadonlySet<SubagentRunPhase> = new Set([
+  'starting',
+  'reasoning',
+  'generating',
+  'tool',
+  'finalizing',
+  'stopping',
+])
+
+function hasActiveRunsInRegistry(runs: SubagentRunRegistry, rootSessionId: string): boolean {
+  return runs.snapshot(rootSessionId).runs.some((run) => NON_TERMINAL_RUN_PHASES.has(run.phase))
+}
+
+function anchorUserMessage(id: string, kind = 'user'): { role: string; id: string; source: { kind: string } } {
+  return { role: 'user', id, source: { kind } }
+}
+
+function noteUserTurnAnchor(anchors: TurnAnchorStore, sessionId: string, anchorId: string): void {
+  anchors.register({ sessionId, clientMessageId: anchorId, origin: 'advanced' })
+  anchors.notePreStep(sessionId, [anchorUserMessage(anchorId)], new Date().toISOString())
+}
+
+function emitAgentError(
+  collector: DiscoveryCollector,
+  sessionId: string,
+  message: string,
+  timestamp: number,
+  isChild: boolean,
+): void {
+  collector.handleTurnActivity({ kind: 'agent/error', sessionId, message, isChild, timestamp })
+}
+
+function makeRegistryDrivenHarness(options: {
+  tiers?: ReadonlyMap<string, 'local-lan' | 'remote'>
+  overrides?: Partial<DiscoveryCollectorDeps>
+} = {}): Harness & { runs: SubagentRunRegistry; anchors: TurnAnchorStore } {
+  const runs = createSubagentRunRegistry({ emit: () => undefined, activityFlushMs: 0 })
+  const anchors = createTurnAnchorStore()
+  const tiers = options.tiers
+  const h = makeHarness({
+    ownsChildRun: (id) => runs.ownsChild(id),
+    hasActiveChildRuns: (rootId) => hasActiveRunsInRegistry(runs, rootId),
+    currentTurnAnchorId: (sessionId) => anchors.current(sessionId)?.clientMessageId,
+    ...(tiers !== undefined ? { resolveEndpointTier: (id: string) => tiers.get(id) ?? 'remote' } : {}),
+    ...(options.overrides ?? {}),
+  })
+  return { ...h, runs, anchors }
+}
+
+function beginBoundChildRun(
+  runs: SubagentRunRegistry,
+  rootId: string,
+  childId: string,
+  anchorId?: string,
+): string {
+  const runId = runs.begin({
+    parentSessionId: rootId,
+    kind: 'legacy',
+    label: '@researcher',
+    ...(anchorId !== undefined ? { clientMessageId: anchorId } : {}),
+  })
+  runs.reserveChild(runId, childId)
+  registerChildSession(rootId, childId)
+  return runId
+}
+
+describe('logical collaboration rollup across subagent continuations (Task 13B)', () => {
+  const COLLAB_PROMPT =
+    '请调用 @fund-reviewer 深入核查这份季度基金报告的合规条款与附表数据一致性，汇总全部子代理结论后输出 Markdown 审查报告'
+
+  test('Task 13 two-stage timeline: defers root turn 1 and commits one complete unit on turn 2', async () => {
+    const tiers = new Map<string, 'local-lan' | 'remote'>([
+      ['t13-root', 'remote'],
+      ['t13-child', 'local-lan'],
+    ])
+    const h = makeRegistryDrivenHarness({ tiers })
+    const root = 't13-root'
+    const child = 't13-child'
+    const anchorId = 'anchor-t13-original'
+
+    noteUserTurnAnchor(h.anchors, root, anchorId)
+    h.collector.onTurnStart({ sessionId: root, rawText: COLLAB_PROMPT, turnAnchorId: anchorId })
+
+    // 1. 根 dispatch 后子代理仍在 starting/tool，子代理执行 glob，随后根 dispatch turn 先 completed。
+    const runId = beginBoundChildRun(h.runs, root, child, anchorId)
+    emitTool(h.collector, root, 'read', { file_path: 'brief.md' }, h.clock.now, false)
+    h.advance(10)
+    emitTool(h.collector, child, 'glob', { pattern: 'reports/**/*.md' }, h.clock.now, true)
+    h.advance(10)
+    expect(hasActiveRunsInRegistry(h.runs, root)).toBe(true)
+    emitEnd(h.collector, root, 'completed', h.clock.now, false)
+
+    // 旧代码在首个根 turn/end 就 record 1 次——先在这里断言 RED。
+    expect(h.recordMock).not.toHaveBeenCalled()
+    expect(h.units()).toEqual([])
+
+    // 2. 子代理后续多个 read，子会话 turn/end completed，随后解链与 registry 终态结算。
+    h.advance(50)
+    emitTool(h.collector, child, 'read', { file_path: 'reports/part-a.md' }, h.clock.now, true)
+    h.advance(10)
+    emitTool(h.collector, child, 'read', { file_path: 'reports/part-b.md' }, h.clock.now, true)
+    h.advance(10)
+    emitEnd(h.collector, child, 'completed', h.clock.now, true)
+    forgetChildSession(child)
+    h.runs.settleResult(runId, { stopReason: 'completed' })
+    expect(parentSessionOf(child)).toBeUndefined()
+    expect(hasActiveRunsInRegistry(h.runs, root)).toBe(false)
+    // registry 仍保留终态 run 与 ownsChild 历史归属，绝不因此继续延后。
+    expect(h.runs.snapshot(root).runs).toHaveLength(1)
+    expect(h.runs.ownsChild(child)).toBe(true)
+
+    // 3. subagent-settled 内部续接 preStep 保持原锚点，根总结 write 后第二次 completed 才唯一提交。
+    const kept = h.anchors.notePreStep(
+      root,
+      [anchorUserMessage('notice-settle-1', 'subagent-settled')],
+      new Date().toISOString(),
+    )
+    expect(kept?.clientMessageId).toBe(anchorId)
+    expect(h.anchors.current(root)?.clientMessageId).toBe(anchorId)
+
+    h.advance(100)
+    emitTool(h.collector, root, 'write', { file_path: 'docs/compliance-review.md' }, h.clock.now, false)
+    h.advance(10)
+    emitEnd(h.collector, root, 'completed', h.clock.now, false)
+
+    expect(h.recordMock).toHaveBeenCalledTimes(1)
+    await h.indexStore.flush()
+    const onDisk = readUnitsOnDisk(h.profileDir)
+    expect(onDisk).toHaveLength(1)
+    const unit = onDisk[0]!
+    expect(unit.sessionId).toBe(root)
+    expect(unit.sourceKind).toBe('main-session')
+    expect(unit.turnAnchorId).toBe(anchorId)
+    expect(unit.intentSummary).toBe(COLLAB_PROMPT)
+    expect(unit.hasChildSessions).toBe(true)
+    expect(unit.contributingChildSessionIds).toEqual([child])
+    expect(unit.toolBackbone).toEqual(['read:.md', 'child:search', 'child:read:.md', 'edit:.md'])
+    expect(unit.endpointTier).toBe('local-lan')
+    expect(unit.explicitRefs).toContain('@fund-reviewer')
+  })
+
+  test('root fast ack before first child tool still defers (registry run starting, hasChildSessions false)', () => {
+    const h = makeRegistryDrivenHarness()
+    const root = 'fast-ack-root'
+    const child = 'fast-ack-child'
+    const anchorId = 'anchor-fast-ack'
+
+    noteUserTurnAnchor(h.anchors, root, anchorId)
+    h.collector.onTurnStart({ sessionId: root, rawText: COLLAB_PROMPT, turnAnchorId: anchorId })
+    // run 已 begin 但尚未绑定 childId、未建 child-sessions 链、更无任何 child tool/start。
+    const runId = h.runs.begin({
+      parentSessionId: root,
+      kind: 'legacy',
+      label: '@researcher',
+      clientMessageId: anchorId,
+    })
+    expect(h.runs.get(runId)?.phase).toBe('starting')
+    expect(h.runs.ownsChild(child)).toBe(false)
+
+    emitEnd(h.collector, root, 'completed', h.clock.now, false)
+    expect(h.recordMock).not.toHaveBeenCalled()
+
+    // 首个 child tool 在根 turn 1 之后才到达；随后子代理完成并触发根总结续接。
+    h.runs.reserveChild(runId, child)
+    registerChildSession(root, child)
+    h.advance(20)
+    emitTool(h.collector, child, 'grep', { pattern: 'compliance' }, h.clock.now, true)
+    h.advance(20)
+    emitEnd(h.collector, child, 'completed', h.clock.now, true)
+    h.runs.settleResult(runId, { stopReason: 'completed' })
+    h.anchors.notePreStep(root, [anchorUserMessage('notice-fast', 'subagent-settled')], new Date().toISOString())
+    emitTool(h.collector, root, 'edit', { file_path: 'summary.md' }, h.clock.now, false)
+    emitEnd(h.collector, root, 'completed', h.clock.now, false)
+
+    expect(h.recordMock).toHaveBeenCalledTimes(1)
+    const unit = h.units()[0]!
+    expect(unit.turnAnchorId).toBe(anchorId)
+    expect(unit.intentSummary).toBe(COLLAB_PROMPT)
+    expect(unit.hasChildSessions).toBe(true)
+    expect(unit.contributingChildSessionIds).toEqual([child])
+    expect(unit.toolBackbone).toEqual(['child:search', 'edit:.md'])
+  })
+
+  test('two parallel children with multiple continuation turns commit once after the last child settles', () => {
+    const h = makeRegistryDrivenHarness()
+    const root = 'parallel-root'
+    const c1 = 'parallel-child-1'
+    const c2 = 'parallel-child-2'
+    const anchorId = 'anchor-parallel'
+
+    noteUserTurnAnchor(h.anchors, root, anchorId)
+    h.collector.onTurnStart({
+      sessionId: root,
+      rawText: `expert-team:audit-team ${COLLAB_PROMPT}`,
+      turnAnchorId: anchorId,
+    })
+    const r1 = beginBoundChildRun(h.runs, root, c1, anchorId)
+    const r2 = beginBoundChildRun(h.runs, root, c2, anchorId)
+
+    emitTool(h.collector, c1, 'grep', { pattern: 'clause' }, h.clock.now, true)
+    h.advance(10)
+    emitEnd(h.collector, root, 'completed', h.clock.now, false)
+    expect(h.recordMock).not.toHaveBeenCalled()
+
+    // C1 终态并解链，但 C2 仍活跃：根续接 turn 2 completed 仍不得提交。
+    h.advance(10)
+    emitTool(h.collector, c2, 'read', { file_path: 'clauses/a.ts' }, h.clock.now, true)
+    h.advance(10)
+    emitEnd(h.collector, c1, 'completed', h.clock.now, true)
+    h.runs.settleResult(r1, { stopReason: 'completed' })
+    forgetChildSession(c1)
+    expect(h.runs.get(r1)?.phase).toBe('completed')
+    expect(h.runs.get(r2)?.phase).not.toBe('completed')
+
+    h.advance(10)
+    h.anchors.notePreStep(root, [anchorUserMessage('notice-c1', 'subagent-settled')], new Date().toISOString())
+    emitEnd(h.collector, root, 'completed', h.clock.now, false)
+    expect(h.recordMock).not.toHaveBeenCalled()
+
+    // C2 终态后的根续接 turn 3 才提交一次，两个 child 的工具与身份全部上卷。
+    h.advance(10)
+    emitTool(h.collector, c2, 'grep', { pattern: 'exception' }, h.clock.now, true)
+    h.advance(10)
+    emitEnd(h.collector, c2, 'completed', h.clock.now, true)
+    h.runs.settleResult(r2, { stopReason: 'completed' })
+    forgetChildSession(c2)
+    expect(hasActiveRunsInRegistry(h.runs, root)).toBe(false)
+
+    h.anchors.notePreStep(root, [anchorUserMessage('notice-c2', 'subagent-settled')], new Date().toISOString())
+    emitTool(h.collector, root, 'write', { file_path: 'out/final.md' }, h.clock.now, false)
+    h.advance(10)
+    emitEnd(h.collector, root, 'completed', h.clock.now, false)
+
+    expect(h.recordMock).toHaveBeenCalledTimes(1)
+    const unit = h.units()[0]!
+    expect(unit.sessionId).toBe(root)
+    expect(unit.turnAnchorId).toBe(anchorId)
+    expect(unit.hasChildSessions).toBe(true)
+    expect(unit.contributingChildSessionIds).toEqual([c1, c2])
+    expect(unit.toolBackbone).toEqual([
+      'child:search',
+      'child:read:.ts',
+      'child:search',
+      'edit:.md',
+    ])
+    expect(unit.explicitRefs).toContain('expert-team:audit-team')
+  })
+
+  test('negative control: child aborted turn/end during deferral taints hadAgentError and final root completed records 0', () => {
+    const h = makeRegistryDrivenHarness()
+    const root = 'child-abort-defer-root'
+    const child = 'child-abort-defer-c1'
+    noteUserTurnAnchor(h.anchors, root, 'anchor-child-abort')
+    h.collector.onTurnStart({ sessionId: root, rawText: COLLAB_PROMPT, turnAnchorId: 'anchor-child-abort' })
+    const runId = beginBoundChildRun(h.runs, root, child)
+    emitTool(h.collector, child, 'read', { file_path: 'part.md' }, h.clock.now, true)
+    emitEnd(h.collector, root, 'completed', h.clock.now, false)
+    expect(h.recordMock).not.toHaveBeenCalled()
+
+    // 延后期间子会话异常终态污染根回合，随后 registry 进入 failed 终态（不再活跃）。
+    emitEnd(h.collector, child, 'aborted', h.clock.now, true)
+    h.runs.failRun(runId, 'child aborted')
+    forgetChildSession(child)
+    expect(hasActiveRunsInRegistry(h.runs, root)).toBe(false)
+
+    emitTool(h.collector, root, 'write', { file_path: 'partial.md' }, h.clock.now, false)
+    emitEnd(h.collector, root, 'completed', h.clock.now, false)
+    expect(h.recordMock).not.toHaveBeenCalled()
+
+    // 第二子场景：延后期间 child agent/error 同样 fail-closed 丢弃。
+    const rootB = 'child-err-defer-root'
+    const childB = 'child-err-defer-c1'
+    h.collector.onTurnStart({ sessionId: rootB, rawText: COLLAB_PROMPT, turnAnchorId: 'anchor-child-err' })
+    const runB = beginBoundChildRun(h.runs, rootB, childB)
+    emitTool(h.collector, childB, 'grep', { pattern: 'x' }, h.clock.now, true)
+    emitEnd(h.collector, rootB, 'completed', h.clock.now, false)
+    expect(h.recordMock).not.toHaveBeenCalled()
+    emitAgentError(h.collector, childB, 'child exploded', h.clock.now, true)
+    h.runs.failRun(runB, 'child error')
+    expect(hasActiveRunsInRegistry(h.runs, rootB)).toBe(false)
+    emitEnd(h.collector, rootB, 'completed', h.clock.now, false)
+    expect(h.recordMock).not.toHaveBeenCalled()
+
+    // 非空对照：干净协作照常提交 1 条。
+    const cleanRoot = 'clean-defer-control-root'
+    const cleanChild = 'clean-defer-control-child'
+    h.collector.onTurnStart({ sessionId: cleanRoot, rawText: COLLAB_PROMPT, turnAnchorId: 'anchor-clean-control' })
+    const cleanRun = beginBoundChildRun(h.runs, cleanRoot, cleanChild)
+    emitTool(h.collector, cleanChild, 'read', { file_path: 'ok.md' }, h.clock.now, true)
+    emitEnd(h.collector, cleanRoot, 'completed', h.clock.now, false)
+    expect(h.recordMock).not.toHaveBeenCalled()
+    h.runs.settleResult(cleanRun, { stopReason: 'completed' })
+    emitTool(h.collector, cleanRoot, 'write', { file_path: 'ok-out.md' }, h.clock.now, false)
+    emitEnd(h.collector, cleanRoot, 'completed', h.clock.now, false)
+    expect(h.recordMock).toHaveBeenCalledTimes(1)
+  })
+
+  test('negative control: root aborted drops immediately even with active child and never commits a later turn/end', () => {
+    const h = makeRegistryDrivenHarness()
+    const root = 'root-abort-active-child'
+    const child = 'root-abort-child'
+    h.collector.onTurnStart({ sessionId: root, rawText: COLLAB_PROMPT, turnAnchorId: 'anchor-root-abort' })
+    const runId = beginBoundChildRun(h.runs, root, child)
+    emitTool(h.collector, root, 'read', { file_path: 'input.md' }, h.clock.now, false)
+    emitTool(h.collector, child, 'read', { file_path: 'child.md' }, h.clock.now, true)
+
+    expect(hasActiveRunsInRegistry(h.runs, root)).toBe(true)
+    emitEnd(h.collector, root, 'aborted', h.clock.now, false)
+    expect(h.recordMock).not.toHaveBeenCalled()
+
+    // 子代理之后才结束；若根 abort 被错误延后保留了旧 turn，随后的根 completed 会把它提交出来。
+    emitEnd(h.collector, child, 'completed', h.clock.now, true)
+    h.runs.settleResult(runId, { stopReason: 'completed' })
+    expect(hasActiveRunsInRegistry(h.runs, root)).toBe(false)
+    emitEnd(h.collector, root, 'completed', h.clock.now, false)
+    expect(h.recordMock).not.toHaveBeenCalled()
+    expect(h.units()).toEqual([])
+
+    // 非空对照：新用户回合不受旧 aborted 墓碑影响。
+    runSimpleTurn(h, root, LONG_REQUEST)
+    expect(h.recordMock).toHaveBeenCalledTimes(1)
+  })
+
+  test('negative control: deferred turn without a final root turn/end never settles on clock advance or child completion', async () => {
+    const h = makeRegistryDrivenHarness()
+    const root = 'no-final-turn-root'
+    const child = 'no-final-turn-child'
+    h.collector.onTurnStart({ sessionId: root, rawText: COLLAB_PROMPT, turnAnchorId: 'anchor-no-final' })
+    const runId = beginBoundChildRun(h.runs, root, child)
+    emitTool(h.collector, child, 'read', { file_path: 'only.md' }, h.clock.now, true)
+    emitEnd(h.collector, root, 'completed', h.clock.now, false)
+    expect(h.recordMock).not.toHaveBeenCalled()
+
+    emitEnd(h.collector, child, 'completed', h.clock.now, true)
+    h.runs.settleResult(runId, { stopReason: 'completed' })
+    expect(hasActiveRunsInRegistry(h.runs, root)).toBe(false)
+
+    h.advance(15 * 60_000)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(h.recordMock).not.toHaveBeenCalled()
+    expect(h.units()).toEqual([])
+    await h.indexStore.flush()
+    expect(readUnitsOnDisk(h.profileDir)).toEqual([])
+  })
+
+  test('negative control: explicit new onTurnStart resets an uncommitted deferred fragment without inheriting taint/tools/anchor', () => {
+    const h = makeRegistryDrivenHarness()
+    const root = 'reset-fragment-root'
+    const child = 'reset-fragment-child'
+    const oldPrompt = '旧任务：先让子代理扫描全部旧目录里的历史附件并生成旧清单'
+    const newPrompt = '新任务：独立核对资产负债表里的货币资金科目并输出新的核对说明文档'
+
+    noteUserTurnAnchor(h.anchors, root, 'anchor-old-fragment')
+    h.collector.onTurnStart({ sessionId: root, rawText: oldPrompt, turnAnchorId: 'anchor-old-fragment' })
+    const runId = beginBoundChildRun(h.runs, root, child)
+    emitTool(h.collector, child, 'glob', { pattern: 'old/**/*.csv' }, h.clock.now, true)
+    emitEnd(h.collector, root, 'completed', h.clock.now, false)
+    expect(h.recordMock).not.toHaveBeenCalled()
+
+    // 旧碎片延后期间被 child agent/error 污染；新一轮用户 onTurnStart 必须显式重置整个未提交状态。
+    emitAgentError(h.collector, child, 'stale child failure', h.clock.now, true)
+    h.runs.failRun(runId, 'stale child failed')
+
+    noteUserTurnAnchor(h.anchors, root, 'anchor-new-user')
+    h.collector.onTurnStart({ sessionId: root, rawText: newPrompt, turnAnchorId: 'anchor-new-user' })
+    emitTool(h.collector, root, 'write', { file_path: 'new-check.md' }, h.clock.now, false)
+    emitEnd(h.collector, root, 'completed', h.clock.now, false)
+
+    expect(h.recordMock).toHaveBeenCalledTimes(1)
+    const unit = h.units()[0]!
+    expect(unit.turnAnchorId).toBe('anchor-new-user')
+    expect(unit.intentSummary).toBe(newPrompt)
+    expect(unit.intentSummary).not.toContain('旧任务')
+    expect(unit.toolBackbone).toEqual(['edit:.md'])
+    expect(unit.hasChildSessions).toBe(false)
+    expect(unit.contributingChildSessionIds).toBeUndefined()
+  })
+
+  test('three-session real regression: three two-stage collaborations yield exactly 3 records in one cross-session cluster', () => {
+    const h = makeRegistryDrivenHarness()
+    const prompt = '请委派 @compliance-scout 检索全部基金合同的赎回限制条款并汇总成一份标准 Markdown 对照清单'
+
+    for (const idx of [1, 2, 3]) {
+      const root = `cluster-root-${idx}`
+      const child = `cluster-child-${idx}`
+      const anchorId = `cluster-anchor-${idx}`
+      noteUserTurnAnchor(h.anchors, root, anchorId)
+      h.collector.onTurnStart({ sessionId: root, rawText: prompt, turnAnchorId: anchorId })
+      const runId = beginBoundChildRun(h.runs, root, child, anchorId)
+      emitTool(h.collector, child, 'glob', { pattern: 'contracts/*.md' }, h.clock.now, true)
+      h.advance(10)
+      emitEnd(h.collector, root, 'completed', h.clock.now, false)
+      expect(h.recordMock).toHaveBeenCalledTimes(idx - 1)
+
+      emitTool(h.collector, child, 'read', { file_path: `contracts/c${idx}.md` }, h.clock.now, true)
+      h.advance(10)
+      emitEnd(h.collector, child, 'completed', h.clock.now, true)
+      h.runs.settleResult(runId, { stopReason: 'completed' })
+      forgetChildSession(child)
+      h.anchors.notePreStep(root, [anchorUserMessage(`notice-${idx}`, 'subagent-settled')], new Date().toISOString())
+      h.advance(10)
+      emitTool(h.collector, root, 'write', { file_path: `summary-${idx}.md` }, h.clock.now, false)
+      h.advance(10)
+      emitEnd(h.collector, root, 'completed', h.clock.now, false)
+      expect(h.recordMock).toHaveBeenCalledTimes(idx)
+    }
+
+    // 旧行为记录 6 条碎片；修复后必须恰好 3 条完整单位。
+    expect(h.recordMock).toHaveBeenCalledTimes(3)
+    const units = h.units()
+    expect(units.map((u) => u.turnAnchorId)).toEqual([
+      'cluster-anchor-1',
+      'cluster-anchor-2',
+      'cluster-anchor-3',
+    ])
+    expect(new Set(units.map((u) => u.clusterId)).size).toBe(1)
+
+    const eligible = h.indexStore.findEligibleClusters({
+      existingSkills: [],
+      cooldowns: {},
+      suppressed: new Set<string>(),
+      pendingFingerprints: new Set<string>(),
+      pendingCount: 0,
+      nowMs: h.clock.now,
+    })
+    expect(eligible).toHaveLength(1)
+    expect(eligible[0]).toMatchObject({
+      clusterId: units[0]!.clusterId,
+      sourceKind: 'main-session',
+      triggerKind: 'cross-session',
+      hitCount: 3,
+      sessionCount: 3,
+      hasChildSessions: true,
+    })
+  })
+
+  test('internal continuation anchor dedup: committed ordinary turn followed by same-anchor auto state never double-commits', () => {
+    const h = makeRegistryDrivenHarness()
+    const root = 'anchor-dedup-root'
+    const anchor1 = '11111111-aaaa-4aaa-8aaa-111111111111'
+    const anchor2 = '22222222-bbbb-4bbb-8bbb-222222222222'
+
+    noteUserTurnAnchor(h.anchors, root, anchor1)
+    h.collector.onTurnStart({ sessionId: root, rawText: LONG_REQUEST, turnAnchorId: anchor1 })
+    emitTool(h.collector, root, 'read', { file_path: 'first.md' }, h.clock.now, false)
+    emitTool(h.collector, root, 'edit', { file_path: 'first-out.md' }, h.clock.now, false)
+    emitEnd(h.collector, root, 'completed', h.clock.now, false)
+    expect(h.recordMock).toHaveBeenCalledTimes(1)
+    expect(h.units()[0]!.turnAnchorId).toBe(anchor1)
+
+    // 普通 turn 已提交后到达相同 TurnAnchor 的 subagent-settled 内部续接：没有 onTurnStart，自动建状态。
+    const kept = h.anchors.notePreStep(
+      root,
+      [anchorUserMessage('settle-notice-dedup', 'subagent-settled')],
+      new Date().toISOString(),
+    )
+    expect(kept?.clientMessageId).toBe(anchor1)
+    emitTool(h.collector, root, 'read', { file_path: 'straggler.md' }, h.clock.now, false)
+    emitEnd(h.collector, root, 'completed', h.clock.now, false)
+    // 自动建状态复用 store 锚点，被 lastCommittedAnchors 去重；若退化成随机 turn-uuid 这里会变 2 次。
+    expect(h.recordMock).toHaveBeenCalledTimes(1)
+
+    // 随后真实新用户 anchor 仍正常提交。
+    noteUserTurnAnchor(h.anchors, root, anchor2)
+    h.collector.onTurnStart({ sessionId: root, rawText: '请重新整理下一季度预算明细并导出为 CSV 汇总文件，附带差异说明', turnAnchorId: anchor2 })
+    emitTool(h.collector, root, 'write', { file_path: 'budget.csv' }, h.clock.now, false)
+    emitEnd(h.collector, root, 'completed', h.clock.now, false)
+    expect(h.recordMock).toHaveBeenCalledTimes(2)
+    expect(h.units()[1]!.turnAnchorId).toBe(anchor2)
+    expect(h.units()[1]!.toolBackbone).toEqual(['edit:.csv'])
+  })
+
+  test('all non-terminal registry phases (including stopping) defer; terminal stopped settles once', async () => {
+    const h = makeRegistryDrivenHarness()
+    const root = 'phase-matrix-root'
+    const child = 'phase-matrix-child'
+    h.collector.onTurnStart({ sessionId: root, rawText: COLLAB_PROMPT, turnAnchorId: 'anchor-phase-matrix' })
+    const runId = beginBoundChildRun(h.runs, root, child)
+    emitTool(h.collector, child, 'read', { file_path: 'phase.md' }, h.clock.now, true)
+
+    const expectStillDeferred = (label: string) => {
+      emitEnd(h.collector, root, 'completed', h.clock.now, false)
+      expect(h.recordMock, `phase ${label} must defer root commit`).not.toHaveBeenCalled()
+    }
+
+    expect(h.runs.get(runId)?.phase).toBe('starting')
+    expectStillDeferred('starting')
+
+    h.runs.noteReasoning(child)
+    expect(h.runs.get(runId)?.phase).toBe('reasoning')
+    expectStillDeferred('reasoning')
+
+    h.runs.noteToken(child)
+    expect(h.runs.get(runId)?.phase).toBe('generating')
+    expectStillDeferred('generating')
+
+    h.runs.startTool(child, { callId: 'call-phase-1', name: 'read' })
+    expect(h.runs.get(runId)?.phase).toBe('tool')
+    expectStillDeferred('tool')
+
+    h.runs.endTool(child, { callId: 'call-phase-1', name: 'read' })
+    h.runs.childIdle(child)
+    expect(h.runs.get(runId)?.phase).toBe('finalizing')
+    expectStillDeferred('finalizing')
+
+    await expect(h.runs.requestCancel(root, runId)).resolves.toEqual({ status: 'accepted', runId })
+    expect(h.runs.get(runId)?.phase).toBe('stopping')
+    expectStillDeferred('stopping')
+
+    h.runs.confirmCleanup(runId, { ok: true, warnings: [] })
+    expect(h.runs.get(runId)?.phase).toBe('stopping')
+    expectStillDeferred('stopping-before-exec-end')
+
+    h.runs.settleResult(runId, { stopReason: 'aborted' })
+    expect(h.runs.get(runId)?.phase).toBe('stopped')
+    emitEnd(h.collector, child, 'completed', h.clock.now, true)
+    emitEnd(h.collector, root, 'completed', h.clock.now, false)
+    expect(h.recordMock).toHaveBeenCalledTimes(1)
+    expect(h.units()[0]!.turnAnchorId).toBe('anchor-phase-matrix')
+  })
+
+  test('safety wrappers: active-run read errors fail closed to defer, anchor read errors fall back, explicit anchor never overwritten', () => {
+    const activeSpy = vi.fn((_rootId: string): boolean => {
+      throw new Error('subagent registry read failed')
+    })
+    const h = makeHarness({
+      hasActiveChildRuns: activeSpy,
+      currentTurnAnchorId: () => 'store-anchor-must-not-override-explicit',
+    })
+    const root = 'safety-wrap-root'
+    h.collector.onTurnStart({ sessionId: root, rawText: COLLAB_PROMPT, turnAnchorId: 'explicit-original-anchor' })
+    emitTool(h.collector, root, 'read', { file_path: 'safe.md' }, h.clock.now, false)
+    emitEnd(h.collector, root, 'completed', h.clock.now, false)
+
+    // hasActiveChildRuns 抛错必须按 active 处理：保留 turn，不提交、不删除。
+    expect(activeSpy).toHaveBeenCalledWith(root)
+    expect(h.recordMock).not.toHaveBeenCalled()
+
+    activeSpy.mockImplementation(() => false)
+    emitEnd(h.collector, root, 'completed', h.clock.now, false)
+    expect(h.recordMock).toHaveBeenCalledTimes(1)
+    expect(h.units()[0]!.turnAnchorId).toBe('explicit-original-anchor')
+
+    // currentTurnAnchorId 抛错回退随机锚点；hasActiveChildRuns 缺省返回 false 保持立即结算。
+    const h2 = makeHarness({
+      currentTurnAnchorId: () => {
+        throw new Error('turn anchor store read failed')
+      },
+    })
+    emitTool(h2.collector, 'safety-wrap-root-2', 'read', { file_path: 'fallback.md' }, h2.clock.now, false)
+    emitEnd(h2.collector, 'safety-wrap-root-2', 'completed', h2.clock.now, false)
+    expect(h2.recordMock).toHaveBeenCalledTimes(1)
+    expect(h2.units()[0]!.turnAnchorId).toMatch(/^turn-[0-9a-f-]{36}$/i)
+
+    // currentTurnAnchorId 正常返回时，ensureActiveTurn 自动建状态优先使用它。
+    const h3 = makeHarness({ currentTurnAnchorId: () => 'store-auto-anchor' })
+    emitTool(h3.collector, 'safety-wrap-root-3', 'read', { file_path: 'auto.md' }, h3.clock.now, false)
+    emitEnd(h3.collector, 'safety-wrap-root-3', 'completed', h3.clock.now, false)
+    expect(h3.units()[0]!.turnAnchorId).toBe('store-auto-anchor')
   })
 })

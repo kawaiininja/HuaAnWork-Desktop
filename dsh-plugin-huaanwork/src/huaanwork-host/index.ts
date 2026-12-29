@@ -510,6 +510,11 @@ export async function apply(ctx: Context, config: HuaanworkHostConfig): Promise<
       sessionModels: ctx.huaanworkSessionModels,
       attachments: ctx.huaanworkAttachments,
       ownsChildRun: (id) => ctx.huaanworkSubagentRuns.ownsChild(id),
+      hasActiveChildRuns: (rootId) =>
+        ctx.huaanworkSubagentRuns
+          .snapshot(rootId)
+          .runs.some((run) => run.phase !== 'completed' && run.phase !== 'failed' && run.phase !== 'stopped'),
+      currentTurnAnchorId: (sessionId) => ctx.huaanworkTurnAnchors.current(sessionId)?.clientMessageId,
       isUnattended: (id) => ctx.huaanworkUnattended.has(id),
       createAgent: (options) => ctx.agents.create(options),
       releaseSlot: (sessionId) =>
