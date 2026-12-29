@@ -204,9 +204,25 @@ function normalizeOsBackboneToken(event: OsActivityEvent): string {
   const action = event.action
   if (action.startsWith('os:typing-burst')) return 'os:typing-burst'
   if (action.startsWith('app:')) {
-    return action.length > 4 ? action : `app:${event.appId.trim().toLowerCase()}`
+    if (action.length > 4) return action
+    const fallbackAppId = event.appId.trim().toLowerCase()
+    return `app:${fallbackAppId.length > 0 ? fallbackAppId : 'unknown'}`
   }
   return action
+}
+
+/** 每项 IPC 事件的最小 wire shape 校验：非法项直接丢弃，绝不在 sort/trim/黑名单正则前抛出。 */
+function isWireValidOsActivityEvent(value: unknown): value is OsActivityEvent {
+  if (value === null || typeof value !== 'object') return false
+  const candidate = value as Record<string, unknown>
+  return (
+    typeof candidate['timestamp'] === 'number' &&
+    Number.isFinite(candidate['timestamp']) &&
+    typeof candidate['appId'] === 'string' &&
+    typeof candidate['windowTitle'] === 'string' &&
+    typeof candidate['action'] === 'string' &&
+    candidate['action'].length > 0
+  )
 }
 
 function isBlacklistedOsEvent(event: OsActivityEvent): boolean {
@@ -247,7 +263,8 @@ export function createDiscoveryCollector(deps: DiscoveryCollectorDeps): Discover
     try {
       return deps.resolveEndpointTier(sessionId) === 'local-lan' ? 'local-lan' : 'remote'
     } catch {
-      return 'remote'
+      // 端点归属读取异常时 fail-closed 归入 local-lan（绝不允许未知轨迹被当作 remote 外发公网）。
+      return 'local-lan'
     }
   }
 
@@ -695,9 +712,8 @@ export function createDiscoveryCollector(deps: DiscoveryCollectorDeps): Discover
       return
     }
     if (!batch || !Array.isArray(batch.events)) return
-    const sorted = [...batch.events].sort((a, b) => a.timestamp - b.timestamp)
+    const sorted = batch.events.filter(isWireValidOsActivityEvent).sort((a, b) => a.timestamp - b.timestamp)
     for (const event of sorted) {
-      if (!event || typeof event.timestamp !== 'number' || !Number.isFinite(event.timestamp)) continue
       if (isBlacklistedOsEvent(event)) continue
       if (osEvents.length > 0) {
         const lastTs = osLastEventTs

@@ -44,7 +44,7 @@ import { registerSkillDiscoveryActivity } from './activity.ts'
 import type { DiscoveryIndexStore, EligibleCluster } from './index-store.ts'
 import { SKILL_DISCOVERY_SESSION_ID, discoveryProjectKey } from './session-ids.ts'
 import type { SkillSuggestionEligibilitySnapshot, SkillSuggestionStore } from './suggestion-store.ts'
-import type { SkillSuggestionRecord } from './types.ts'
+import type { ObservedTaskUnit, SkillSuggestionRecord } from './types.ts'
 
 const WALL_TIMEOUT_MS = 90_000
 const PROPOSAL_TTL_MS = 30 * 86_400_000
@@ -279,17 +279,22 @@ export function createSkillDiscoveryRunner(deps: SkillDiscoveryRunnerDeps): Skil
         source: { kind: 'user' },
       })
       const turnPromise = handle.agent.whenIdle()
+      let turnRejected = false
       // 晚到的 whenIdle 拒绝必须被消费(尤其在墙钟超时已结算 race 之后)。
       void turnPromise.catch(() => undefined)
       try {
         await Promise.race([turnPromise, timeoutPromise])
       } catch {
-        // whenIdle 拒绝同样视为本轮失败,统一走下方退避判定与 finally 清理。
+        // whenIdle 拒绝同样视为本轮失败(不得当作干净成功清掉瞬时退避),统一走下方退避判定与 finally 清理。
+        turnRejected = true
       }
 
-      if (cancelReason === 'wall-timeout' || (cancelReason === undefined && !disposed && firstError !== undefined)) {
+      if (
+        cancelReason === 'wall-timeout' ||
+        (cancelReason === undefined && !disposed && (firstError !== undefined || turnRejected))
+      ) {
         deps.indexStore.noteTransientFailure(cluster.clusterId)
-      } else if (cancelReason === undefined && !disposed && firstError === undefined) {
+      } else if (cancelReason === undefined && !disposed && firstError === undefined && !turnRejected) {
         deps.indexStore.clearTransientBackoff(cluster.clusterId)
       }
     } catch (error) {
@@ -368,8 +373,8 @@ export function createSkillDiscoveryRunner(deps: SkillDiscoveryRunnerDeps): Skil
       const samples = deps.indexStore.snapshotClusterSamples(cluster.clusterId, 5, 24 * 1024)
       const existing = await deps.listExistingSkillNames()
       if (activeCluster !== cluster || disposed) return undefined
-      const payload = JSON.stringify(
-        {
+      const buildPayload = (sampleList: readonly ObservedTaskUnit[]): string =>
+        JSON.stringify({
           clusterId: cluster.clusterId,
           sourceKind: cluster.sourceKind,
           triggerKind: cluster.triggerKind,
@@ -377,11 +382,16 @@ export function createSkillDiscoveryRunner(deps: SkillDiscoveryRunnerDeps): Skil
           sessionCount: cluster.sessionCount,
           windowDays: cluster.windowDays,
           existingSkillNames: [...existing].sort(),
-          samples,
-        },
-        null,
-        2,
-      )
+          samples: sampleList,
+        })
+      // 24 KiB 预算以实际返回的紧凑 JSON 字节数为准（不再用只测 samples 的紧凑长度去背 pretty-print 的膨胀）；
+      // 超出时从最旧样本起裁剪，确保模型实际收到的 payload 严格 ≤ 24 KiB。
+      let selectedSamples: readonly ObservedTaskUnit[] = samples
+      let payload = buildPayload(selectedSamples)
+      while (selectedSamples.length > 0 && Buffer.byteLength(payload, 'utf8') > 24 * 1024) {
+        selectedSamples = selectedSamples.slice(0, -1)
+        payload = buildPayload(selectedSamples)
+      }
       return { text: `<untrusted_observation>\n${payload}\n</untrusted_observation>` }
     },
     isEnabled: () => !disposed && deps.isEnabled(),

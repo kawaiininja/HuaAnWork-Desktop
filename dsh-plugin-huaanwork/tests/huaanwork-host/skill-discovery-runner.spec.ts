@@ -1251,6 +1251,16 @@ test('get_cluster caps samples at <=5 and <=24 KiB inside untrusted_observation 
   expect(s2.length).toBe(4)
   expect(s2.length).toBeLessThan(5)
   expect(Buffer.byteLength(JSON.stringify(s2), 'utf8')).toBeLessThanOrEqual(24 * 1024)
+  // 实际返回的围栏内 JSON 载荷（而非仅 samples 紧凑长度）必须严格 ≤ 24 KiB，且不含 pretty-print 膨胀。
+  const fenceStart = '<untrusted_observation>\n'
+  const fenceEnd = '\n</untrusted_observation>'
+  for (const text of [firstText, secondText]) {
+    expect(text.startsWith(fenceStart)).toBe(true)
+    expect(text.endsWith(fenceEnd)).toBe(true)
+    const inner = text.slice(fenceStart.length, text.length - fenceEnd.length)
+    expect(Buffer.byteLength(inner, 'utf8')).toBeLessThanOrEqual(24 * 1024)
+    expect(inner).not.toContain('\n  ')
+  }
 
   await h.runner.toolHost.submitSkip('test-end')
   h.runs[1]!.idle.resolve()
@@ -1836,6 +1846,23 @@ test('clean completion clears wall timer and records no transient backoff', asyn
   expect(h.runs[0]!.cancelCauses).toEqual([])
   expect(h.transientSpy.mock.calls).toHaveLength(0)
   expect((await h.suggestionStore.readEligibilitySnapshot()).cooldowns).toEqual({})
+})
+
+test('whenIdle rejection with no explicit error records transient failure and never clears backoff as clean success', async () => {
+  const h = createRunnerHarness({})
+  const clearSpy = vi.spyOn(h.indexStore, 'clearTransientBackoff')
+  h.runner.enqueueCluster(makeCluster({ clusterId: 'c-whenidle-reject' }))
+  await waitFor(() => h.runs.length === 1 && h.runs[0]!.followupMessages.length === 1, 'whenIdle rejection run started')
+  expect(h.transientSpy).not.toHaveBeenCalled()
+  h.runs[0]!.idle.reject(new Error('agent loop rejected'))
+  await waitFor(() => !h.runner.isActive() && h.releaseCalls.length === 1, 'whenIdle rejection cleanup done')
+  expect(h.runs[0]!.cancelCauses).toEqual([])
+  expect(h.transientSpy.mock.calls).toHaveLength(1)
+  expect(h.transientSpy.mock.calls[0]?.[0]).toBe('c-whenidle-reject')
+  expect(clearSpy).not.toHaveBeenCalled()
+  expect(h.runs[0]!.disposeCalls).toBe(1)
+  assertMapsAndToolsClean(h)
+  await h.indexStore.flush()
 })
 
 test('preempt via scheduler and cancelActive disabled cancel in-flight agent immediately with no persistent cooldown', async () => {

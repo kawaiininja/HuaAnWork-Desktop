@@ -790,6 +790,35 @@ describe("App 自动技能发现：后台会话流隔离与空闲停靠卡", () 
     expect(view.querySelector(".skill-success-card")).not.toBeNull();
   });
 
+  it("rename editor blocks reserved skill names with zero accept RPC (RESERVED_SKILL_NAMES parity)", async () => {
+    const item = makeSuggestion();
+    backend.suggestions.items = [item];
+    backend.mine = [makeLocalSkill("taken-existing", false)];
+    const view = await mountApp();
+
+    await clickExactText(view, "编辑后保存");
+    const dialog = getByRole(view, "dialog");
+    const nameInput = dialog.querySelector<HTMLInputElement>('input[placeholder="如：daily-report"]');
+    expect(nameInput).not.toBeNull();
+
+    // 已有本地技能名仍被拒绝。
+    await typeInto(nameInput!, "taken-existing");
+    await clickExactText(dialog, "保存至本地");
+    await flush(2);
+    expect(methodCalls("skillSuggestion.accept")).toHaveLength(0);
+    expect(dialog.textContent).toContain("已存在同名技能");
+
+    // 保留名（系统/内部技能名）与 SkillsView 的 takenNames 口径一致，客户端即拦截且零 RPC。
+    for (const reserved of ["explore", "skill-discovery", "create-skill"]) {
+      await typeInto(nameInput!, reserved);
+      await clickExactText(dialog, "保存至本地");
+      await flush(2);
+      expect(methodCalls("skillSuggestion.accept"), reserved).toHaveLength(0);
+      expect(dialog.textContent).toContain("已存在同名技能");
+    }
+    expect(view.querySelector('[role="dialog"]')).not.toBeNull();
+  });
+
   it("keeps candidate pending on editor cancel; dismiss and suppress call their RPCs and remove dock card", async () => {
     const item = makeSuggestion();
     backend.suggestions.items = [item];

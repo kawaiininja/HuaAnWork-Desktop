@@ -68,6 +68,7 @@ import type { SubagentConfirmSurface, SubagentConfirmTarget } from "./SubagentRu
 import {
   isReservedSlash,
   parseSlashInvoke,
+  RESERVED_SKILL_NAMES,
   slashSkills,
   slashTokenAt,
   type InvocableSkillInfo,
@@ -6164,7 +6165,7 @@ export default function App() {
             disableModelInvocation: false,
           }}
           {...(editingSuggestion.focusName ? { initialFocusField: "name" as const } : {})}
-          takenNames={suggestionTakenNames}
+          takenNames={[...suggestionTakenNames, ...RESERVED_SKILL_NAMES]}
           onClose={() => setEditingSuggestion(null)}
           onAccepted={async (result) => {
             const target = editingSuggestion.item;

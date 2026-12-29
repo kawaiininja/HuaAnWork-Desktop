@@ -3,7 +3,12 @@
  *
  * 不调用 `osascript`（避免 Automation TCC 弹窗），不触发任何权限申请。
  * Windows 侧 UIPI 拦截与标题不可读一律静默返回 `uipi-skipped`（不携带进程名放行）；
- * macOS 侧每次查询在 `finally` 释放全部临时 CF/AX 句柄，`dispose()` 释放模块级句柄。
+ * macOS 侧每次查询在 `finally` 释放全部临时 CF/AX/CG 句柄，`dispose()` 释放模块级句柄。
+ * macOS 以权限级 AX 查询为主；`AXFocusedApplication` 失败（含默认 Chromium/Electron 未启用
+ * renderer accessibility 时返回的 `-25212 = kAXErrorNoValue`）时回退到
+ * `CGWindowListCopyWindowInfo`（屏上、前到后、首个 layer-0 窗口）读取 owner PID/名称与窗口标题。
+ * 回退结果与 AX 结果经过同一脱敏/黑名单路径；若回退无法取得非空窗口标题（例如无屏幕录制权限
+ * 时 kCGWindowName 缺失），则 fail-closed 返回 `unavailable`，绝不产出可绕过敏感标题检测的结果。
  */
 
 import { createRequire } from 'node:module'
@@ -35,6 +40,12 @@ const K_CF_STRING_ENCODING_UTF8 = 0x08000100
 const K_AX_ERROR_CANNOT_COMPLETE = -25204
 const K_CG_WINDOW_LIST_OPTION_ON_SCREEN_ONLY = 1
 const K_CG_NULL_WINDOW_ID = 0
+// CFNumberType: kCFNumberSInt32Type = 3（PID 与 window layer 均在 int32 范围）。
+const K_CF_NUMBER_SINT32_TYPE = 3
+const CG_WINDOW_OWNER_PID_KEY = 'kCGWindowOwnerPID'
+const CG_WINDOW_OWNER_NAME_KEY = 'kCGWindowOwnerName'
+const CG_WINDOW_NAME_KEY = 'kCGWindowName'
+const CG_WINDOW_LAYER_KEY = 'kCGWindowLayer'
 
 const defaultLoadLibrary: LoadForegroundLibrary = (name) => {
   const koffi = createRequire(import.meta.url)('koffi') as typeof import('koffi').default
@@ -126,10 +137,35 @@ function createDarwinProbe(loadLibrary: LoadForegroundLibrary): ForegroundWindow
   let disposed = false
   let warmUpDone = false
   let cgWindowListCopyWindowInfo: ((option: number, relativeToWindow: number) => unknown) | undefined
+  // 回退路径的 CoreFoundation 容器访问函数惰性绑定：AX 主路径正常时不额外加载（不触碰 TCC/新符号）。
+  type CgFallbackApi = {
+    copyWindowInfo(option: number, relativeToWindow: number): unknown
+    arrayCount(array: unknown): number
+    arrayValueAtIndex(array: unknown, index: number): unknown
+    dictionaryGetValue(dictionary: unknown, key: unknown): unknown
+    numberGetSInt32(numberRef: unknown, out: Buffer): boolean
+  }
+  let cgFallbackApi: CgFallbackApi | undefined
+  let cgKeyOwnerPid: unknown = null
+  let cgKeyOwnerName: unknown = null
+  let cgKeyWindowName: unknown = null
+  let cgKeyWindowLayer: unknown = null
 
   const safeRelease = (ref: unknown): void => {
     if (!ref) return
     try { cfRelease(ref) } catch { /* 单个句柄释放异常不能阻塞其余句柄释放 */ }
+  }
+
+  const loadCgWindowListCopyWindowInfo = (): ((option: number, relativeToWindow: number) => unknown) => {
+    const existing = cgWindowListCopyWindowInfo
+    if (existing) return existing
+    const cg = loadLibrary('/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics')
+    const fn = cg.func('void *CGWindowListCopyWindowInfo(uint32, uint32)') as (
+      option: number,
+      relativeToWindow: number,
+    ) => unknown
+    cgWindowListCopyWindowInfo = fn
+    return fn
   }
 
   // 冷启动预热：进程内首次 AXFocusedApplication 返回 -25204 时调用一次 CGWindowListCopyWindowInfo，
@@ -140,17 +176,7 @@ function createDarwinProbe(loadLibrary: LoadForegroundLibrary): ForegroundWindow
     warmUpDone = true
     let listRef: unknown = null
     try {
-      const existing = cgWindowListCopyWindowInfo
-      const copyWindowInfo = existing ?? (() => {
-        const cg = loadLibrary('/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics')
-        const fn = cg.func('void *CGWindowListCopyWindowInfo(uint32, uint32)') as (
-          option: number,
-          relativeToWindow: number,
-        ) => unknown
-        cgWindowListCopyWindowInfo = fn
-        return fn
-      })()
-      listRef = copyWindowInfo(K_CG_WINDOW_LIST_OPTION_ON_SCREEN_ONLY, K_CG_NULL_WINDOW_ID)
+      listRef = loadCgWindowListCopyWindowInfo()(K_CG_WINDOW_LIST_OPTION_ON_SCREEN_ONLY, K_CG_NULL_WINDOW_ID)
     } catch {
       // 预热为尽力而为：失败仍走重试与 unavailable 降级，绝不抛出。
     } finally {
@@ -166,60 +192,150 @@ function createDarwinProbe(loadLibrary: LoadForegroundLibrary): ForegroundWindow
     return out.subarray(0, nul >= 0 ? nul : out.length).toString('utf8')
   }
 
+  const loadCgFallbackApi = (): CgFallbackApi => {
+    if (cgFallbackApi) return cgFallbackApi
+    const copyWindowInfo = loadCgWindowListCopyWindowInfo()
+    const arrayGetCount = cf.func('long CFArrayGetCount(void *)') as (array: unknown) => number
+    const arrayGetValueAtIndex = cf.func('void *CFArrayGetValueAtIndex(void *, long)') as (
+      array: unknown,
+      index: number,
+    ) => unknown
+    const dictionaryGetValue = cf.func('void *CFDictionaryGetValue(void *, void *)') as (
+      dictionary: unknown,
+      key: unknown,
+    ) => unknown
+    const numberGetValue = cf.func('bool CFNumberGetValue(void *, long, void *)') as (
+      numberRef: unknown,
+      type: number,
+      out: Buffer,
+    ) => boolean
+    const api: CgFallbackApi = {
+      copyWindowInfo,
+      arrayCount: (array) => Number(arrayGetCount(array)),
+      arrayValueAtIndex: (array, index) => arrayGetValueAtIndex(array, index),
+      dictionaryGetValue: (dictionary, key) => dictionaryGetValue(dictionary, key),
+      numberGetSInt32: (numberRef, out) => Boolean(numberGetValue(numberRef, K_CF_NUMBER_SINT32_TYPE, out)),
+    }
+    cgFallbackApi = api
+    return api
+  }
+
+  const ensureCgKeys = (): boolean => {
+    if (!cgKeyOwnerPid) cgKeyOwnerPid = cfStringCreate(null, CG_WINDOW_OWNER_PID_KEY, K_CF_STRING_ENCODING_UTF8)
+    if (!cgKeyOwnerName) cgKeyOwnerName = cfStringCreate(null, CG_WINDOW_OWNER_NAME_KEY, K_CF_STRING_ENCODING_UTF8)
+    if (!cgKeyWindowName) cgKeyWindowName = cfStringCreate(null, CG_WINDOW_NAME_KEY, K_CF_STRING_ENCODING_UTF8)
+    if (!cgKeyWindowLayer) cgKeyWindowLayer = cfStringCreate(null, CG_WINDOW_LAYER_KEY, K_CF_STRING_ENCODING_UTF8)
+    return Boolean(cgKeyOwnerPid && cgKeyOwnerName && cgKeyWindowName && cgKeyWindowLayer)
+  }
+
+  const readCfInt32 = (api: CgFallbackApi, ref: unknown): number | undefined => {
+    if (!ref) return undefined
+    try {
+      const out = Buffer.alloc(4)
+      if (!api.numberGetSInt32(ref, out)) return undefined
+      const value = out.readInt32LE(0)
+      return Number.isFinite(value) ? value : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  const queryAx = (): ForegroundWindowResult => {
+    if (!systemWide || !attrFocusedApp || !attrFocusedWindow || !attrTitle) {
+      return { kind: 'unavailable' }
+    }
+    try {
+      const appOut: unknown[] = [null]
+      let focusedAppStatus = axCopyAttributeValue(systemWide, attrFocusedApp, appOut) as number
+      if (focusedAppStatus === K_AX_ERROR_CANNOT_COMPLETE && !warmUpDone) {
+        warmUpWindowServer()
+        appOut[0] = null
+        focusedAppStatus = axCopyAttributeValue(systemWide, attrFocusedApp, appOut) as number
+      }
+      if (focusedAppStatus !== 0 || !appOut[0]) {
+        return { kind: 'unavailable' }
+      }
+      const appRef = appOut[0]
+      let winRef: unknown = null
+      let titleRef: unknown = null
+      let appTitleRef: unknown = null
+      try {
+        const pidOut = [0]
+        if (axGetPid(appRef, pidOut) !== 0) return { kind: 'unavailable' }
+        const pid = pidOut[0] ?? 0
+        if (!Number.isFinite(pid) || pid <= 0) return { kind: 'unavailable' }
+
+        let appName = 'unknown'
+        const appTitleOut: unknown[] = [null]
+        if (axCopyAttributeValue(appRef, attrTitle, appTitleOut) === 0 && appTitleOut[0]) {
+          appTitleRef = appTitleOut[0]
+          appName = readCfString(appTitleRef) || 'unknown'
+        }
+
+        let title = ''
+        const winOut: unknown[] = [null]
+        if (axCopyAttributeValue(appRef, attrFocusedWindow, winOut) === 0 && winOut[0]) {
+          winRef = winOut[0]
+          const titleOut: unknown[] = [null]
+          if (axCopyAttributeValue(winRef, attrTitle, titleOut) === 0 && titleOut[0]) {
+            titleRef = titleOut[0]
+            title = readCfString(titleRef)
+          }
+        }
+        return { kind: 'ok', pid, appName, title }
+      } finally {
+        safeRelease(titleRef)
+        safeRelease(winRef)
+        safeRelease(appTitleRef)
+        safeRelease(appRef)
+      }
+    } catch {
+      // AX API 在权限未授予、目标进程退出或受保护场景下可能返回错误甚至抛错：一律静默降级。
+      return { kind: 'unavailable' }
+    }
+  }
+
+  const queryCgFallback = (): ForegroundWindowResult => {
+    if (disposed) return { kind: 'unavailable' }
+    let listRef: unknown = null
+    try {
+      const api = loadCgFallbackApi()
+      if (!ensureCgKeys()) return { kind: 'unavailable' }
+      listRef = api.copyWindowInfo(K_CG_WINDOW_LIST_OPTION_ON_SCREEN_ONLY, K_CG_NULL_WINDOW_ID)
+      if (!listRef) return { kind: 'unavailable' }
+      const count = Number(api.arrayCount(listRef))
+      if (!Number.isFinite(count) || count <= 0) return { kind: 'unavailable' }
+      for (let i = 0; i < count; i += 1) {
+        const windowDict = api.arrayValueAtIndex(listRef, i)
+        if (!windowDict) continue
+        const layer = readCfInt32(api, api.dictionaryGetValue(windowDict, cgKeyWindowLayer))
+        if (layer !== 0) continue
+        // 首个可见 layer-0 窗口即最前窗：PID 无效必须 fail-closed，绝不跳到下一个窗口张冠李戴。
+        const pid = readCfInt32(api, api.dictionaryGetValue(windowDict, cgKeyOwnerPid))
+        if (pid === undefined || !Number.isInteger(pid) || pid <= 0) return { kind: 'unavailable' }
+        const appName = readCfString(api.dictionaryGetValue(windowDict, cgKeyOwnerName)) || 'unknown'
+        const title = readCfString(api.dictionaryGetValue(windowDict, cgKeyWindowName))
+        // 隐私不变量：无可用非空标题（无屏幕录制权限 / 受保护 / 无痕窗口元数据缺失）一律 fail-closed，
+        // 绝不发出可绕过敏感标题黑名单的结果。
+        if (title.trim().length === 0) return { kind: 'unavailable' }
+        return { kind: 'ok', pid, appName, title }
+      }
+      return { kind: 'unavailable' }
+    } catch {
+      return { kind: 'unavailable' }
+    } finally {
+      safeRelease(listRef)
+    }
+  }
+
   return {
     query(): ForegroundWindowResult {
       if (disposed || !systemWide || !attrFocusedApp || !attrFocusedWindow || !attrTitle) {
         return { kind: 'unavailable' }
       }
-      try {
-        const appOut: unknown[] = [null]
-        let focusedAppStatus = axCopyAttributeValue(systemWide, attrFocusedApp, appOut) as number
-        if (focusedAppStatus === K_AX_ERROR_CANNOT_COMPLETE && !warmUpDone) {
-          warmUpWindowServer()
-          appOut[0] = null
-          focusedAppStatus = axCopyAttributeValue(systemWide, attrFocusedApp, appOut) as number
-        }
-        if (focusedAppStatus !== 0 || !appOut[0]) {
-          return { kind: 'unavailable' }
-        }
-        const appRef = appOut[0]
-        let winRef: unknown = null
-        let titleRef: unknown = null
-        let appTitleRef: unknown = null
-        try {
-          const pidOut = [0]
-          if (axGetPid(appRef, pidOut) !== 0) return { kind: 'unavailable' }
-          const pid = pidOut[0] ?? 0
-          if (!Number.isFinite(pid) || pid <= 0) return { kind: 'unavailable' }
-
-          let appName = 'unknown'
-          const appTitleOut: unknown[] = [null]
-          if (axCopyAttributeValue(appRef, attrTitle, appTitleOut) === 0 && appTitleOut[0]) {
-            appTitleRef = appTitleOut[0]
-            appName = readCfString(appTitleRef) || 'unknown'
-          }
-
-          let title = ''
-          const winOut: unknown[] = [null]
-          if (axCopyAttributeValue(appRef, attrFocusedWindow, winOut) === 0 && winOut[0]) {
-            winRef = winOut[0]
-            const titleOut: unknown[] = [null]
-            if (axCopyAttributeValue(winRef, attrTitle, titleOut) === 0 && titleOut[0]) {
-              titleRef = titleOut[0]
-              title = readCfString(titleRef)
-            }
-          }
-          return { kind: 'ok', pid, appName, title }
-        } finally {
-          safeRelease(titleRef)
-          safeRelease(winRef)
-          safeRelease(appTitleRef)
-          safeRelease(appRef)
-        }
-      } catch {
-        // AX API 在权限未授予、目标进程退出或受保护场景下可能返回错误甚至抛错：一律静默降级。
-        return { kind: 'unavailable' }
-      }
+      const axResult = queryAx()
+      if (axResult.kind === 'ok') return axResult
+      return queryCgFallback()
     },
     dispose() {
       if (disposed) return
@@ -228,14 +344,26 @@ function createDarwinProbe(loadLibrary: LoadForegroundLibrary): ForegroundWindow
       const focusedWindow = attrFocusedWindow
       const focusedApp = attrFocusedApp
       const systemWideHandle = systemWide
+      const ownerPidKey = cgKeyOwnerPid
+      const ownerNameKey = cgKeyOwnerName
+      const windowNameKey = cgKeyWindowName
+      const windowLayerKey = cgKeyWindowLayer
       attrTitle = null
       attrFocusedWindow = null
       attrFocusedApp = null
       systemWide = null
+      cgKeyOwnerPid = null
+      cgKeyOwnerName = null
+      cgKeyWindowName = null
+      cgKeyWindowLayer = null
       safeRelease(title)
       safeRelease(focusedWindow)
       safeRelease(focusedApp)
       safeRelease(systemWideHandle)
+      safeRelease(ownerPidKey)
+      safeRelease(ownerNameKey)
+      safeRelease(windowNameKey)
+      safeRelease(windowLayerKey)
     },
   }
 }

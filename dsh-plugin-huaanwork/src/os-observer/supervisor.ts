@@ -74,6 +74,7 @@ const STOP_KILL_GRACE_MS = 50
 const MAX_DIAGNOSTIC_REASON_LENGTH = 160
 const MAX_STATUS_DETAIL_LENGTH = 300
 const DEGRADED_DETAIL = '系统操作观察进程连续崩溃，已自动降级为仅应用内监测。'
+const PROBE_UNAVAILABLE_DETAIL = '前台窗口探针持续不可用，系统级操作观察已降级（仅保留应用内监测）。'
 const STARTING_DETAIL = '系统操作观察进程正在启动，等待原生就绪确认。'
 const WAIT_REAP_DETAIL = '等待未退出的旧观察进程回收后再启动。'
 const FORCE_KILL_DIAGNOSTIC = '系统操作观察进程未在宽限期内正常退出，已发送强制结束。'
@@ -101,6 +102,7 @@ export function createOsObserverSupervisor(options: OsObserverSupervisorOptions)
   let current: OsWorkerProcess | undefined
   let status: OsObserverStatus = { platform, state: 'disabled' }
   let crashTimestamps: number[] = []
+  let probeDegraded = false
   let desiredEnabled = false
   let desiredDisclosureAcked = false
   let retryTimer: ReturnType<typeof setTimeout> | undefined
@@ -133,6 +135,7 @@ export function createOsObserverSupervisor(options: OsObserverSupervisorOptions)
   }
 
   const enterDegraded = (): void => {
+    probeDegraded = false
     status = { platform, state: 'degraded', detail: DEGRADED_DETAIL }
     try { options.onDiagnostic?.(DEGRADED_DETAIL) } catch { /* ignore */ }
   }
@@ -167,6 +170,7 @@ export function createOsObserverSupervisor(options: OsObserverSupervisorOptions)
   }
 
   const applyGateBlock = (block: { state: OsObserverStatus['state']; detail?: string }): void => {
+    probeDegraded = false
     status = block.detail
       ? { platform, state: block.state, detail: block.detail }
       : { platform, state: block.state }
@@ -196,6 +200,7 @@ export function createOsObserverSupervisor(options: OsObserverSupervisorOptions)
   /** 记录一次启动失败并置 `degraded` 有界诊断（纯状态迁移，不触碰子进程句柄与 Promise）。 */
   const markStartupFailure = (rawReason: string): OsObserverStatus => {
     if (!desiredEnabled) return status
+    probeDegraded = false
     const reason = boundReason(rawReason)
     const suffix = reason ? `（${reason}）` : ''
     if (recordCrash()) {
@@ -221,6 +226,7 @@ export function createOsObserverSupervisor(options: OsObserverSupervisorOptions)
     records.delete(record.child)
     const wasCurrent = current === record.child
     if (wasCurrent) current = undefined
+    if (wasCurrent) probeDegraded = false
 
     const phase = record.phase
     let waiterStatus = status
@@ -269,8 +275,24 @@ export function createOsObserverSupervisor(options: OsObserverSupervisorOptions)
       if (record.phase !== 'starting') return
       record.phase = 'ready'
       clearStartupTimer(record)
+      probeDegraded = false
       status = { platform, state: 'active' }
       record.resolveReady(status)
+      return
+    }
+    if (msg.type === 'probe-health') {
+      // 仅已 ready 的当前子进程有效前景探针健康信号可迁移状态：持续不可用 → degraded（有界 detail），
+      // 恢复可用 → 仅撤销本健康原因造成的 degraded 回到 active，不复活其他失败状态。
+      if (record.phase !== 'ready' || typeof msg.available !== 'boolean') return
+      if (msg.available) {
+        if (probeDegraded) {
+          probeDegraded = false
+          status = { platform, state: 'active' }
+        }
+      } else {
+        probeDegraded = true
+        status = { platform, state: 'degraded', detail: boundDetail(PROBE_UNAVAILABLE_DETAIL) }
+      }
       return
     }
     if (msg.type === 'error') {
@@ -331,6 +353,7 @@ export function createOsObserverSupervisor(options: OsObserverSupervisorOptions)
 
     records.set(child, record)
     current = child
+    probeDegraded = false
     status = { platform, state: 'degraded', detail: STARTING_DETAIL }
 
     child.on('message', record.onMessage)
@@ -365,6 +388,7 @@ export function createOsObserverSupervisor(options: OsObserverSupervisorOptions)
    */
   const stopLiveWorkers = async (timeoutMs = DEFAULT_STOP_TIMEOUT_MS): Promise<void> => {
     clearRetryTimer()
+    probeDegraded = false
     if (status.state === 'active') status = { platform, state: 'disabled' }
     const targets = [...records.values()].filter(r => !r.reaped)
     const budget = Number.isFinite(timeoutMs) && timeoutMs >= 0 ? timeoutMs : DEFAULT_STOP_TIMEOUT_MS
@@ -443,6 +467,7 @@ export function createOsObserverSupervisor(options: OsObserverSupervisorOptions)
         desiredEnabled = input.enabled
         desiredDisclosureAcked = input.disclosureAcked
         if (!input.enabled) {
+          probeDegraded = false
           status = { platform, state: 'disabled' }
           await stopLiveWorkers(DEFAULT_STOP_TIMEOUT_MS)
           crashTimestamps = []
@@ -475,9 +500,11 @@ export function createOsObserverSupervisor(options: OsObserverSupervisorOptions)
     async stop(timeoutMs = DEFAULT_STOP_TIMEOUT_MS) {
       // 同步立即使非 active：即使调用方在同一 tick 查询 getStatus()，也不会在停机期间读到 active。
       desiredEnabled = false
+      probeDegraded = false
       status = { platform, state: 'disabled' }
       await enqueue(async () => {
         desiredEnabled = false
+        probeDegraded = false
         status = { platform, state: 'disabled' }
         await stopLiveWorkers(timeoutMs)
         crashTimestamps = []

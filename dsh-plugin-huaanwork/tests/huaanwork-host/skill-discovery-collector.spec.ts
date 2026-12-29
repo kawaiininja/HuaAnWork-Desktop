@@ -535,6 +535,17 @@ describe('child session and expert-team rollup via public APIs', () => {
     expect(h.units()[2]!.endpointTier).toBe('remote')
   })
 
+  test('resolveEndpointTier exception fails closed to local-lan (never remote)', () => {
+    const h = makeHarness({
+      resolveEndpointTier: () => {
+        throw new Error('endpoint resolver exploded')
+      },
+    })
+    runSimpleTurn(h, 'throwing-root')
+    expect(h.recordMock).toHaveBeenCalledTimes(1)
+    expect(h.units()[0]!.endpointTier).toBe('local-lan')
+  })
+
   test('late child tool events with isChild=false still roll up via parentSessionOf/ownsChildRun', () => {
     const h = makeHarness({
       ownsChildRun: (id) => id === 'owned-child',
@@ -1009,6 +1020,79 @@ describe('OS episode segmentation and retention (spec §6.3(1))', () => {
     ])
     await vi.advanceTimersByTimeAsync(31_000)
     expect(h.recordMock).toHaveBeenCalledTimes(2)
+  })
+
+  test('localized app IDs stay distinct non-app IDs in OS units without app:- backbone', async () => {
+    vi.useFakeTimers()
+    const h = makeHarness()
+    const base = h.clock.now
+    const idA = 'app-65d1c37c27e5'
+    const idB = 'app-890e0d58781d'
+    pushOs(h.collector, [
+      osEvent(idA, `app:${idA}`, base, '季度报告.txt'),
+      osEvent(idA, 'os:copy', base + 1, '季度报告.txt'),
+      osEvent(idB, `app:${idB}`, base + 2, '备忘录.txt'),
+    ])
+    await vi.advanceTimersByTimeAsync(30_001)
+    expect(h.recordMock).toHaveBeenCalledTimes(1)
+    const unit = h.units()[0]!
+    expect(unit.osAppIds).toEqual([idA, idB])
+    expect(unit.toolBackbone).toEqual([`app:${idA}`, 'os:copy', `app:${idB}`])
+    expect(unit.toolBackbone).not.toContain('app:-')
+    expect(unit.toolBackbone).not.toContain('app:app')
+    expect(unit.explicitRefs).toEqual([`app:${idA}`, `app:${idB}`])
+    expect(JSON.stringify(unit)).not.toContain('app:-')
+  })
+
+  test('drops malformed OS IPC batch items without throwing before sort/trim/blacklist and keeps valid events', async () => {
+    vi.useFakeTimers()
+    const h = makeHarness()
+    const base = h.clock.now
+    const malformed: unknown[] = [
+      null,
+      undefined,
+      42,
+      'string-item',
+      [],
+      { timestamp: Number.NaN, appId: 'code', windowTitle: 't', action: 'os:copy' },
+      { timestamp: Number.POSITIVE_INFINITY, appId: 'code', windowTitle: 't', action: 'os:copy' },
+      { timestamp: base + 1, appId: 123, windowTitle: 't', action: 'os:copy' },
+      { timestamp: base + 2, appId: 'code', windowTitle: null, action: 'os:copy' },
+      { timestamp: base + 3, appId: 'code', windowTitle: 't', action: { bad: true } },
+      { timestamp: base + 4, appId: 'code', windowTitle: 't' },
+      { timestamp: base + 5, appId: 'code', windowTitle: 't', action: '' },
+    ]
+    const validOutOfOrder = [
+      osEvent('code', 'os:find', base + 2),
+      osEvent('code', 'app:code', base),
+      osEvent('code', 'os:copy', base + 1),
+    ]
+    expect(() =>
+      h.collector.onOsActivityBatch({
+        batchId: 'malformed-mixed',
+        sentAt: base,
+        events: [...malformed, ...validOutOfOrder] as unknown as OsActivityEvent[],
+      }),
+    ).not.toThrow()
+    // 非数组/缺失 events 的畸形 IPC 载荷同样静默拒绝。
+    expect(() =>
+      h.collector.onOsActivityBatch({ batchId: 'bad-null', sentAt: base, events: null as unknown as OsActivityEvent[] }),
+    ).not.toThrow()
+    expect(() =>
+      h.collector.onOsActivityBatch({
+        batchId: 'bad-object',
+        sentAt: base,
+        events: { length: 1 } as unknown as OsActivityEvent[],
+      }),
+    ).not.toThrow()
+    expect(h.recordMock).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(h.recordMock).toHaveBeenCalledTimes(1)
+    const unit = h.units()[0]!
+    expect(unit.toolBackbone).toEqual(['app:code', 'os:copy', 'os:find'])
+    expect(unit.osAppIds).toEqual(['code'])
+    expect(unit.intentSummary).toBe('os: code(document.md)')
   })
 
   test('normalizes os:typing-burst:* to os:typing-burst before backbone construction', async () => {
@@ -1531,7 +1615,7 @@ describe('sessions.ts discovery cleaner / turn observer / drain hooks', () => {
           expect(await h.suggestionStore.readSuggestion(CLEANUP_UUID_1)).toBeUndefined()
           expect(readUnitsOnDisk(profileDir)).toEqual([])
         })
-        expect(h.changedMock).toHaveBeenCalled()
+        await vi.waitFor(() => expect(h.changedMock).toHaveBeenCalled())
       } finally {
         dispose()
       }

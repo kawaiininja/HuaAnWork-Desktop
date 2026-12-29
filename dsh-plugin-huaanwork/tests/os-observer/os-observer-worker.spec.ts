@@ -1,9 +1,19 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { deriveOsAppId } from '../../src/os-observer/app-id.ts'
 import type { WorkerInboundMessage, WorkerOutboundMessage } from '../../src/os-observer/protocol.ts'
 
 type ParentListener = (ev: { data: unknown }) => void
+type ProbeResult =
+  | { kind: 'ok'; pid: number; appName: string; title: string }
+  | { kind: 'unavailable' }
+  | { kind: 'uipi-skipped' }
 
-function installWorkerHarness(options: { startError?: Error; queryResult?: { kind: 'ok'; pid: number; appName: string; title: string } | { kind: 'unavailable' } } = {}) {
+function installWorkerHarness(options: {
+  startError?: Error
+  queryResult?: ProbeResult
+  queryResults?: ProbeResult[]
+  queryFn?: () => ProbeResult
+} = {}) {
   const outbound: WorkerOutboundMessage[] = []
   const inboundListeners: ParentListener[] = []
   const order: string[] = []
@@ -15,6 +25,17 @@ function installWorkerHarness(options: { startError?: Error; queryResult?: { kin
     order.push('uIOhook.start')
     if (options.startError) throw options.startError
   })
+  let probeCallIndex = 0
+  const defaultResult: ProbeResult = { kind: 'ok', pid: 777, appName: 'TextEdit', title: 't13a-pin' }
+  const query = (): ProbeResult => {
+    if (options.queryFn) return options.queryFn()
+    if (options.queryResults && options.queryResults.length > 0) {
+      const result = options.queryResults[Math.min(probeCallIndex, options.queryResults.length - 1)] ?? defaultResult
+      probeCallIndex += 1
+      return result
+    }
+    return options.queryResult ?? defaultResult
+  }
 
   const fakePort = {
     on(event: string, listener: ParentListener): void {
@@ -48,7 +69,7 @@ function installWorkerHarness(options: { startError?: Error; queryResult?: { kin
   }))
   vi.doMock('../../src/os-observer/foreground-window.ts', () => ({
     createForegroundWindowProbe: () => ({
-      query: () => options.queryResult ?? { kind: 'ok', pid: 777, appName: 'TextEdit', title: 't13a-pin' },
+      query,
       dispose: probeDispose,
     }),
   }))
@@ -133,6 +154,85 @@ describe('os-observer-worker native start confirmation and stop protocol', () =>
       expect(harness.exitCodes).toEqual([0])
       expect(harness.order).toEqual(['uIOhook.stop', 'exit:0'])
       expect(harness.probeDispose).toHaveBeenCalled()
+    } finally {
+      await harness.cleanup()
+    }
+  })
+
+  it('emits bounded probe-health false only after persistent unavailable probes and recovers on ok/uipi-skipped', async () => {
+    let result: ProbeResult = { kind: 'unavailable' }
+    const harness = installWorkerHarness({ queryFn: () => result })
+    try {
+      await import('../../src/os-observer/os-observer-worker.ts')
+      harness.send({ type: 'start', selfPid: 4321 })
+      await vi.waitFor(() => {
+        expect(harness.outbound).toContainEqual({ type: 'ready' })
+      })
+      const click = harness.handlers.get('click')!
+      const health = () => harness.outbound.filter((msg): msg is Extract<WorkerOutboundMessage, { type: 'probe-health' }> => msg.type === 'probe-health')
+
+      click({ button: 1, clicks: 1 })
+      click({ button: 1, clicks: 1 })
+      expect(health()).toEqual([])
+      click({ button: 1, clicks: 1 })
+      expect(health()).toEqual([{ type: 'probe-health', available: false }])
+      // 持续不可用不重复发送（有界信号）。
+      click({ button: 1, clicks: 1 })
+      click({ button: 1, clicks: 1 })
+      expect(health()).toEqual([{ type: 'probe-health', available: false }])
+
+      // 恢复：uipi-skipped 亦代表探针本身可用；随后 ok 不重复上报 true。
+      result = { kind: 'uipi-skipped' }
+      click({ button: 1, clicks: 1 })
+      expect(health()).toEqual([
+        { type: 'probe-health', available: false },
+        { type: 'probe-health', available: true },
+      ])
+      result = { kind: 'ok', pid: 777, appName: 'TextEdit', title: 'doc.md' }
+      click({ button: 1, clicks: 1 })
+      // 自己的前台窗口仍计入探针健康（available=true），但绝不产出事件。
+      result = { kind: 'ok', pid: 4321, appName: 'HuaAnWork', title: 'self' }
+      click({ button: 1, clicks: 1 })
+      expect(health()).toHaveLength(2)
+
+      harness.send({ type: 'stop' })
+    } finally {
+      await harness.cleanup()
+    }
+  })
+
+  it('derives shared non-collapsing localized app IDs and app:<id> actions in emitted events', async () => {
+    const harness = installWorkerHarness({
+      queryResult: { kind: 'ok', pid: 777, appName: '文本编辑', title: '季度报告.txt' },
+    })
+    try {
+      await import('../../src/os-observer/os-observer-worker.ts')
+      harness.send({ type: 'start', selfPid: 4321 })
+      await vi.waitFor(() => {
+        expect(harness.outbound).toContainEqual({ type: 'ready' })
+      })
+      const click = harness.handlers.get('click')!
+      // 第一次 click 产生 app 动作 + click 两条事件；共 63 次点击达到 64 事件批量阈值同步 flush。
+      for (let i = 0; i < 63; i += 1) click({ button: 1, clicks: 1 })
+      const batchMessage = harness.outbound.find(
+        (msg): msg is Extract<WorkerOutboundMessage, { type: 'batch' }> => msg.type === 'batch',
+      )
+      expect(batchMessage).toBeDefined()
+      const events = batchMessage!.batch.events
+      expect(events).toHaveLength(64)
+      const expectedId = deriveOsAppId('文本编辑')
+      expect(expectedId).toBe('app-65d1c37c27e5')
+      expect(expectedId).not.toBe(deriveOsAppId('备忘录'))
+      for (const event of events) {
+        expect(event.appId).toBe(expectedId)
+        expect(event.appId).not.toBe('app')
+        expect(event.action.endsWith(':')).toBe(false)
+        expect(event.action).not.toBe('app:-')
+      }
+      expect(events[0]!.action).toBe(`app:${expectedId}`)
+      expect(events[0]!.windowTitle).toBe('季度报告.txt')
+      expect(events.slice(1).every(event => event.action === 'os:click')).toBe(true)
+      harness.send({ type: 'stop' })
     } finally {
       await harness.cleanup()
     }

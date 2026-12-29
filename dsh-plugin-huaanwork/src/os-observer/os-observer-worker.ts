@@ -1,3 +1,4 @@
+import { deriveOsAppId } from './app-id.ts'
 import { createForegroundWindowProbe } from './foreground-window.ts'
 import type { WorkerInboundMessage, WorkerOutboundMessage } from './protocol.ts'
 import { createOsSanitizer } from './sanitizer.ts'
@@ -10,6 +11,9 @@ type ParentPortLike = {
 
 const parentPort = (process as unknown as { parentPort?: ParentPortLike }).parentPort
 
+/** 连续多少次前景探针不可用才上报降级（避免单次瞬时 AX/CG 失败即误报）。 */
+const PROBE_UNAVAILABLE_HEALTH_THRESHOLD = 3
+
 // 非 utilityProcess 环境下导入不执行任何原生加载。
 if (parentPort) {
   let stopFn: (() => void) | undefined
@@ -19,8 +23,16 @@ if (parentPort) {
   let burstCount = 0
   let burstTimer: ReturnType<typeof setTimeout> | undefined
   let lastScrollMs = 0
+  let consecutiveProbeUnavailable = 0
+  let lastReportedProbeAvailable: boolean | undefined
 
   const probe = createForegroundWindowProbe()
+
+  const reportProbeHealth = (available: boolean) => {
+    if (lastReportedProbeAvailable === available) return
+    lastReportedProbeAvailable = available
+    parentPort.postMessage({ type: 'probe-health', available })
+  }
 
   const emitAction = (
     sanitizer: ReturnType<typeof createOsSanitizer>,
@@ -29,7 +41,18 @@ if (parentPort) {
     durationMs?: number,
   ) => {
     const win = probe.query()
+    if (win.kind === 'unavailable') {
+      // 持续不可用时通过有界健康信号让 supervisor 诚实进入 degraded（绝不假报 active）；
+      // 首次恢复 ok/uipi-skipped 即上报 available=true。
+      consecutiveProbeUnavailable += 1
+      if (consecutiveProbeUnavailable >= PROBE_UNAVAILABLE_HEALTH_THRESHOLD) reportProbeHealth(false)
+      return
+    }
+    consecutiveProbeUnavailable = 0
+    reportProbeHealth(true)
     if (win.kind !== 'ok' || win.pid === selfPid) return
+    const appSlug = deriveOsAppId(win.appName)
+    if (appSlug.length === 0) return
     const appKey = `${win.pid}:${win.appName}`
     if (appKey !== lastAppKey) {
       lastAppKey = appKey
@@ -37,7 +60,7 @@ if (parentPort) {
         timestamp: Date.now(),
         appId: win.appName,
         windowTitle: win.title,
-        action: `app:${win.appName.toLowerCase().replace(/[^a-z0-9._-]+/g, '-')}`,
+        action: `app:${appSlug}`,
       })
     }
     sanitizer.push({

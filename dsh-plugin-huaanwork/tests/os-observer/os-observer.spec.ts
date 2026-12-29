@@ -19,6 +19,7 @@ import {
   createForegroundWindowProbe,
   type ForegroundWindowProbe,
 } from '../../src/os-observer/foreground-window.ts'
+import { deriveOsAppId } from '../../src/os-observer/app-id.ts'
 import {
   createOsSanitizer,
   DEFAULT_FLUSH_INTERVAL_MS,
@@ -302,6 +303,70 @@ describe('os-observer sanitizer: hard blacklists, title masking and truncation',
   })
 })
 
+describe('os-observer sanitizer: localized non-ASCII app identifiers', () => {
+  it('derives stable distinct ASCII app IDs for localized names and never collapses them to app/app:-', () => {
+    // 固定期望值钉住派生算法：同一应用稳定，不同本地化应用互相区分。
+    expect(deriveOsAppId('文本编辑')).toBe('app-65d1c37c27e5')
+    expect(deriveOsAppId('备忘录')).toBe('app-890e0d58781d')
+    expect(deriveOsAppId('文本编辑')).toBe(deriveOsAppId('文本编辑'))
+    expect(deriveOsAppId('文本编辑')).not.toBe(deriveOsAppId('备忘录'))
+    // 既有纯 ASCII 行为保持不变；空/纯空白由 sanitizer 拒绝。
+    expect(deriveOsAppId('My Editor.exe')).toBe('my-editor')
+    expect(deriveOsAppId('CotEditor')).toBe('coteditor')
+    expect(deriveOsAppId('Google Chrome for Testing')).toBe('google-chrome-for-testing')
+    expect(deriveOsAppId('   ')).toBe('')
+    // 纯 ASCII 但 slug 为空（仅标点）也走稳定 hash 回退，绝不再落到通用 'app'。
+    expect(deriveOsAppId('!!!')).toBe('app-e84c538e7fe2')
+
+    const batches: OsActivityBatch[] = []
+    const sanitizer = createOsSanitizer({ selfPid: 1, onBatch: batch => batches.push(batch) })
+    for (const name of ['文本编辑', '备忘录', '文本编辑']) {
+      expect(
+        sanitizer.push(makeEvent({
+          appId: name,
+          action: `app:${deriveOsAppId(name)}`,
+          windowTitle: '季度报告.txt',
+        })),
+      ).toBe(true)
+    }
+    // 黑名单与敏感标题语义保持不变：本地化应用名同样受标题黑名单约束，包含 huaanwork 的名称仍被拒绝。
+    expect(sanitizer.push(makeEvent({
+      appId: '文本编辑',
+      action: `app:${deriveOsAppId('文本编辑')}`,
+      windowTitle: '新建无痕窗口 - 浏览器',
+    }))).toBe(false)
+    expect(sanitizer.push(makeEvent({
+      appId: 'HuaAnWork 中文版',
+      action: `app:${deriveOsAppId('HuaAnWork 中文版')}`,
+      windowTitle: 'ordinary title',
+    }))).toBe(false)
+    sanitizer.flush()
+
+    const events = batches.flatMap(batch => batch.events)
+    expect(events).toHaveLength(3)
+    expect(events.map(event => event.appId)).toEqual([
+      'app-65d1c37c27e5',
+      'app-890e0d58781d',
+      'app-65d1c37c27e5',
+    ])
+    expect(events.map(event => event.action)).toEqual([
+      'app:app-65d1c37c27e5',
+      'app:app-890e0d58781d',
+      'app:app-65d1c37c27e5',
+    ])
+    for (const event of events) {
+      expect(event.appId).not.toBe('app')
+      expect(event.action).not.toBe('app:-')
+      expect(event.action.startsWith('app:')).toBe(true)
+    }
+    const json = JSON.stringify(batches)
+    expect(json).not.toContain('"app"')
+    expect(json).not.toContain('app:-')
+    expect(json).not.toContain('无痕')
+    sanitizer.dispose()
+  })
+})
+
 describe('os-observer sanitizer: 500 ms / 64 event batching', () => {
   it('keeps every batch at ≤ 64 events and spaces consecutive sends by ≥ 500 ms', () => {
     vi.useFakeTimers()
@@ -451,6 +516,7 @@ describe('os-observer worker-paths and protocol', () => {
           case 'ready': return 'ready'
           case 'batch': return `batch:${msg.batch.events.length}`
           case 'error': return `error:${msg.message}`
+          case 'probe-health': return `probe-health:${String(msg.available)}`
         }
       })()
       expect(summary.length).toBeGreaterThan(0)
@@ -470,10 +536,12 @@ describe('os-observer worker-paths and protocol', () => {
     const ready: WorkerOutboundMessage = { type: 'ready' }
     const batch: WorkerOutboundMessage = { type: 'batch', batch: sampleBatch }
     const error: WorkerOutboundMessage = { type: 'error', message: 'hook unavailable' }
+    const probeHealth: WorkerOutboundMessage = { type: 'probe-health', available: false }
     workerSidePort.postMessage(ready)
     workerSidePort.postMessage(batch)
     workerSidePort.postMessage(error)
-    expect(receivedOutbound).toEqual([ready, batch, error])
+    workerSidePort.postMessage(probeHealth)
+    expect(receivedOutbound).toEqual([ready, batch, error, probeHealth])
     expect(receivedOutbound[1]).toMatchObject({ type: 'batch', batch: { events: [expect.objectContaining({ action: 'os:click' })] } })
     workerSidePort.on('message', () => undefined)
     expect(mainSidePort.on).toBeTypeOf('function')
@@ -994,7 +1062,7 @@ describe('os-observer foreground-window FFI probes with injected platform stubs'
     probe.dispose()
   })
 
-  it('macOS skips CGWindowList warm-up when AXFocusedApplication succeeds or fails without -25204', () => {
+  it('macOS skips CGWindowList warm-up when AXFocusedApplication succeeds, while -25212 goes straight to one CG fallback', () => {
     const healthy = createDarwinColdStartFixture()
     healthy.state.focusedAppStatuses = [0]
     const p1 = createForegroundWindowProbe({ platform: 'darwin', loadLibrary: healthy.loadLibrary })
@@ -1003,12 +1071,17 @@ describe('os-observer foreground-window FFI probes with injected platform stubs'
     expect(healthy.getAxCalls()).toBe(1)
     p1.dispose()
 
-    const noValue = createDarwinColdStartFixture()
-    noValue.state.focusedAppStatuses = [-25212] // kAXErrorNoValue: genuinely no focused app
+    // -25212 (kAXErrorNoValue: default Chromium/Electron) triggers the CGWindowList fallback directly,
+    // without the -25204 warm-up retry (exactly one CG list call, no second AX retry).
+    const noValue = createDarwinFallbackFixture({ axStatuses: [-25212] })
     const p2 = createForegroundWindowProbe({ platform: 'darwin', loadLibrary: noValue.loadLibrary })
-    expect(p2.query()).toEqual({ kind: 'unavailable' })
-    expect(noValue.getCgCalls()).toBe(0)
-    expect(noValue.getAxCalls()).toBe(1)
+    expect(p2.query()).toEqual({
+      kind: 'ok',
+      pid: 24103,
+      appName: 'Google Chrome for Testing',
+      title: 'rawprobe.txt',
+    })
+    expect(noValue.cgCalls).toEqual([{ option: 1, relativeTo: 0 }])
     p2.dispose()
   })
 
@@ -1037,6 +1110,319 @@ describe('os-observer foreground-window FFI probes with injected platform stubs'
       expect(failing.getCgCalls()).toBe(cgMode === 'load-fail' ? 0 : 1)
       p.dispose()
     }
+  })
+
+  function createDarwinFallbackFixture(options: {
+    axStatuses?: number[]
+    windows?: Array<{ pid?: number | null; owner?: string | null; name?: string | null; layer?: number | null }>
+    cgMode?: 'array' | 'null' | 'throw' | 'load-fail'
+  } = {}) {
+    type Handle = { id: number; kind: string }
+    const strings = new Map<object, string>()
+    const typeIds = new Map<object, number>()
+    const numbers = new Map<object, number>()
+    const arrays = new Map<object, unknown[]>()
+    const dictEntries = new Map<object, Map<string, unknown>>()
+    const released: unknown[] = []
+    const listHandles: unknown[] = []
+    const cgCalls: Array<{ option: number; relativeTo: number }> = []
+    const createdKeys: string[] = []
+    let nextId = 0
+    const newHandle = (kind: string): Handle => ({ id: ++nextId, kind })
+    const newString = (text: string): Handle => {
+      const handle = newHandle('string')
+      strings.set(handle, text)
+      typeIds.set(handle, 77)
+      return handle
+    }
+    const newNumber = (value: number): Handle => {
+      const handle = newHandle('number')
+      numbers.set(handle, value)
+      return handle
+    }
+    const newArray = (entries: unknown[]): Handle => {
+      const handle = newHandle('array')
+      arrays.set(handle, entries)
+      return handle
+    }
+    const makeDict = (spec: { pid?: number | null; owner?: string | null; name?: string | null; layer?: number | null }): object => {
+      const dict = newHandle('dict')
+      const entries = new Map<string, unknown>()
+      if (spec.layer !== null && spec.layer !== undefined) entries.set('kCGWindowLayer', newNumber(spec.layer))
+      if (spec.pid !== null && spec.pid !== undefined) entries.set('kCGWindowOwnerPID', newNumber(spec.pid))
+      if (spec.owner !== null && spec.owner !== undefined) entries.set('kCGWindowOwnerName', newString(spec.owner))
+      if (spec.name !== null && spec.name !== undefined) entries.set('kCGWindowName', newString(spec.name))
+      dictEntries.set(dict, entries)
+      return dict
+    }
+
+    const state = {
+      axStatuses: options.axStatuses ?? [-25212],
+      windows: options.windows ?? [{ layer: 0, pid: 24103, owner: 'Google Chrome for Testing', name: 'rawprobe.txt' }],
+      cgMode: options.cgMode ?? 'array',
+    }
+    let axStatusIndex = 0
+    let systemWideHandle: Handle | undefined
+
+    const cf = libraryFrom({
+      CFStringCreateWithCString: (_alloc: unknown, cstr: string, _enc: number) => {
+        createdKeys.push(cstr)
+        return newString(cstr)
+      },
+      CFStringGetCString: (ref: unknown, out: Buffer, len: number) => {
+        const value = strings.get(ref as object)
+        if (value === undefined) return false
+        const bytes = Buffer.from(value, 'utf8')
+        if (bytes.length + 1 > len) return false
+        bytes.copy(out)
+        out[bytes.length] = 0
+        return true
+      },
+      CFGetTypeID: (ref: unknown) => typeIds.get(ref as object) ?? 999_999,
+      CFStringGetTypeID: () => 77,
+      CFRelease: (ref: unknown) => {
+        if (ref) released.push(ref)
+      },
+      CFArrayGetCount: (array: unknown) => arrays.get(array as object)?.length ?? 0,
+      CFArrayGetValueAtIndex: (array: unknown, index: number) => arrays.get(array as object)?.[index] ?? null,
+      CFDictionaryGetValue: (dict: unknown, key: unknown) => {
+        const keyName = strings.get(key as object)
+        if (keyName === undefined) return null
+        return dictEntries.get(dict as object)?.get(keyName) ?? null
+      },
+      CFNumberGetValue: (numberRef: unknown, _type: number, out: Buffer) => {
+        const value = numbers.get(numberRef as object)
+        if (value === undefined) return false
+        out.writeInt32LE(value, 0)
+        return true
+      },
+    })
+
+    const ax = libraryFrom({
+      AXUIElementCreateSystemWide: () => {
+        systemWideHandle = newHandle('systemWide')
+        return systemWideHandle
+      },
+      AXUIElementCopyAttributeValue: (target: unknown, attr: unknown, out: unknown[]) => {
+        const attrName = strings.get(attr as object)
+        if (target === systemWideHandle && attrName === 'AXFocusedApplication') {
+          const status = state.axStatuses[Math.min(axStatusIndex, state.axStatuses.length - 1)] ?? -25212
+          axStatusIndex += 1
+          out[0] = null
+          return status
+        }
+        out[0] = null
+        return -25205
+      },
+      AXUIElementGetPid: (_ref: unknown, out: number[]) => {
+        out[0] = 0
+        return -25201
+      },
+    })
+
+    const loadLibrary = (path: string): StubLibrary => {
+      if (path.includes('CoreGraphics')) {
+        if (state.cgMode === 'load-fail') throw new Error('CoreGraphics load failed')
+        return libraryFrom({
+          CGWindowListCopyWindowInfo: (option: number, relativeTo: number) => {
+            cgCalls.push({ option, relativeTo })
+            if (state.cgMode === 'throw') throw new Error('CGWindowList fault')
+            if (state.cgMode === 'null') return null
+            const list = newArray(state.windows.map(spec => makeDict(spec)))
+            listHandles.push(list)
+            return list
+          },
+        })
+      }
+      if (path.includes('ApplicationServices')) return ax
+      if (path.includes('CoreFoundation')) return cf
+      throw new Error(`unexpected framework ${path}`)
+    }
+
+    return {
+      loadLibrary,
+      state,
+      released,
+      listHandles,
+      cgCalls,
+      createdKeys,
+      getSystemWide: () => systemWideHandle,
+    }
+  }
+
+  it('macOS falls back to CGWindowList when AXFocusedApplication fails (-25212) and extracts front layer-0 owner PID/name/title', () => {
+    const fixture = createDarwinFallbackFixture({
+      windows: [
+        { layer: 25, pid: 1, owner: 'Window Server', name: 'Menubar' },
+        { layer: 0, pid: 24103, owner: 'Google Chrome for Testing', name: 'rawprobe.txt' },
+        { layer: 0, pid: 999, owner: 'Other App', name: 'other' },
+      ],
+    })
+    const probe = createForegroundWindowProbe({ platform: 'darwin', loadLibrary: fixture.loadLibrary })
+    expect(probe.query()).toEqual({
+      kind: 'ok',
+      pid: 24103,
+      appName: 'Google Chrome for Testing',
+      title: 'rawprobe.txt',
+    })
+    expect(fixture.cgCalls).toEqual([{ option: 1, relativeTo: 0 }])
+    // 每次查询释放 CG 数组句柄；借用的 owner/name/pid 值不释放。
+    expect(fixture.released).toEqual([fixture.listHandles[0]])
+    expect(fixture.createdKeys).toEqual([
+      'AXFocusedApplication',
+      'AXFocusedWindow',
+      'AXTitle',
+      'kCGWindowOwnerPID',
+      'kCGWindowOwnerName',
+      'kCGWindowName',
+      'kCGWindowLayer',
+    ])
+
+    // 同一探针后续查询：CG key 复用（不重复创建），新数组句柄各自释放。
+    fixture.state.windows = [{ layer: 0, pid: 777, owner: 'VS Code', name: 'main.ts - VS Code' }]
+    expect(probe.query()).toEqual({ kind: 'ok', pid: 777, appName: 'VS Code', title: 'main.ts - VS Code' })
+    expect(fixture.createdKeys).toHaveLength(7)
+    expect(fixture.released).toEqual(fixture.listHandles)
+    expect(fixture.released).toHaveLength(2)
+
+    // dispose 释放全部模块级句柄（systemWide + 3 属性 + 4 CG key）一次且幂等；之后查询不可用。
+    fixture.released.splice(0)
+    probe.dispose()
+    expect(fixture.released).toHaveLength(8)
+    expect(new Set(fixture.released).size).toBe(8)
+    expect(fixture.released).toContain(fixture.getSystemWide())
+    probe.dispose()
+    expect(fixture.released).toHaveLength(8)
+    expect(probe.query()).toEqual({ kind: 'unavailable' })
+    expect(fixture.released).toHaveLength(8)
+  })
+
+  it('macOS CG fallback also recovers from permanent AX -25204 after warm-up, keeping zero handle leaks', () => {
+    const fixture = createDarwinFallbackFixture({
+      axStatuses: [-25204],
+      windows: [{ layer: 0, pid: 4321, owner: 'Slack', name: 'General - Slack' }],
+    })
+    const probe = createForegroundWindowProbe({ platform: 'darwin', loadLibrary: fixture.loadLibrary })
+    expect(probe.query()).toEqual({ kind: 'ok', pid: 4321, appName: 'Slack', title: 'General - Slack' })
+    // 预热（第 1 次 CG 列表）+ 回退（第 2 次 CG 列表）各返回并释放一个 CFArray。
+    expect(fixture.cgCalls).toHaveLength(2)
+    expect(fixture.listHandles).toHaveLength(2)
+    expect(fixture.released).toEqual(fixture.listHandles)
+    probe.dispose()
+  })
+
+  it('macOS CG fallback fails closed when the frontmost layer-0 window lacks a usable title or PID', () => {
+    const missingTitle = createDarwinFallbackFixture({
+      windows: [{ layer: 0, pid: 24103, owner: 'Google Chrome for Testing', name: null }],
+    })
+    const p1 = createForegroundWindowProbe({ platform: 'darwin', loadLibrary: missingTitle.loadLibrary })
+    expect(p1.query()).toEqual({ kind: 'unavailable' })
+    expect(missingTitle.released).toEqual([missingTitle.listHandles[0]])
+    // 空串 / 纯空白标题同样 fail-closed（防绕过敏感标题检测）。
+    missingTitle.state.windows = [{ layer: 0, pid: 24103, owner: 'Google Chrome for Testing', name: '' }]
+    expect(p1.query()).toEqual({ kind: 'unavailable' })
+    missingTitle.state.windows = [{ layer: 0, pid: 24103, owner: 'Google Chrome for Testing', name: '   ' }]
+    expect(p1.query()).toEqual({ kind: 'unavailable' })
+    // 非层 0 窗口或无窗口：不可用。
+    missingTitle.state.windows = [{ layer: 3, pid: 24103, owner: 'Google Chrome for Testing', name: 'title' }]
+    expect(p1.query()).toEqual({ kind: 'unavailable' })
+    missingTitle.state.windows = []
+    expect(p1.query()).toEqual({ kind: 'unavailable' })
+    expect(missingTitle.released).toEqual(missingTitle.listHandles)
+    p1.dispose()
+
+    // 首个 layer-0 窗口 PID 无效时 fail-closed，绝不跳到后面窗口张冠李戴。
+    const badPid = createDarwinFallbackFixture({
+      windows: [
+        { layer: 0, pid: 0, owner: 'Bad', name: 'first' },
+        { layer: 0, pid: 55, owner: 'Good', name: 'second' },
+      ],
+    })
+    const p2 = createForegroundWindowProbe({ platform: 'darwin', loadLibrary: badPid.loadLibrary })
+    expect(p2.query()).toEqual({ kind: 'unavailable' })
+    expect(badPid.released).toEqual([badPid.listHandles[0]])
+    p2.dispose()
+
+    // ownerName 缺失时 appName 与 AX 路径一致回落 'unknown'（仍需要非空窗口标题）。
+    const unknownOwner = createDarwinFallbackFixture({
+      windows: [{ layer: 0, pid: 77, owner: null, name: 'Document' }],
+    })
+    const p3 = createForegroundWindowProbe({ platform: 'darwin', loadLibrary: unknownOwner.loadLibrary })
+    expect(p3.query()).toEqual({ kind: 'ok', pid: 77, appName: 'unknown', title: 'Document' })
+    p3.dispose()
+  })
+
+  it('macOS CG fallback returns unavailable without throws on CG null/throw/load failure and releases obtained arrays', () => {
+    for (const cgMode of ['null', 'throw', 'load-fail'] as const) {
+      const fixture = createDarwinFallbackFixture({ cgMode })
+      const probe = createForegroundWindowProbe({ platform: 'darwin', loadLibrary: fixture.loadLibrary })
+      expect(probe.query()).toEqual({ kind: 'unavailable' })
+      expect(fixture.cgCalls).toHaveLength(cgMode === 'load-fail' ? 0 : 1)
+      expect(fixture.released).toHaveLength(0)
+      probe.dispose()
+      expect(probe.query()).toEqual({ kind: 'unavailable' })
+    }
+  })
+
+  it('macOS CG fallback results flow through the same sanitizer title/blacklist path', () => {
+    const incognito = createDarwinFallbackFixture({
+      windows: [{ layer: 0, pid: 24103, owner: 'Google Chrome for Testing', name: '新建无痕窗口 - Google Chrome for Testing' }],
+    })
+    const p1 = createForegroundWindowProbe({ platform: 'darwin', loadLibrary: incognito.loadLibrary })
+    const incognitoWindow = p1.query()
+    expect(incognitoWindow).toEqual({
+      kind: 'ok',
+      pid: 24103,
+      appName: 'Google Chrome for Testing',
+      title: '新建无痕窗口 - Google Chrome for Testing',
+    })
+    const batches: OsActivityBatch[] = []
+    const sanitizer = createOsSanitizer({ selfPid: 99, onBatch: batch => batches.push(batch) })
+    if (incognitoWindow.kind === 'ok') {
+      expect(sanitizer.push({
+        timestamp: 1,
+        appId: incognitoWindow.appName,
+        windowTitle: incognitoWindow.title,
+        action: `app:${deriveOsAppId(incognitoWindow.appName)}`,
+      })).toBe(false)
+    }
+    p1.dispose()
+
+    // 敏感应用名（Keychain Access）与超长标题、本地化应用名回退结果都走同一脱敏路径。
+    const mixed = createDarwinFallbackFixture({
+      windows: [{ layer: 0, pid: 5, owner: 'Keychain Access', name: 'login' }],
+    })
+    const p2 = createForegroundWindowProbe({ platform: 'darwin', loadLibrary: mixed.loadLibrary })
+    const sensitive = p2.query()
+    expect(sensitive).toEqual({ kind: 'ok', pid: 5, appName: 'Keychain Access', title: 'login' })
+    if (sensitive.kind === 'ok') {
+      expect(sanitizer.push({
+        timestamp: 2,
+        appId: sensitive.appName,
+        windowTitle: sensitive.title,
+        action: `app:${deriveOsAppId(sensitive.appName)}`,
+      })).toBe(false)
+    }
+    mixed.state.windows = [{ layer: 0, pid: 6, owner: '文本编辑', name: '长标题'.repeat(60) }]
+    const localized = p2.query()
+    expect(localized.kind).toBe('ok')
+    if (localized.kind === 'ok') {
+      expect(sanitizer.push({
+        timestamp: 3,
+        appId: localized.appName,
+        windowTitle: localized.title,
+        action: `app:${deriveOsAppId(localized.appName)}`,
+      })).toBe(true)
+    }
+    sanitizer.flush()
+    const events = batches.flatMap(batch => batch.events)
+    expect(events).toHaveLength(1)
+    expect(events[0]!.appId).toBe('app-65d1c37c27e5')
+    expect([...events[0]!.windowTitle]).toHaveLength(MAX_WINDOW_TITLE_CODE_POINTS)
+    expect(JSON.stringify(batches)).not.toContain('无痕')
+    expect(JSON.stringify(batches)).not.toContain('Keychain')
+    p2.dispose()
+    sanitizer.dispose()
   })
 
   it.runIf(process.platform === 'darwin')('macOS real koffi bindings load passively and dispose without prompts or throws', () => {
@@ -1940,6 +2326,61 @@ describe('os-observer supervisor: platform gates, crash isolation and <=150 ms s
     expect(child.listenerCounts()).toEqual({ message: 0, exit: 0 })
     expect(vi.getTimerCount()).toBe(0)
   })
+
+  it('transitions active ↔ degraded on foreground probe health with bounded detail and resets on stop', async () => {
+    vi.useFakeTimers()
+    const workers: FakeWorker[] = []
+    const fork = vi.fn(() => {
+      const w = new FakeWorker(undefined, { autoReady: false })
+      workers.push(w)
+      return w
+    })
+    const supervisor = createOsObserverSupervisor({
+      platform: 'darwin',
+      selfPid: 77,
+      probePermissions: () => ({ supported: true, tccGranted: true }),
+      fork,
+      onBatch: () => undefined,
+    })
+
+    const pending = supervisor.syncState({ enabled: true, disclosureAcked: true })
+    await vi.advanceTimersByTimeAsync(0)
+    // Ready 之前到达的探针健康信号不迁移状态。
+    workers[0]!.emitMessage({ type: 'probe-health', available: false })
+    expect(supervisor.getStatus().state).toBe('degraded')
+    expect(supervisor.getStatus().detail).not.toContain('前台窗口探针')
+
+    workers[0]!.emitMessage({ type: 'ready' })
+    expect((await pending).state).toBe('active')
+    expect(supervisor.getStatus()).toEqual({ platform: 'darwin', state: 'active' })
+
+    workers[0]!.emitMessage({ type: 'probe-health', available: false })
+    const degraded = supervisor.getStatus()
+    expect(degraded.state).toBe('degraded')
+    expect(degraded.detail).toBeTruthy()
+    expect(degraded.detail).toContain('前台窗口探针')
+    expect(degraded.detail!.length).toBeLessThanOrEqual(300)
+
+    // 重复 false 保持 degraded（有界 detail 不增长）；true 精确恢复 active。
+    workers[0]!.emitMessage({ type: 'probe-health', available: false })
+    expect(supervisor.getStatus()).toEqual(degraded)
+    workers[0]!.emitMessage({ type: 'probe-health', available: true })
+    expect(supervisor.getStatus()).toEqual({ platform: 'darwin', state: 'active' })
+    // 非由探针引起的 state（active）上收到 true 是无操作。
+    workers[0]!.emitMessage({ type: 'probe-health', available: true })
+    expect(supervisor.getStatus()).toEqual({ platform: 'darwin', state: 'active' })
+
+    // 探针 degraded 下停机：进入 disabled，晚到健康信号不得复活。
+    workers[0]!.emitMessage({ type: 'probe-health', available: false })
+    expect(supervisor.getStatus().state).toBe('degraded')
+    const stopPromise = supervisor.stop(150)
+    await vi.advanceTimersByTimeAsync(150)
+    await stopPromise
+    expect(supervisor.getStatus()).toEqual({ platform: 'darwin', state: 'disabled' })
+    workers[0]!.emitMessage({ type: 'probe-health', available: true })
+    expect(supervisor.getStatus()).toEqual({ platform: 'darwin', state: 'disabled' })
+    expect(workers[0]!.listenerCounts()).toEqual({ message: 0, exit: 0 })
+  })
 })
 
 describe('host-runtime-bridge OsObserverRuntime seam', () => {
@@ -2345,6 +2786,7 @@ describe('OS observer headless and native-hook boundary invariants', () => {
   it('never imports electron in pure modules, never imports permissions from Host/supervisor, and never touches uiohook-napi', () => {
     const entries = readdirSync(osObserverDir).filter(name => !name.startsWith('.')).sort()
     expect(entries).toEqual([
+      'app-id.ts',
       'foreground-window.ts',
       'os-observer-worker.ts',
       'permissions.ts',
@@ -2355,6 +2797,7 @@ describe('OS observer headless and native-hook boundary invariants', () => {
     ])
 
     const pureModules = [
+      'os-observer/app-id.ts',
       'os-observer/worker-paths.ts',
       'os-observer/protocol.ts',
       'os-observer/foreground-window.ts',
@@ -2393,6 +2836,8 @@ describe('OS observer headless and native-hook boundary invariants', () => {
     }
     expect(readSource('os-observer/foreground-window.ts')).not.toMatch(/from\s+['"]koffi['"]/)
     expect(readSource('os-observer/foreground-window.ts')).not.toMatch(/(?<!typeof\s)\bimport\s*\(\s*['"]koffi['"]/)
+    expect(readSource('os-observer/app-id.ts')).not.toContain('koffi')
+    expect(readSource('os-observer/app-id.ts')).not.toMatch(/from\s+['"]electron['"]/)
     // Never spawn osascript or shell commands for foreground inspection.
     expect(readSource('os-observer/foreground-window.ts')).not.toContain('node:child_process')
 
@@ -2415,6 +2860,7 @@ describe('OS observer headless and native-hook boundary invariants', () => {
   it('imports Host bridge and all skill-discovery Host modules in plain headless Node without electron hooks', async () => {
     const modules = [
       '../../src/host-runtime-bridge.ts',
+      '../../src/os-observer/app-id.ts',
       '../../src/os-observer/supervisor.ts',
       '../../src/os-observer/sanitizer.ts',
       '../../src/os-observer/foreground-window.ts',

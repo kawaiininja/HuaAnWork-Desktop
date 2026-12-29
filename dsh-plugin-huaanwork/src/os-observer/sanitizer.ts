@@ -12,6 +12,7 @@
 import { randomUUID } from 'node:crypto'
 import { maskSecrets } from '../mask-secrets.ts'
 import type { OsActivityBatch, OsActivityEvent } from '../huaanwork-host/skill-discovery/types.ts'
+import { deriveOsAppId, normalizeOsAppName } from './app-id.ts'
 
 export const MAX_WINDOW_TITLE_CODE_POINTS = 128
 export const DEFAULT_FLUSH_INTERVAL_MS = 500
@@ -65,10 +66,6 @@ export type OsSanitizer = {
   push(event: OsActivityEvent & { pid?: number }): boolean
   flush(): void
   dispose(): void
-}
-
-function normalizeAppName(appId: string): string {
-  return appId.trim().toLowerCase().replace(/\.exe$/u, '')
 }
 
 function sanitizeTitle(title: string): string {
@@ -136,13 +133,17 @@ export function createOsSanitizer(options: OsSanitizerOptions): OsSanitizer {
       if (event.pid !== undefined && event.pid === options.selfPid) return false
       if (!isAllowedAction(event.action)) return false
 
-      const normApp = normalizeAppName(event.appId)
+      const normApp = normalizeOsAppName(event.appId)
       if (!normApp || SENSITIVE_APP_NAMES.has(normApp) || normApp.includes('huaanwork')) return false
       if (SENSITIVE_TITLE_RE.test(event.windowTitle)) return false
+      // 与 worker 的 app:<id> 动作共用同一派生：本地化/非 ASCII 应用名得到稳定 `app-<hash>`，
+      // 绝不再折叠为通用 `app`。黑名单仍按原始规范化名称（normApp）匹配，语义不变。
+      const appId = deriveOsAppId(event.appId)
+      if (!appId) return false
 
       const sanitized: OsActivityEvent = {
         timestamp: Number.isFinite(event.timestamp) ? event.timestamp : now(),
-        appId: normApp.replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'app',
+        appId,
         windowTitle: sanitizeTitle(event.windowTitle),
         action: event.action,
         ...(typeof event.durationMs === 'number' && Number.isFinite(event.durationMs)
