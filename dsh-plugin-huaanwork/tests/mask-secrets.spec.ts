@@ -127,4 +127,84 @@ describe('maskSecrets', () => {
   it('leaves ordinary prose untouched', () => {
     expect(maskSecrets('hello world, profile "desktop"')).toBe('hello world, profile "desktop"')
   })
+
+  // D1(C6):控制器用真实模块实证的全明文绕过串。每条断言遮蔽后不含原密钥子串。
+  it('masks modern sk- keys containing hyphens and underscores', () => {
+    const proj = maskSecrets('sk-proj-A1b2C3d4E5f6G7h8I9j0_T3st')
+    expect(proj).toBe('sk-****')
+    expect(proj).not.toContain('A1b2C3d4E5f6G7h8I9j0')
+    const ant = maskSecrets('sk-ant-api03-A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0U1v2W3x4Y5z6_9QxWvA')
+    expect(ant).toBe('sk-****')
+    expect(ant).not.toContain('9QxWvA')
+    expect(ant).not.toContain('A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6')
+  })
+
+  it('masks long base64url tokens with underscores or hyphens via the hardened fallback', () => {
+    // 含 _ 的长 token:旧 \b 兜底在 _ 处无尾边界而失效;连字符切段同理。
+    const underscore = maskSecrets('token A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6_T3st end')
+    expect(underscore).not.toContain('A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6_T3st')
+    const hyphen = maskSecrets('id A1b2-C3d4-E5f6-G7h8-I9j0-K1l2-M3n4-O5p6 end')
+    expect(hyphen).not.toContain('A1b2-C3d4-E5f6-G7h8-I9j0-K1l2-M3n4-O5p6')
+  })
+
+  it('masks DSN credentials even when followed by Chinese punctuation or wrapped in backticks', () => {
+    // 中文逗号/反引号曾被吞进端口使 new URL 抛错,旧 catch 返回全明文。
+    const cn = maskSecrets('postgres://admin:s3cr3t@10.0.0.5:5432，然后')
+    expect(cn).toBe('postgres://****:****@10.0.0.5:5432，然后')
+    expect(cn).not.toContain('s3cr3t')
+    const tick = maskSecrets('`redis://:pass@10.0.0.5:6379`')
+    expect(tick).toBe('`redis://:****@10.0.0.5:6379`')
+    expect(tick).not.toContain(':pass@')
+  })
+
+  it('masks Chinese quoted JSON secret keys and Cookie/Set-Cookie JSON values', () => {
+    const cn = maskSecrets('{"密码": "s3cr3t"}')
+    expect(cn).toBe('{"密码": "****"}')
+    expect(cn).not.toContain('s3cr3t')
+    const cookie = maskSecrets('{"Cookie": "abc123"}')
+    expect(cookie).toBe('{"Cookie": "****"}')
+    expect(cookie).not.toContain('abc123')
+    const setCookie = maskSecrets('{"Set-Cookie": "sid=zzzTOPSECRETzzz"}')
+    expect(setCookie).toBe('{"Set-Cookie": "****"}')
+    expect(setCookie).not.toContain('zzzTOPSECRETzzz')
+  })
+
+  it('masks the entire quoted value of an unquoted secret key', () => {
+    // 旧 NAMED_SECRET 只匹配到首个空格前,留下 " secret pass" 残余明文。
+    const masked = maskSecrets('password="my secret pass"')
+    expect(masked).toBe('password=****')
+    expect(masked).not.toContain('my secret pass')
+    expect(masked).not.toContain('secret pass')
+    const trailing = maskSecrets('password="my secret pass" mode=fast')
+    expect(trailing).toBe('password=**** mode=fast')
+    expect(trailing).not.toContain('secret pass')
+  })
+
+  // 校准驳回的两处误报:修复不得把它们当成新泄漏,也不得破坏其既有正确行为。
+  it('keeps masking userinfo when the password itself contains @ (WHATWG splits on last @)', () => {
+    const masked = maskSecrets('postgres://admin:p@ssw0rd@10.0.0.5:5432/db')
+    expect(masked).toBe('postgres://****:****@10.0.0.5:5432/db')
+    expect(masked).not.toContain('p@ssw0rd')
+  })
+
+  it('masks the whole Cookie JSON value without eating the closing quote', () => {
+    const masked = maskSecrets('{"Cookie": "session=secret"}')
+    expect(masked).toBe('{"Cookie": "****"}')
+    expect(masked).not.toContain('=secret')
+  })
+
+  // 防过度脱敏:普通中文句子、普通 URL、普通标识符不得被误打码。
+  it('does not over-mask ordinary Chinese prose, URLs, or identifiers', () => {
+    for (const ordinary of [
+      '今天天气很好，我们去公园散步。',
+      '请把周报整理成 Markdown 表格，必须包含步骤清单。',
+      'https://example.com/page?mode=fast',
+      'https://docs.example.com/guide',
+      '参考规范：https://docs.example.com/a',
+      'user_id myVariable profile_name const x = 1',
+      'hello world, profile "desktop"',
+    ]) {
+      expect(maskSecrets(ordinary), `should not mask: ${ordinary}`).toBe(ordinary)
+    }
+  })
 })

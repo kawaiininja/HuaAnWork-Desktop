@@ -24,11 +24,16 @@ export const SKILL_DISCOVERY_TOOLS = [
 export const MAX_DISCOVERY_BODY_BYTES = 8 * 1024
 
 // 结构禁令:无 override / 仅改名 / 实际改正文 三条路径均强制执行。
-const STRUCTURE_FORBIDDEN_RE: readonly { re: RegExp; message: string }[] = [
-  { re: /(?:^|[\s`'"])scripts\//iu, message: '自动发现技能不得包含 scripts/ 路径或外部脚本目录' },
+// scripts/ 规则先剥 http(s) 文档链接再测(见 validateDiscoveryStructure),stripUrls 标记该口径。
+const STRUCTURE_FORBIDDEN_RE: readonly { re: RegExp; message: string; stripUrls?: boolean }[] = [
+  { re: /\bscripts[/\\]/iu, message: '自动发现技能不得包含 scripts/ 路径或外部脚本目录', stripUrls: true },
   { re: /\bmcpServers\b/u, message: '自动发现技能不得包含 mcpServers 配置块' },
   { re: /\bmcp__[a-z0-9_]+/iu, message: '自动发现技能不得引用 mcp__ 工具配置' },
 ]
+
+// 剥 http(s) URL 用:排除空白/引号/反引号/右括号与右方括号,使 markdown 链接 [x](https://…/scripts/a.js)
+// 与裸文档链接整体移除,而相对路径 scripts/ 残留得以命中(规格 §7.3 明令不得一刀切拦文档链接)。
+const HTTP_URL_STRIP_RE = /https?:\/\/[^\s<>"'`)\]]+/giu
 
 // 规格 §7.3 模型提案反注入规则(严禁按裸 https:// 子串一刀切拦截文档链接)。
 const MODEL_EGRESS_FORBIDDEN_RE: readonly { re: RegExp; message: string }[] = [
@@ -42,10 +47,20 @@ const MODEL_EGRESS_FORBIDDEN_RE: readonly { re: RegExp; message: string }[] = [
 
 export function validateDiscoveryStructure(body: string): SkillFieldError[] {
   const errors: SkillFieldError[] = []
+  // 先剥 http(s) 文档链接:相对路径(./scripts/、foo/scripts/)、markdown 链接与 Windows 反斜杠全拦,
+  // 而 https://…/scripts/x.js 文档链接放行。绝不把 / 或 ( 加进前缀字符类(会连带拦文档链接)。
+  const withoutUrls = body.replace(HTTP_URL_STRIP_RE, '')
   for (const rule of STRUCTURE_FORBIDDEN_RE) {
-    if (rule.re.test(body)) errors.push({ field: 'content', message: rule.message })
+    if (rule.re.test(rule.stripUrls ? withoutUrls : body)) errors.push({ field: 'content', message: rule.message })
   }
   return errors
+}
+
+// description/whenToUse 原样进 SKILL.md frontmatter(无转义),结构禁令同样强制;
+// 外联禁令(MODEL_EGRESS_FORBIDDEN_RE)仍只扫 body——合法触发描述可提及 bash -c 等命令名。
+function structureErrorsForField(field: 'description' | 'whenToUse', value: string | undefined): SkillFieldError[] {
+  if (!value) return []
+  return validateDiscoveryStructure(value).map((error) => ({ ...error, field }))
 }
 
 export function validateDiscoveryProposal(
@@ -71,6 +86,9 @@ export function validateDiscoveryProposal(
   for (const rule of MODEL_EGRESS_FORBIDDEN_RE) {
     if (rule.re.test(input.body)) errors.push({ field: 'content', message: rule.message })
   }
+  // 结构禁令也覆盖 description/whenToUse(二者无转义进 frontmatter);外联禁令不在此套用。
+  errors.push(...structureErrorsForField('description', input.description))
+  errors.push(...structureErrorsForField('whenToUse', input.whenToUse))
   if (input.summarySteps.length < 3 || input.summarySteps.length > 5) {
     errors.push({ field: 'summarySteps', message: 'summarySteps 必须为 3–5 条要点' })
   } else if (input.summarySteps.some((s) => !s.trim() || /[\r\n]/.test(s) || s.length > 160)) {
@@ -90,7 +108,11 @@ export function validateAcceptSuggestionInput(
   override: SkillInput | undefined,
   taken: ReadonlySet<string>,
 ): SkillFieldError[] {
-  if (!override || override.content === proposal.body) {
+  // CRLF 归一:Windows <textarea> 归一换行后,仅改名也会因 \r\n vs \n 失配误入宽松支(64 KiB、跳过外联/whenToUse 必填)。
+  const bodyUnchanged = override !== undefined
+    && typeof override.content === 'string'
+    && override.content.replace(/\r\n/gu, '\n') === proposal.body.replace(/\r\n/gu, '\n')
+  if (!override || bodyUnchanged) {
     const merged: SkillSuggestionProposal & { summarySteps: string[] } = {
       name: override?.name ?? proposal.name,
       description: override?.description ?? proposal.description,
@@ -100,7 +122,12 @@ export function validateAcceptSuggestionInput(
     }
     return validateDiscoveryProposal(merged, taken)
   }
-  return [...validateSkillFields(override, taken), ...validateDiscoveryStructure(override.content)]
+  return [
+    ...validateSkillFields(override, taken),
+    ...validateDiscoveryStructure(override.content),
+    ...structureErrorsForField('description', override.description),
+    ...structureErrorsForField('whenToUse', override.whenToUse),
+  ]
 }
 
 const textOutput = {

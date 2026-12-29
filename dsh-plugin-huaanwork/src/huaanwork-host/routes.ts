@@ -286,6 +286,48 @@ const requireAgentPackageHost = (): AgentPackageHost => {
   return host
 }
 
+// POST /accept 的 override 白名单字段(SkillInput):string 字段 + 布尔开关。
+// 客户端编辑器(SkillEditorModal)会带 disableModelInvocation,故布尔开关必须放行,否则误拒合法保存。
+const SKILL_OVERRIDE_STRING_FIELDS = ['name', 'description', 'whenToUse', 'content'] as const
+const SKILL_OVERRIDE_BOOLEAN_FIELDS = ['disableModelInvocation', 'userInvocable'] as const
+
+/**
+ * override 运行时白名单 + 类型校验。旧代码 `body.override as SkillInput` 纯断言:
+ * 缺 name 时 SKILL_NAME_RE.test(undefined) 强转 "undefined" 通过,随后 .length/path.join 抛 TypeError;
+ * 数字 content 让 .trim 抛 TypeError——二者被 store-error 包成 HTTP 500(非 Host 崩溃)。
+ * 入口先拒绝非法形状返回结构化 400。name 必填且为 string;其余 string 字段与布尔开关按出现校验类型,
+ * 空白/重名等语义仍交由下游 validateSkillFields/validateAcceptSuggestionInput 处理。
+ */
+export function parseSkillOverride(raw: unknown): SkillInput | undefined {
+  if (raw === undefined || raw === null) return undefined
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new RouteError(400, 'bad-request', 'override must be an object')
+  }
+  const obj = raw as Record<string, unknown>
+  for (const key of Object.keys(obj)) {
+    if (
+      !(SKILL_OVERRIDE_STRING_FIELDS as readonly string[]).includes(key)
+      && !(SKILL_OVERRIDE_BOOLEAN_FIELDS as readonly string[]).includes(key)
+    ) {
+      throw new RouteError(400, 'bad-request', `override has unknown field: ${key}`)
+    }
+  }
+  if (typeof obj.name !== 'string') {
+    throw new RouteError(400, 'bad-request', 'override.name is required and must be a string')
+  }
+  for (const field of SKILL_OVERRIDE_STRING_FIELDS) {
+    if (obj[field] !== undefined && typeof obj[field] !== 'string') {
+      throw new RouteError(400, 'bad-request', `override.${field} must be a string`)
+    }
+  }
+  for (const field of SKILL_OVERRIDE_BOOLEAN_FIELDS) {
+    if (obj[field] !== undefined && typeof obj[field] !== 'boolean') {
+      throw new RouteError(400, 'bad-request', `override.${field} must be a boolean`)
+    }
+  }
+  return obj as SkillInput
+}
+
 export const workspaceRoute = errorRoute('workspace-error')
 export const storeRoute = errorRoute('store-error')
 const pluginRoute = errorRoute('plugin-error')
@@ -752,13 +794,16 @@ export const ROUTE_TABLE: readonly RouteTableEntry[] = [
       }
       const written = await writeHuaanworkSettings(ctx.profileDir, req.body)
       // 自动技能发现热联动：开关/披露/模型/公网任一键变化时同步 OS 观察器，关闭沿立即取消在途槽，
-      // 开启/模型/公网变化触发达标簇重评。Host 缺席（测试桩/装配早期）时静默跳过。
+      // 开启/模型/公网变化触发达标簇重评。兼容平铺写 base_url/model 会改激活条目端点（settings.ts 扁平写），
+      // 同样须触发重评/取消，否则 local-lan 轨迹可能按旧端点信任域外发。Host 缺席（测试桩/装配早期）时静默跳过。
       if (
         Object.prototype.hasOwnProperty.call(paramObj, 'skill_discovery_enabled')
         || Object.prototype.hasOwnProperty.call(paramObj, 'os_observer_disclosure_acked')
         || Object.prototype.hasOwnProperty.call(paramObj, 'models')
         || Object.prototype.hasOwnProperty.call(paramObj, 'active_model_id')
         || Object.prototype.hasOwnProperty.call(paramObj, 'allow_network')
+        || Object.prototype.hasOwnProperty.call(paramObj, 'base_url')
+        || Object.prototype.hasOwnProperty.call(paramObj, 'model')
       ) {
         await getSkillDiscoveryHost()?.onSettingsChanged(prev, written)
       }
@@ -1116,7 +1161,9 @@ export const ROUTE_TABLE: readonly RouteTableEntry[] = [
       const body = (typeof req.body === 'object' && req.body !== null ? req.body : {}) as Record<string, unknown>
       const suggestionId = typeof body.suggestionId === 'string' ? body.suggestionId : ''
       if (!UUID_V4_RE.test(suggestionId)) throw new RouteError(400, 'bad-request', 'invalid suggestionId')
-      return await requireSkillDiscoveryHost().accept(ctx.profileDir, suggestionId, body.override as SkillInput | undefined, ctx.emit)
+      // 先校验 override 形状/类型(非法即 400),再取宿主:避免缺 name/数字 content 落到下游抛 TypeError 变 500。
+      const override = parseSkillOverride(body.override)
+      return await requireSkillDiscoveryHost().accept(ctx.profileDir, suggestionId, override, ctx.emit)
     }),
   },
   {
