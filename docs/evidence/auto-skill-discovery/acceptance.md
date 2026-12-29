@@ -2,7 +2,9 @@
 
 > 本文是 Task 13 的真机验收证据报告。所有 PASS 结论均来自本机真实 Electron 窗口、真实 Host 进程、真实磁盘文件核对与真实公网模型端点调用；凡未执行、受环境限制或被真实产品缺陷阻断的子项，均显式标注为 `PARTIAL` / 子项 `FAIL`（未通过）/ `BLOCKED`，绝不把桩模型、单测或预置暂存夹具写成模型归纳 PASS，也绝不把跨平台、签名公证门禁写成已通过。
 >
-> **最新复验入口（2026-12-29 Task 13C）**：Task 13A/13B 修复（`4017039922`、`0984f3c596`、`e534247000`；当前 HEAD `f9098aebcc16fc13d66c2391f4018593707ec226`，其上仅一个 docs-only commit）之后的全量无头回归、正式打包物理核对、真实产品 OS 正向/无痕负对照/停机退出、真实 `@agent` 根回合上卷复验，见本文 [§15](#15-2026-12-29-修复后定向真机复验task-13c) 与 §15.1 总览表。**§§0–14 原 Task 13 历史记录逐字保留（含原 `FAIL`/`PARTIAL`/`BLOCKED` 结论），不被本节覆盖**；各历史项的复验映射见 §15.1。**本轮另新发现一项产品覆盖缺陷并判 `BLOCKED`**：默认（未强制 renderer accessibility）Chromium/Electron 前景窗在 macOS 生产 `foreground-window` 探针下返回 `unavailable`，其事件被 OS worker 静默丢弃；C.4 无痕负对照的 `PASS` 仅在同加 `--force-renderer-accessibility` 的对称条件下成立（见 §15.1、§15.7）。
+> **最新修复波入口（2026-12-29 最终评审修复波，全修）**：修复提交 `39b7cfa02f` + `709dea629f`（产品/测试代码 HEAD `709dea629f1474bce36bcaeda37cbb3dfa067dee`；其后仅 docs 提交）完成 final whole-branch review Important #1–#4 与 5 个捆绑低风险 minor，见本文 §16 与 §16.1 总览表。摘要：全量无头门禁 `PASS`；隔离真实产品复验 `PASS`（默认 Chromium/Chrome for Testing 不加 `--force-renderer-accessibility` 经真实 worker → sanitizer → Host collector 写入 `observations.json`；无痕负对照 0 单元；本地化「文本编辑」得到稳定 `app-65d1c37c27e5`；状态诚实 `active`）；Windows 实机、macOS 签名+公证干净系统 TCC（含 `NSInputMonitoringUsageDescription` 裁决）、真实密码管理器 C.5 保持 `BLOCKED`，LGPL 合规保持 `OPEN`，C.3 保持 `PARTIAL`；§§0–15 历史逐字保留。
+>
+> **前一阶段复验入口（2026-12-29 Task 13C；其默认 Chromium 探针 BLOCKED 结论已由 §16 修复）**：Task 13A/13B 修复（`4017039922`、`0984f3c596`、`e534247000`；当前 HEAD `f9098aebcc16fc13d66c2391f4018593707ec226`，其上仅一个 docs-only commit）之后的全量无头回归、正式打包物理核对、真实产品 OS 正向/无痕负对照/停机退出、真实 `@agent` 根回合上卷复验，见本文 [§15](#15-2026-12-29-修复后定向真机复验task-13c) 与 §15.1 总览表。**§§0–14 原 Task 13 历史记录逐字保留（含原 `FAIL`/`PARTIAL`/`BLOCKED` 结论），不被本节覆盖**；各历史项的复验映射见 §15.1。**本轮另新发现一项产品覆盖缺陷并判 `BLOCKED`**：默认（未强制 renderer accessibility）Chromium/Electron 前景窗在 macOS 生产 `foreground-window` 探针下返回 `unavailable`，其事件被 OS worker 静默丢弃；C.4 无痕负对照的 `PASS` 仅在同加 `--force-renderer-accessibility` 的对称条件下成立（见 §15.1、§15.7）。
 
 ## 0. 基线、环境、隔离边界与启动方式
 
@@ -1060,3 +1062,85 @@ Item 4 开始前磁盘基线快照：
   - 保留的非敏感证据/日志（不提交）：`/tmp/t13c-verify-evidence/`（facts JSON、inspection、secret-scan、目录树快照、清理回执）、`/tmp/t13c-verify-logs/`（driver/Electron/CFT 日志）、`/tmp/t13c-logs/`（Section A/B 门禁与打包日志）；`/tmp/t13c-verify-driver/` 驱动脚本。**密钥扫描**（`secret-scan.mjs`：内存精确匹配生产 `api_key` + `sk-…`/`Bearer <long>` 正则，扫描证据/日志目录与最终 `acceptance.md`，最终回执 `/tmp/t13c-verify-evidence/secret-scan.json` 记录 `2026-12-29T06:26:36.309Z`、69 文件 / 1,657,850 B，该次同时纳入本任务报告文件；此前一次 `/tmp/t13c-verify-logs/secret-scan-final.out` 为 `2026-12-29T06:25:28.627Z`、67 文件 / 1,627,423 B）：`VERDICT=CLEAN`（0 精确命中、0 `sk-` 令牌模式命中、0 Bearer 长令牌命中）；全程无真实个人/生产内容写入证据。
   - 未删除、未引用：prior dispatch 遗留的 `/tmp/skill-discovery-t13c-*`、`/tmp/t13c-*`（非本轮创建，本轮证据全部来自新的 `/tmp/t13c-verify-*` 运行）；Task 13/13A 既有 `/tmp/skill-discovery-t13-*`、`/tmp/t13a-os-smoke` 保留。
   - 构建副产物：`dsh-plugin-huaanwork/dist/`（`mac-arm64/HuaAnWork.app`、`mac-smoke/HuaAnWork-1.0.7-universal.dmg` + `mac-universal/HuaAnWork.app`，gitignored，~3.8 GB）保留供复核；`dsh-plugin-huaanwork/lib/` 由打包/门禁重建（gitignored）；`git status` 仅 `acceptance.md` 修改。
+
+## 16. 2026-12-29 最终评审修复波（全修）— 修复后真机复验与证据
+
+> 本节记录 owner 2026-12-29「全修」裁定（final whole-branch review Important #1–#4 + 5 个低风险 triage minors）的修复与复验。**§§0–15 全部历史章节逐字保留**；本节取代 §15.1 中「默认（未强制 renderer accessibility）Chromium/Electron 前景窗观察 `BLOCKED`」、§15.4.1 C.4 的 `--force-renderer-accessibility` 限定条件，以及 §15.6 第 3 条记录的 `skill-discovery-collector.spec.ts:1534` 并行偶发。§15.1 的 C.3 `PARTIAL`、Windows 实机 `BLOCKED`、macOS 签名+公证干净系统 TCC `BLOCKED`、C.5 真实密码管理器负对照 `BLOCKED`、LGPL 合规 `OPEN` 全部继续有效，本节不解除任何一项。
+
+### 16.1 后修复波总览
+
+| 项目 | 判定 | 证据/说明 |
+| --- | --- | --- |
+| 代码级/无头门禁（build、typecheck、全量 test、verify:closure、verify:licenses） | **`PASS`** | 产品/测试 HEAD `709dea629f`（修复提交 `39b7cfa02f` + `709dea629f`）；build/typecheck exit 0；全量 `vitest run` 395 passed / 4 skipped 文件、6690 passed / 14 skipped 测试；closure 4/4 + 316 nodes；licenses 5/5 + 707 packages（见 §16.3） |
+| 真实产品 OS 观察：默认 Chromium（未加 `--force-renderer-accessibility`） | **`PASS`** | 隔离 `lib/main.js` + 真实 worker/sanitizer/Host collector；Chrome for Testing PID `74346` 无强制 accessibility 仍产出 `observations.json` os-activity unit（`google-chrome-for-testing`，见 §16.4 P1/P2） |
+| 本地化非 ASCII 应用稳定标识 | **`PASS`** | 真实 TextEdit 进程 PID `74344` 的 raw appName 为「文本编辑」；unit `osAppIds` 含稳定 `app-65d1c37c27e5`，backbone 为 `app:app-65d1c37c27e5`，无 `app`、无 `app:-`（修复前 §15 中 5/5 实测单元均为 `["app","coteditor"]` / `app:-`，已消除） |
+| 无痕负对照（默认 Chromium、未加 `--force-renderer-accessibility`） | **`PASS`** | 新隔离 user-data-dir + `--incognito`，本地合成 HTML；probe/直接 AX 标题均为 `sdd-priv-d15315.txt - Google Chrome for Testing（无痕）`；9 次采样（7,051–40,665 ms）osUnits 恒为 1，无新 unit、无含私有 tag unit；前后正对照均产出（非空洞，见 §16.4） |
+| 状态真实性（`osObserverStatus`） | **`active`（探针回退生效）**；`degraded` 仅无头覆盖 | 首次/每次 burst 后/最终状态均为 `{platform:'darwin', state:'active'}`；未在真机强制制造探针不可用（不改 TCC），`active ↔ degraded` 有界 detail 迁移由单元/集成测试覆盖（§16.3） |
+| C.4 无痕负对照（默认条件） | **`PASS`（取代 §15.4.1 的限定条件版本）** | 本轮不依赖 `--force-renderer-accessibility`；若 fallback 无法取得非空直接 AX 窗口标题则 fail-closed（单测） |
+| `skill-discovery-collector.spec.ts:1534` 并行偶发 | **FIXED** | 断言移入 `vi.waitFor`；全量并行测试 PASS（6690 passed），隔离 collector spec 60/60 |
+| C.3 真实模型后台槽 | **`PARTIAL`（保持不变）** | 见 §15.4.1；本轮未重跑真实模型判定 |
+| C.5 真实密码管理器负对照 | **`BLOCKED`（保持不变）** | 安全边界：不触碰真实 1Password/Keychain/真实浏览器 profile；本轮同样未触碰 |
+| Windows 实机验收 | **`BLOCKED`（保持不变）** | 无 Windows 主机；本轮仅 macOS dev-host |
+| macOS 签名+公证干净系统 TCC（含 `NSInputMonitoringUsageDescription` 裁决） | **`BLOCKED`（保持不变）** | 本轮为无签名 dev Electron；未改 TCC、未点权限弹窗、未读 TCC DB |
+| LGPL-3.0-or-later 静态 `libuiohook` 发版合规 | **`OPEN`（保持不变，阻断发版不阻断合并）** | 未手改 `THIRD_PARTY_NOTICES.md`（SHA-256 `5b61ee6e1d8137ef9bf3a98143a63280faee9274f8a188e348a4fb7b67de8e96` 与 §15.3 一致）；合规缺口见 §15.3/§15.6 与 `docs/tech-debt.md` |
+
+### 16.2 本轮修改（代码 + 测试 + 隐私修正）
+
+- **I1 macOS 前景探针回退 + 真实 degraded 状态**：
+  - `src/os-observer/foreground-window.ts`：保留系统级 AX 主路径（含 `-25204` 一次预热重试）；`AXFocusedApplication` 失败（含默认 Chromium/Electron 的 `-25212 = kAXErrorNoValue`）时，`CGWindowListCopyWindowInfo(OnScreenOnly, NullWindowID)` 取前到后首个 layer-0 窗口的 owner PID/名称，再以直接按 PID 的 `AXUIElementCreateApplication` → `AXFocusedWindow`/`AXTitle` 读取完整窗口标题；直接 AX 标题缺失/为空一律 fail-closed `unavailable`。**不使用 `kCGWindowName`**：首轮真机复验证明 Chromium 的 CG 窗口名只有页面标题、不含 `（无痕）` 后缀，单用会把无痕窗口记入 `observations.json`（见 §16.4.1），故修复提交 `709dea629f` 改为直接 AX 标题（详见报告）。
+  - 全部 FFI 保持零抛出：每次查询 `finally` 释放 CG 数组与 app/window/title 句柄；模块级 AX 属性与惰性 CG key 仅在 `dispose()` 释放一次。
+  - `protocol.ts` 新增有界 `{type:'probe-health'; available:boolean}`；`os-observer-worker.ts` 连续 3 次探针 `unavailable` 才上报 `false`（`ok`/`uipi-skipped`/自 PID 恢复即上报 `true`，仅在状态变化时发送）；`supervisor.ts` 将 `ready` 子进程的持久不可用映射为 `degraded`（有界 detail `前台窗口探针持续不可用…`，≤300 字符），恢复时仅在自身探针降级原因下回到 `active`；stop/disabled/gate/crash/restart 清理该标志，原有重启预算、≤150 ms 停机、未回收保护、ready-before-active 不变。
+- **I2 稳定非空 ASCII appId**：新增 `src/os-observer/app-id.ts`（`deriveOsAppId` / `normalizeOsAppName`）；纯 ASCII 保持既有 slug（`My Editor.exe` → `my-editor`、`CotEditor` → `coteditor`），含非 ASCII 或 slug 为空时用规范化 UTF-8 名称的 `sha256` 前 12 hex 生成 `app-<hash>`；worker 的 `app:<id>` 动作与 sanitizer 落库 `appId` 调用同一派生函数（「文本编辑」→ `app-65d1c37c27e5`、「备忘录」→ `app-890e0d58781d`）；sanitizer 黑名单仍按原始规范化名称匹配，标题黑名单/脱敏/128 code point 截断/self-PID 排除不变；`collector.ts` 的 `app:` 回退不再产出 `app:` 空 token。
+- **I4 collector 并行偶发**：`skill-discovery-collector.spec.ts:1534` 的 `changedMock` 断言移入 `vi.waitFor`。
+- **5 个捆绑 minor**：
+  1. `collector.ts` `safeEndpointTier` 异常 catch 改为 fail-closed `local-lan`（测试：resolver 抛错 → unit `endpointTier='local-lan'`）。
+  2. `collector.ts` `onOsActivityBatch` 在 `sort`/`trim`/黑名单前逐项校验 wire shape（有限 number timestamp、string appId/windowTitle/action 且 action 非空），畸形项/非数组批次静默丢弃零抛出（测试覆盖 null/undefined/数字/数组/NaN/Infinity/错误字段类型/空 action/乱序有效项）。
+  3. `runner.ts` `get_cluster` 以紧凑 JSON 序列化并实测最终返回 payload 字节数，超过 24 KiB 从最旧样本裁剪（测试断言围栏内实际 JSON 字节 ≤24 KiB 且无 pretty-print 膨胀；4 样本仍满足预算）。
+  4. `runner.ts` `whenIdle` 拒绝置位 `turnRejected`，不再按干净成功清除瞬时退避（测试：无 `firstError` 的 `whenIdle` 拒绝调用 `noteTransientFailure` 且不调用 `clearTransientBackoff`）。
+  5. `App.tsx` accept-suggestion 编辑器 `takenNames` 合并 `RESERVED_SKILL_NAMES`，与 `SkillsView.tsx` 对齐；UI 测试覆盖 `explore` / `skill-discovery` / `create-skill` 客户端拦截且零 accept RPC。
+
+### 16.3 无头验证（精确 HEAD `709dea629f`）
+
+- 产品/测试修复提交：`39b7cfa02f` `fix(skill-discovery): add macOS CG foreground fallback and stable localized app IDs`（14 文件，+1016/-91）；`709dea629f` `fix(skill-discovery): use direct app AX title in macOS CG foreground fallback`（2 文件，+151/-59）；两者均含 `Co-Authored-By: Kimi <noreply@anthropic.com>`。复验时工作树干净，`deepseek-harness/` submodule 零改动，`THIRD_PARTY_NOTICES.md` 零改动（SHA-256 `5b61ee6e…`，git blob `e9bac130…`）。
+- 命令/退出/计数（日志保留在 `/tmp/finalfix-*.log`）：
+
+| 命令 | exit | 结果摘要 |
+| --- | --- | --- |
+| `corepack yarn workspace dsh-plugin-huaanwork typecheck` | `0` | 5 个 tsconfig 全绿（`/tmp/finalfix-typecheck2.log` 为空输出） |
+| `corepack yarn workspace dsh-plugin-huaanwork build` | `0` | `lib/main.js` SHA-256 `af512dda252096cd5bc889ba09e5b00de1e6e17ef10176e929a4461e26ecc90a`；`lib/os-observer/os-observer-worker.js` SHA-256 `c879ad34db079d4fcaeac5241f18e1eda2bb899f21c48f4b4b32769833c2be91` |
+| `corepack yarn workspace dsh-plugin-huaanwork test` | `0` | 395 passed / 4 skipped 文件（399）；6690 passed / 14 skipped 测试（6704）；Start `15:10:15`，Duration `56.25s`（`/tmp/finalfix-test2.log`） |
+| 聚焦套件 | `0` | os-observer 48/48 + worker 5/5（53/53）；collector 60/60；runner 43/43；client `skill-discovery-ui` 30/30 |
+| `corepack yarn workspace dsh-plugin-huaanwork verify:closure` | `0` | TAP 4/4；`316 first-party nodes form a closed reachable runtime graph` |
+| `corepack yarn workspace dsh-plugin-huaanwork verify:licenses` | `0` | TAP 5/5；`707 packages checked (10 bundled); 2 use notice-required licenses (LGPL-3.0-or-later); notices verified` |
+
+- 新增/更新的单元与集成测试：`tests/os-observer/os-observer.spec.ts`（locale appId 固定 hash/互异/黑名单、`app:<id>` 不再 `app:-`；macOS `-25212` CG 回退 owner PID/名称/直接 AX 标题、首个 layer-0 PID 无效/非层 0/无窗口/空标题 fail-closed、永久 `-25204` 回退、句柄释放与 dispose 幂等、回退结果经 sanitizer 标题黑名单/截断/本地化 appId、probe-health `active ↔ degraded` 与 stop 复位、协议新消息、目录清单）、`tests/os-observer/os-observer-worker.spec.ts`（连续 3 次 unavailable 才发 `probe-health:false`、恢复 `true`、自 PID/uipi-skipped 健康语义、本地化应用 64 事件 batch 的共享 appId/action）、`tests/huaanwork-host/skill-discovery-collector.spec.ts`（endpoint fail-closed、畸形 IPC 批次、本地化 appId backlog）、`tests/huaanwork-host/skill-discovery-runner.spec.ts`（whenIdle 拒绝退避、get_cluster 实际 JSON 字节预算）、`tests/client-huaanwork/skill-discovery-ui.spec.tsx`（保留名拦截）。
+
+### 16.4 真机复验（隔离真实产品，`2026-12-29T07:11:18.529Z–07:13:28.212Z`）
+
+- 环境：macOS `27.0.1` / Darwin `27.0.0` arm64，Node `v22.23.2`，Corepack Yarn `4.18.0`，Electron `44.0.0`；同一源码构建的 `dsh-plugin-huaanwork/lib/main.js`（SHA-256 `af512dda…`）与 `lib/os-observer/os-observer-worker.js`（SHA-256 `c879ad34…`）；`uiohook-napi.node` 83,616 B 经 `lsof -a -p 74217 -d txt` 确认映射。安全门：开始与每个合成输入前均 `safeUnlocked=true`（未锁屏）、被动 TCC preflight `axTrusted=true / listenTrusted=true`（继承父终端，未改 TCC、未读 TCC DB、未点弹窗）、`unsafeWindows=[]`；仅向自建唯一命名窗口输入；未向终端/密码框/真实文档/其它用户窗口输入；未使用 raw hook harness 代替产品验收。
+- 隔离：全新 `mktemp` 目录 `DSH_HOME=/tmp/sdfix-verify-home-DZ2xW4`、`extraRoot=/tmp/sdfix-verify-extra-wEFUVz`（`userData`、`workspace`）、`htmlDir=/tmp/sdfix-verify-html-m3xwFx`、`docDir=/tmp/sdfix-verify-doc-SXUr4D`、浏览器独立 profile `/tmp/sdfix-verify-ud-norm-SvQVj3` 与 `/tmp/sdfix-verify-ud-priv-Rpt2I0`；全部为合成文本/本地 `file://` HTML；**未读取日常 profile**：隔离 `huaanwork-settings.json` 使用合成离线占位模型（`base_url=http://127.0.0.1:9/v1`、`model=synthetic-offline`、`api_key=""`、`allow_network=false`），本轮未发起任何真实模型调用。主进程 PID `74197`（CDP `61993`），初始默认开启（磁盘无 `skill_discovery_enabled` 键、API `true`、`list.enabled=true`、`allow_network=false`），OS worker PID `74217`；启动后与全部阶段 `osObserverStatus` 均为 `{platform:'darwin', state:'active'}`（未出现 degraded，未伪造状态）。
+- **P1 正对照（本地化 TextEdit + 默认 Chromium）**：TextEdit PID `74344`（`open -n -a TextEdit <合成文档>`，非既有进程；raw appName「文本编辑」，探针 `{kind:'ok', pid:74344, appName:'文本编辑', title:'sdd-doc-d15315.txt'}`）；Chrome for Testing `151.0.7922.34` PID `74346`（全新 profile，**未加** `--force-renderer-accessibility`，spawnargs 确认；探针 `{kind:'ok', pid:74346, appName:'Google Chrome for Testing', title:'sdd-norm-d15315.txt - Google Chrome for Testing'}`，直接 AX 标题一致）。两窗口依次安全输入 burst（click、12 个普通字母、Cmd+C、click；每步前重验屏幕/无敏感窗/probe PID+标题/CG front layer-0 owner/直接 AX 标题）后等待 30 s idle + flush：新增 1 个 os-activity unit `id=438e357e-ceeb-4e07-a17b-884e2ac6aa54`、`sessionId=os-episode:2026-12-29:1`、`completedAt=1798528291856`（`2026-12-29T07:11:31.856Z`）、`osAppIds=["app-65d1c37c27e5","google-chrome-for-testing"]`、`toolBackbone=["app:app-65d1c37c27e5","os:click","os:typing-burst","os:shortcut:mod+3675","os:copy","os:click","app:google-chrome-for-testing","os:click","os:typing-burst","os:shortcut:mod+3675","os:copy","os:click"]`、`intentSummary="os: app-65d1c37c27e5(sdd-doc-d15315.txt) -> google-chrome-for-testing(sdd-norm-d15315.txt - Google Chrome for Testing)"`、`explicitRefs=["app:app-65d1c37c27e5","app:google-chrome-for-testing"]`、`fileExtensions=[".txt"]`、`clusterId=os-activity:8eace9c57e5c891f`；无 `app:-`、无 `app`、无 `app:app`；burst 后与 settle 后状态均 `active`。
+- **N 无痕负对照（默认 Chromium，无强制 accessibility）**：新 profile PID `74412`，flags 含 `--incognito` 且**不含** `--force-renderer-accessibility`，本地合成 HTML `sdd-priv-d15315.txt.html`（标题本身不含敏感词）；探针与直接 AX 标题均为 `sdd-priv-d15315.txt - Google Chrome for Testing（无痕）`（命中 `SENSITIVE_TITLE_RE`）。同类 burst 后连续 9 次采样（`7,051 … 40,665 ms`）`osUnitsCount` 恒为 `1`（无新增），`newUnitsDuringPrivateWindow=[]`、`unitsMentioningPrivateTag=0`、`newOsUnitsAfterBaseline=[]`；状态 `active`；浏览器进程树清理后 `survivorsAfterKill=[]`。
+- **P2 负对照后正对照（非空洞）**：再次在 TextEdit + 默认 Chromium 两窗口 burst（`07:12:47.013Z` 起）后 settle：新增 1 个 os-activity unit `id=58c25afd-9b54-4a7f-9b5c-c60ffbe287d1`、`sessionId=os-episode:2026-12-29:2`、`completedAt=1798528373153`（`2026-12-29T07:12:53.153Z`）、`osAppIds`/backbone/intent/clusterId 同 P1；`osUnitsTotalAfter=2`；状态 `active`。磁盘 `observations.json`（此刻路径 `/tmp/sdfix-verify-home-DZ2xW4/profiles/desktop/skill-discovery/observations.json`）SHA-256 `dff9b4292beb0c1971fc7320c34fbd872916a14090ba9559a9aa229f2055d900`，`totalUnits=2`、`osUnits=2`。全部断言为真，`verdict=PASS`；证据 JSON `/tmp/sdfix-verify-evidence/run/sdd-osprobe-facts.json`。
+- **16.4.1 首轮真机发现并修复的隐私缺陷（保留证据）**：修复前首轮（同 HEAD 前一提交 `39b7cfa02f`）中，默认 Chromium 无痕窗口的 CG `kCGWindowName` 为 `sdd-priv-b9b748.txt`（仅页面标题、无 `（无痕）` 后缀），直接 AX 标题为 `sdd-priv-b9b748.txt - Google Chrome for Testing（无痕）`；旧回退误用 CG 名称，产出 `os-episode:2026-12-29:2`（`osAppIds=["google-chrome-for-testing"]`、`intentSummary="os: google-chrome-for-testing(sdd-priv-b9b748.txt)"`），无痕负对照 `zeroPrivate=false`。首轮证据保留于 `/tmp/sdfix-verify-evidence/run/sdd-osprobe-firstrun-privacy-finding.json`；随后提交 `709dea629f` 改为仅使用直接应用 AX 标题并在缺失时 fail-closed，重新运行得到上述 `PASS`。
+
+### 16.5 清理、日常未触碰与密钥扫描
+
+- 隔离进程全部按精确 PID 清理（未用全局 `pkill`，未触碰 `/Applications/HuaAnWork.app`）：Electron/adopted 进程 `killedPids=[74197,74224,74217,74204,74201,74200,74199]`、`remaining=[]`、`elapsedMs=294`；普通 Chrome for Testing PID `74346` 清理 `survivors=[]`；无痕 PID `74412` `survivorsAfterKill=[]`；TextEdit PID `74344` `commandBeforeKill=/System/Applications/TextEdit.app/Contents/MacOS/TextEdit`、`aliveAfterSigterm=false`。清理后 `ps` 检查 `installedHuaAnWorkApp=0`、`ourElectronInstances=0`、`osObserverWorkers=0`、`textEdit=0`、`chromeForTesting=0`、`anySdfixVerify=0`。
+- 清理回执 `/tmp/sdfix-verify-evidence/cleanup-receipt.json`（`2026-12-29T07:14:00.763Z`）：本轮创建的 6 个隔离目录（home、extra、html、doc、norm ud、priv ud）全部 `stillExists:false`；`remainingSdfixVerifyTmpDirs=[]`；仅保留非提交审计目录 `/tmp/sdfix-verify-driver`、`/tmp/sdfix-verify-evidence`、`/tmp/sdfix-verify-logs`。
+- 日常未触碰（`daily-after-check.json`，`allDailyUnchanged=true`）：`~/.huaanwork`（mtime `2026-12-27T02:03:42.983Z`）、`~/.huaanwork/profiles/desktop/huaanwork-settings.json`（`2026-12-25T13:01:24.164Z`）、`~/Library/Application Support/HuaAnWork`（`2026-12-27T03:13:59.076Z`）、`/Applications/HuaAnWork.app`（`2026-12-24T14:17:27.045Z`）及 `Info.plist` 均与运行前逐字段一致；日常仍不存在 `skill-discovery/`、`skill-suggestions/`；`/Applications/HuaAnWork.app` 从未启动。
+- 密钥扫描：扫描 `/tmp/sdfix-verify-evidence`、`/tmp/sdfix-verify-logs`、`/tmp/sdfix-verify-driver` 与本 `acceptance.md`（`sk-…` 令牌模式、`Bearer <长令牌>`、高熵 `api_key`/token 赋值模式；本轮未加载任何生产密钥），回执 `/tmp/sdfix-verify-evidence/secret-scan.json`，判定 `CLEAN`（无真实密钥、无真实个人/生产内容）；`/tmp/sdfix-verify-logs/` 中 Electron/CFT 日志仅为合成运行记录。提交仅包含产品源码/测试、`docs/tech-debt.md`、本文件；不提交 `lib/`、`dist/`、`/tmp` 证据或 SDD 工作区。
+
+### 16.6 仍保留的 `BLOCKED` / `OPEN` / `PARTIAL` 门禁（不得因本轮 PASS 解除）
+
+1. **Windows 实机验收**：`BLOCKED`（无 Windows 主机；UIPI 跳过、首次披露、Windows 安装包/真实 host、跨机边界未跑）。
+2. **macOS 签名+公证干净系统 TCC**：`BLOCKED`（签名 entitlements、全新系统授权列表/TCC 身份稳定性、`NSInputMonitoringUsageDescription` 是否保留的最终裁决仍待干净系统走查；本轮为 unsigned dev Electron）。
+3. **C.5 真实密码管理器负对照**：`BLOCKED`（安全边界，未触碰真实密码管理器/真实浏览器 profile；需专用合成保险库环境才可执行）。
+4. **C.3 真实模型后台槽**：`PARTIAL`（§15.4.1 历史证据保持；本轮未重跑真实模型）。
+5. **LGPL-3.0-or-later 静态 `libuiohook` 发版合规**：`OPEN`（阻断发版不阻断合并；见 §15.3/§15.6 与 `docs/tech-debt.md`；`THIRD_PARTY_NOTICES.md` 未手改）。
+6. **已验证的产品限制（如实记录）**：macOS 回退依赖直接应用 AX 读取完整窗口标题；若某应用不暴露 `AXFocusedWindow`/`AXTitle` 或标题为空，探针 fail-closed 返回 `unavailable`，worker 连续 3 次不可用后 supervisor 会诚实显示 `degraded`（有界 detail）而非假报 `active`。本轮真机仅验证 TextEdit 与 Chrome for Testing 两个应用上下文；其它 Chromium/Electron 应用（VS Code/Slack 等）由单元测试的 `-25212` 回退路径覆盖，未逐应用真机验证。
+
+### 16.7 与历史章节的关系
+
+- 本节不删除、不改写 §0–§15 的任何历史结论；§15.1 的「默认 Chromium/Electron 前景窗观察 `BLOCKED`」与 §15.4.1 C.4 的 `--force-renderer-accessibility` 限定已被 §16.4 的真实产品复验取代，§15.6 第 3 条 collector 并行偶发已被 §16.2/§16.3 修复。
+- §15.1 其余条目（C.3 `PARTIAL`、Windows/signed-TCC/C.5 `BLOCKED`、LGPL `OPEN`）与 §15.3/§15.6 的打包/合规事实继续作为当前门禁记录；`docs/tech-debt.md` 已同步登记本轮修复后的探针/标识行为、collector flake 关闭、Windows/TCC/C.5 阻塞与 LGPL OPEN。完整修复报告（命令、输出、设计决策、证据路径与清理）见 SDD 工作区 `.superpowers/sdd/2026-12-27-auto-skill-discovery-meta-skill/final-fix-report.md`（不提交）。
