@@ -396,3 +396,39 @@
 ### 7.5 校准后合并判决
 
 **Ready to merge? No — 但阻断项远少于原判。** 原判 9 Critical 中只有 **C1** 站得住 Critical；**C8-5 整条误报**、**C9 机制错误且原修复危险**、**C4-a/C7-2 定性驳回**，其余降 Important。真正的合并前必修集合见修复 brief `2026-12-29-auto-skill-discovery-calibrated-fix-brief.md`。Windows 实机、macOS 签名+公证干净系统 TCC、C.5 真实密码管理器、C.3 skip reason、静态 `libuiohook` LGPL 合规继续按**发版门禁**跟踪，不因合入 master 自动解除。
+
+### 7.6 校准修复波执行结果（2026-12-29 收口）
+
+**最终 HEAD `a2f8f834b5`**（merge-base `0ba062054c` 起 46 commits）。修复 brief：`2026-12-29-auto-skill-discovery-calibrated-fix-brief.md`；定向真机 brief：`2026-12-29-auto-skill-discovery-targeted-reverify-brief.md`。
+
+**门禁（控制器实跑，取日志内记录的真实退出码，不取管道末命令）**
+
+| 门禁 | 结果 |
+| --- | --- |
+| `dsh-plugin-huaanwork` 全量单测 | **6791 passed / 14 skipped / 0 failed（6805）**，396/400 文件（基线 `8dc14524fd` 为 6690 passed，净增 101 条通过测试） |
+| `corepack yarn check`（最终 HEAD） | **exit 0**；`verify:licenses` 707 包检查（10 bundled）、2 个 notice-required 许可、notices 已验 |
+| `check:mac-package` | **exit 0**；`verify-runtime-closure` 316 个第一方节点闭合 |
+| `package:dir`（真实单架构 arm64 包） | **exit 0**；`afterPack` → `verifyPackagedRuntime` 实跑 |
+| 产物物理核验 | `uiohook-napi/prebuilds/darwin-arm64/uiohook-napi.node` **在包内 83,616 B**；四个 `FORBIDDEN_MACOS_UNIVERSAL_ENTRIES` 影子产物**全部不存在** |
+| `@huaanwork/policy` | 71 tests / 69 pass / 2 skipped，已接入根 `check` 与 `typecheck`（本分支新增放行分支首次进 CI） |
+
+**定向真机复验（`acceptance.md` §17，三项全 PASS，均带限定条件）**：两个新单元 `toolBackbone` 逐字等于 §16.4 修复前基线**减去恰好两个 `"os:shortcut:mod+3675"`**，其余 10 token 顺序内容逐一相同；20 token 中 `os:shortcut:*` 出现 0 次、4 次 Cmd+C 对应 `os:copy` 恰 4 次；正对照 `osUnitsCount` 0→1→2（非空洞）；无痕负对照 9 次采样 + 30 s idle 恒为 1、0 单元提及无痕标记（默认 Chromium 未加 `--force-renderer-accessibility`）。输入只走 koffi `CGEventPost(kCGHIDEventTap)`；清理回执 6 目录全删、进程零残留、日常 profile 逐字节未变且从未读取、密钥扫描 CLEAN。限定条件：无签名 dev Electron 44.0.0 / macOS 27.0.1 dev-host、仅 TextEdit + Chrome for Testing、合成离线占位模型无真实模型回合。
+
+**控制器独立反证（不采信席方单方声称）**：全部 Critical、全部反转结论、全部"处方有害"警告均自证；另自跑席方测试计数（B.UI 273/273、A.OS 71/71、D.GUARD 实证串逐条复算）、自做变异抽验（C.CI 5 项、B.UI B2、A.OS A1、E26）。
+
+**本波发现并修正的三类自身问题（如实登记）**
+1. **控制器 brief 处方有害/不完整 3 处**：B6 字面"任何不同值即清除乐观覆盖"会回归 ack 流程（B.UI 指出，改为基线相对迁移）；D6 白名单漏编辑器实际发送的布尔字段 `disableModelInvocation`/`userInvocable`，照字面实现会让合法保存吃 400（D.GUARD 指出）；D2 字面 `scripts[/\\]` 会误拦 `transcripts/`/`myscripts/`（收窄为 `\bscripts[/\\]`）。E15 根因比 brief 指的位置高一层——真正拒绝请求的是**校验侧**用原始 override，而非落盘侧。
+2. **修复波自引回归 1 处**：D 的长 token 兜底纳入 `-` 后整段吞掉带 UUID 的会话 id，经 `slice(0,3)` 变成 `ws-****`，打红 `logging-integration.spec.ts:101` 的可 grep 定位断言。控制器先前 10 条过度脱敏探针**未覆盖该形状**故漏检。已收窄为 alnum+underscore，残余（无前缀连字符长 token）登记 tech-debt。
+3. **席方非空洞声称翻案 1 处**：E26 假定时器测试在删掉 `dispose` 的 `clearTimeout` 后仍 29/29 绿——`advanceTimersByTimeAsync` 只推进定时器不等真实 fs I/O，`existsSync` 在落盘前检查。经实证确认假设后改为"推进完整防抖窗口 + 回实钟有界沉降"再断言，复验有修复绿、变异红。
+
+**跨面既有缺陷（本波之外，已修并单独提交）**：`agent-package-runtime.spec.ts` 的 `readPortFile` 只要文件存在就读，负载下空文件使 `Number('')===0` 造成端口断言假红。整个分支从未碰该文件（`git diff` 为空）、隔离 60/60 绿、前次全量亦绿 → 确定既有。改为要求有限正端口；全包无同形站点。
+
+**跨席所有权缺口 2 处（brief 漏分配，已闭合）**：`scripts/expected-root-gate-scripts.json`（根门禁链手写镜像，C.CI 同步并披露）；`tests/verify-packaged-runtime.spec.ts`（required-entry 手写镜像，C.CI 无 `tests/**` 所有权留 2 红，控制器接手同步 + 补每架构正负回归，82/82、三套件 166 passed/1 skipped，变异 5 项红后按字节恢复）。
+
+**仍然开放（不因本轮 PASS 解除）**
+- **UNIT-ONLY**：本地化敏感应用拦截、空/超长标题 fail-closed（需真实密码管理器或标题不可读应用，无法自然构造；仅有控制器模块级实证 28 敏感名拦截 / 23 正常名放行）。
+- **发版门禁**：Windows 实机全部项、macOS 签名+公证干净系统 TCC、C.5 真实密码管理器负对照、C.3 真实模型槽 skip reason（PARTIAL）、静态 `libuiohook` LGPL 合规（OPEN）。
+- **待 owner 裁定 2 项**：`C7-2` 是否扩规格 §7.3 **冻结**外联正则清单；`C9` 是否引入**代际令牌**以支持有界退出（当前仅加 `timer.unref?.()`，结构性缺口留债，有 5 s 硬兜底不会挂死）。
+- 其余 11 项延期 + 1 项脱敏残余已逐条登记 `docs/tech-debt.md`，写明真实行号、触发条件与"误报/规格要求/不可达/处方有害"的区分。
+
+**校准后合并判决**：本波已修完校准认定的全部合并前必修项（1 Critical + 22 Important），全量无头门禁与打包门禁在最终 HEAD 全绿，定向真机复验三项 PASS。**代码侧具备合并条件**；是否合并仍需 owner 对上述 2 项裁定与既有发版门禁表态，且 Windows/签名/LGPL 等门禁不因合入 master 自动解除。
