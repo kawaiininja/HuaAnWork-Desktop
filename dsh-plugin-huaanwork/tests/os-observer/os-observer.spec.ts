@@ -1347,7 +1347,7 @@ describe('os-observer supervisor: platform gates, crash isolation and <=150 ms s
       revokedSettled = true
       return value
     })
-    await vi.advanceTimersByTimeAsync(150)
+    await vi.advanceTimersByTimeAsync(140)
     expect(workers[0]!.kill).toHaveBeenCalledTimes(1)
     expect(revokedSettled).toBe(false)
     workers[0]!.emitExit(137)
@@ -1369,7 +1369,7 @@ describe('os-observer supervisor: platform gates, crash isolation and <=150 ms s
     expect(fork).toHaveBeenCalledTimes(3)
     expect(supervisor.getStatus().state).toBe('active')
     const finalStop = supervisor.stop(150)
-    await vi.advanceTimersByTimeAsync(150)
+    await vi.advanceTimersByTimeAsync(140)
     workers[2]!.emitExit(0)
     await finalStop
     expect(supervisor.getStatus().state).toBe('disabled')
@@ -1621,12 +1621,13 @@ describe('os-observer supervisor: platform gates, crash isolation and <=150 ms s
     expect(supervisor.getStatus().state).toBe('disabled')
   })
 
-  it('bounds a hung pre-ready worker with a startup timeout and kill instead of ever reporting active', async () => {
+  it('never forks overlapping retry taps while a killed pre-ready worker is alive, and stop reaches it and reaps in background', async () => {
     vi.useFakeTimers()
     const workers: FakeWorker[] = []
+    const onDiagnostic = vi.fn()
     const fork = vi.fn(() => {
       const w = new FakeWorker(undefined, { autoReady: false })
-      w.kill.mockImplementation(() => true) // wedged process ignores kill too until supervisor times out
+      if (workers.length === 0) w.kill.mockImplementation(() => true) // worker0 killed at timeout but stays alive
       workers.push(w)
       return w
     })
@@ -1635,6 +1636,7 @@ describe('os-observer supervisor: platform gates, crash isolation and <=150 ms s
       probePermissions: () => ({ supported: true, tccGranted: true }),
       fork,
       onBatch: () => undefined,
+      onDiagnostic,
     })
 
     const pending = supervisor.syncState({ enabled: true, disclosureAcked: true })
@@ -1643,16 +1645,127 @@ describe('os-observer supervisor: platform gates, crash isolation and <=150 ms s
 
     await vi.advanceTimersByTimeAsync(10_000)
     await vi.advanceTimersByTimeAsync(0)
-    expect(workers[0]!.kill).toHaveBeenCalled()
+    // CRITICAL 2: while worker0 is still unreaped, NO replacement tap may be forked (no workers 0-3 pile-up).
+    expect(fork).toHaveBeenCalledTimes(1)
+    expect(workers).toHaveLength(1)
+    expect(workers[0]!.kill).toHaveBeenCalledTimes(1) // killed once at startup timeout
     expect(supervisor.getStatus().state).toBe('degraded')
     expect(supervisor.getStatus().detail).toBeTruthy()
 
-    const stopPromise = supervisor.stop(150)
-    await vi.advanceTimersByTimeAsync(200)
-    for (const w of workers) w.emitExit(1)
-    await vi.advanceTimersByTimeAsync(200)
+    // CRITICAL 2: stop() must still reach and target that live unreaped child.
+    const beforeStopKillCalls = workers[0]!.kill.mock.calls.length
+    let stopOutcome: 'pending' | 'resolved' | 'rejected' = 'pending'
+    let stopError: unknown
+    const stopPromise = supervisor.stop(150).then(
+      () => { stopOutcome = 'resolved' },
+      error => { stopOutcome = 'rejected'; stopError = error },
+    )
+    await vi.advanceTimersByTimeAsync(0)
+    expect(workers[0]!.posted.at(-1)).toEqual({ type: 'stop' })
+    expect(supervisor.getStatus().state).not.toBe('active')
+
+    // Kill timer inside budget still targets the unreaped child.
+    await vi.advanceTimersByTimeAsync(100)
+    expect(workers[0]!.kill.mock.calls.length).toBeGreaterThan(beforeStopKillCalls)
+    expect(stopOutcome).toBe('pending')
+
+    // CRITICAL 1: at hard budget deadline stop rejects (non-success) instead of hanging or false-resolving.
+    await vi.advanceTimersByTimeAsync(50)
+    expect(stopOutcome).toBe('rejected')
+    expect(stopError).toBeInstanceOf(Error)
+    expect(String((stopError as Error).message).length).toBeLessThan(300)
+    expect(onDiagnostic).toHaveBeenCalled()
+    expect(String(onDiagnostic.mock.calls.at(-1)![0]).length).toBeLessThan(300)
+    expect(supervisor.getStatus().state).not.toBe('active')
     await stopPromise
+
+    // Child is still alive: retry/enable must still not fork an overlapping tap.
+    let reenableSettled = false
+    const reenable = supervisor.syncState({ enabled: true, disclosureAcked: true }).then(() => { reenableSettled = true })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(reenableSettled).toBe(true)
+    await reenable
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(fork).toHaveBeenCalledTimes(1)
+    expect(supervisor.getStatus().state).not.toBe('active')
+
+    // Background reaper: real exit later reaps child, removes all listeners, and allows a fresh worker to start.
+    workers[0]!.emitExit(137)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(workers[0]!.listenerCounts()).toEqual({ message: 0, exit: 0 })
+
+    // Re-enable desiredEnabled cleanly now that predecessor reaped; a new tap can start after gate clears.
+    await vi.advanceTimersByTimeAsync(500)
+    expect(workers.length).toBe(2) // exactly one replacement forked only after predecessor reaped
+    expect(supervisor.getStatus().state).not.toBe('active') // no ready yet from replacement
+    workers[1]!.emitMessage({ type: 'ready' })
+    expect(supervisor.getStatus().state).toBe('active')
+
     expect((await pending).state).toBe('degraded')
+    const finalStop = supervisor.stop(150)
+    await vi.advanceTimersByTimeAsync(150)
+    await finalStop
+    expect(supervisor.getStatus().state).toBe('disabled')
+  })
+
+  it('permission revocation targets unreaped failed-start children, rejects gate stop on deadline with non-active status, and blocks later fork', async () => {
+    vi.useFakeTimers()
+    let granted = true
+    const workers: FakeWorker[] = []
+    const onDiagnostic = vi.fn()
+    const fork = vi.fn(() => {
+      const w = new FakeWorker(undefined, { autoReady: false })
+      w.kill.mockImplementation(() => true) // pre-ready failed/killed child that stays alive
+      workers.push(w)
+      return w
+    })
+    const supervisor = createOsObserverSupervisor({
+      platform: 'darwin',
+      probePermissions: () => ({ supported: true, tccGranted: granted }),
+      fork,
+      onBatch: () => undefined,
+      onDiagnostic,
+    })
+
+    const initial = supervisor.syncState({ enabled: true, disclosureAcked: true })
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(fork).toHaveBeenCalledTimes(1)
+    expect(workers[0]!.kill).toHaveBeenCalled()
+    expect(supervisor.getStatus().state).toBe('degraded')
+
+    // Revoke TCC while worker0 is still alive/unreaped.
+    granted = false
+    let revokeOutcome: 'pending' | 'resolved' | 'rejected' = 'pending'
+    const revoke = supervisor.syncState({ enabled: true, disclosureAcked: true }).then(
+      () => { revokeOutcome = 'resolved' },
+      () => { revokeOutcome = 'rejected' },
+    )
+    await vi.advanceTimersByTimeAsync(0)
+    expect(workers[0]!.posted.at(-1)).toEqual({ type: 'stop' })
+    expect(supervisor.getStatus().state).toBe('permission-required')
+
+    await vi.advanceTimersByTimeAsync(150)
+    expect(revokeOutcome).toBe('rejected')
+    expect(supervisor.getStatus().state).toBe('permission-required')
+    expect(String(supervisor.getStatus().detail ?? '').length).toBeLessThan(300)
+    expect(onDiagnostic).toHaveBeenCalled()
+    await revoke
+
+    // No retry may fork a global tap after TCC revocation even though predecessor is still unreaped.
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(fork).toHaveBeenCalledTimes(1)
+    expect(supervisor.getStatus().state).toBe('permission-required')
+
+    // Background reaper eventually cleans up the revoked child on real exit without spawning anything.
+    workers[0]!.emitExit(1)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(workers[0]!.listenerCounts()).toEqual({ message: 0, exit: 0 })
+    expect(fork).toHaveBeenCalledTimes(1)
+    expect((await initial).state).toBe('degraded')
+
+    const cleanup = supervisor.stop(150)
+    await vi.advanceTimersByTimeAsync(0)
+    await cleanup
     expect(supervisor.getStatus().state).toBe('disabled')
   })
 
@@ -1709,33 +1822,94 @@ describe('os-observer supervisor: platform gates, crash isolation and <=150 ms s
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('stop(150) never settles while a killed process has not exited, then settles on real exit and cleans listeners', async () => {
+  it('stop(150) rejects at hard deadline without false completion, releases chain with non-active status, and reaps in background', async () => {
     vi.useFakeTimers()
-    let child!: FakeWorker
+    const workers: FakeWorker[] = []
+    const onDiagnostic = vi.fn()
     const fork = vi.fn(() => {
-      child = new FakeWorker() // ignores stop
-      child.kill.mockImplementation(() => true) // wedged: no exit follows kill
-      return child
+      if (workers.length === 0) {
+        const wedged = new FakeWorker() // ignores stop
+        wedged.kill.mockImplementation(() => true) // wedged: no exit follows kill until manual emit
+        workers.push(wedged)
+        return wedged
+      }
+      const healthy = new FakeWorker() // later replacement forks normally
+      workers.push(healthy)
+      return healthy
     })
     const supervisor = createOsObserverSupervisor({
       platform: 'win32',
       probePermissions: () => ({ supported: true, tccGranted: true }),
       fork,
       onBatch: () => undefined,
+      onDiagnostic,
     })
     await supervisor.syncState({ enabled: true, disclosureAcked: true })
+    expect(supervisor.getStatus().state).toBe('active')
 
-    let settled = false
-    const stopPromise = supervisor.stop(150).then(() => { settled = true })
-    await vi.advanceTimersByTimeAsync(500)
-    expect(child.kill).toHaveBeenCalledTimes(1)
-    expect(settled).toBe(false)
+    const start = Date.now()
+    let outcome: 'pending' | 'resolved' | 'rejected' = 'pending'
+    let settledAt = -1
+    let caught: unknown
+    const stopPromise = supervisor.stop(150).then(
+      () => { outcome = 'resolved' },
+      error => { outcome = 'rejected'; settledAt = Date.now() - start; caught = error },
+    )
 
-    child.emitExit(1)
+    // Immediately non-active during teardown (never keeps reporting active while stop hangs).
+    await vi.advanceTimersByTimeAsync(0)
+    expect(supervisor.getStatus().state).not.toBe('active')
+
+    // Early kill still happens inside budget, but Promise must NOT report false completion at kill.
+    await vi.advanceTimersByTimeAsync(100)
+    expect(workers[0]!.kill).toHaveBeenCalledTimes(1)
+    expect(outcome).toBe('pending')
+
+    // Just before budget (149 ms) still pending.
+    await vi.advanceTimersByTimeAsync(49)
+    expect(outcome).toBe('pending')
+
+    // At hard budget deadline (150 ms): bounded non-success settlement + bounded diagnostic + non-active status.
+    await vi.advanceTimersByTimeAsync(1)
+    expect(outcome).toBe('rejected')
+    expect(settledAt).toBe(150)
+    expect(caught).toBeInstanceOf(Error)
+    expect(String((caught as Error).message).length).toBeLessThan(300)
+    expect(onDiagnostic).toHaveBeenCalled()
+    expect(String(onDiagnostic.mock.calls.at(-1)![0]).length).toBeLessThan(300)
+    expect(supervisor.getStatus().state).not.toBe('active')
     await stopPromise
-    expect(settled).toBe(true)
+    expect(outcome).toBe('rejected')
+
+    // Serial queue released: later syncState settles without waiting on a wedged chain, and no overlap fork occurs.
+    let reenableSettled = false
+    const reenable = supervisor.syncState({ enabled: true, disclosureAcked: true }).then(() => { reenableSettled = true })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(reenableSettled).toBe(true)
+    await reenable
+    expect(workers[0]!.listenerCounts().message).toBe(0)
+    expect(fork).toHaveBeenCalledTimes(1) // predecessor still alive => zero overlapping global taps
+
+    // Later background reaping: real exit arrives after stop already rejected; reaper cleans listeners & tracking.
+    workers[0]!.emitExit(137)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(workers[0]!.listenerCounts()).toEqual({ message: 0, exit: 0 })
+    expect(outcome).toBe('rejected') // late exit does not rewrite the already-rejected stop result
+
+    // Once predecessor reaped and OS observation is still desired enabled, a new tap can start and become active on ready.
+    await vi.advanceTimersByTimeAsync(500)
+    const freshSync = supervisor.syncState({ enabled: true, disclosureAcked: true })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fork.mock.calls.length).toBeGreaterThanOrEqual(2)
+    expect(workers.length).toBeGreaterThanOrEqual(2)
+    expect(workers.at(-1)!).not.toBe(workers[0])
+    expect(supervisor.getStatus().state).toBe('active')
+    await freshSync
+
+    const cleanupStop = supervisor.stop(150)
+    await vi.advanceTimersByTimeAsync(150)
+    await cleanupStop
     expect(supervisor.getStatus().state).toBe('disabled')
-    expect(child.listenerCounts()).toEqual({ message: 0, exit: 0 })
     expect(vi.getTimerCount()).toBe(0)
   })
 
@@ -2078,6 +2252,92 @@ describe('ElectronDesktopRuntime OsObserverRuntime integration (mocked electron 
     expect(await runtime.getOsObserverStatus()).toEqual({ platform: process.platform, state: 'disabled' })
     expect(await runtime.openOsPermissionSettings()).toEqual({ opened: true })
     expect(openPermissionSettings).toHaveBeenCalledTimes(1)
+  })
+
+  it('prepareToQuit catches bounded stop() rejection (no unhandled fire-and-forget) and stops reporting active', async () => {
+    // Static pin anchored to prepareToQuit method body, plus behavioral check with wedged worker.
+    const runtimeSource = readSource('electron-runtime.ts')
+    const prepIdx = runtimeSource.indexOf('prepareToQuit(): void {')
+    expect(prepIdx).toBeGreaterThanOrEqual(0)
+    let depth = 0
+    const braceStart = runtimeSource.indexOf('{', prepIdx)
+    let body = ''
+    for (let i = braceStart; i < runtimeSource.length; i += 1) {
+      if (runtimeSource[i] === '{') depth += 1
+      else if (runtimeSource[i] === '}') {
+        depth -= 1
+        if (depth === 0) { body = runtimeSource.slice(braceStart, i + 1); break }
+      }
+    }
+    expect(body).toContain('this.osObserverSupervisor.stop(150)')
+    expect(body).toContain('.catch(')
+
+    vi.resetModules()
+    vi.useFakeTimers()
+    let child!: FakeWorker
+    const forkSpy = vi.fn(() => {
+      child = new FakeWorker() // ready on start, ignores stop, never exits on kill
+      child.kill.mockImplementation(() => true)
+      return child
+    })
+    const errorLog = vi.fn()
+    vi.doMock('electron', () => ({
+      app: {
+        getPath: () => '/tmp/huaanwork-os-observer-test',
+        getName: () => 'HuaAnWork',
+        isPackaged: false,
+        on: () => {}, off: () => {}, once: () => {}, removeListener: () => {},
+      },
+      BrowserWindow: class {}, WebContentsView: class {}, Tray: class {},
+      Menu: { buildFromTemplate: vi.fn(() => ({})), setApplicationMenu: vi.fn() },
+      dialog: { showOpenDialog: vi.fn(), showMessageBox: vi.fn(), showSaveDialog: vi.fn() },
+      nativeImage: { createFromPath: vi.fn(() => ({ isEmpty: () => true })), createFromNamedImage: vi.fn() },
+      nativeTheme: { themeSource: 'system' },
+      net: { fetch: vi.fn(), request: vi.fn() },
+      Notification: class { static isSupported(): boolean { return false } },
+      powerMonitor: { on: vi.fn(), off: vi.fn() },
+      powerSaveBlocker: { start: vi.fn(() => 1), stop: vi.fn(), isStarted: vi.fn(() => false) },
+      screen: { getAllDisplays: () => [], on: vi.fn(), off: vi.fn() },
+      session: { defaultSession: { webRequest: { onBeforeSendHeaders: () => {} } }, fromPartition: () => ({ webRequest: { onBeforeSendHeaders: () => {} } }) },
+      shell: { openExternal: vi.fn(async () => undefined) },
+      systemPreferences: { isTrustedAccessibilityClient: () => true },
+      utilityProcess: { fork: forkSpy },
+    }))
+    vi.doMock('../../src/os-observer/permissions.ts', () => ({
+      probeOsPermissions: vi.fn(() => ({ supported: true, tccGranted: true })),
+      openOsPermissionSettings: vi.fn(async () => ({ opened: true })),
+      WINDOWS_UIPI_NOTE: 'UIPI note',
+    }))
+    const logger = {
+      error: errorLog,
+      errorCause: vi.fn(),
+      info: vi.fn(),
+      warn: vi.fn(),
+      debug: vi.fn(),
+    }
+    const { ElectronDesktopRuntime } = await import('../../src/electron-runtime.ts')
+    const runtime = new ElectronDesktopRuntime(async () => {}, () => {}, logger as never)
+
+    const active = await runtime.syncOsObserverState({ enabled: true, disclosureAcked: true })
+    expect(active.state).toBe('active')
+
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown): void => { unhandled.push(reason) }
+    process.on('unhandledRejection', onUnhandled)
+    try {
+      const r = runtime.prepareToQuit()
+      expect(r).toBeUndefined()
+      expect((await runtime.getOsObserverStatus()).state).not.toBe('active')
+      await vi.advanceTimersByTimeAsync(200)
+      await Promise.resolve()
+      expect(errorLog).toHaveBeenCalled()
+      expect(String(errorLog.mock.calls[0]![0]).length).toBeLessThan(400)
+      expect(unhandled).toEqual([])
+    } finally {
+      process.off('unhandledRejection', onUnhandled)
+      // Reap child so nothing leaks past test end.
+      child.emitExit(0)
+    }
   })
 })
 

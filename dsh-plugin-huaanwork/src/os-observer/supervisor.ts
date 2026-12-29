@@ -3,13 +3,16 @@
  *
  * 零 `'electron'` 导入：权限探测、`utilityProcess.fork`、时钟均经选项注入。
  * 生命周期不变量：
- * - 启停通过内部串行队列顺序执行，杜绝 stop 未完成即 fork 出第二个全局钩子进程；
- * - `active` 只来自 worker 原生启动完成后的显式 `{ type: 'ready' }` 消息（worker 在原生 start()
- *   返回后才发 ready），fork/postMessage 本身绝不代表 active；启动失败（原生 error、ready 前退出、
+ * - 启停通过内部串行队列顺序执行；`chain` 在成功与失败时均释放，绝不被超时 reject 永久 wedge；
+ * - `active` 只来自 worker 原生启动完成后的显式 `{ type: 'ready' }` 消息；启动失败（原生 error、ready 前退出、
  *   postMessage 抛错、启动超时）诚实进入 `degraded` 并附带有界诊断，晚到的 ready 不能复活失败子进程；
- * - 停机前先解除 crash/message 监听并清空 current，再发 `{ type: 'stop' }`（监听先于 postMessage 挂载，
- *   同步响应 exit 也不会漏掉）。`stop(timeoutMs)` 是总预算：预留退出回收时间在预算内提前 `kill()`，
- *   且 Promise 只在收到真实 exit（进程回收）后才 settle，绝不在 kill 时假报完成；
+ * - 每个 fork 出来但尚未收到真实 `exit` 的子进程都在 `records`（unreaped 集合）中持续到真实退出：
+ *   常驻 `exit` reaper 负责移除记录并摘除监听；启动失败/kill 不会把子进程从跟踪中丢弃；
+ *   只要有未回收子进程存活，retry/`startWorker` 绝不 fork 新的全局 tap（杜绝两个 tap 重叠）；
+ * - `stop(timeoutMs)` 与停机门禁（disabled/权限撤销/披露撤销/不支持）针对**所有**未回收子进程，而不只是 `current`：
+ *   立即置非 active 状态、先发 `{ type: 'stop' }`、在预算内提前 `kill()`，并设 `budget` 硬 deadline；
+ *   硬 deadline 内全部真实退出才 resolve；否则发出有界诊断并 reject（非成功、不假报完成），
+ *   同时保留各子进程上的后台 exit reaper 继续非阻塞回收，并禁止新 tap 覆盖未回收旧进程。
  * - 非主动退出在 10 分钟窗口内最多重启 3 次，第 4 次切入 `degraded` 并记录诊断。
  */
 
@@ -45,6 +48,21 @@ type StartAttempt = {
   ready?: Promise<OsObserverStatus>
 }
 
+type ChildPhase = 'starting' | 'ready' | 'retiring'
+
+type ChildRecord = {
+  child: OsWorkerProcess
+  phase: ChildPhase
+  reaped: boolean
+  messageAttached: boolean
+  startupTimer?: ReturnType<typeof setTimeout>
+  readyPromise: Promise<OsObserverStatus>
+  resolveReady: (status: OsObserverStatus) => void
+  stopWaiters: Set<() => void>
+  onMessage: (msg: WorkerOutboundMessage) => void
+  onExit: (code: number) => void
+}
+
 const CRASH_WINDOW_MS = 10 * 60_000
 const MAX_CRASH_RESTARTS = 3
 const FORK_RETRY_DELAY_MS = 250
@@ -57,15 +75,16 @@ const MAX_DIAGNOSTIC_REASON_LENGTH = 160
 const MAX_STATUS_DETAIL_LENGTH = 300
 const DEGRADED_DETAIL = '系统操作观察进程连续崩溃，已自动降级为仅应用内监测。'
 const STARTING_DETAIL = '系统操作观察进程正在启动，等待原生就绪确认。'
-
-type ListenerPair = {
-  onMessage: (msg: WorkerOutboundMessage) => void
-  onExit: (code: number) => void
-}
+const WAIT_REAP_DETAIL = '等待未退出的旧观察进程回收后再启动。'
+const FORCE_KILL_DIAGNOSTIC = '系统操作观察进程未在宽限期内正常退出，已发送强制结束。'
+const STOP_TIMEOUT_DIAGNOSTIC = '系统操作观察进程停机超时，未退出进程转入后台继续回收。'
+const STOP_TIMEOUT_STATUS_DETAIL = '系统操作观察进程停机超时，未退出进程仍在后台回收。'
 
 function boundReason(raw: string): string {
-  return raw.replace(/[\u0000-\u001F\u007F]+/gu, ' ').trim().slice(0, MAX_DIAGNOSTIC_REASON_LENGTH)
+  return raw.replace(CONTROL_CHAR_RUN_RE, ' ').trim().slice(0, MAX_DIAGNOSTIC_REASON_LENGTH)
 }
+
+const CONTROL_CHAR_RUN_RE = new RegExp('[\\u0000-\\u001F\\u007F]+', 'gu')
 
 function boundDetail(text: string): string {
   return text.slice(0, MAX_STATUS_DETAIL_LENGTH)
@@ -83,24 +102,34 @@ export function createOsObserverSupervisor(options: OsObserverSupervisorOptions)
   let status: OsObserverStatus = { platform, state: 'disabled' }
   let crashTimestamps: number[] = []
   let desiredEnabled = false
+  let desiredDisclosureAcked = false
   let retryTimer: ReturnType<typeof setTimeout> | undefined
   let chain: Promise<void> = Promise.resolve()
-  const listenerPairs = new Map<OsWorkerProcess, ListenerPair>()
-  const startupCleanups = new Map<OsWorkerProcess, () => void>()
-  const readyPromises = new Map<OsWorkerProcess, Promise<OsObserverStatus>>()
-
-  const detachListeners = (child: OsWorkerProcess): void => {
-    const pair = listenerPairs.get(child)
-    if (!pair) return
-    listenerPairs.delete(child)
-    try { child.off?.('message', pair.onMessage) } catch { /* ignore */ }
-    try { child.off?.('exit', pair.onExit) } catch { /* ignore */ }
-  }
+  /** Every forked child that has not yet emitted real exit; keyed by child handle. */
+  const records = new Map<OsWorkerProcess, ChildRecord>()
 
   const clearRetryTimer = (): void => {
     if (!retryTimer) return
     clearTimeout(retryTimer)
     retryTimer = undefined
+  }
+
+  const clearStartupTimer = (record: ChildRecord): void => {
+    if (record.startupTimer !== undefined) {
+      clearTimeout(record.startupTimer)
+      delete record.startupTimer
+    }
+  }
+
+  const detachMessageListener = (record: ChildRecord): void => {
+    if (!record.messageAttached) return
+    record.messageAttached = false
+    try { record.child.off?.('message', record.onMessage) } catch { /* ignore */ }
+  }
+
+  const detachAllListeners = (record: ChildRecord): void => {
+    detachMessageListener(record)
+    try { record.child.off?.('exit', record.onExit) } catch { /* ignore */ }
   }
 
   const enterDegraded = (): void => {
@@ -120,202 +149,285 @@ export function createOsObserverSupervisor(options: OsObserverSupervisorOptions)
     return true
   }
 
+  const probeGateBlock = (): { state: OsObserverStatus['state']; detail?: string } | null => {
+    let perm: { supported: boolean; tccGranted: boolean; detail?: string }
+    try {
+      perm = options.probePermissions(platform)
+    } catch {
+      perm = { supported: false, tccGranted: false }
+    }
+    if (!perm.supported) return perm.detail ? { state: 'unsupported', detail: perm.detail } : { state: 'unsupported' }
+    if (platform === 'darwin' && !perm.tccGranted) {
+      return perm.detail ? { state: 'permission-required', detail: perm.detail } : { state: 'permission-required' }
+    }
+    if (platform === 'win32' && !desiredDisclosureAcked) {
+      return perm.detail ? { state: 'disclosure-required', detail: perm.detail } : { state: 'disclosure-required' }
+    }
+    return null
+  }
+
+  const applyGateBlock = (block: { state: OsObserverStatus['state']; detail?: string }): void => {
+    status = block.detail
+      ? { platform, state: block.state, detail: block.detail }
+      : { platform, state: block.state }
+  }
+
   const scheduleRetry = (): void => {
     if (retryTimer || !desiredEnabled) return
     retryTimer = setTimeout(() => {
       retryTimer = undefined
-      if (desiredEnabled && !current) startWorker()
+      if (!desiredEnabled || current) return
+      // 权限/披露门禁不再允许时终止重试并落到对应非 active 门禁状态。
+      const block = probeGateBlock()
+      if (block) {
+        applyGateBlock(block)
+        return
+      }
+      if (records.size > 0) {
+        // 仍有未回收的旧子进程存活：绝不 fork 重叠的全局 tap，继续有界延迟重试。
+        scheduleRetry()
+        return
+      }
+      startWorker()
     }, FORK_RETRY_DELAY_MS)
     retryTimer.unref?.()
   }
 
-  const handleStartFailure = (rawReason: string): void => {
-    if (!recordCrash()) return
-    scheduleRetry()
-    // 重试窗口内子进程尚未运行：诚实处于 degraded（仅应用内监测），恢复后由 ready 置回 active。
-    if (status.state !== 'active') {
-      const reason = boundReason(rawReason)
+  /** 记录一次启动失败并置 `degraded` 有界诊断（纯状态迁移，不触碰子进程句柄与 Promise）。 */
+  const markStartupFailure = (rawReason: string): OsObserverStatus => {
+    if (!desiredEnabled) return status
+    const reason = boundReason(rawReason)
+    const suffix = reason ? `（${reason}）` : ''
+    if (recordCrash()) {
+      scheduleRetry()
       status = {
         platform,
         state: 'degraded',
-        detail: boundDetail(`系统操作观察进程暂时无法启动，正在自动重试。${reason ? `（${reason}）` : ''}`),
+        detail: boundDetail(`系统操作观察进程暂时无法启动，正在自动重试。${suffix}`),
       }
+    } else {
+      // recordCrash 已触发 enterDegraded 并发诊断；detail 同样附上本次有界原因。
+      status = { platform, state: 'degraded', detail: boundDetail(`${DEGRADED_DETAIL}${suffix}`) }
+    }
+    return status
+  }
+
+  /** 常驻 exit reaper：只在真实 exit 到达时回收记录；启动失败/kill 不会提前摘掉它。 */
+  const reapRecord = (record: ChildRecord, code: number): void => {
+    if (record.reaped) return
+    record.reaped = true
+    clearStartupTimer(record)
+    detachAllListeners(record)
+    records.delete(record.child)
+    const wasCurrent = current === record.child
+    if (wasCurrent) current = undefined
+
+    const phase = record.phase
+    let waiterStatus = status
+    if (phase === 'starting' && wasCurrent && desiredEnabled) {
+      // 非主动停机情况下 ready 前自行退出：记一次启动失败。
+      waiterStatus = markStartupFailure(`worker exited before native ready (code ${String(code)})`)
+    }
+
+    const waiters = [...record.stopWaiters]
+    record.stopWaiters.clear()
+    for (const w of waiters) {
+      try { w() } catch { /* ignore */ }
+    }
+    record.resolveReady(waiterStatus)
+
+    if (phase !== 'ready' || !wasCurrent || !desiredEnabled) return
+    // 已确认 active 后的运行期退出：不谎报 active，预算内重启（若有未回收旧进程则推迟到回收后）。
+    if (recordCrash()) {
+      status = { platform, state: 'degraded', detail: '系统操作观察进程意外退出，正在重新启动。' }
+      if (records.size === 0) startWorker()
+      else scheduleRetry()
     }
   }
 
-  /** Forks a worker and starts native init; `ready` settles on native ready, start failure or stop-abort. */
+  const failStartup = (record: ChildRecord, rawReason: string, killChild: boolean): void => {
+    if (record.reaped || record.phase !== 'starting') return
+    record.phase = 'retiring'
+    detachMessageListener(record)
+    clearStartupTimer(record)
+    if (current === record.child) current = undefined
+
+    const failureStatus = markStartupFailure(rawReason)
+    // 先以失败状态结算 ready waiter 再 kill：kill 可能同步触发 exit，绝不能以 starting 状态抢先结算。
+    record.resolveReady(failureStatus)
+
+    if (killChild) {
+      // kill 不退出也不丢弃 records 跟踪：常驻 exit reaper 持续监听直到真实退出。
+      try { record.child.kill() } catch { /* ignore */ }
+    }
+  }
+
+  const onRecordMessage = (record: ChildRecord, msg: WorkerOutboundMessage): void => {
+    if (record.reaped || current !== record.child || !desiredEnabled || record.phase === 'retiring') return
+    if (!msg || typeof msg !== 'object') return
+    if (msg.type === 'ready') {
+      if (record.phase !== 'starting') return
+      record.phase = 'ready'
+      clearStartupTimer(record)
+      status = { platform, state: 'active' }
+      record.resolveReady(status)
+      return
+    }
+    if (msg.type === 'error') {
+      const detail = typeof msg.message === 'string' && msg.message.length > 0
+        ? msg.message
+        : 'native worker reported startup error'
+      failStartup(record, detail, true)
+      return
+    }
+    if (msg.type === 'batch' && msg.batch) {
+      try { options.onBatch(msg.batch) } catch { /* 消费方异常不外溢到托管器 */ }
+    }
+  }
+
+  /** Forks a worker and starts native init; `ready` settles on native ready, start failure, stop, or real exit. */
   function startWorker(): StartAttempt {
-    if (current || !desiredEnabled) return { status }
+    if (!desiredEnabled) return { status }
+    if (current) {
+      const rec = records.get(current)
+      const ready = rec && rec.phase === 'starting' ? rec.readyPromise : undefined
+      return ready ? { status, ready } : { status }
+    }
+    if (records.size > 0) {
+      // 有未回收的旧子进程仍存活：诚实处于非 active degraded，并等待其回收后再启动。
+      status = { platform, state: 'degraded', detail: WAIT_REAP_DETAIL }
+      scheduleRetry()
+      return { status }
+    }
+    const block = probeGateBlock()
+    if (block) {
+      applyGateBlock(block)
+      return { status }
+    }
 
     let child: OsWorkerProcess
     try {
       child = options.fork()
     } catch (error) {
-      handleStartFailure(reasonFromError(error))
+      markStartupFailure(reasonFromError(error))
       return { status }
     }
 
-    let phase: 'starting' | 'ready' | 'done' = 'starting'
-    let startupTimer: ReturnType<typeof setTimeout> | undefined
     let resolveReady!: (value: OsObserverStatus) => void
     const readyPromise = new Promise<OsObserverStatus>((resolve) => {
       resolveReady = resolve
     })
-
-    const clearStartupTimer = (): void => {
-      if (startupTimer !== undefined) {
-        clearTimeout(startupTimer)
-        startupTimer = undefined
-      }
+    const record: ChildRecord = {
+      child,
+      phase: 'starting',
+      reaped: false,
+      messageAttached: true,
+      readyPromise,
+      resolveReady,
+      stopWaiters: new Set(),
+      onMessage: msg => onRecordMessage(record, msg),
+      onExit: code => reapRecord(record, code),
     }
 
-    const cleanupStartup = (): void => {
-      clearStartupTimer()
-      startupCleanups.delete(child)
-      readyPromises.delete(child)
-    }
-
-    const settleReady = (): void => {
-      resolveReady(status)
-    }
-
-    const failStartup = (rawReason: string, killChild: boolean): void => {
-      if (phase === 'done') return
-      phase = 'done'
-      detachListeners(child)
-      if (current === child) current = undefined
-      cleanupStartup()
-      if (killChild) {
-        try { child.kill() } catch { /* ignore */ }
-      }
-      if (!desiredEnabled) {
-        settleReady()
-        return
-      }
-      const reason = boundReason(rawReason)
-      const suffix = reason ? `（${reason}）` : ''
-      if (recordCrash()) {
-        scheduleRetry()
-        status = {
-          platform,
-          state: 'degraded',
-          detail: boundDetail(`系统操作观察进程暂时无法启动，正在自动重试。${suffix}`),
-        }
-      } else {
-        // recordCrash 已触发 enterDegraded 并发诊断；detail 同样附上本次有界原因。
-        status = { platform, state: 'degraded', detail: boundDetail(`${DEGRADED_DETAIL}${suffix}`) }
-      }
-      settleReady()
-    }
-
-    const onMessage = (msg: WorkerOutboundMessage): void => {
-      if (current !== child || !desiredEnabled) return
-      if (!msg || typeof msg !== 'object') return
-      if (msg.type === 'ready') {
-        if (phase !== 'starting') return
-        phase = 'ready'
-        cleanupStartup()
-        status = { platform, state: 'active' }
-        settleReady()
-        return
-      }
-      if (msg.type === 'error') {
-        const detail = typeof msg.message === 'string' && msg.message.length > 0
-          ? msg.message
-          : 'native worker reported startup error'
-        failStartup(detail, true)
-        return
-      }
-      if (msg.type === 'batch' && msg.batch) {
-        try { options.onBatch(msg.batch) } catch { /* 消费方异常不外溢到托管器 */ }
-      }
-    }
-
-    const onExit = (code: number): void => {
-      detachListeners(child)
-      if (current !== child) return
-      if (phase === 'starting') {
-        failStartup(`worker exited before native ready (code ${String(code)})`, false)
-        return
-      }
-      // 已确认 active 后的运行期退出：不再谎报 active，预算内立即重启并等新 ready。
-      current = undefined
-      cleanupStartup()
-      if (!desiredEnabled) return
-      if (recordCrash()) {
-        status = { platform, state: 'degraded', detail: '系统操作观察进程意外退出，正在重新启动。' }
-        startWorker()
-      }
-    }
-
-    listenerPairs.set(child, { onMessage, onExit })
+    records.set(child, record)
     current = child
-    readyPromises.set(child, readyPromise)
     status = { platform, state: 'degraded', detail: STARTING_DETAIL }
 
-    startupCleanups.set(child, () => {
-      if (phase === 'done') return
-      phase = 'done'
-      cleanupStartup()
-      settleReady()
-    })
-
-    child.on('message', onMessage)
-    child.on('exit', onExit)
-    startupTimer = setTimeout(() => {
-      if (phase !== 'starting') return
-      failStartup('worker startup timed out waiting for native ready', true)
+    child.on('message', record.onMessage)
+    child.on('exit', record.onExit)
+    record.startupTimer = setTimeout(() => {
+      if (!record.reaped && record.phase === 'starting') {
+        failStartup(record, 'worker startup timed out waiting for native ready', true)
+      }
     }, STARTUP_TIMEOUT_MS)
-    startupTimer.unref?.()
+    record.startupTimer.unref?.()
 
     try {
       child.postMessage({ type: 'start', selfPid })
     } catch (error) {
-      failStartup(reasonFromError(error), true)
+      failStartup(record, reasonFromError(error), true)
     }
 
-    return { status, ready: readyPromise }
+    return { status, ready: record.readyPromise }
   }
 
-  const stopCurrentWorker = async (timeoutMs = DEFAULT_STOP_TIMEOUT_MS): Promise<void> => {
+  const retireRecord = (record: ChildRecord): void => {
+    if (record.reaped) return
+    record.phase = 'retiring'
+    detachMessageListener(record)
+    clearStartupTimer(record)
+    if (current === record.child) current = undefined
+  }
+
+  /**
+   * 针对当前所有未回收子进程执行停机：先发 stop、预算内提前 kill、`budget` 硬 deadline。
+   * 全部真实 exit 才 resolve；硬 deadline 未全部退出则有界诊断 + reject，同时后台 exit reaper 继续回收。
+   */
+  const stopLiveWorkers = async (timeoutMs = DEFAULT_STOP_TIMEOUT_MS): Promise<void> => {
     clearRetryTimer()
-    const target = current
-    if (!target) return
-    current = undefined
-    // 先摘除 crash/message 监听并取消启动等待：此后该子进程的迟到事件绝不被当作 active 或崩溃重启。
-    detachListeners(target)
-    const cancelStartup = startupCleanups.get(target)
-    if (cancelStartup) cancelStartup()
-    startupCleanups.delete(target)
-    readyPromises.delete(target)
+    if (status.state === 'active') status = { platform, state: 'disabled' }
+    const targets = [...records.values()].filter(r => !r.reaped)
     const budget = Number.isFinite(timeoutMs) && timeoutMs >= 0 ? timeoutMs : DEFAULT_STOP_TIMEOUT_MS
     const killDelay = budget > STOP_KILL_GRACE_MS * 2
       ? budget - STOP_KILL_GRACE_MS
       : Math.floor(budget / 2)
 
-    await new Promise<void>((resolve) => {
-      let settled = false
+    for (const r of targets) {
+      retireRecord(r)
+      r.resolveReady(status)
+    }
+    if (targets.length === 0) return
+
+    await new Promise<void>((resolve, reject) => {
+      let finished = false
+      const remaining = new Set<ChildRecord>(targets)
       const cleanup = (): void => {
         clearTimeout(killTimer)
-        try { target.off?.('exit', onExit) } catch { /* ignore */ }
+        clearTimeout(deadlineTimer)
+        for (const r of targets) r.stopWaiters.delete(onOneExit)
       }
-      const done = (): void => {
-        if (settled) return
-        settled = true
+      const finishOk = (): void => {
+        if (finished) return
+        finished = true
         cleanup()
         resolve()
       }
-      const onExit = (): void => { done() }
+      const onOneExit = (): void => {
+        for (const r of targets) {
+          if (r.reaped) remaining.delete(r)
+        }
+        if (remaining.size === 0) finishOk()
+      }
+
       const killTimer = setTimeout(() => {
-        if (settled) return
-        try {
-          options.onDiagnostic?.('系统操作观察进程未在宽限期内正常退出，已发送强制结束并等待真实退出回收。')
-        } catch { /* ignore */ }
-        try { target.kill() } catch { /* ignore */ }
-        // 关键：不在 kill 时调用 done()；只有真实 exit 到达才 resolve。
+        if (finished) return
+        try { options.onDiagnostic?.(FORCE_KILL_DIAGNOSTIC) } catch { /* ignore */ }
+        for (const r of remaining) {
+          if (r.reaped) continue
+          try { r.child.kill() } catch { /* ignore */ }
+        }
       }, killDelay)
-      target.on('exit', onExit)
-      try { target.postMessage({ type: 'stop' }) } catch { /* ignore */ }
+
+      const deadlineTimer = setTimeout(() => {
+        if (finished) return
+        finished = true
+        cleanup()
+        try { options.onDiagnostic?.(STOP_TIMEOUT_DIAGNOSTIC) } catch { /* ignore */ }
+        const state = status.state === 'active' ? 'disabled' : status.state
+        status = { platform, state, detail: STOP_TIMEOUT_STATUS_DETAIL }
+        reject(new Error(
+          `OS observer stop timed out after ${String(budget)} ms (${String(remaining.size)} worker(s) unreaped)`,
+        ))
+      }, budget)
+
+      for (const r of targets) {
+        r.stopWaiters.add(onOneExit)
+      }
+      for (const r of targets) {
+        if (finished) break
+        if (r.reaped) continue
+        try { r.child.postMessage({ type: 'stop' }) } catch { /* ignore */ }
+      }
     })
   }
 
@@ -329,49 +441,29 @@ export function createOsObserverSupervisor(options: OsObserverSupervisorOptions)
     async syncState(input) {
       const attempt = await enqueue(async (): Promise<StartAttempt> => {
         desiredEnabled = input.enabled
+        desiredDisclosureAcked = input.disclosureAcked
         if (!input.enabled) {
-          await stopCurrentWorker(DEFAULT_STOP_TIMEOUT_MS)
+          status = { platform, state: 'disabled' }
+          await stopLiveWorkers(DEFAULT_STOP_TIMEOUT_MS)
           crashTimestamps = []
           status = { platform, state: 'disabled' }
           return { status }
         }
 
-        let perm: { supported: boolean; tccGranted: boolean; detail?: string }
-        try {
-          perm = options.probePermissions(platform)
-        } catch {
-          // 权限探测异常一律 fail-closed，绝不启动全局钩子。
-          perm = { supported: false, tccGranted: false }
-        }
-        if (!perm.supported) {
-          await stopCurrentWorker(DEFAULT_STOP_TIMEOUT_MS)
-          status = { platform, state: 'unsupported', ...(perm.detail ? { detail: perm.detail } : {}) }
-          return { status }
-        }
-        if (platform === 'darwin' && !perm.tccGranted) {
-          await stopCurrentWorker(DEFAULT_STOP_TIMEOUT_MS)
-          status = {
-            platform,
-            state: 'permission-required',
-            ...(perm.detail ? { detail: perm.detail } : {}),
-          }
-          return { status }
-        }
-        if (platform === 'win32' && !input.disclosureAcked) {
-          await stopCurrentWorker(DEFAULT_STOP_TIMEOUT_MS)
-          status = {
-            platform,
-            state: 'disclosure-required',
-            ...(perm.detail ? { detail: perm.detail } : {}),
-          }
+        const block = probeGateBlock()
+        if (block) {
+          applyGateBlock(block)
+          await stopLiveWorkers(DEFAULT_STOP_TIMEOUT_MS)
+          applyGateBlock(block)
           return { status }
         }
 
-        if (current) {
-          const ready = readyPromises.get(current)
-          return ready ? { status, ready } : { status }
-        }
+        if (current) return startWorker()
         if (status.state !== 'degraded') return startWorker()
+        if (records.size > 0) {
+          status = { platform, state: 'degraded', detail: WAIT_REAP_DETAIL }
+          scheduleRetry()
+        }
         return { status }
       })
 
@@ -381,9 +473,13 @@ export function createOsObserverSupervisor(options: OsObserverSupervisorOptions)
     },
     getStatus: () => ({ ...status }),
     async stop(timeoutMs = DEFAULT_STOP_TIMEOUT_MS) {
+      // 同步立即使非 active：即使调用方在同一 tick 查询 getStatus()，也不会在停机期间读到 active。
+      desiredEnabled = false
+      status = { platform, state: 'disabled' }
       await enqueue(async () => {
         desiredEnabled = false
-        await stopCurrentWorker(timeoutMs)
+        status = { platform, state: 'disabled' }
+        await stopLiveWorkers(timeoutMs)
         crashTimestamps = []
         status = { platform, state: 'disabled' }
       })

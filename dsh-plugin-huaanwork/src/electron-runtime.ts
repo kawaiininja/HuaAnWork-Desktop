@@ -1519,7 +1519,10 @@ export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCap
     this.releaseArtifactWindow()
     this.cancelKnowledgeVisionTasks()
     // 同步 void：立即非阻塞发出停机信号，回收完成由 createShellDisposer 兜底 await。
-    void this.osObserverSupervisor.stop(150)
+    // stop() 在预算硬超时时会 reject（非成功）：这里必须捕获并记有界诊断，绝不制造 unhandled rejection。
+    void this.osObserverSupervisor.stop(150).catch(() => {
+      this.logError('系统操作观察进程停机未在预算内完成，未退出进程由后台继续回收。')
+    })
     this.generation?.stopRendererRecovery()
     this.generation?.closePlatformLogin()
     this.stopRendererBootMonitoring()
