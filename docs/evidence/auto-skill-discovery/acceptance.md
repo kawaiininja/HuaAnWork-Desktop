@@ -1144,3 +1144,135 @@ Item 4 开始前磁盘基线快照：
 
 - 本节不删除、不改写 §0–§15 的任何历史结论；§15.1 的「默认 Chromium/Electron 前景窗观察 `BLOCKED`」与 §15.4.1 C.4 的 `--force-renderer-accessibility` 限定已被 §16.4 的真实产品复验取代，§15.6 第 3 条 collector 并行偶发已被 §16.2/§16.3 修复。
 - §15.1 其余条目（C.3 `PARTIAL`、Windows/signed-TCC/C.5 `BLOCKED`、LGPL `OPEN`）与 §15.3/§15.6 的打包/合规事实继续作为当前门禁记录；`docs/tech-debt.md` 已同步登记本轮修复后的探针/标识行为、collector flake 关闭、Windows/TCC/C.5 阻塞与 LGPL OPEN。完整修复报告（命令、输出、设计决策、证据路径与清理）见 SDD 工作区 `.superpowers/sdd/2026-12-27-auto-skill-discovery-meta-skill/final-fix-report.md`（不提交）。
+## 17. 2026-12-29 校准修复波定向真机复验（A1 / 非空洞正对照 / 无痕负对照）
+
+> 本节按 `docs/superpowers/plans/2026-12-29-auto-skill-discovery-targeted-reverify-brief.md` 只验三项，不扩大范围。**§§0–16 全部历史章节逐字保留**，其中 §16.4 修复前 P1 主干里的 `"os:shortcut:mod+3675"` 正是本轮的对照基线，未被改写。本节不解除任何既有 `BLOCKED` / `OPEN` / `PARTIAL`。
+
+### 17.1 三项判定总览
+
+| # | 项目 | 判定 | 限定条件 / 依据 |
+| --- | --- | --- | --- |
+| 1 | **A1 / C4-b：单次 `Cmd+C` 不再产生 `os:shortcut:mod+<纯修饰键码>`** | **`PASS`** | **限定条件：macOS 27.0.1 dev-host 上的无签名 dev Electron 44.0.0；仅 TextEdit + Chrome for Testing 两个应用上下文；合成离线占位模型、无真实模型回合。** 本轮 2 个 os-activity 单元共 20 个 backbone token 中 `os:shortcut:*` 出现 **0** 次（`os:shortcut:mod+3675` 亦为 0），`os:copy` 恰为 **4** 次（每阶段 2 次 `Cmd+C` × 2 阶段），见 §17.4/§17.6 逐字数组 |
+| 2 | **非空洞正对照：同轮合成输入确实产出 ≥1 个 `os-activity` 单元** | **`PASS`** | **限定条件同上（无签名 dev Electron、两个应用上下文、默认 Chromium 未加 `--force-renderer-accessibility`）。** P1 新增 1 单元、P2（负对照之后）新增 1 单元；`osUnitsCount` 0 → 1 → 2；两次 `--force-renderer-accessibility` 均未出现在 spawnargs |
+| 3 | **无痕负对照不回归（默认 Chromium，无强制 accessibility）** | **`PASS`** | **限定条件同上；无痕标记仅来自浏览器后缀 `（无痕）`，页面标题本身不含敏感词。** 同类 burst 后 9 次采样（7,080–40,693 ms）`osUnitsCount` 恒为 `1`，再等 30 s idle 仍为 `1`；`newUnitsDuringPrivateWindow=[]`、`unitsMentioningPrivateTag=0`、`newOsUnitsAfterBaseline=[]` |
+
+本轮总判定 `verdict=PASS`（三项全 PASS 且状态机诚实）。**未发现新的产品缺陷**，故无新增 `BLOCKED` 项。
+
+### 17.2 被测产物、进程与隔离（全部为实测值）
+
+- 复验 HEAD：**`c768bd206ddd6c2188af0c06a9a1c944b403fdea`**（分支 `feat/auto-skill-discovery`，worktree `.claude/worktrees/feat+auto-skill-discovery`；运行前后 `git status --short` 均为空，`deepseek-harness/` submodule 零改动）。
+- 被测构建产物 SHA-256（本轮实测，未重新构建）：
+  - `dsh-plugin-huaanwork/lib/main.js` → `4df444ee14098d44fd58e209dbd5f9254018c4545319fc52d7241d86172c30a5`（270,799 B）
+  - `dsh-plugin-huaanwork/lib/os-observer/os-observer-worker.js` → `556df2beba59d1e92dcdc9ec3622a155c1889f3e62be339e00f89c3b1934f2ca`（27,076 B）
+  - 静态确认被测 worker 含 A1 修复：`lib/os-observer/os-observer-worker.js:618` 构造 `modifierKeycodes`、`:632` `if (modifierKeycodes.has(ev.keycode)) return;`。
+- 环境：macOS `27.0.1`（Build `26A434`）/ Darwin `27.0.0` arm64，Node `v22.23.2`，Electron `44.0.0`，desktop `1.0.7`；`THIRD_PARTY_NOTICES.md` SHA-256 `5b61ee6e1d8137ef9bf3a98143a63280faee9274f8a188e348a4fb7b67de8e96`（与 §15.3/§16.1 一致，本轮零手改）。
+- 真实进程：Electron 主进程 **PID `69521`**（CDP 端口 `55722`），OS observer worker **PID `69554`**；worker 身份由 `lsof -a -p 69554 -d txt` 实证映射 `dsh-plugin-huaanwork/node_modules/uiohook-napi/prebuilds/darwin-arm64/uiohook-napi.node`（`83,616 B`）。合成应用进程：TextEdit **PID `69714`**（`open -n -a TextEdit`，`preExistingTextEditPids=[]`，非既有进程）、普通 Chrome for Testing **PID `69716`**、无痕 Chrome for Testing **PID `69910`**。
+- 隔离：`DSH_HOME=/tmp/sdrev-home-l1sTro`（全新 `mktemp`）、`extraRoot=/tmp/sdrev-extra-e4DV15`（`user-data`、`workspace`）、`htmlDir=/tmp/sdrev-html-0xQv0a`、`docDir=/tmp/sdrev-doc-cmgmn9`、浏览器独立 profile `/tmp/sdrev-ud-norm-RtxIhL` 与 `/tmp/sdrev-ud-priv-I0kR1K`。启动 workspace `dsh-plugin-huaanwork/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron` 加载同一 HEAD 的 `lib/main.js`，参数 `--remote-debugging-port=55722 --user-data-dir=<隔离> --disable-gpu --no-first-run --disable-background-timer-throttling --disable-renderer-backgrounding`；环境 `DSH_TELEMETRY_DISABLED=1`、`ELECTRON_ENABLE_LOGGING=1`，**显式删除 `ELECTRON_RUN_AS_NODE` / `NODE_OPTIONS` / `HUAANWORK_ACCEPTANCE_HOOKS`**（驱动进程与子进程环境双侧删除）。
+- **未读取日常 `~/.huaanwork` profile 的任何内容**：隔离 `huaanwork-settings.json` 使用合成离线占位模型 `base_url=http://127.0.0.1:9/v1`、`model=synthetic-offline`、`api_key=""`、`allow_network=false`（API 回读一致：`model=synthetic-offline`、`baseUrl=http://127.0.0.1:9/v1`、`allow_network=false`）。**本轮未发起任何真实模型调用**，未加载任何生产密钥。
+- 默认开启：磁盘 `huaanwork-settings.json` 不含 `skill_discovery_enabled` 键（`diskHasSkillDiscoveryEnabledKey=false`），API `skill_discovery_enabled=true`、`list.enabled=true`；`sawWizard=false`。
+- 合成输入通道：**koffi 调 `CGEventCreateKeyboardEvent` / `CGEventSetFlags` / `CGEventPost(0 = kCGHIDEventTap)`**，修饰键用 `CGEventSetType(ev, 12)`（`kCGEventFlagsChanged`）模拟真实硬件 Cmd 按下/抬起；鼠标用 `CGEventCreateMouseEvent` + `CGEventPost`。**CDP 仅用于只读读取产品 API（`Runtime.evaluate` 内 `fetch('/huaanwork/...')`）与登录，绝不用 CDP 派发键盘事件冒充 OS 级输入。**
+- 驱动与证据（均不提交）：驱动 `/tmp/sdrev-driver/`（本轮唯一新驱动脚本 `run-reverify.mjs`，复用上一波已验证的 `lib.mjs` / `osNative.mjs` helper（仅替换隔离路径前缀），未新建其它基础设施）；事实 JSON `/tmp/sdrev-evidence/run/sdrev-facts.json`；磁盘观测副本 `/tmp/sdrev-evidence/run/observations-final.json`；日志 `/tmp/sdrev-logs/`。
+
+### 17.3 每阶段时间戳与安全门（UTC）
+
+| 阶段 | 时间戳 | 说明 |
+| --- | --- | --- |
+| 运行开始 | `2026-12-29T15:34:29.856Z` | 被动 preflight 通过后才继续 |
+| Electron 启动 | `2026-12-29T15:34:29.953Z` | 主进程 PID `69521` |
+| 就绪（登录 + 状态 settle + worker 识别） | `2026-12-29T15:34:35.350Z` | `osObserverStatus={platform:'darwin',state:'active'}`；worker PID `69554` |
+| P1 开始 | `2026-12-29T15:34:37.577Z` | TextEdit burst `15:34:37.809Z–15:34:40.735Z`；普通 Chromium burst `15:34:40.987Z–15:34:43.867Z` |
+| P1 结算完成 | `2026-12-29T15:35:46.468Z` | 单元落盘后再等 30 s idle 才读磁盘事实 |
+| N（无痕）开始 | `2026-12-29T15:35:47.710Z` | burst `15:35:47.710Z–15:35:50.589Z` |
+| N 结算完成 | `2026-12-29T15:36:58.414Z` | 9 次采样后再等 30 s idle |
+| P2 开始 | `2026-12-29T15:36:58.837Z` | TextEdit burst `15:36:59.075Z–15:37:02.059Z`；普通 Chromium burst `15:37:02.311Z–15:37:05.156Z` |
+| P2 结算完成 | `2026-12-29T15:38:07.755Z` | 同样 30 s idle 后读磁盘 |
+| 运行结束（清理后） | `2026-12-29T15:38:09.855Z` | 进程清理见 §17.9 |
+
+安全门（每次合成输入前逐条重验，任一条不满足即 `ABORT_NO_INPUT` 抛错停止输入）：
+
+- 开始前被动 preflight：`screen={onConsole:true,locked:false,loginDone:true,safeUnlocked:true}`、TCC **被动** `AXIsProcessTrusted()=true` / `CGPreflightListenEventAccess()=true`（继承父终端授权；**未改 TCC、未读 TCC DB、未点任何授权弹窗**）、`unsafeWindows=[]`；worker 启动后复验 `unsafeWindowsAfterWorkerStart=[]`。
+- 每个 burst 的每一步（click / 12 个普通字母 / `Cmd+C` / click）前均重验：屏幕未锁 → 无敏感/授权弹窗在场 → 产品同源探针 `kind:'ok'` 且 `pid` 与预期一致且标题含本轮唯一 tag → `CGWindowListCopyWindowInfo` 前到后首个 layer-0 窗口 owner PID 一致 → 按 PID 的 `AXUIElementCreateApplication` → `AXFocusedWindow`/`AXTitle` 直接标题一致 → 窗口 bounds 足够大。
+- 输入对象只有本轮自建唯一命名窗口：`sdrev-doc-c7c9bf.txt`（TextEdit）、`sdrev-norm-c7c9bf.txt`（普通 CfT）、`sdrev-priv-c7c9bf.txt`（无痕 CfT）。**未向终端、密码框、真实用户文档或其它用户窗口输入；未触碰任何真实密码管理器 / 真实浏览器 profile。**
+- 每次 burst 的固定动作序列：`click-1` → 12 个普通字母（`j k l u i o p j k l u i`，间隔 28 ms）→ 1.5 s 后 **单次 `Cmd+C`** → `click-2`。
+
+### 17.4 P1 正对照（本地化 TextEdit + 默认 Chromium）— A1 的直接证据
+
+探针返回（`{kind,pid,appName,title}` 逐字）：
+
+- TextEdit：`{"kind":"ok","pid":69714,"appName":"文本编辑","title":"sdrev-doc-c7c9bf.txt"}`（raw appName 为非 ASCII 本地化名，派生稳定标识 `app-65d1c37c27e5`，与 §16.4 一致）。
+- 普通 Chrome for Testing：`{"kind":"ok","pid":69716,"appName":"Google Chrome for Testing","title":"sdrev-norm-c7c9bf.txt - Google Chrome for Testing"}`；直接 AX 标题 `{err:0,title:"sdrev-norm-c7c9bf.txt - Google Chrome for Testing"}`；spawnargs **不含** `--force-renderer-accessibility`（`forcedAccessibilityFlagPresent=false`）。
+
+新增单元（`osUnitsCount` **0 → 1**）：`id=8b16b0cf-2509-4f4b-b0d9-8bd6186386d0`、`sessionId=os-episode:2026-12-29:1`、`completedAt=1798558483662`（`2026-12-29T15:34:43.662Z`）、`osAppIds=["app-65d1c37c27e5","google-chrome-for-testing"]`、`clusterId=os-activity:12adaef3979ce7dc`、`fileExtensions=[".txt"]`、`explicitRefs=["app:app-65d1c37c27e5","app:google-chrome-for-testing"]`、`intentSummary="os: app-65d1c37c27e5(sdrev-doc-c7c9bf.txt) -> google-chrome-for-testing(sdrev-norm-c7c9bf.txt - Google Chrome for Testing)"`。
+
+`toolBackbone` 逐字数组（10 token）：
+
+```json
+["app:app-65d1c37c27e5","os:click","os:typing-burst","os:copy","os:click","app:google-chrome-for-testing","os:click","os:typing-burst","os:copy","os:click"]
+```
+
+与 §16.4 修复前基线（`8dc14524fd`，12 token）逐 token 对照：
+
+```json
+["app:app-65d1c37c27e5","os:click","os:typing-burst","os:shortcut:mod+3675","os:copy","os:click","app:google-chrome-for-testing","os:click","os:typing-burst","os:shortcut:mod+3675","os:copy","os:click"]
+```
+
+**差集恰为两处 `"os:shortcut:mod+3675"`，其余 10 个 token 的顺序与内容逐一相同**（`app:` 稳定本地化标识、`os:click` ×4、`os:typing-burst` ×2、`os:copy` ×2 全部保留）。这说明消失的是虚假纯修饰键 shortcut，而不是整条 OS 通道或真实 `os:copy` 语义。
+
+纯修饰键判据取自真实 `uiohook-napi` 模块（非硬编码猜测）：`{CapsLock:58, Ctrl:29, CtrlRight:3613, Alt:56, AltRight:3640, Shift:42, ShiftRight:54, Meta:3675, MetaRight:3676}`。本轮两个单元合计：`shortcutTokens=[]`、`pureModifierShortcutTokens=[]`、`hasMod3675=false`、`osCopyCount=4`、`osClickCount=8`、`typingBurstCount=4`。
+
+burst 后与 settle 后 `osObserverStatus` 均为 `{platform:'darwin',state:'active'}`。
+
+### 17.5 N 无痕负对照（默认 Chromium，未加 `--force-renderer-accessibility`）
+
+- 全新独立 profile `/tmp/sdrev-ud-priv-I0kR1K`，PID `69910`，flags 含 `--incognito` 且 **不含** `--force-renderer-accessibility`（`forcedAccessibilityFlagPresent=false`）；页面为本轮自建本地 `file:///tmp/sdrev-html-0xQv0a/sdrev-priv-c7c9bf.txt.html`，**页面标题本身不含敏感词**（`htmlTitleContainsSensitiveWord=false`），无痕标记只来自浏览器后缀。
+- 探针：`{"kind":"ok","pid":69910,"appName":"Google Chrome for Testing","title":"sdrev-priv-c7c9bf.txt - Google Chrome for Testing（无痕）"}`；直接 AX 标题 `{err:0,title:"sdrev-priv-c7c9bf.txt - Google Chrome for Testing（无痕）"}`；两者均命中敏感标题正则（`probeTitleMatchesSensitiveRe=true`、`directTitleMatchesSensitiveRe=true`）。
+- 同类 burst 确实执行（`steps=["click-1","typed-12-plain-letters","cmd-c-copy","click-2"]`，每步安全门通过，末次 gate PID `69910` + `（无痕）` 标题），因此这是**非空洞负对照**。
+- 采样（burst 起点起算）：`7,080 / 11,282 / 15,484 / 19,685 / 23,887 / 28,089 / 32,290 / 36,492 / 40,693 ms` 九次 `osUnitsCount` **恒为 1**；再等 30 s idle 后仍为 `1`（`osUnitsCountBefore=1`、`osUnitsCountAfter=1`、`countDidNotGrow=true`）。
+- `newUnitsDuringPrivateWindow=[]`、`newOsUnitsAfterBaseline=[]`、`unitsMentioningPrivateTag=0`、`zeroPrivateEventsBatchesUnits=true`；状态 `active`。
+- 附带观察（非缺陷）：本轮无痕窗口的 CG `kCGWindowName` 为 `无标题`（§16.4.1 那次为页面标题）。两者都不含 `（无痕）`，再次印证 §16.4.1 的结论——**只有直接应用 AX 标题携带无痕后缀**，CG 窗口名不可用于隐私判定。
+
+### 17.6 P2 负对照之后的正对照（证明通道仍活）
+
+`osUnitsCount` **1 → 2**；新增单元 `id=b5c4bb7f-f606-4a4f-86c4-197b4b49582f`、`sessionId=os-episode:2026-12-29:2`、`completedAt=1798558624952`（`2026-12-29T15:37:04.952Z`）、`osAppIds=["app-65d1c37c27e5","google-chrome-for-testing"]`、`clusterId=os-activity:12adaef3979ce7dc`、`intentSummary`/`explicitRefs`/`fileExtensions` 与 P1 同形。
+
+`toolBackbone` 逐字数组（10 token，与 P1 完全一致）：
+
+```json
+["app:app-65d1c37c27e5","os:click","os:typing-burst","os:copy","os:click","app:google-chrome-for-testing","os:click","os:typing-burst","os:copy","os:click"]
+```
+
+`shortcutTokens=[]`、`osCopyCount=2`；burst 后与 settle 后状态均 `active`。
+
+### 17.7 磁盘事实与状态机
+
+- 磁盘 `observations.json`（此刻路径 `/tmp/sdrev-home-l1sTro/profiles/desktop/skill-discovery/observations.json`，清理前复制到 `/tmp/sdrev-evidence/run/observations-final.json`）：SHA-256 `cf3d9b37a75627a373022e184c9ae14c2a2b2549d2b9bbfe888621e3e73845c3`，`totalUnits=2`、`osUnits=2`，两条 backbone 逐字相同且均为 §17.4 的 10 token 数组。**判定同时取自磁盘与产品 API，不只读 UI。**
+- `osObserverStatus`：启动后、P1 burst 后、P1 settle 后、无痕 burst 后、P2 burst 后、P2 settle 后、最终读取 **全部**为 `{platform:'darwin',state:'active'}`；本轮未出现 `degraded`（未人为制造探针不可用，未改 TCC）。`active ↔ degraded` 的有界迁移仍只有单元/集成覆盖。
+- `osUnitsCount` 全轨迹：`0`（启动）→ `1`（P1）→ `1`（无痕全程 9 采样 + 30 s idle）→ `2`（P2）。
+
+### 17.8 明确未验证 / UNIT-ONLY（不得因本节 PASS 而声称）
+
+1. **本地化敏感应用拦截（`密码`/`钥匙串访问`/`凭据管理器`/`1Password 7` 等）：`UNIT-ONLY`，C.5 真实密码管理器负对照仍 `BLOCKED`。** 需要真实密码管理器，本轮**绝不触碰**；只有控制器用真实 `sanitizer.ts` 模块的模块级实证（28 敏感名拦截 / 23 正常名放行），**本节不声称其为真机验证**。
+2. **空标题 / 超长标题 fail-closed：`UNIT-ONLY`。** 需要标题不可读的应用，无法自然构造；本轮两个应用上下文均能读到非空标题，未真机触发该分支。
+3. **A2 win32 AltGr、A12 高层敏感窗 fail-closed 的 Windows 侧行为：未验证**（无 Windows 主机；本轮仅 macOS）。
+4. **Windows 实机验收**：`BLOCKED`（保持不变）。
+5. **macOS 签名 + 公证干净系统 TCC（含 `NSInputMonitoringUsageDescription` 裁决）**：`BLOCKED`（保持不变；本轮为无签名 dev Electron，授权继承父终端）。
+6. **C.3 真实模型后台槽**：`PARTIAL`（保持不变；本轮用合成离线占位模型，未跑真实模型回合）。
+7. **LGPL-3.0-or-later 静态 `libuiohook` 发版合规**：`OPEN`（保持不变，阻断发版不阻断合并）。
+8. **其它 Chromium/Electron 应用（VS Code/Slack 等）逐应用真机上下文**：未验证，仍由单元测试的 `-25212` 回退路径覆盖。
+9. **无头门禁本轮未重跑**：按 brief 禁止与真机实例并发，本轮**没有**运行 `corepack yarn check`、`check:mac-package`、`package:dir`、`typecheck`、`test` 中的任何一个；派发说明中这些门禁在本 HEAD 通过属控制器陈述，**本节不为其背书**。
+10. 本轮只覆盖 brief 三项，**未**复验 §16 的其它子项（稳定 appId 只作为顺带一致观察、collector 并行偶发、UI 面修复、提案/接受守卫、脱敏回归等）。
+
+### 17.9 清理、日常未触碰与密钥扫描
+
+- 进程按精确 PID 清理（未用全局 `pkill`，未触碰 `/Applications/HuaAnWork.app`）：Electron/adopted `killedPids=[69521,69558,69554,69528,69525,69524,69523]`、`remaining=[]`、`elapsedMs=158`；普通 CfT `69716` `survivors=[]`；无痕 CfT `69910` `survivorsAfterKill=[]`；TextEdit `69714` `commandBeforeKill=/System/Applications/TextEdit.app/Contents/MacOS/TextEdit`、`aliveAfterSigterm=false`。
+- 残留核验：`residualProcesses.ourElectronAssociatedAlive=[]`、`anyProcessWithOurDirs=[]`；清理后 `ps` 快照 `installedHuaAnWorkApp=[]`、`ourElectronInstances=[]`、`osObserverWorkers=[]`、`textEdit=[]`、`chromeForTesting=[]`、`anySdrevTmp=[]`（`/tmp/sdrev-evidence/daily-after-check.json`）。
+- 清理回执 `/tmp/sdrev-evidence/cleanup-receipt.json`（`2026-12-29T15:39:19.340Z`）：本轮创建的 6 个隔离目录逐个 `stillExists:false` —— `/tmp/sdrev-home-l1sTro`、`/tmp/sdrev-extra-e4DV15`、`/tmp/sdrev-html-0xQv0a`、`/tmp/sdrev-doc-cmgmn9`、`/tmp/sdrev-ud-norm-RtxIhL`、`/tmp/sdrev-ud-priv-I0kR1K`；`remainingSdrevTmpDirs=[]`。仅保留非提交审计目录 `/tmp/sdrev-driver`、`/tmp/sdrev-evidence`、`/tmp/sdrev-logs`。
+- 日常未触碰（`allDailyUnchanged=true`，运行前后逐字段一致）：`~/.huaanwork`（mtime `2026-12-27T02:03:42.983Z`）、`~/.huaanwork/profiles/desktop/huaanwork-settings.json`（`2026-12-25T13:01:24.164Z`，1,094 B）、`~/Library/Application Support/HuaAnWork`（`2026-12-27T03:13:59.076Z`）、`/Applications/HuaAnWork.app`（`2026-12-24T14:17:27.045Z`）及其 `Info.plist`（4,092 B）；日常仍不存在 `skill-discovery/`、`skill-suggestions/`；`/Applications/HuaAnWork.app` 从未启动。**全程未读取日常 profile 内容，只做 `stat` 级 mtime/size 核对。**
+- **密钥扫描判定 `CLEAN`**：`/tmp/sdrev-evidence/secret-scan.json`（追加本节前一次 `2026-12-29T15:39:23.421Z`，16 文件 / 346,523 B；追加本节后再扫一次，回执被最终版覆盖）。扫描面为 `/tmp/sdrev-evidence`、`/tmp/sdrev-logs`、`/tmp/sdrev-driver` 与本 `acceptance.md`，模式为 `sk-…` 令牌、`Bearer <长令牌>`、高熵 `api_key`/token 赋值；三类命中均为 `0`。本轮未加载任何生产密钥，证据/日志只含合成运行记录与虚构文本。具体计数以回执为准（不在本节重复以免自指）。
+- 提交面：本次仅提交本 `acceptance.md`（docs-only）。**未提交 `/tmp` 证据、`lib/`、`dist/`**（两者均在 `.gitignore` 内，`git check-ignore` 已核）；未 push、未开 PR、未改任何产品源码。
+
+### 17.10 与历史章节的关系
+
+- 本节不改写 §0–§16 的任何历史结论。**§16.4 中修复前的 `"os:shortcut:mod+3675"` 证据原样保留**，作为本轮 A1 的对照基线。
+- 本节新增的唯一结论是：在 §17.1 写明的限定条件下，A1 在真实产品里生效（虚假纯修饰键 shortcut 消失、真实 `os:copy` 保留），且正对照非空洞、无痕负对照不回归。
+- §15/§16 的 `BLOCKED` / `OPEN` / `PARTIAL`（Windows、签名+公证干净系统 TCC、C.5 真实密码管理器、C.3 真实模型槽、LGPL 合规）与 §17.8 的 `UNIT-ONLY` 项**全部继续有效**。
