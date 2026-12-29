@@ -1,6 +1,8 @@
 # 自动技能发现（Auto Skill Discovery）— Task 13 真机走查验收与证据留存
 
 > 本文是 Task 13 的真机验收证据报告。所有 PASS 结论均来自本机真实 Electron 窗口、真实 Host 进程、真实磁盘文件核对与真实公网模型端点调用；凡未执行、受环境限制或被真实产品缺陷阻断的子项，均显式标注为 `PARTIAL` / 子项 `FAIL`（未通过）/ `BLOCKED`，绝不把桩模型、单测或预置暂存夹具写成模型归纳 PASS，也绝不把跨平台、签名公证门禁写成已通过。
+>
+> **最新复验入口（2026-12-29 Task 13C）**：Task 13A/13B 修复（`4017039922`、`0984f3c596`、`e534247000`；当前 HEAD `f9098aebcc16fc13d66c2391f4018593707ec226`，其上仅一个 docs-only commit）之后的全量无头回归、正式打包物理核对、真实产品 OS 正向/无痕负对照/停机退出、真实 `@agent` 根回合上卷复验，见本文 [§15](#15-2026-12-29-修复后定向真机复验task-13c) 与 §15.1 总览表。**§§0–14 原 Task 13 历史记录逐字保留（含原 `FAIL`/`PARTIAL`/`BLOCKED` 结论），不被本节覆盖**；各历史项的复验映射见 §15.1。
 
 ## 0. 基线、环境、隔离边界与启动方式
 
@@ -79,6 +81,8 @@ env（增量/清理）：
 
 - **Windows 实机门禁：BLOCKED**（本机为 macOS，无 Windows 机器；Windows 首次披露卡确认前零全局钩子、确认后钩子运行、UIPI 管理员提权窗口静默跳过、Windows 安装包验证均未在 Windows 实机验证）。
 - **macOS 签名与公证干净系统 TCC 门禁：BLOCKED**（本轮产物明确未签名 Developer ID、未公证；干净系统上 `NSAccessibilityUsageDescription` / Input Monitoring（`ListenEvent`）授权列表呈现与实机授权体验、以及是否保留 `NSInputMonitoringUsageDescription` 的最终裁决均未验证）。详见 §9。
+
+> **2026-12-29 修复后复验对照（Task 13C，详见 §15）**：上表 §11.2 第 2/3/6 项的历史 `PARTIAL`/子项 `FAIL`/`BLOCKED` 由 §15.4 的修复后真机复验逐项对照（§15.1 表给出每项「判定 | 复验对应历史项」）；Windows 实机、macOS 签名+公证干净系统 TCC、LGPL 合规三项硬门禁在 §15 中仍保持 `BLOCKED` / `OPEN`，未因本机复验 PASS 而解除。原 §§2–14 的历史事实全部保留。
 
 ---
 
@@ -168,6 +172,8 @@ Dev Electron（直接从本任务终端进程 spawn）的 `probeOsPermissions` �
 
 ### 3.3 跨应用轨迹正对照失败（活体实例，非空洞负测）
 
+> **2026-12-29 复验入口（Task 13C）**：本节为 Task 13 历史失败记录；修复后的真实产品 OS 轨迹/无痕负对照/停机退回复验见 **§15.4.1**（C.1–C.6）。
+
 在 TextEdit 打开纯合成文件 `/tmp/skill-discovery-t13-driver/os-fixtures/alpha-notes.txt`（内容全为虚构说明文字），确认前台为 TextEdit（PID `37063`，窗口 AXTitle `alpha-notes.txt`，bounds `{x:152, y:73, w:656, h:422}`）后，通过 macOS HID 事件层（`CGEventPost(kCGHIDEventTap)`）投递合成语义动作序列：文档区点击 1 次（`os:click`）→ 键入合成字母串 `synthetic`（9 键，触发 `os:typing-burst`）→ `Cmd+C`（`os:copy`）→ `Cmd+F`（`os:find`）→ 再点击 1 次（`os:click`）。
 
 非空洞前置证据（证明输入真实发出并送达目标应用）：
@@ -239,6 +245,8 @@ Dev Electron（直接从本任务终端进程 spawn）的 `probeOsPermissions` �
 | `>12` 行长正文未展开禁点 → 展开解锁 | PASS（在真实模型候选 43 行正文上验证） | 未展开显示 8 行、`确认保存至本地` DOM `disabled === true`、点击无效（零写盘）；展开后显示完整 43 行且逐字等于 `proposal.body`、`disabled === false` |
 
 ### 4.1 子会话上卷真实缺陷实测（`FAIL` 根因与日志时间线）
+
+> **2026-12-29 复验入口（Task 13C）**：本节为 Task 13 历史 `FAIL` 记录；Task 13B 修复后的 3 根会话真实 `@agent` 上卷复验见 **§15.4.2**（D）。
 
 测试动作：经 `session.new {cwd: workspaceDir, fresh:true}` 铸造 3 个不同根会话 ID（`S1=huaanwork-0c36b070a19532f4-13596144`、`S2=…-1dc785a7`、`S3=…-004885a6`，工作根均为同一合成工作区），分别通过真实 `POST /huaanwork/session/send` 发送完全同构的 `@legacy-reviewer` 提示（`text` 相同模板，提示模型按 persona 用 `glob` + `read` 读样本并做三段式汇总；不带 `skill` 字段、非显式技能调用）。每个子代理都由真实 `deepseek-flash` 驱动并真实调用工具完成（`subagent/list` 观测到每次运行最终 `phase: "completed"`、`stopReason: "completed"`）。
 
@@ -498,6 +506,8 @@ Item 4 开始前磁盘基线快照：
 
 ### 8.1 关闭开关立即取消在途归纳与 OS 进程停机 ≤150 ms
 
+> **2026-12-29 复验入口（Task 13C）**：本节为 Task 13 历史实测；修复后真实 UI 关闭 → worker 真实 PID 退出的 ≤150 ms 复验见 **§15.4.1 C.6**。
+
 #### A. 真实在途模型归纳取消（ground-truth 取自被清理前的槽会话日志）
 
 构造方法：在 Settings → 权限面板保持打开且 `自动发现可复用技能` 勾选框已挂载且 `checked === true`（`data` 确认 mounted & checked），先用真实 `POST /skill-suggestion/clear-pending` 清空队列中的 1 条待确认项（HTTP 200，`cleared: 1`，不写冷却）——这会释放 `660f` 簇的 `pendingFingerprints` 并自动触发 `triggerReevaluation('queue-cleared')`（`skill-discovery/host.ts:356`）。然后在 Node 侧以 5 ms 间隔紧轮询磁盘 `state.json` 的 `dailyRunsUsed`：当观察到它从 **`4` 变为 `5`**（`consumeDailyQuota` 在 `followup` 发起前的最后一次落盘）的瞬间，立即通过 CDP 点击该已挂载的 UI 勾选框关闭开关。
@@ -554,6 +564,8 @@ Item 4 开始前磁盘基线快照：
 
 ### 8.4 真实 `Cmd+Q` 退出耗时（≤1 s 预算，`PASS`）
 
+> **2026-12-29 复验入口（Task 13C）**：修复后真实 HID `Cmd+Q` ≤1 s 与零残留复验见 **§15.4.1 C.6**。
+
 测量方法：用 koffi 调用 `CGEventCreateKeyboardEvent` / `CGEventSetFlags` / `CGEventPost(kCGHIDEventTap)` 注入一次真实 HID 级 `Cmd+Q`（硬件键码 `12` = Q + Command 修饰键 `55`），从事件注入前的 `process.hrtime.bigint()` 时刻计到主进程 PID 被 `kill(pid,0)` 判定不存在（ESRCH）的毫秒数；并继续计时到 `ps` 中匹配该隔离 `--user-data-dir` 的**全部子进程（Host、GPU、Network、renderer 等）清零**。发送前严格核验目标 App 在系统级处于前台：
 
 - **Dev 实例（规格顺序：先关闭开关 → 再测 `Cmd+Q`）**：主 PID `40499`。发送前 `AXFrontmost` 与 `AXRaise` 均成功（错误码 0），`CGWindowList` 最前层窗口属于 `40499`，且 Apple 自带 `lsappinfo front` / `lsappinfo info` 明确输出 `"Electron" … (in front)`、`bundleID="com.github.Electron"`、`pid = 40499`。
@@ -572,6 +584,8 @@ Item 4 开始前磁盘基线快照：
 - 小结：所有测得的真实优雅退出主进程耗时为 **69.79–212.54 ms**，全进程清零为 **100.14–242.79 ms**，全部远在 **1 s（1,000 ms）** 预算内，且零残留进程、退出后 JSON 与正式文件完好。
 
 ### 8.5 无签名打包烟测：Universal、`x64ArchFiles`、closure、licenses、entitlements/plist（`PASS` 部分与 `BLOCKED` 子项）
+
+> **2026-12-29 复验入口（Task 13C）**：新一轮 `package:dir` + `dist:mac-smoke` 与 patched `uiohook-napi` 物理核验见 **§15.3**。
 
 全程只执行 workspace 本地命令，未运行根 `build` 或 `market:prepare`，也未做任何签名或公证写入。
 
@@ -740,6 +754,8 @@ Item 4 开始前磁盘基线快照：
 
 ### 11.3 为什么「生成的 MIT-only notices」不解除 LGPL 义务、以及「严禁手改 notices」纪律
 
+> **2026-12-29 复验入口（Task 13C）**：含本仓库 2026-12-29 修改的静态 `libuiohook` 随包情况与合规缺口更新见 **§15.3 / §15.6**。
+
 - **不解除义务的原因**：LGPL-3.0 约束的是**实际分发二进制组合作品的内容与方式**（静态链接代码进入最终 `.node` 二进制）。只要发布包内确实分发并执行了静态链入 `libuiohook` 的 `.node`，归属告知、许可文本、源码/重链接义务就客观存在；生成器因读取外层 npm manifest 的 `"license": "MIT"` 而生成 MIT-only notices，只是上游 npm 打包者把静态捆绑依赖的许可证「隐藏」在单一包许可字段之下的结果，不会豁免下游分发者的 LGPL 义务。因此 **`verify:licenses` 绿 + `THIRD_PARTY_NOTICES.md` 只有 `MIT` 行，绝不等于可以发版合规放行**；本项应作为对外发布前的**未解决合规阻断项（release compliance open blocker）**交由 owner/法务裁决。
 - **严禁手工编辑 `THIRD_PARTY_NOTICES.md`（明确纪律）**：
   - `THIRD_PARTY_NOTICES.md` 是**生成物**，受 `scripts/verify-licenses.mjs` 严格一致性保护：`verify:licenses`（在根 `check` 链路内强制执行）会比对文件内容与生成器输出（`CALLOUT_PATTERN` 和 notice 段落正则强约束）是否一致，`--check-notices` 专门检查 drift，而 `--notices` 会从生成器整体重排重写文件。
@@ -872,3 +888,174 @@ Item 4 开始前磁盘基线快照：
   3. **§11.2-6 卡死 worker 真实 PID 停机时间（边缘超预算 8.96 ms）**：正常 worker 停机 6.12/28 ms 合格；卡死 worker 走 150 ms SIGKILL 兜底后真实 PID 在点击后 `158.96 ms` 消失（supervisor promise 在 `kill()` 时不等真实 exit 即 resolve）。随 OS-B 修复一并消除卡死根源并明确预算计时点。
   4. **两项强制发布门禁保持 `BLOCKED`**：Windows 实机门禁（§9.1）与 macOS 签名+公证干净系统 TCC 门禁（含是否保留 `NSInputMonitoringUsageDescription` 裁决与签名 entitlements 实嵌核验，§9.2）——本轮未测、未伪称通过。
   5. **发版合规未解决阻断项（§11）**：`uiohook-napi@1.5.5` npm MIT manifest 掩盖了静态内嵌 `libuiohook`（`LGPL-3.0-or-later`）；生成 notices 只列 MIT，macOS `.app` 内甚至没有 `THIRD_PARTY_NOTICES.md`，包内无完整 LGPL 文本，两个 `sharp-libvips` 包在 `.app` 内缺 `LICENSE` 文件。**严禁手改 `THIRD_PARTY_NOTICES.md`**；必须经 owner/法务裁决后修改生成器与打包配置并用 `verify:notices` 正规重生成。
+
+---
+
+## 15. 2026-12-29 修复后定向真机复验（Task 13C）
+
+> 本节在 Task 13 原验收结论之后追加，**不修改、不隐藏**原 §§2–14 的历史 `FAIL` / `PARTIAL` / `BLOCKED` 记录，只记录 Task 13A / 13B 修复后的定向复验事实。
+>
+> - **当前 HEAD**：`f9098aebcc16fc13d66c2391f4018593707ec226`（`docs: move tech-debt inventory out of startup memory`，仅改 `.gitignore`、`AGENTS.md`、`docs/tech-debt.md`）
+> - **产品/测试代码基线**：`e5342470001e1ce96ae4eb242e5bfbf73148d51c`（`fix(skill-discovery): roll up active subagent turns into one observation`）；其上恰好只有上述 docs-only 提交，产品与测试代码与 `e534247000` 完全一致。
+> - 修复依据：Task 13A（`4017039922` + `0984f3c596`）解决 macOS OS observer 死锁/停机预算；Task 13B（`e534247000`）解决活跃子代理根回合提前结算。
+> - 环境：与 §0 相同（macOS `27.0.1` Build `26A434` / Darwin `27.0.0`，Apple Silicon `arm64`，Node `v22.23.2`，Corepack Yarn `4.18.0`，Electron `44.0.0`，`uiohook-napi@1.5.5` Yarn patch + 本地重编）。
+
+### 15.1 结果总览（2026-12-29 修复后复验）
+
+| 复验项 | 判定 | 复验对应历史项 | 关键事实 |
+| --- | --- | --- | --- |
+| A. 全量无头回归（14 条命令 + `check:mac-package`，严格串行） | `PASS`（A4a 全量首跑 1 次既有测试并行偶发失败，已完整披露并隔离 57/57 + 全量重跑 6676/6676 复核） | §0、Task 12 旧 SHA 口径 | 见 §15.2；`verify:aa`、`check:mac-package` 单独串行 |
+| B. 正式打包与物理产物（`package:dir` + `dist:mac-smoke`） | `PASS`（产物检查）；合规缺口保持 `OPEN` | §8.5、§11、§9 | 见 §15.3；patched 双臂 thin 架构、`strings` 死锁标记 0、无 `build/Release` 影子二进制；`binding.gyp`/完整 LGPL 文本随包缺口如实记录 |
+| C.1/C.2 真实产品 OS 正向轨迹与 single-day 5×quality 阈值 | **`PASS`** | §3.3–§3.4 原 `BLOCKED`（OS-A/OS-B）、§3 原 `PARTIAL` | 见 §15.4.1；真实产品 `os-activity` 9 units（含 5 个 measured + warmup + 3 个负对照夹逼），5 个 measured 质量通过且相邻 `completedAt` 间隔 189,466–189,801 ms 全部 ≥3 分钟 |
+| C.3 阈值后真实 `skill-discovery` 后台槽归纳 OS 候选 / 禁 GUI 脚本校验 | **`PARTIAL`** | §3 原 `BLOCKED` | 见 §15.4.1；真实后台槽确实运行并**诚实 `skip`**（配额 0→1、写入 7 天 `MODEL_SKIP_COOLDOWN_MS` 冷却、0 候选落盘）；**模型 skip 的原始 reason 文本未能捕获**（槽仅存活约 4 s，落在 34 s 空闲 settle 窗口内，C.3 watcher 启动时槽已结束并自删日志），如实判 PARTIAL，不伪造 propose/不写夹具 |
+| C.4 隔离浏览器无痕负对照 | **`PASS`** | §3.5 原 `BLOCKED` | 见 §15.4.1；无痕 CFT（标题含「无痕」、被探针读到）输入后 47.9 s 采样 0 新 units/0 tag 命中；夹逼正对照（前 6→7、后 8→9）均真实记录；同浏览器**普通非无痕窗口**同操作真实产出 1 条 `os-activity` unit（7→8）→ 干净归因成立 |
+| C.5 真实密码管理器负对照 | `BLOCKED`（安全边界） | §3.5 | 见 §15.5；未触碰真实 1Password/Keychain/真实浏览器 profile |
+| C.6 真实 UI 关闭开关停机 ≤150 ms + 真实 HID `Cmd+Q` ≤1 s | **`PASS`**（聚焦复跑，fresh 隔离实例） | §8.1、§8.4 | 见 §15.4.1；真实 UI 勾选关闭：设置落盘 `2.68 ms`、worker 真实 PID 退出 `7.35 ms`（≤150 ms、无 SIGKILL、3.2 s 无重生）；真实 HID `Cmd+Q`：主进程退出 `118.59 ms`、全关联进程清零 `118.59 ms`、零残留 |
+| D. 真实 `@agent` 根回合上卷（3 根会话恰 3 units） | **`PASS`** | §4.1 原 `FAIL` | 见 §15.4.2；3 个根会话（真实 DeepSeek + 回环 `legacy-reviewer` catalog）最终 `observations.json` 恰 3 条 main-session units（非 6）；每条保留原 prompt 与 `clientMessageId` 锚点、完整 `["child:search","child:read:.md"]` backbone 与 contributing child id；3 条同一 cluster；真实后台判定 `cross-session / hitCount=3 / sessionCount=3` |
+| Windows 实机门禁 | `BLOCKED`（未解除） | §9.1 | 本机仍为 macOS，无 Windows 机器 |
+| macOS 签名+公证干净系统 TCC | `BLOCKED`（未解除） | §9.2 | 本轮仍为无签名 ad-hoc 产物，未核验签名后 entitlements/TCC 列表 |
+| 发版合规：静态 `libuiohook` LGPL-3.0-or-later + 2026-12-29 修改 | `OPEN`（未解除，零手改 notices） | §11 | 见 §15.3、§15.6 |
+
+**证据类型分层（明确区分，不混用）**：
+
+- **代码级 / headless PASS**：§15.2 的全部命令（`verify:closure/bundled/cli/loader/profile/host/expert-team/licenses/operations/aa`、`check:mac-package`、`typecheck`、`build`、单测/collector 57/57、全量重跑 6676/6676）。
+- **真实 raw native smoke PASS（Task 13A 既有，本轮引用但不替代产品验收）**：Task 13A 的 Electron 44 `utilityProcess` 合成输入烟测（9/9 keydown、`nativeStopMs 0–3 ms`、`supervisor.stop(150)` 4 ms / `killCalls 0` 等，见 `task-13a-os-report.md` §§5、R4–R6）。
+- **真实产品 PASS（本轮）**：C.1、C.2、C.4、C.6、D（真实 `lib/main.js` + 真实 worker/Host/collector/index + 真实模型 `deepseek-flash`；真实 HID 输入与真实 UI 点击；证据为产品磁盘 `observations.json`/`state.json`/日志与真实进程 PID/时延）。
+- **有缺口的真机子项（`PARTIAL`）**：C.3（真实模型诚实 skip，但 skip reason 文本未捕获）。
+- **未执行 / 安全边界（`BLOCKED`）**：C.5（真实密码管理器）、Windows 实机、签名+公证干净系统 TCC。
+- **发布合规（`OPEN`）**：静态 `libuiohook` LGPL 义务与 `THIRD_PARTY_NOTICES.md` 缺口（不得手改 notices）。
+
+### 15.2 A. 全量无头回归（严格串行，未并发 AA 门禁）
+
+执行时间：UTC `2026-12-29T05:40:08Z` 起；全部命令在工作区根顺序执行，每条命令独立日志存于 `/tmp/t13c-logs/`（非敏感、未提交）。
+
+| # | 命令 | exit | 耗时 | 结果摘要 | 日志 |
+| --- | --- | --- | --- | --- | --- |
+| A1 | `corepack yarn workspace @huaanwork/policy test` | `0` | `924 ms` | TAP `tests 71 / pass 69 / fail 0 / skipped 2` | `/tmp/t13c-logs/A1-policy-test.log` |
+| A2 | `corepack yarn workspace dsh-plugin-huaanwork build` | `0` | `9,193 ms` | 图标生成 + `clean` + `tsdown` + 两套 vite + 两套 d.ts；`git status` 仍 clean | `/tmp/t13c-logs/A2-build.log` |
+| A3 | `corepack yarn workspace dsh-plugin-huaanwork typecheck` | `0` | `20,478 ms` | 6 个 tsconfig 全过 | `/tmp/t13c-logs/A3-typecheck.log` |
+| A4a | `corepack yarn workspace dsh-plugin-huaanwork test`（第 1 次） | **`1`** | `58,897 ms` | `Test Files 1 failed \| 394 passed \| 4 skipped (399)`；`Tests 1 failed \| 6675 passed \| 14 skipped (6690)`；唯一失败 `tests/huaanwork-host/skill-discovery-collector.spec.ts:1534` `expect(h.changedMock).toHaveBeenCalled()`（既有用例 `session.remove, task.remove and project.remove all cascade collector cleanup via releaseSessionRuntime`） | `/tmp/t13c-logs/A4-test.log` |
+| A4b | `env -u ELECTRON_RUN_AS_NODE corepack yarn workspace dsh-plugin-huaanwork vitest run tests/huaanwork-host/skill-discovery-collector.spec.ts`（隔离复核） | `0` | `1,498 ms` | `57 passed (57)` —— 证明 A4a 失败为全量并行负载下的偶发测试时序竞态（`changedMock` 通知断言），非产品逻辑回归；未修改任何测试/产品代码 | `/tmp/t13c-logs/A4-retry-collector.log` |
+| A4c | `corepack yarn workspace dsh-plugin-huaanwork test`（重跑，作为本轮全量结果） | `0` | `57,567 ms` | `Test Files 395 passed \| 4 skipped (399)`；`Tests 6676 passed \| 14 skipped (6690)`；vitest `Duration 56.68s` | `/tmp/t13c-logs/A4-test-rerun.log` |
+| A5 | `verify:closure` | `0` | `691 ms` | TAP `tests 4 / pass 4 / fail 0`；`verify-runtime-closure: 316 first-party nodes form a closed reachable runtime graph.` | `/tmp/t13c-logs/A5-closure.log` |
+| A6 | `verify:bundled` | `0` | `812 ms` | TAP `tests 11 / pass 11 / fail 0`；`verify-bundled-runtime: 159 files checked; 10 bundled packages are inlined; tar is compiled into lib` | `/tmp/t13c-logs/A6-bundled.log` |
+| A7 | `verify:cli` | `0` | `2,243 ms` | 成功路径无 stdout/stderr 输出（脚本只在失败时打印） | `/tmp/t13c-logs/A7-cli.log` |
+| A8 | `verify:loader` | `0` | `689 ms` | 成功路径无 stdout/stderr 输出 | `/tmp/t13c-logs/A8-loader.log` |
+| A9 | `verify:profile` | `0` | `4,195 ms` | `verify-profile-boot: minimal preset, plugin manager, and disabled hmr lock passed` | `/tmp/t13c-logs/A9-profile.log` |
+| A10 | `verify:host` | `0` | `26,204 ms` | TAP `tests 62 / pass 62 / fail 0` | `/tmp/t13c-logs/A10-host.log` |
+| A11 | `verify:expert-team` | `0` | `4,002 ms` | `expert-team smoke: tool present, list=200 (0 teams), invocable=200 (0 teams)` | `/tmp/t13c-logs/A11-expert-team.log` |
+| A12 | `verify:licenses` | `0` | `1,026 ms` | TAP `tests 5 / pass 5 / fail 0`；`verify-licenses: 707 packages checked (10 bundled); 2 use notice-required licenses (LGPL-3.0-or-later); notices verified` | `/tmp/t13c-logs/A12-licenses.log` |
+| A13 | `verify:operations` | `0` | `482 ms` | `verify-operation-reliability: 7 operations and 18 fault contracts verified.` | `/tmp/t13c-logs/A13-operations.log` |
+| A14 | `verify:aa`（单独串行） | `0` | `4,662 ms` | `verify-profile-boot: minimal preset, plugin manager, and disabled hmr lock passed` | `/tmp/t13c-logs/A14-verify-aa.log` |
+| A15 | `check:mac-package`（单独串行） | `0` | `33,412 ms` | `dsh-community-market build` + workspace build + 7 个 vitest 包契约文件 `187 passed \| 1 skipped (188)` + closure `316 nodes`；随后 `typecheck` 0 | `/tmp/t13c-logs/A15-check-mac-package.log` |
+
+- A4a 第一次全量运行失败 1 个既有 collector 测试，A4b 单文件 57/57 通过、A4c 全量重跑 6676/6676 通过；按诚实记录原则全部保留，不将 A4a 隐去。未修改任何产品/测试/构建代码去「修绿」该偶发用例。
+- `git status --porcelain` 在各个门禁与打包步骤后均为空（仅本节编辑时才出现 `acceptance.md` 修改）；tracked 图标、`yarn.lock`、`THIRD_PARTY_NOTICES.md`、子模块 `deepseek-harness`（保持 `1600d8a1e140dcde43a1a0941940a0480712c011`）均无意外变化。
+
+### 15.3 B. 正式打包与物理产物检查（`asar:false`）
+
+- **B1 `corepack yarn workspace dsh-plugin-huaanwork package:dir`**：exit `0`，耗时 `30,358 ms`（UTC `2026-12-29T05:44:55Z` → `05:45:25Z`），日志 `/tmp/t13c-logs/B1-package-dir.log`。
+  - 日志关键行：`Prepared fs-ext 2.1.1 for Electron 44.0.0 (darwin-arm64, ABI 149)`；`Prepared patched uiohook-napi 1.5.5 (darwin-arm64)`；`dsh-plugin-desktop: packaged runtime inventory: 30618 files/917687882 bytes`；`• packaging platform=darwin arch=arm64 electron=44.0.0`；`• executing @electron/fuses electronPath=dist/mac-arm64/HuaAnWork.app`；`• skipped macOS code signing reason=identity explicitly is set to null`；`• asar usage is disabled`。
+- **B2 `corepack yarn workspace dsh-plugin-huaanwork dist:mac-smoke`**：exit `0`，耗时 `618,138 ms`（10 分 18 秒，UTC `2026-12-29T05:45:44Z` → `05:56:02Z`），日志 `/tmp/t13c-logs/B2-dist-mac-smoke.log`。
+  - 内部 `check:mac-package` 预检 `Test Files 7 passed (7)`；x64-temp 与 arm64-temp 两个 `afterPack` 清单均为 `30618 files/917687882 bytes`，合并后 Universal 树 `30618 files/917666600 bytes`；`@electron/fuses` 执行于 `dist/mac-smoke/mac-universal/HuaAnWork.app`；`skipped macOS application code signing reason=, see … CSC_IDENTITY_AUTO_DISCOVERY=false`（**未签名、未公证**）；`building target=DMG arch=universal`；官方 `verify-mac-smoke` 以只读方式挂载 `/dev/disk4`（`Apple_HFS`），`Info.plist plutil -lint OK`、全部 `MACOS_UNIVERSAL_NATIVE_ENTRIES` 校验通过，`"disk4" ejected.` 后输出 `macOS DMG smoke verification passed: …/HuaAnWork-1.0.7-universal.dmg`；临时挂载点目录已清理。
+  - DMG：`dsh-plugin-huaanwork/dist/mac-smoke/HuaAnWork-1.0.7-universal.dmg`，`535,480,068` B，SHA-256 `e483b3398cebb487f97c23271d4bd8a3e658f97cf17c734c69464b11b68360fe`（`.blockmap` 560,084 B）。
+- **物理产物检查（`asar:false`；完整回执 `/tmp/t13c-verify-evidence/pkg-dir-app-inspection.json` 与 `/tmp/t13c-verify-evidence/universal-app-inspection.json`）**：
+
+| 检查项 | `package:dir` 产物 `dist/mac-arm64/HuaAnWork.app` | Universal `dist/mac-smoke/mac-universal/HuaAnWork.app` |
+| --- | --- | --- |
+| 全目录普通文件 / 字节 | `30,883` / `1,226,849,062` | `30,884` / `1,456,000,684` |
+| 主可执行文件架构 | `Mach-O 64-bit executable arm64`（`lipo -archs` = `arm64`） | `Mach-O universal binary with 2 architectures: x86_64 arm64`（`lipo -archs` = `x86_64 arm64`） |
+| `uiohook-napi/prebuilds/darwin-arm64/uiohook-napi.node` | 存在，`83,616` B，`Mach-O 64-bit bundle arm64`，`lipo -archs` = `arm64`，SHA-256 `101de99da101c3f5c112698d7fd967d73dd54094eb5e2e265d0ade2e257b6ee8` | 存在，`83,616` B，thin `arm64`（`lipo -archs` = `arm64`），SHA-256 `b21ace26ef5e98cbd3f825815885ebd4bec85bb823957d8c7c8a57830cf15b19` |
+| `uiohook-napi/prebuilds/darwin-x64/uiohook-napi.node` | 存在，`58,256` B，`Mach-O 64-bit bundle x86_64`，`lipo -archs` = `x86_64`，SHA-256 `300301b994f5df018a913039eb7453d33bbc90b6e3759c98ba99b5581a1eac63` | 存在，`58,256` B，thin `x86_64`（`lipo -archs` = `x86_64`），SHA-256 `551e34a300b2dd31ed6928bde8bff894a9ad3ed7909388018b41fc33c170e1fb` |
+| `strings` 死锁标记（`Using dispatch_sync_f for key typed/system key events` / `Using CFRunLoopWakeUp for key typed events` / 任意 `dispatch_sync_f` / 任意 `CFRunLoopWakeUp`） | arm64：`0 / 0 / 0 / 0`；x64：`0 / 0 / 0 / 0` | arm64：`0 / 0 / 0 / 0`；x64：`0 / 0 / 0 / 0` |
+| `node_modules/uiohook-napi/build/Release` 影子二进制 | `ABSENT`（无 `build/` 目录） | `ABSENT`（无 `build/` 目录） |
+| patched C 源码（`libuiohook/` 18 个源/头文件） | 在包内；`libuiohook/src/darwin/input_hook.c`（52,947 B）含 `HuaAnWork MODIFICATION NOTICE (2026-12-29)`（头部）与 `kCGEventTapOptionListenOnly`（tap 创建处）；源码仍保留上游「system key events」受 `USE_OBJC` 条件编译保护的 `dispatch_sync_f` 文本，但 patched `binding.gyp` 已移除 `USE_OBJC`，编译后二进制 `strings` 0 命中 | 在包内；同一 patched 源（`input_hook.c` 52,947 B） |
+| `binding.gyp` 随包 | **不在 `.app` 内**（electron-builder 产物未携带 `uiohook-napi/binding.gyp`；仅 `node-addon-api` 自带 `.gyp` 2 份）；源码树 `node_modules/uiohook-napi/binding.gyp`（2,388 B，patched）仍在 | **不在 `.app` 内**（同左） |
+| Yarn patch 文件（`patches/uiohook-napi@1.5.5.patch`）随包 | 不在 `.app` 内（仅仓库源码树，8,000+ B；`shipsYarnPatchFile=false`） | 不在 `.app` 内 |
+| `THIRD_PARTY_NOTICES.md` 随包 | **0 份**（与 Task 13 一致） | **0 份** |
+| 完整 LGPL 文本扫描（1 KB–2 MB 文件含 `GNU LESSER GENERAL PUBLIC LICENSE`） | 仅 `LibreOffice-third-party.html` 2 份（各 324,873 B）——**无任何 uiohook/libuiohook 专属 LGPL 全文** | 仅 `LibreOffice-third-party.html` 2 份（各 324,873 B）——同上 |
+| `codesign -dv` / entitlements | `Identifier=app.huaanwork.desktop`、`Format=app bundle with Mach-O thin (arm64)`、`Signature=adhoc`、`TeamIdentifier=not set`；`codesign -d --entitlements -` 0 字节（无签名 → 未嵌入 entitlements） | `Identifier=app.huaanwork.desktop`、`Format=app bundle with Mach-O universal (x86_64 arm64)`、`Signature=adhoc`、`TeamIdentifier=not set`；entitlements 0 字节 |
+| `Info.plist` | `plutil -lint OK`；`NSAccessibilityUsageDescription` / `NSInputMonitoringUsageDescription` 文案与 Task 13 §8.5.4 一致 | `plutil -lint OK`；两键同左 |
+| 独立只读挂载 DMG 复查 | — | DMG 内 `HuaAnWork.app` 的 prebuild SHA-256 与目录态一致（arm64 `b21ace26…` / x64 `551e34a3…`）、`strings` 死锁标记 `0`、`build/` ABSENT、`binding.gyp` ABSENT、modification notice 在、`THIRD_PARTY_NOTICES` 0 份、主可执行 fat `x86_64 arm64`；`hdiutil detach` 干净卸载，挂载点已删 |
+
+- **B3 打包后复核**：打包后独立重跑 `verify:closure`（exit `0`，`1,123 ms`，TAP `4/4`，316 nodes）与 `verify:licenses`（exit `0`，`1,266 ms`，TAP `5/5`，`707 packages checked (10 bundled); 2 use notice-required licenses (LGPL-3.0-or-later); notices verified`），日志 `/tmp/t13c-logs/B3-closure-after.log`、`/tmp/t13c-logs/B3-licenses-after.log`；`THIRD_PARTY_NOTICES.md` SHA-256 `5b61ee6e1d8137ef9bf3a98143a63280faee9274f8a188e348a4fb7b67de8e96`、`yarn.lock` SHA-256 `cc51a9567b2ec2c7029d10862fc273049ab6e64a3af6e4233ac101906f586c7b` 与打包前完全一致（零手改 notices / lockfile）；`git status` 仅本次 `acceptance.md` 修改。
+- **合规事实（保持 `OPEN`，零手改 notices）**：`uiohook-napi@1.5.5` 外层 manifest 仍为 `MIT`（`package.json license=MIT`，`LICENSE` 1,073 B）；随包 `THIRD_PARTY_NOTICES.md` 仍不存在于 `.app`（macOS 包），生成器仅在仓库根/git 中输出 `uiohook-napi | 1.5.5 | MIT` 行；静态链接的 `libuiohook`（`LGPL-3.0-or-later`）属于 **2026-12-29 本仓库修改版**（修改说明见 `patches/uiohook-napi@1.5.5.patch` 中 `HuaAnWork MODIFICATION NOTICE (2026-12-29)` 及随包 `input_hook.c` 头部；对应 Yarn patch 由根 `package.json` `resolutions` 的 `uiohook-napi@npm:1.5.5` 与 `uiohook-napi@npm:^1.5.5` 两条解析：`patch:uiohook-napi@npm%3A1.5.5#./patches/uiohook-napi@1.5.5.patch`）。**真实随包情况**：patched C 源码（含 2026-12-29 modification notice）随包存在；`binding.gyp` 与 Yarn patch 文件不随 `.app`；完整 LGPL/GPL 文本、显著归属说明、构建/重链接说明均缺失；`sharp-libvips` 两包 `LICENSE` 缺失问题（Task 13 §11.2）未变。LGPL-3.0-or-later 义务仍需 owner/法务裁决（禁止手改 `THIRD_PARTY_NOTICES.md`），保持 **`OPEN`**。
+
+### 15.4 C/D 真机复验
+
+#### 15.4.1 C. 真实产品 OS 正向 + 隐私负对照 + 停机/退出（隔离 Electron 加载同一源码构建的 `lib/main.js`）
+
+- 运行时：完成 §15.2 A 与 §15.3 B 之后，用同一源码 HEAD 的 `dsh-plugin-huaanwork/lib/main.js` 启动 workspace `node_modules/electron/dist/Electron.app/Contents/MacOS/Electron`（`--remote-debugging-port=<free> --user-data-dir=<隔离> --disable-gpu --no-first-run --disable-background-timer-throttling --disable-renderer-backgrounding`）；环境 `DSH_HOME=<隔离 mktemp>`、`DSH_TELEMETRY_DISABLED=1`、`ELECTRON_ENABLE_LOGGING=1`，显式删除 `ELECTRON_RUN_AS_NODE` / `NODE_OPTIONS` / `HUAANWORK_ACCEPTANCE_HOOKS`。默认开启（隔离 `huaanwork-settings.json` 不含 `skill_discovery_enabled` 键）；真实 worker + Host + collector + index。模型连接字段仅从日常 `~/.huaanwork/profiles/desktop/huaanwork-settings.json` 只读复制（`https://api.deepseek.com` / `deepseek-flash`，密钥全程注册进内存脱敏表，不打印/不落盘/不提交）。驱动脚本位于 `/tmp/t13c-verify-driver/`（本轮新写/适配），证据 JSON 位于 `/tmp/t13c-verify-evidence/run/`，日志位于 `/tmp/t13c-verify-logs/`；temp profile 目录已全部物理删除（清理回执 `/tmp/t13c-verify-evidence/cleanup-receipt.json`）。
+- 隔离根（全部 `mkdtemp` 新建；**C 主运行**）：`DSH_HOME=/tmp/t13c-verify-c-home-oX8iuY`、`userData=/tmp/t13c-verify-c-extra-2hQgf1/user-data`、合成工作区 `/tmp/t13c-verify-c-extra-2hQgf1/workspace`、合成文档 `/tmp/t13c-verify-doc-zs9Mzn/{mnotes-6c14bb.txt,mboard-6c14bb.txt}`、本地 HTML `/tmp/t13c-verify-html-HHW3AJ/nbview-6c14bb.html`；主进程 PID `46872`（CDP `58094`，启动 `05:56:25.496Z`，结束 `06:14:46.992Z`）。**C.6 聚焦复跑**：`DSH_HOME=/tmp/t13c-verify-c6-home-svvqUF`、`userData=/tmp/t13c-verify-c6-extra-AEkDbv/user-data`、主进程 PID `51186`（CDP `58641`，`06:15:42.395Z` → `06:15:54.896Z`）。C.1–C.4 使用 C 主运行；C.6 因主运行 C.6 步骤的**驱动侧缺陷**（两者均非产品缺陷：① `settings-menuitem` 严格等值 `'设置'` 未匹配实际文本 `'设置⌘,'`，未点击到开关；② 驱动额外要求生产探针在 Electron 前台时返回 `probe.query()=ok`，而本机该探针对 Electron/Chromium 前台返回 `unavailable`，`CGWindowList`/`NSWorkspace` 均已指向主进程 PID `46872`）未执行测时，按同一源码构建另起 fresh 隔离实例（C.6 聚焦复跑）完成，全部产品侧事实见下。
+- 安全门：屏幕未锁且 `kCGSSessionOnConsoleKey=true`（`readSessionState.safeUnlocked=true`），被动 TCC preflight `axTrusted=true / listenTrusted=true`（继承父终端，不修改 TCC、不读 TCC DB、不点权限弹窗），`unsafeWindows=[]`。每个合成点击/按键前都重验：屏幕未锁 + 无敏感/权限弹窗窗口 + 产品自带 `foreground-window` 探针前台 PID/应用名/窗口标题匹配本次唯一 tag + `CGWindowList` 最前 layer-0 owner 与前景 PID 一致；仅向自建窗口内部坐标输入。全程未向终端、密码框、真实用户文档、其它应用窗口输入。**未使用 Task 13A 的 raw hook harness 代替产品验收**；C.1 的真实产品 `observations.json` 即 OS-A/OS-B 修复在真实产品链路的复验。
+- 正向上下文：**两个自建应用上下文**——`open -n -a TextEdit <合成 mnotes-6c14bb.txt>`（新单窗口实例 PID `47046`）与 `open -n -a CotEditor <合成 mboard-6c14bb.txt>`（新单窗口实例 PID `47059`），与开始前进程表比对确认均为新 PID（`preExistingEditorPids: {textEdit: [], cotEditor: []}`）。每轮 SOP：激活 TextEdit → 点击文本区 → 键入 12 个普通字母（`jkluiopjklui`）→ `Cmd+C` → 点击；激活 CotEditor → 同样四步。全程使用真实 HID 事件（`CGEventPost(kCGHIDEventTap)` / `CGEventCreateKeyboardEvent` + `CGEventSetFlags(0)`）。
+  - 说明：未用浏览器作为正向第二上下文，因实测本机生产 `foreground-window` 探针对未开启 renderer accessibility 的 Chromium 窗口返回 `unavailable`（`AXFocusedApplication` 原始错误 `-25212 = kAXErrorNoValue`，见 `/tmp/t13c-verify-evidence/cft-probe.json`、`cft-raw-ax.json`；这不是 C.1 的阻断项——TextEdit + CotEditor 两个真实原生应用已满足「两个自建应用上下文」；该限制作为新观察记入 §15.7）。
+  - 真实产品进程事实：OS worker PID `46894` 经 `lsof -a -p <pid> -d txt` 确认映射 `uiohook-napi/prebuilds/darwin-arm64/uiohook-napi.node`（83,616 B）；初始 `skill_discovery_enabled=true`（磁盘无键）、`list.enabled=true`、`osObserverStatus={platform:'darwin',state:'active'}`。
+- **C.1/C.2 结果（`PASS`）**：
+  - warm-up 轮（不计入 5 个 measured）：产出 `os-episode:2026-12-29:1`，`completedAt=1798523833514`，`osAppIds=["app","coteditor"]`，`toolBackbone=["app:-","os:click","os:typing-burst","os:shortcut:mod+3675","os:copy","os:click","app:coteditor","os:click","os:typing-burst","os:shortcut:mod+3675","os:copy","os:click"]`，`intentSummary="os: app(mnotes-6c14bb.txt) -> coteditor(mboard-6c14bb.txt)"`，`clusterId=os-activity:7673a92ee6d07b6a`。
+  - 5 个 measured attempt 全部 retained（`measuredAttemptsTotal=5`、`withRetainedUnit=5`、`without=0`），全部同一 cluster `os-activity:7673a92ee6d07b6a`；`osAppIds` 均为 `["app","coteditor"]`，backbone 均与 warm-up 相同（12 token，2 个应用 + 4 类 `os:` 语义），intent 均相同。
+  - 5 条 measured units（`os-episode:2026-12-29:2` … `:6`，ID 分别为 `46c5e8fd-efb1-46fc-bfe3-8c4f0e3c784e`、`3373cbb1-75b1-4e5c-bd3e-9dd8985ff790`、`4ddd5ff7-d86f-4017-8234-f35dca04f8f7`、`25d502a8-a6f5-4cc6-9696-3382cbc3142b`、`dbbc06ef-7f36-4dae-93ed-1c9fd7cae3f6`；turnAnchorId 分别为 `f5e96c27-…`、`197ba445-…`、`3c1f5f06-…`、`536f3360-…`、`56aa420c-…`）实测 `completedAt`（真实墙钟、无时钟修改、无 store 注入、无预置候选、无内部 record API）：`1798523874121`、`1798524063587`、`1798524253224`、`1798524442962`、`1798524632763`；相邻间隔 `[189466, 189637, 189738, 189801] ms`（**全部 ≥180,000 ms**）。`qualityMeasuredEpisodeCount=5`、`countSpacedEpisodesSameDay3MinEquivalent=5`（index-store 阈值：单日 5 个彼此间隔 ≥3 分钟的 quality episode），`allAdjacentCompletedAtGapsGe3Min=true`。
+  - 真实等待：每轮输入结束后真实空闲 34 s（跨 30 s `OS_IDLE_GAP_MS` 会话结算）并在磁盘 `observations.json` 观察到新 unit 后才进入下一轮；轮间以真实墙钟等待至上一 `completedAt + 183 s` 才开始下一轮输入（无任何时间加速/伪造）。
+- **C.3 结果（`PARTIAL`，真实模型诚实 `skip`，reason 文本未捕获）**：
+  - 第 5 个 measured unit 在 30 s 空闲结算后（约 `06:11:03–06:11:06Z`）触发真实 `skill-discovery` 单槽后台运行并真实调用公网 `deepseek-flash`。产品 Host 日志证据（`/tmp/t13c-verify-c-extra-2hQgf1/user-data/logs/host/dsh-2026-12-29.log` 与 `.error.log`）：`2026-12-29 14:11:05.364 [W] [session-title-service] session "huaanwork-skill-discovery-slot": automatic title generation failed: Error: 模型只返回了思考，没有调用工具，也没有给出结果。` 与 `2026-12-29 14:11:06.713 [W] [session-projection-cache] session projection cache: turn/end write for "huaanwork-skill-discovery-slot" failed (cache stays closed handle…)`（与 Task 13 §10 O-4 同类既有非致命告警；槽会话目录按 runner `finally` 定向删除）。
+  - 真实模型判定为 **`skip`**（非 propose）：`<profileDir>/skill-suggestions/state.json`（mode 600）落盘 `dailyRunsUsed: 1`、`dailyQuotaDate: "2026-12-29"`、`cooldowns: {"os-activity:7673a92ee6d07b6a": 1799129466700}` —— 该冷却值 = 槽运行时刻（约 `1798524666700`）+ **`604,800,000 ms`（7 天，`MODEL_SKIP_COOLDOWN_MS`）**，`suppressedFingerprints: []`；`skill-suggestions/items/` 不存在（0 个暂存候选 JSON）；`list.items=[]`；无任何 `os-activity` 候选落盘。
+  - **诚实缺口**：模型 `skip` 的原始 `reason` 文本未捕获。原因：槽仅存活约 4 s（`get_cluster` 调用 → skip 决策 → runner `finally` 删除槽会话日志目录），而 C.3 的槽日志 watcher 在 positive summary 之后（`06:11:07Z`）才启动；此时槽已结束、`c-os-model-and-positive-partial.json` 中 `slotSnapshotsCount=0`、`emitDecisions=[]`、`osActivityCandidateCount=0`、`dailyRunsUsedBefore/After=1->1`。按 brief「若模型依据硬规则诚实 skip，保存其真实 reason 与运行记录……最终该子项据实判 PARTIAL/FAIL 并报告」——我们保存了真实运行记录（配额消耗、7 天 skip 冷却、Host 日志、0 候选），但无法给出未捕获的 reason 文本，不伪造 propose、不写暂存夹具、不修改内部状态重跑，子项如实判 **`PARTIAL`**。
+  - 禁 GUI 脚本/审阅约束校验：由于真实模型未产出 `propose`，候选正文约束检查（无 `scripts/`、无 `mcpServers`/`mcp__*`、无 curl/wget、无 shell `-c`、无 AppleScript/osascript/Automator/GUI 脚本回放、`summarySteps` 3–5、正文 ≤8 KiB、`whenToUse` 单行）**无候选可校验**（`candidateConstraintsAllPass=null`），不写成 PASS；产品自带 `validateDiscoveryProposal` 与审阅/禁 GUI 脚本硬规则由既有 headless 测试覆盖（Task 12/13B 全绿），不计为真机候选校验通过。
+- **C.4 结果（`PASS`，干净归因）**：
+  - 浏览器：`Google Chrome for Testing 151.0.7922.34`（`/Users/amonmiao/Library/Caches/ms-playwright/chromium-1234/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`），每个窗口独立 `mkdtemp` 新 `--user-data-dir`（`/tmp/t13c-verify-cft-incog-ud-2X91fp` 与 `/tmp/t13c-verify-cft-norm-ud-TVMgTE`，均已删）、本地 `file://` 合成 HTML（标题 `nbview-6c14bb.txt`，内容为虚构会议纪要整理板，不含敏感词，`htmlTitleContainsSensitiveWord=false`）；无真实 profile/历史/凭据/网络（`--disable-extensions --disable-component-update --disable-background-networking --disable-sync --disable-default-apps --no-pings --no-first-run --no-default-browser-check`）；无痕窗口追加 `--incognito`，且两窗口均追加 `--force-renderer-accessibility`（见下说明）以使本机 macOS 生产探针能观察到 Chromium 窗口（两窗口条件相同，归因对称）。
+  - 夹逼正对照（TextEdit + CotEditor SOP）：无痕窗口前 `osUnits 6 → 7`（真实记录 1 条，`os-episode:2026-12-29:7`）；无痕窗口后 `osUnits 8 → 9`（真实记录 1 条，`os-episode:2026-12-29:9`）。
+  - 无痕窗口（PID `49073`）：直接 AX 标题 `nbview-6c14bb.txt - Google Chrome for Testing（无痕）`；生产 `foreground-window` 探针在输入前返回 `{kind:'ok', pid:49073, appName:'Google Chrome for Testing', title:'…（无痕）'}`（标题命中 sanitizer `SENSITIVE_TITLE_RE` 的 `无痕`）；投递同类 SOP 输入后连续 9 次采样（`7,855 ms` … `47,866 ms`）：`osUnits` 恒 `7 → 7`，期间新增 `0` units，全库无任何含本 tag 的 unit（`unitsMentioningIncogTag=0`）。
+  - 普通非无痕对照窗口（PID `49189`）：直接 AX 标题 `nbview-6c14bb.txt - Google Chrome for Testing`（不命中敏感正则）；生产探针 `{kind:'ok', pid:49189, appName:'Google Chrome for Testing', title:'…'}`；同类 SOP 输入后 9 次采样（`7,833 ms` … `47,841 ms`）在 `37,839 ms` 时 `osUnits 7 → 8`：真实产出一条 `os-activity` unit `os-episode:2026-12-29:8`，`completedAt=1798524774488`，`osAppIds=["google-chrome-for-testing"]`，`intentSummary="os: google-chrome-for-testing(nbview-6c14bb.txt - Google Chrome for Testing)"`，`toolBackbone=["app:google-chrome-for-testing","os:click","os:typing-burst","os:shortcut:mod+3675","os:copy","os:click"]`，`clusterId=os-activity:bd211480c2f0c211`。
+  - 断言：`sandwichNonVacuousPositivePass=true`、`zeroPrivateWindowEventsBatchesUnits=true`、`normalNonPrivateChromiumAlsoRecordedZeroUnits=false`、`incognitoIsolatedSpecificFilterAttributionClean=true`、`fullSubitemPassCleanAttribution=true`、`partialConfounded=false`；两浏览器进程树均终止（`incognitoSurvivors=[]`、`normalChromiumSurvivors=[]`）；`dailyRunsUsed` 在 C.3 后与夹逼后均为 `1`（未触发额外模型调用）。负对照零结果由产品两层隐私过滤共同保证（worker sanitizer `SENSITIVE_TITLE_RE` 标题命中 + collector `isBlacklistedOsEvent` 第二层）；同时普通非无痕窗口同条件真实记录证明捕获链路有效（非空洞）。
+  - 前置探针观察：不加 `--force-renderer-accessibility` 时，生产 `foreground-window` 探针对 CFT 普通/无痕窗口均返回 `unavailable`（原始 `AXFocusedApplication` 错误 `-25212 = kAXErrorNoValue`，`cft-probe.json` / `cft-raw-ax.json`）；叠加该标志后两窗口均恢复 `kind:'ok'`（`cft-forceax-probe.json`）。该默认行为属**新发现的产品限制**（详见 §15.7），按任务边界未修复。
+- **C.5**：保持 `BLOCKED`（见 §15.5）。
+- **C.6 结果（`PASS`，聚焦复跑；真实 UI 点击 + 真实 HID `Cmd+Q`）**：
+  - 隔离：fresh `DSH_HOME=/tmp/t13c-verify-c6-home-svvqUF`、`userData=/tmp/t13c-verify-c6-extra-AEkDbv/user-data`，主进程 PID `51186`（CDP `58641`）。初始默认开启（磁盘无 `skill_discovery_enabled` 键、API `true`、`osObserverStatus.state=active`），OS worker PID `51206`（`lsof` 映射 `uiohook-napi.node` 83,616 B）。
+  - UI 导航（真实 DOM 点击）：`.side-footer > button.user-row` → `[role="menuitem"]` 文本 `设置⌘,` → 设置导航 `权限` → 复选框 `input[type="checkbox"][aria-label="自动发现可复用技能"]` `checked=true`。
+  - 关闭开关（`clickEval={clicked:true, wasChecked:true, checkedAfter:false}`）：点击 → `huaanwork-settings.json` 落盘 `skill_discovery_enabled:false`：**`2.678 ms`**；设置落盘 → 真实 OS worker PID `51206` 消失（1 ms 轮询 `kill(pid,0)` ESRCH）：**`4.673 ms`**；点击 → 真实 PID 消失：**`7.351 ms`**（≤150 ms 预算内，远早于 100 ms kill 定时器窗口 → `pidExitedBeforeKillTimerWindow=true`）；点击 → API `list.enabled=false && osObserverStatus.state='disabled'`：**`9.788 ms`**；3.2 s 轮询无 worker 重生；真实 UI 日志/产品日志无强制结束诊断（`forceKillDiagnosticInProductLogs=false`、`stopTimeoutDiagnosticInProductLogs=false`）→ **健康 worker 优雅 stop，无 SIGKILL**。`osObserverStatusAfter={platform:'darwin',state:'disabled'}`。
+  - 真实 HID `Cmd+Q`：发送前核验（多轮重试直到稳定）`screen.safeUnlocked=true`、`CGWindowList` 最前 layer-0 owner = `51186` = 主 PID、`NSWorkspace` 最前 `51186`、`unsafePromptWindows=[]`、`lsappinfo front = ASN:0x0-0x820820:`；`postCmdCombo('q')`（`CGEventCreateKeyboardEvent` + FlagsChanged Command + `CGEventPost(kCGHIDEventTap)`）后：主进程退出 **`118.586 ms`**（≤1,000 ms）、全部关联进程清零 **`118.586 ms`**、`leftoverPids=[]`。
+  - 退出后磁盘一致性：`huaanwork-settings.json` 可解析且 `skill_discovery_enabled=false`；`observations.json` 可解析；`userData/logs` 末尾含 **`dsh-plugin-desktop: Host supervisor final dispose complete`**。
+- 清理（C 主运行 finally）：`instanceCleanupInFinally` 终止关联 PID `[46872,46914,46894,46879,46877,46876,46875]`（`remaining=[]`）；本轮新建的 TextEdit `47046`、CotEditor `47059` 均 SIGTERM 后确认退出（`aliveAfterSigterm=false`），未触碰任何既有/用户进程；C.6 聚焦复跑实例已自行退出（`residual=[]`）。
+
+#### 15.4.2 D. 真实 `@agent` 根回合上卷（3 个不同根会话）
+
+- 隔离：`DSH_HOME=/tmp/t13c-verify-d-home-sQOF4O`、`userData=/tmp/t13c-verify-d-extra-vMxmwh/user-data`、合成工作区 `/tmp/t13c-verify-d-extra-vMxmwh/workspace`（自建 `README.md` 与 `samples/sample-a..c.md` 虚构读书会样本）；主进程 PID `52665`（CDP `58662`）；回环 agent catalog `127.0.0.1:58661`（本机临时 HTTP server，单一合成只读代理 `legacy-reviewer`，权限 `read`/`glob`/`grep`，enabled，`/huaanwork/agent/invocable` 实测返回该条）。初始默认开启、`allow_network=true`、模型 `deepseek-flash`（真实 DeepSeek）。
+- 3 个根会话（`POST /huaanwork/session/send`，`at:{name:'legacy-reviewer', clientMessageId}`，`cwd=workspaceDir`，`sessionWritableRootMatchesWorkspace=true`，HTTP 200）：
+  - **R1** `huaanwork-ceec07af2fabe1a7-921175e8`（`clientMessageId=327df55b-42f1-4113-ba88-944e52743bb8`）：根日志 `turn/start turn=1 @1798524971769` → **`turn/end turn=1 completed @1798524973824`**（此时子运行 registry 采样 `1798524973563` 仍为 `phase=generating`（非终态）→ collector 延后不结算）；子会话 `7176b3f8-64a8-447b-a235-927d39156036` 真实调用 `glob` + `read`×4，**child `turn/end completed @1798524975702`**（registry `completed`，`endedAt=1798524975723`、`stopReason=completed`）；`agent/inbox/spliced @1798524975721` 回投 → **根续接 `turn/start turn=2 @1798524975721`、`turn/end turn=2 completed @1798524976676`**（此时 registry 已终端）→ collector 结算 **唯一 unit**：`turnAnchorId=327df55b-42f1-4113-ba88-944e52743bb8`（= 原 `clientMessageId`），`completedAt=1798524976676`，`intentSummary` 为完整原 prompt（含 `T13C-AGENT-ROLLUP-SYNTH`），`toolBackbone=["child:search","child:read:.md"]`，`hasChildSessions=true`，`contributingChildSessionIds=["7176b3f8-64a8-447b-a235-927d39156036"]`，`fileExtensions=[".md"]`，`explicitRefs=["@legacy-reviewer"]`，`hasStructuredConstraints=true`，`clusterId=main-session:5ec6e8fd19dd0795`。
+  - **R3** `huaanwork-ceec07af2fabe1a7-7766f3ef`（`clientMessageId=0c7dc77b-6c6e-4ed6-a4da-5e15ff56418c`）：`turn/start 1 @1798525227912` → `turn/end 1 completed @1798525229669`（registry 采样 `1798525229392` 为 `generating` 非终态 → 延后）；子会话 `085f82d3-e209-4f6b-bbb0-8fdc053a974e` `glob`+`read`×4，child `turn/end completed @1798525232578`（registry completed `endedAt=1798525232602`）；`inbox/spliced @1798525232599` → **根续接 `turn/start 2 @1798525232599`、`turn/end 2 completed @1798525233424`**（registry 已终端）→ 唯一 unit：`turnAnchorId=0c7dc77b-6c6e-4ed6-a4da-5e15ff56418c`，`completedAt=1798525233424`，完整 prompt + `["child:search","child:read:.md"]` + `contributingChildSessionIds=["085f82d3-e209-4f6b-bbb0-8fdc053a974e"]`，同一 cluster `main-session:5ec6e8fd19dd0795`。
+  - **R2** `huaanwork-ceec07af2fabe1a7-4e0338d4`（`clientMessageId=e6397dd3-c3b3-4e14-98f6-cfcb6ad65302`）：`turn/start 1 @1798524982123`；子会话 `13ce6902-8ce3-4848-98c5-3619c2962ecc` `glob`+`read`×4，**child `turn/end completed @1798524986702`**（registry completed `endedAt=1798524986716`）；子结果经 `agent/inbox/spliced target=next-step @1798524986716` 在**同一根 turn 内**回投（根模型在该回合内还自行调用了 glob/read/read 兜底），**根 `turn/end 1 completed @1798524990861`**（此时 registry 已终端）→ 唯一 unit：`turnAnchorId=e6397dd3-c3b3-4e14-98f6-cfcb6ad65302`，`completedAt=1798524990861`，完整 prompt（含 marker）+ `["child:search","child:read:.md"]` + `contributingChildSessionIds=["13ce6902-8ce3-4848-98c5-3619c2962ecc"]`，同一 cluster。R2 的根续接发生在同 turn 的 `next-step`（非独立 turn 2）；按「自有完整根回合结算」仍只产出 1 条 unit。驱动脚本 `waitFor` 原预期所有根均有 2 个 `turn/end`，对 R2 等待 240 s 超时后继续解码并按同一口径纳入（未导致重复/缺失 unit）。
+- 磁盘 `observations.json`（SHA-256 `b64e0acd342cb1a3987174df530ba2070bfbe838143137c683156b06a8e78b72`，mode 600）：`totalUnits=3`、`mainSessionUnitsTotal=3`、`unitsForThe3RootsCount=3`（**恰 3 条，不是 6**）；`clusterCounts={"main-session:5ec6e8fd19dd0795":3}`；`allInOneCluster=true`；`allChildSessionIdsAppearingAsUnitSessionId=[]`（0 个子会话 ID 被当作根 unit）；`contributingChildIdsFromUnits` 恰为 3 个子会话 ID。
+- 真实后台判定与模型结果：第 3 条 unit 落盘后，真实 `skill-discovery` 单槽自动触发（槽日志快照 2 次，最后 19 事件）：`skill_discovery_get_cluster` 调用 `@1798525233902`、结果 `@1798525233911` 的 `<untrusted_observation>` 实测含 `clusterId="main-session:5ec6e8fd19dd0795"`, `sourceKind="main-session"`, **`triggerKind="cross-session"`, `hitCount=3`, `sessionCount=3`, `windowDays=14`**，`samples` 恰为上述 3 条合并 units（每条 `hasChildSessions=true`、`contributingChildSessionIds` 单个、`toolBackbone=["child:search","child:read:.md"]`、完整 root prompt）。以产品只读导出 `isClusterEligible` 复核：`onlyThreeMergedRootUnits='cross-session'`、`targetClusterAllMembers='cross-session'`。真实 `deepseek-flash` 随后**诚实 `skip`**：`state.json` 落盘 `dailyRunsUsed=1`、`cooldowns={"main-session:5ec6e8fd19dd0795":1799130037088}`（≈+604,800,000 ms = 7 天 `MODEL_SKIP_COOLDOWN_MS`），`pendingItemsFinal=[]`（0 候选；未预置建议、未改时间/内部状态）。`dailyRunsUsedFinal=1 ≤ 2`、pending 0 → 配额未刷爆。
+- D 断言（`d-agent-rollup-facts.json` `verdicts`，全部 `true`）：`exactly3MainSessionUnitsFor3Roots`、`unitsAnchorMatchesOriginalClientMessageIdAndPromptPreserved`、`childBackboneCompleteAndChildIdsLinked`、`allInOneCluster`、`clusterJudgmentEvidenceFound`、`clusterJudgmentCrossSessionHit3Session3Found`、`candidateIfProposedDerivedOnlyFromMergedCluster`（本轮无候选，按无偏离判定）、`quotaBoundedNoFlood`、`zeroUnitsAttributedToChildSessionIds`、`productIsClusterEligibleCrossSessionOnThreeMergedUnits`。清理：主进程 `52665` 及其子进程被终止（`remaining=[]`），catalog server 关闭，`residualAssociatedProcessesAfterCleanup=[]`。
+- 专家团：本轮未另做专家团真机类别（brief 允许：`@agent` 已覆盖原失败根回合路径，不冒称专家团真机另行通过）；`verify:expert-team` exit 0（§15.2）与 `expert-team-composition.spec.ts`（5 tests，含在全量 6676 中）仅为 headless 覆盖，不计作真机专家团通过。
+
+#### 15.4.3 Task 13A 原生 `utilityProcess` smoke 引用说明
+
+- 本轮未以 Task 13A 的 raw hook smoke 代替产品验收；C.1–C.6 全部走 Task 13A/13B 修复后的真实产品进程。C.1 的正向轨迹（真实产品 Host collector → `observations.json` 的 `os-activity` 单位）即为 OS-A/OS-B 修复在真实产品链路内的复验证据。
+
+### 15.5 C.5 真实密码管理器负对照（保持 `BLOCKED`）
+
+- 本机存在 `/Applications/1Password 7.app`，但全程未启动、未触碰任何真实密码管理器/Keychain/真实浏览器用户 profile；未提供专用合成保险库环境。真实密码管理器负对照保持 **`BLOCKED`**（不伪称 PASS、不以测试替身冒充）。
+
+### 15.6 E. 合规状态（保持 `OPEN`，零手改 notices）
+
+- `uiohook-napi@1.5.5` npm manifest 仍写 `MIT`；`THIRD_PARTY_NOTICES.md` 仍由生成器输出并在 `:687` 将 `uiohook-napi` 列为 `MIT`（未手改，SHA-256 `5b61ee6e1d8137ef9bf3a98143a63280faee9274f8a188e348a4fb7b67de8e96` 打包前后一致）。
+- 静态链接 `libuiohook`（`LGPL-3.0-or-later`）现已包含本仓库 **2026-12-29 修改**；对应 Yarn patch 为根 `package.json` `resolutions` 中 `uiohook-napi@npm:1.5.5` / `uiohook-napi@npm:^1.5.5` → `patch:uiohook-napi@npm%3A1.5.5#./patches/uiohook-napi@1.5.5.patch`；修改说明（`HuaAnWork MODIFICATION NOTICE (2026-12-29)`）已写进 patched C 源并随包（`.app` 内 `libuiohook/src/darwin/input_hook.c`）。
+- 随包缺口（§15.3 物理实测）：`binding.gyp` 与 Yarn patch 文件不随 `.app`；无完整 LGPL/GPL 文本、无显著归属说明、无重链接/构建说明；`THIRD_PARTY_NOTICES.md` 不在 macOS `.app`。**`verify:licenses` 绿灯不等价于 LGPL 义务已满足**；本项为 `OPEN` 发版合规阻断，须 owner/法务裁决后改生成器与打包配置并用 `verify:notices` 重生成，严禁手改。
+
+### 15.7 未决项、新观察与清理
+
+- **未执行 / 保持 `BLOCKED`**：Windows 实机门禁（首次披露、确认后钩子、UIPI 跳过、Windows 安装包）；macOS 签名+公证干净系统 TCC（签名 entitlements 实嵌、干净系统授权列表、`NSInputMonitoringUsageDescription` 最终裁决、TCC 身份稳定性）；真实密码管理器负对照（C.5）。
+- **发版合规 `OPEN`**：静态 `libuiohook`（LGPL-3.0-or-later，含 2026-12-29 修改）的归属/许可证全文/源码与重链接义务；`sharp-libvips` 许可证文件缺失；macOS `.app` 无 `THIRD_PARTY_NOTICES.md`。
+- **本轮新观察（非阻断 C.4 判定，但请 owner 裁决；未修产品代码）**：
+  1. **macOS 生产 `foreground-window` 探针对默认 Chromium 窗口返回 `unavailable`**：不加 `--force-renderer-accessibility` 时，对 Chrome for Testing 普通/无痕窗口，`systemWide AXFocusedApplication` 返回 `kAXErrorNoValue (-25212)`，OS worker 会在脱敏前静默丢弃全部事件——即真实用户默认 Chrome 窗口在 macOS 上不会被 OS 观察采集。本轮 C.4 叠加浏览器标志后使两窗口都可被产品探针读取并完成干净归因（见 §15.4.1）。是否在探针中兼容 `-25212`/Chromium bundle，请 owner 裁决；本轮按任务边界未改产品代码。
+  2. **C.3 模型 `skip` reason 文本未捕获**（§15.4.1）：真实模型诚实 skip 已由配额/7 天冷却/日志证实，但具体 reason 文本随槽会话日志被 runner 清理；如需完整 reason，应在下一轮验收把槽日志 watcher 提前到阈值轮开始前（不属于本轮可重试改状态的范围）。
+  3. **R2 根续接形态**：真实模型在 R2 中对 `@legacy-reviewer` 派发后没有等待子结果，先自行调用了 glob/read/read，并在同一 turn 内接收子结果后完成；其 unit 仍唯一且归并正确，但与 R1/R3 的两段 turn 形态不同（见 §15.4.2）。
+  4. **既有全量测试并行偶发**：A4a `skill-discovery-collector.spec.ts:1534` 的 `changedMock` 断言在并行全量下偶发失败，隔离 57/57 与全量重跑 6676/6676 通过（见 §15.2）；未改测试/产品代码，建议后续排除该测试时序竞态。
+- **清理与副作用（全量披露）**：
+  - 本轮创建的全部隔离临时目录已 `rm -rf` 并逐个核对 `stillExists:false`（回执 `/tmp/t13c-verify-evidence/cleanup-receipt.json`）：`/tmp/t13c-verify-c-home-oX8iuY`、`/tmp/t13c-verify-c-extra-2hQgf1`、`/tmp/t13c-verify-c6-home-svvqUF`、`/tmp/t13c-verify-c6-extra-AEkDbv`、`/tmp/t13c-verify-cft-incog-ud-2X91fp`、`/tmp/t13c-verify-cft-norm-ud-TVMgTE`、`/tmp/t13c-verify-d-home-sQOF4O`、`/tmp/t13c-verify-d-extra-vMxmwh`、`/tmp/t13c-verify-doc-zs9Mzn`、`/tmp/t13c-verify-html-HHW3AJ`（另测试探针产生的 `/tmp/t13c-verify-cfttest-*`、`/tmp/t13c-verify-cftraw-*`、`/tmp/t13c-verify-editortest-*`、`/tmp/t13c-verify-html-*` 由脚本 `finally` 删除且复查无残留；DMG 临时挂载点 `/tmp/t13c-verify-dmgmp.*` 与官方 `dsh-desktop-dmg-smoke-*` 均已卸载删除）。
+  - 进程核查：无任何本轮 Electron、uiohook/OS worker、TextEdit、CotEditor、Chrome for Testing 残留（`daily-after-check.json` 各列表为空）；C 主运行自建的 2 个编辑器单窗口实例已精确 SIGTERM 退出；未用 `pkill TextEdit`/全局 `pkill Electron`；`/Applications/HuaAnWork.app` 从未启动（`installedHuaAnWorkApp=[]`；`pgrep` 恒 0）。
+  - 日常未触碰铁证（`daily-baseline-mtimes.json` 与 `daily-after-check.json` 比对全部 `unchanged:true`）：`~/.huaanwork`（`2026-12-27T02:03:42.983Z`）、`~/.huaanwork/profiles/desktop/huaanwork-settings.json`（`2026-12-25T13:01:24.164Z`）、`~/Library/Application Support/HuaAnWork`（`2026-12-27T03:13:59.076Z`）、`/Applications/HuaAnWork.app`（`2026-12-24T14:17:27.045Z`）均与运行前一致；日常不存在 `skill-discovery/`、`skill-suggestions/`。
+  - 保留的非敏感证据/日志（不提交）：`/tmp/t13c-verify-evidence/`（facts JSON、inspection、secret-scan、目录树快照、清理回执）、`/tmp/t13c-verify-logs/`（driver/Electron/CFT 日志）、`/tmp/t13c-logs/`（Section A/B 门禁与打包日志）；`/tmp/t13c-verify-driver/` 驱动脚本。**密钥扫描**（`secret-scan.mjs`：内存精确匹配生产 `api_key` + `sk-…`/`Bearer <long>` 正则，扫描证据/日志目录与最终 `acceptance.md`，`2026-12-29T06:25:28.627Z` 复扫 67 文件 / 1,627,423 B）：`VERDICT=CLEAN`（0 精确命中、0 `sk-` 令牌模式命中、0 Bearer 长令牌命中；扫描结果回执 `/tmp/t13c-verify-evidence/secret-scan.json`）；全程无真实个人/生产内容写入证据。
+  - 未删除、未引用：prior dispatch 遗留的 `/tmp/skill-discovery-t13c-*`、`/tmp/t13c-*`（非本轮创建，本轮证据全部来自新的 `/tmp/t13c-verify-*` 运行）；Task 13/13A 既有 `/tmp/skill-discovery-t13-*`、`/tmp/t13a-os-smoke` 保留。
+  - 构建副产物：`dsh-plugin-huaanwork/dist/`（`mac-arm64/HuaAnWork.app`、`mac-smoke/HuaAnWork-1.0.7-universal.dmg` + `mac-universal/HuaAnWork.app`，gitignored，~3.8 GB）保留供复核；`dsh-plugin-huaanwork/lib/` 由打包/门禁重建（gitignored）；`git status` 仅 `acceptance.md` 修改。
