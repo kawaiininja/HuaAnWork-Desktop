@@ -447,3 +447,58 @@ test('expansion unlock is scoped to suggestionId so swapping candidates re-locks
   expect(screen.getByText(/乙方案第 16 行/)).toBeTruthy()
   expect((screen.getByRole('button', { name: '确认保存至本地' }) as HTMLButtonElement).disabled).toBe(false)
 })
+
+// B8：摘要步骤文本可重复，纯文本 key 会触发 React 重复 key 警告并复用错行。
+test('duplicate summary step texts render every row without a React duplicate-key warning', () => {
+  const errors: unknown[][] = []
+  const spy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+    errors.push(args)
+  })
+  try {
+    const { container } = render(
+      <SkillSuggestionCard
+        {...makeProps({
+          item: { ...withBody(item, numberedBody(3)), summarySteps: ['整理数据', '整理数据', '整理数据'] },
+        })}
+      />,
+    )
+    const rows = Array.from(container.querySelectorAll('.skill-suggestion-summary li'))
+    expect(rows).toHaveLength(3)
+    for (const row of rows) expect(row.textContent).toBe('整理数据')
+    expect(errors.filter((args) => String(args[0]).includes('same key'))).toEqual([])
+  } finally {
+    spy.mockRestore()
+  }
+})
+
+// B8：末尾单个换行是排版收尾，不是额外一行（原实现把 12 行正文误判成 13 行强制展开）。
+test('a single trailing newline does not inflate the line count at the 12-line boundary', () => {
+  for (const eol of ['\n', '\r\n']) {
+    const body = numberedBody(12).replace(/\n/g, eol) + eol
+    const onAccept = vi.fn()
+    const { container } = render(<SkillSuggestionCard {...makeProps({ item: withBody(item, body), onAccept })} />)
+    expect(screen.queryByRole('button', { name: /展开完整技能正文/ })).toBeNull()
+    const confirm = screen.getByRole('button', { name: '确认保存至本地' }) as HTMLButtonElement
+    expect(confirm.disabled).toBe(false)
+    fireEvent.click(confirm)
+    expect(onAccept).toHaveBeenCalledTimes(1)
+    expect(container.querySelector('pre')?.textContent).toContain('步骤 12')
+    cleanup()
+  }
+})
+
+test('13 content lines with a trailing newline still gate confirm and report exactly 13 lines', () => {
+  const { container } = render(
+    <SkillSuggestionCard {...makeProps({ item: withBody(item, numberedBody(13) + '\n') })} />,
+  )
+  expect(screen.getByRole('button', { name: '展开完整技能正文（共 13 行）' })).toBeTruthy()
+  expect((screen.getByRole('button', { name: '确认保存至本地' }) as HTMLButtonElement).disabled).toBe(true)
+  expect(container.querySelector('pre')?.textContent?.split('\n')).toHaveLength(8)
+})
+
+// 负向：只去掉一个尾部空行；真正的空行（连续两个换行）仍是内容行，不得被吞掉。
+test('only one trailing empty line is dropped: a real blank last line still counts', () => {
+  render(<SkillSuggestionCard {...makeProps({ item: withBody(item, numberedBody(12) + '\n\n') })} />)
+  expect(screen.getByRole('button', { name: '展开完整技能正文（共 13 行）' })).toBeTruthy()
+  expect((screen.getByRole('button', { name: '确认保存至本地' }) as HTMLButtonElement).disabled).toBe(true)
+})

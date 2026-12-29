@@ -39,7 +39,10 @@ export function SkillSuggestionCard({
   onSuppress,
   onOpenSettings,
 }: SkillSuggestionCardProps) {
-  const lines = item.proposal.body.split(/\r?\n/)
+  // 末尾单个换行是排版收尾而非额外一行：不去掉尾部空串会把 12 行正文误判成 13 行而强制展开。
+  const rawLines = item.proposal.body.split(/\r?\n/)
+  const lines =
+    rawLines.length > 1 && rawLines[rawLines.length - 1] === '' ? rawLines.slice(0, -1) : rawLines
   const needsExpand = lines.length > PREVIEW_THRESHOLD_LINES
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const expanded = !needsExpand || expandedId === item.suggestionId
@@ -84,8 +87,9 @@ export function SkillSuggestionCard({
       <div className="skill-suggestion-summary">
         <span className="hint">摘要</span>
         <ul>
-          {item.summarySteps.map((step) => (
-            <li key={step}>{step}</li>
+          {item.summarySteps.map((step, index) => (
+            // 摘要步骤文本可能重复，纯文本 key 会冲突并让 React 复用错行。
+            <li key={`${index}-${step}`}>{step}</li>
           ))}
         </ul>
       </div>

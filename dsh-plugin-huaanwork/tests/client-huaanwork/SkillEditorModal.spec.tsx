@@ -885,3 +885,63 @@ test('Tab and Shift+Tab stay trapped inside the dialog and wrap at layer edges',
   expect(document.activeElement).toBe(last)
   expect(dialog.contains(document.activeElement)).toBe(true)
 })
+
+// B7：同一字段多条 fieldErrors 必须全部可见（原实现按字段覆盖，只剩最后一条）。
+test('multiple fieldErrors on the same field are joined with 「；」 instead of overwriting', async () => {
+  const rpc = mockRpc(() => ({
+    ok: false,
+    fieldErrors: [
+      { field: 'name', message: '名称必须为 kebab-case' },
+      { field: 'name', message: '服务端重名冲突' },
+      { field: 'content', message: '正文包含禁用结构' },
+      { field: 'content', message: '正文超过 64 KiB' },
+    ],
+  }))
+  const onAccepted = vi.fn(async () => undefined)
+  render(
+    <SkillEditorModal
+      mode="accept-suggestion"
+      suggestionId={SUGGESTION_ID}
+      initialValues={SUGGESTION_VALUES}
+      takenNames={[]}
+      rpc={rpc}
+      onClose={vi.fn()}
+      onAccepted={onAccepted}
+    />,
+  )
+
+  fireEvent.click(screen.getByRole('button', { name: '保存至本地' }))
+  await flush()
+
+  expect(screen.getByText('名称必须为 kebab-case；服务端重名冲突')).toBeTruthy()
+  expect(screen.getByText('正文包含禁用结构；正文超过 64 KiB')).toBeTruthy()
+  expect(onAccepted).not.toHaveBeenCalled()
+})
+
+// 负向：单条错误不得被拼接逻辑加上多余分隔符，未知字段仍走表单级错误条。
+test('single fieldError per field keeps its exact message and unknown fields still reach the form banner', async () => {
+  const rpc = mockRpc(() => ({
+    ok: false,
+    fieldErrors: [
+      { field: 'name', message: '服务端重名冲突' },
+      { field: 'summarySteps', message: '服务端摘要结构提示' },
+    ],
+  }))
+  render(
+    <SkillEditorModal
+      mode="accept-suggestion"
+      suggestionId={SUGGESTION_ID}
+      initialValues={SUGGESTION_VALUES}
+      takenNames={[]}
+      rpc={rpc}
+      onClose={vi.fn()}
+      onAccepted={vi.fn(async () => undefined)}
+    />,
+  )
+
+  fireEvent.click(screen.getByRole('button', { name: '保存至本地' }))
+  await flush()
+
+  expect(screen.getByText('服务端重名冲突')).toBeTruthy()
+  expect(document.querySelector('.banner.error')?.textContent?.trim()).toBe('服务端摘要结构提示')
+})

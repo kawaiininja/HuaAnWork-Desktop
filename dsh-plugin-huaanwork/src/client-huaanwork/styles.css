@@ -1851,6 +1851,14 @@ button {
   cursor: pointer;
 }
 
+/* 建议卡/编辑弹窗用真 disabled 属性，但这两个类不在 .btn:disabled 覆盖范围内：
+   与既有禁用口径（.btn:disabled / .skill-card-actions button:disabled）保持一致。 */
+.btn-dark:disabled,
+.filter-tab:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 /* 质检页(原智能体页配置栏)的逐字段错误文案 */
 
 .agents-field-error {
@@ -6189,6 +6197,7 @@ button {
   font-size: 15px;
   font-weight: 600;
   color: var(--text);
+  overflow-wrap: anywhere;
 }
 
 .skill-suggestion-header p {
@@ -6217,6 +6226,7 @@ button {
 .skill-suggestion-summary {
   font-size: 12.5px;
   color: var(--text);
+  overflow-wrap: anywhere;
 }
 
 .skill-suggestion-summary ul {
@@ -6228,6 +6238,7 @@ button {
 .skill-suggestion-evidence {
   font-size: 12px;
   color: var(--text-muted);
+  overflow-wrap: anywhere;
 }
 
 .skill-suggestion-body pre {
@@ -6270,6 +6281,11 @@ button {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   padding: 12px 14px;
+}
+
+/* 停靠成功卡已换成中性面板，标题必须一起离开确认卡的审批琥珀，改用成功语义色。 */
+.skill-suggestion-success-dock .skill-success-card .ttl {
+  color: var(--success);
 }
 
 .skill-discovery-persistent-bar,

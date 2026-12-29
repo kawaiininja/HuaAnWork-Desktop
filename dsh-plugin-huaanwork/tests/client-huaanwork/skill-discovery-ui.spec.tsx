@@ -1398,3 +1398,469 @@ describe("styles.css 自动技能发现中性视觉契约", () => {
     expect(stylesCss).toMatch(/\.shell\.collapsed \.nav-it \.sidecar-badge\s*\{/);
   });
 });
+
+// ══════════════════════════════════════════════════════════════════════════
+// 4. 校准修复波 B.UI（B1–B8）：禁用态视觉、披露折叠持久化、平台闸门、
+//    草稿生命周期刷新、无守卫 RPC 竞态、乐观覆盖让位与 UI 细节
+// ══════════════════════════════════════════════════════════════════════════
+
+function navButtonByTitle(scope: ParentNode, title: string): HTMLButtonElement {
+  const button = scope.querySelector<HTMLButtonElement>(`button[title="${title}"]`);
+  if (!button) throw new Error(`sidebar button title="${title}" missing`);
+  return button;
+}
+
+function statusBar(scope: ParentNode): HTMLElement {
+  const bar = scope.querySelector<HTMLElement>('[aria-label="自动技能发现状态"]');
+  if (!bar) throw new Error("persistent status bar missing");
+  return bar;
+}
+
+function disclosureCard(scope: ParentNode): HTMLElement | null {
+  return scope.querySelector<HTMLElement>('section[aria-label="系统级操作模式监测说明"]');
+}
+
+/** 提前卸载当前挂载（模拟应用重启/分区切换），afterEach 的清理对空数组幂等。 */
+async function unmountAll(): Promise<void> {
+  for (const entry of mounted.splice(0).reverse()) {
+    await act(async () => {
+      entry.root.unmount();
+    });
+    entry.container.remove();
+  }
+}
+
+function authoritative(overrides: Partial<SkillSuggestionListResult> = {}): SkillSuggestionListResult {
+  return { ...structuredClone(backend.suggestions), ...overrides };
+}
+
+function agentConfirmCard(): Record<string, unknown> {
+  return {
+    mode: "create",
+    displayName: "报表助手",
+    slug: "report-helper",
+    description: "汇总报表",
+    personaSummary: "严谨的报表助手",
+    skillSummary: "无附加技能",
+    tools: "none",
+    toolLabel: "无外部工具",
+    warning: "新建智能体默认关闭",
+    consentHint: "确认后才写入本地",
+  };
+}
+
+describe("B1 真 disabled 按钮的禁用态视觉", () => {
+  it("断连时建议卡的 .btn-dark / .filter-tab 与既有 .btn:disabled 同口径置灰", async () => {
+    const { container } = await renderElement(
+      <SkillsView initialTab="mine" suggestions={authoritative({ items: [makeSuggestion()] })} suggestionsUnavailable />,
+    );
+    await flush(4);
+
+    const confirm = buttonWithText(container, "确认保存至本地");
+    const dismiss = buttonWithText(container, "暂不保存");
+    expect(confirm.classList.contains("btn-dark")).toBe(true);
+    expect(dismiss.classList.contains("filter-tab")).toBe(true);
+    for (const button of [confirm, dismiss]) {
+      expect(button.disabled).toBe(true);
+      expect(getComputedStyle(button).opacity).toBe("0.5");
+      expect(getComputedStyle(button).cursor).toBe("default");
+    }
+  });
+
+  it("可用态不得被置灰：禁用规则只限 :disabled，常态仍是手型可点", async () => {
+    const { container } = await renderElement(
+      <SkillsView initialTab="mine" suggestions={authoritative({ items: [makeSuggestion()] })} />,
+    );
+    await flush(4);
+
+    for (const button of [buttonWithText(container, "确认保存至本地"), buttonWithText(container, "暂不保存")]) {
+      expect(button.disabled).toBe(false);
+      expect(getComputedStyle(button).cursor).toBe("pointer");
+      expect(getComputedStyle(button).opacity).not.toBe("0.5");
+    }
+  });
+});
+
+describe("B2 披露折叠态跨技能页卸载保持 + 断连/空队列禁用", () => {
+  it("「暂不开启」后切走再切回技能页不重弹披露卡，且披露门未被自动确认", async () => {
+    backend.suggestions.osObserverStatus = { platform: "win32", state: "disclosure-required" };
+    const view = await mountApp();
+    await click(sidebarSkillsButton(view));
+    await click(skillsFilterTab(view, "我的技能"));
+    expect(disclosureCard(view)).not.toBeNull();
+
+    const settingsWritesBefore = methodCalls("settings.set").length;
+    await clickExactText(disclosureCard(view)!, "暂不开启");
+    expect(disclosureCard(view)).toBeNull();
+    expect(methodCalls("skillSuggestion.ackOsDisclosure")).toHaveLength(0);
+
+    // 技能页是条件渲染：切到自动化页会真正卸载 SkillsView，再切回必须保持折叠。
+    await click(navButtonByTitle(view, "自动化"));
+    expect(view.querySelector('[aria-label="自动技能发现状态"]')).toBeNull();
+    await click(sidebarSkillsButton(view));
+    await click(skillsFilterTab(view, "我的技能"));
+
+    expect(disclosureCard(view)).toBeNull();
+    expect(buttonWithText(statusBar(view), "开启系统级监测").disabled).toBe(false);
+    // 折叠只是 UI 偏好：绝不代替用户确认披露，也不写设置。
+    expect(methodCalls("skillSuggestion.ackOsDisclosure")).toHaveLength(0);
+    expect(methodCalls("settings.set")).toHaveLength(settingsWritesBefore);
+    expect(statusBar(view).getAttribute("data-os-state")).toBe("disclosure-required");
+  });
+
+  it("折叠偏好只活在本次 App 生命周期：新实例仍按宿主 disclosure-required 重新征询", async () => {
+    backend.suggestions.osObserverStatus = { platform: "win32", state: "disclosure-required" };
+    const first = await mountApp();
+    await click(sidebarSkillsButton(first));
+    await click(skillsFilterTab(first, "我的技能"));
+    await clickExactText(disclosureCard(first)!, "暂不开启");
+    expect(disclosureCard(first)).toBeNull();
+
+    await unmountAll();
+    const second = await mountApp();
+    await click(sidebarSkillsButton(second));
+    await click(skillsFilterTab(second, "我的技能"));
+    expect(disclosureCard(second)).not.toBeNull();
+    expect(methodCalls("skillSuggestion.ackOsDisclosure")).toHaveLength(0);
+  });
+
+  it("断连时「一键清空」与「重置过滤状态」禁用且零 RPC、零确认框", async () => {
+    const { container } = await renderElement(
+      <SkillsView
+        initialTab="mine"
+        suggestions={authoritative({ items: [makeSuggestion()], stateCorrupt: "state.json 解析失败" })}
+        suggestionsUnavailable
+      />,
+    );
+    await flush(4);
+
+    const clear = buttonWithText(container, "一键清空");
+    const reset = buttonWithText(container, "重置过滤状态");
+    expect(clear.disabled).toBe(true);
+    expect(reset.disabled).toBe(true);
+    await click(clear);
+    await click(reset);
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+    expect(methodCalls("skillSuggestion.clearPending")).toHaveLength(0);
+    expect(methodCalls("skillSuggestion.resetFilters")).toHaveLength(0);
+  });
+
+  it("0 条待确认时「一键清空」禁用且不开「全部 0 条」确认框；有候选时恢复可用", async () => {
+    const { container, rerender } = await renderElement(
+      <SkillsView initialTab="mine" suggestions={authoritative({ items: [] })} />,
+    );
+    await flush(4);
+
+    const clear = buttonWithText(container, "一键清空");
+    expect(clear.disabled).toBe(true);
+    await click(clear);
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+    expect(methodCalls("skillSuggestion.clearPending")).toHaveLength(0);
+
+    await rerender(<SkillsView initialTab="mine" suggestions={authoritative({ items: [makeSuggestion()] })} />);
+    expect(buttonWithText(container, "一键清空").disabled).toBe(false);
+    await click(buttonWithText(container, "一键清空"));
+    expect(getByRole(container, "dialog").textContent).toContain("全部 1 条");
+  });
+});
+
+describe("B3 UIPI/UAC 文案的平台闸门", () => {
+  it("SkillsView：darwin-active 不显示 Windows 专属 UIPI 文案，win32-active 仍显示", async () => {
+    for (const [platform, expected] of [["darwin", false], ["win32", true]] as const) {
+      const { container } = await renderElement(
+        <SkillsView initialTab="mine" suggestions={authoritative({ osObserverStatus: { platform, state: "active" } })} />,
+      );
+      await flush(3);
+      expect(statusBar(container).textContent!.includes("UIPI")).toBe(expected);
+      await unmountAll();
+    }
+  });
+
+  it("Settings：darwin 下即便 active/已确认披露也不显示 UIPI/UAC 文案", async () => {
+    for (const state of ["active", "degraded"] as const) {
+      backend.settings.os_observer_disclosure_acked = true;
+      backend.suggestions.osObserverStatus = { platform: "darwin", state };
+      const view = await mountSettingsAt("permissions");
+      const box = view.querySelector<HTMLElement>(".skill-discovery-os-box");
+      expect(box).not.toBeNull();
+      expect(box!.textContent).not.toContain("UIPI");
+      expect(box!.textContent).not.toContain("UAC");
+      expect(confirmedAckUipiNote(view)).toBeUndefined();
+      await unmountAll();
+    }
+  });
+});
+
+describe("B4 草稿生命周期同步 activeDraftSessionIds", () => {
+  it("skill/confirm 起点与 skill/success、skill/notice 终态都刷新候选", async () => {
+    backend.suggestions.items = [makeSuggestion()];
+    const view = await mountApp();
+    expect(view.querySelector(".skill-suggestion-dock")).not.toBeNull();
+
+    backend.suggestions.activeDraftSessionIds = [MAIN_SESSION];
+    const before = methodCalls("skillSuggestion.list").length;
+    await emitWs({
+      event: "skill/confirm",
+      sessionId: MAIN_SESSION,
+      card: { name: "draft-skill", description: "草稿", contentPreview: "1. 步骤" },
+    });
+    expect(methodCalls("skillSuggestion.list").length).toBeGreaterThan(before);
+    expect(view.querySelector(".skill-suggestion-dock")).toBeNull();
+
+    backend.suggestions.activeDraftSessionIds = [];
+    await emitWs({ event: "skill/success", sessionId: MAIN_SESSION, draftId: "draft-1", name: "draft-skill", text: "已创建" });
+    expect(view.querySelector(".skill-suggestion-dock")).not.toBeNull();
+
+    backend.suggestions.activeDraftSessionIds = [MAIN_SESSION];
+    await emitWs({ event: "skill/notice", sessionId: MAIN_SESSION, text: "已取消创建", terminal: "cancelled" });
+    expect(view.querySelector(".skill-suggestion-dock")).toBeNull();
+  });
+
+  it("agent/confirm、agent/notice 与 agent/changed 同样刷新候选", async () => {
+    backend.suggestions.items = [makeSuggestion()];
+    const view = await mountApp();
+    expect(view.querySelector(".skill-suggestion-dock")).not.toBeNull();
+
+    backend.suggestions.activeDraftSessionIds = [MAIN_SESSION];
+    await emitWs({ event: "agent/confirm", sessionId: MAIN_SESSION, card: agentConfirmCard() });
+    expect(view.querySelector(".skill-suggestion-dock")).toBeNull();
+
+    backend.suggestions.activeDraftSessionIds = [];
+    await emitWs({ event: "agent/notice", sessionId: MAIN_SESSION, text: "已写入智能体 @report-helper。" });
+    expect(view.querySelector(".skill-suggestion-dock")).not.toBeNull();
+
+    backend.suggestions.activeDraftSessionIds = [MAIN_SESSION];
+    await emitWs({ event: "agent/changed", slug: "report-helper" });
+    expect(view.querySelector(".skill-suggestion-dock")).toBeNull();
+  });
+});
+
+describe("B5 两处真实无守卫 RPC 的单调序号与卸载取消", () => {
+  it("SkillsView 降级拉取：切页签后过期应答不覆盖更新的一次", async () => {
+    const pending: Array<(value: unknown) => void> = [];
+    backend.listResponse = () => new Promise((resolve) => { pending.push(resolve); });
+    const { container } = await renderElement(<SkillsView initialTab="mine" />);
+    await flush(3);
+    expect(pending).toHaveLength(1);
+
+    await click(skillsFilterTab(container, "技能中心"));
+    await click(skillsFilterTab(container, "我的技能"));
+    await flush(3);
+    expect(pending).toHaveLength(2);
+
+    const newer = authoritative({
+      items: [makeSuggestion({ proposal: { ...makeSuggestion().proposal, name: "newer-skill" } })],
+    });
+    await act(async () => { pending[1]!(newer); });
+    await flush(3);
+    expect(container.textContent).toContain("newer-skill");
+
+    const stale = authoritative({
+      items: [makeSuggestion({ proposal: { ...makeSuggestion().proposal, name: "stale-skill" } })],
+    });
+    await act(async () => { pending[0]!(stale); });
+    await flush(3);
+    expect(container.textContent).toContain("newer-skill");
+    expect(container.textContent).not.toContain("stale-skill");
+  });
+
+  it("Settings 权限分区：切走再切回后过期 list 应答不覆盖新值", async () => {
+    const pending: Array<(value: unknown) => void> = [];
+    backend.listResponse = () => new Promise((resolve) => { pending.push(resolve); });
+    const controller = createMarketController();
+    const { container, rerender } = await renderElement(
+      <SettingsTestHarness controller={controller} section="permissions" />,
+    );
+    await flush(4);
+    const firstIndex = pending.length - 1;
+    expect(firstIndex).toBeGreaterThanOrEqual(0);
+
+    await rerender(<SettingsTestHarness controller={controller} section="model" />);
+    await rerender(<SettingsTestHarness controller={controller} section="permissions" />);
+    await flush(4);
+    const secondIndex = pending.length - 1;
+    expect(secondIndex).toBeGreaterThan(firstIndex);
+
+    await act(async () => {
+      pending[secondIndex]!({ items: [], suppressedCount: 5, osObserverStatus: { platform: "darwin", state: "disabled" } });
+    });
+    await flush(3);
+    expect(buttonWithText(container, "重置已忽略模式（当前已忽略 5 项）")).toBeDefined();
+
+    await act(async () => {
+      pending[firstIndex]!({ items: [], suppressedCount: 9, osObserverStatus: { platform: "darwin", state: "disabled" } });
+    });
+    await flush(3);
+    expect(buttonWithText(container, "重置已忽略模式（当前已忽略 5 项）")).toBeDefined();
+    expect(findButtonWithText(container, "重置已忽略模式（当前已忽略 9 项）")).toBeUndefined();
+  });
+});
+
+describe("B6 乐观 OS 覆盖让位真实状态迁移", () => {
+  it("真实源滞后时保留乐观 active；真实源迁移到 degraded 第三态即清除覆盖", async () => {
+    backend.suggestions.osObserverStatus = { platform: "win32", state: "disclosure-required" };
+    // ack 成功但 list 仍返回旧的 disclosure-required：乐观覆盖必须继续生效。
+    backend.onAckOsDisclosure = () => ({ ok: true, osObserverStatus: { platform: "win32", state: "active" } });
+    const { container } = await renderElement(<SkillsView initialTab="mine" />);
+    await flush(5);
+    await clickExactText(disclosureCard(container)!, "开启系统级监测");
+    expect(statusBar(container).textContent).toContain("系统级操作监测运行中");
+    expect(statusBar(container).textContent).toContain("UIPI");
+
+    // 真实源迁移到既不等于乐观 active、也不等于覆盖前 disclosure-required 的第三态。
+    backend.suggestions.osObserverStatus = { platform: "win32", state: "degraded", detail: "探针不可用" };
+    await click(skillsFilterTab(container, "技能中心"));
+    await click(skillsFilterTab(container, "我的技能"));
+    await flush(5);
+
+    const bar = statusBar(container);
+    expect(bar.getAttribute("data-os-state")).toBe("degraded");
+    expect(bar.textContent).toContain("系统级操作监测已降级");
+    expect(bar.textContent).toContain("探针不可用");
+    expect(bar.textContent).not.toContain("系统级操作监测运行中");
+    expect(bar.textContent).not.toContain("UIPI");
+  });
+});
+
+describe("B7 成功卡与建议卡互斥 + 已忽略计数口径", () => {
+  it("成功卡展示期间压住下一张建议卡；前往我的技能后建议卡才回到停靠位", async () => {
+    const first = makeSuggestion();
+    const second = makeSuggestion({
+      suggestionId: "77777777-7777-4777-8777-777777777777",
+      proposal: { ...makeSuggestion().proposal, name: "next-pending-skill" },
+    });
+    backend.suggestions.items = [first, second];
+    backend.onAccept = () => {
+      backend.suggestions.items = [second];
+      return { ok: true, name: first.proposal.name };
+    };
+    const view = await mountApp();
+    expect(view.querySelector(".skill-suggestion-card")?.textContent).toContain(first.proposal.name);
+
+    await clickExactText(view, "确认保存至本地");
+    expect(view.querySelector(".skill-suggestion-success-dock")).not.toBeNull();
+    expect(view.querySelector(".skill-suggestion-card")).toBeNull();
+    expect(view.textContent).not.toContain("next-pending-skill");
+
+    await clickExactText(view.querySelector(".skill-success-card")!, "前往我的技能");
+    expect(view.querySelector(".skill-suggestion-success-dock")).toBeNull();
+    expect(view.querySelector(".skill-suggestion-card")?.textContent).toContain("next-pending-skill");
+  });
+
+  it("「已忽略 N 项」明确只计永久抑制，与重置范围（含冷却期）区分", async () => {
+    const { container, rerender } = await renderElement(
+      <SkillsView initialTab="mine" suggestions={authoritative({ items: [], suppressedCount: 2 })} />,
+    );
+    await flush(3);
+    expect(statusBar(container).textContent).toContain("已忽略 2 项（永久抑制，不含冷却期）");
+
+    await rerender(<SkillsView initialTab="mine" suggestions={authoritative({ items: [], suppressedCount: 0 })} />);
+    expect(statusBar(container).textContent).toContain("已忽略 0 项（永久抑制，不含冷却期）");
+  });
+});
+
+describe("B8 UI 细节：状态 detail、Settings 损坏告警、侧栏角标可及名称", () => {
+  it("SkillsView 常驻状态条带上 osObserverStatus.detail；无 detail 时不留空括号", async () => {
+    const { container } = await renderElement(
+      <SkillsView
+        initialTab="mine"
+        suggestions={authoritative({ osObserverStatus: { platform: "darwin", state: "degraded", detail: "辅助功能权限被撤销" } })}
+      />,
+    );
+    await flush(3);
+    expect(statusBar(container).textContent).toContain("系统级操作监测已降级");
+    expect(statusBar(container).textContent).toContain("（辅助功能权限被撤销）");
+    await unmountAll();
+
+    const plain = await renderElement(
+      <SkillsView initialTab="mine" suggestions={authoritative({ osObserverStatus: { platform: "darwin", state: "degraded" } })} />,
+    );
+    await flush(3);
+    expect(statusBar(plain.container).textContent).toContain("系统级操作监测已降级：已回退为仅应用内监测");
+    expect(statusBar(plain.container).textContent).not.toContain("（）");
+  });
+
+  it("Settings 权限分区展示 stateCorrupt 可操作告警，重置后消失；无损坏时不渲染告警", async () => {
+    backend.suggestions.stateCorrupt = "state.json schemaVersion 必须为 1";
+    backend.onResetFilters = () => {
+      delete backend.suggestions.stateCorrupt;
+      return { ok: true, recoveredFromCorrupt: true };
+    };
+    const view = await mountSettingsAt("permissions");
+    const alert = queryByRole(view, "alert");
+    expect(alert).not.toBeNull();
+    expect(alert!.textContent).toContain("技能发现过滤状态异常：state.json schemaVersion 必须为 1");
+
+    await clickExactText(alert!, "重置过滤状态");
+    expect(methodCalls("skillSuggestion.resetFilters")).toHaveLength(1);
+    expect(queryByRole(view, "alert")).toBeNull();
+    await unmountAll();
+
+    const clean = await mountSettingsAt("permissions");
+    expect(queryByRole(clean, "alert")).toBeNull();
+    expect(findButtonWithText(clean, "重置过滤状态")).toBeUndefined();
+  });
+
+  it("侧栏「技能中心」可及名称带上待确认计数（角标 aria-hidden 不再吞掉计数）", async () => {
+    backend.suggestions.items = [
+      makeSuggestion(),
+      makeSuggestion({
+        suggestionId: "88888888-8888-4888-8888-888888888888",
+        proposal: { ...makeSuggestion().proposal, name: "second-pending" },
+        sourceSessionId: OTHER_SESSION,
+      }),
+    ];
+    const view = await mountApp();
+    const navButton = sidebarSkillsButton(view);
+    expect(navButton.getAttribute("aria-label")).toBe("技能中心（2 项待确认技能建议）");
+    expect(navButton.querySelector(".nav-badge")?.getAttribute("aria-hidden")).toBe("true");
+
+    // 折叠侧栏只剩红点：计数仍必须可从可及名称获知。
+    await click(getByRole(view, "button", { name: "收起导航" }));
+    const collapsed = sidebarSkillsButton(view);
+    expect(collapsed.querySelector(".sidecar-badge")?.textContent).toBe("");
+    expect(collapsed.getAttribute("aria-label")).toBe("技能中心（2 项待确认技能建议）");
+    await unmountAll();
+
+    backend.suggestions.items = [];
+    const empty = await mountApp();
+    expect(sidebarSkillsButton(empty).getAttribute("aria-label")).toBe("技能中心");
+  });
+});
+
+describe("B1/B8 styles.css 禁用态与长文本换行/成功语义色契约", () => {
+  const blockOf = (selector: string): string => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const match = new RegExp(`${escaped}\\s*\\{([^}]*)\\}`).exec(stylesCss);
+    expect(match?.[1], `missing CSS block for ${selector}`).toBeDefined();
+    return match![1]!;
+  };
+
+  it(".btn-dark:disabled / .filter-tab:disabled 与既有禁用口径一致（opacity .5 + cursor default）", () => {
+    const disabled = blockOf(".btn-dark:disabled,\n.filter-tab:disabled");
+    expect(disabled).toMatch(/opacity:\s*0\.5;/);
+    expect(disabled).toMatch(/cursor:\s*default;/);
+    // 既有禁用先例保持不变，新规则与它们同口径。
+    expect(blockOf(".btn:disabled")).toMatch(/opacity:\s*0\.5;/);
+    expect(blockOf(".skill-card-actions button:disabled")).toMatch(/cursor:\s*default;/);
+  });
+
+  it("建议卡标题/摘要/证据补 overflow-wrap:anywhere，正文 pre 既有的 anywhere 不得丢失", () => {
+    for (const selector of [
+      ".skill-suggestion-header strong",
+      ".skill-suggestion-summary",
+      ".skill-suggestion-evidence",
+      ".skill-suggestion-body pre",
+    ]) {
+      expect(blockOf(selector)).toMatch(/overflow-wrap:\s*anywhere;/);
+    }
+  });
+
+  it("停靠成功卡标题复位为成功语义色，不再继承确认卡的审批琥珀", () => {
+    const dockTtl = blockOf(".skill-suggestion-success-dock .skill-success-card .ttl");
+    expect(dockTtl).toMatch(/color:\s*var\(--success\);/);
+    expect(dockTtl).not.toContain("--approval");
+    // 确认卡标题仍是审批琥珀（未被顺手改动）。
+    expect(blockOf(".skill-confirm-card .ttl,\n.skill-success-card .ttl")).toMatch(/color:\s*var\(--approval\);/);
+  });
+});

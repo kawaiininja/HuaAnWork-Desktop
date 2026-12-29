@@ -721,6 +721,11 @@ export default function App() {
   const [skillsInitialTab, setSkillsInitialTab] = useState<SkillTab>("center");
   /** 侧栏“技能中心”显式导航计数：同值 initialTab 重复点击时也能让 SkillsView 落到目标页签。 */
   const [skillsNavSeq, setSkillsNavSeq] = useState(0);
+  /**
+   * 技能页披露卡「暂不开启」折叠态：技能页是条件渲染，状态留在 SkillsView 内会在每次切回时
+   * 重置并反复重弹披露卡。这里只持有折叠偏好，披露门本身仍由宿主 disclosure-required 决定。
+   */
+  const [skillsDisclosureCollapsed, setSkillsDisclosureCollapsed] = useState(false);
   const [atCursor, setAtCursor] = useState(0);
   const [atIndex, setAtIndex] = useState(0);
   const [atClosed, setAtClosed] = useState(false);
@@ -2025,6 +2030,9 @@ export default function App() {
           (it) => it.sourceSessionId === activeChat.sessionId && !isSkillDiscoverySessionId(it.sourceSessionId),
         )
       : undefined;
+  /** 成功卡与建议卡同占停靠位：成功卡展示期间压住下一张建议卡，避免两张卡叠层。 */
+  const showSuggestionSuccess =
+    suggestionSuccess !== null && activeSessionIdle && suggestionSuccess.sessionId === activeChat.sessionId;
 
   /**
    * 把工作区切回中立根（未归属项目的「任务」会话的工作目录）。
@@ -2808,6 +2816,9 @@ export default function App() {
       // 列表与补全刷新,不写对话条目,自动化会话触发的变更同样安全。
       if (event.event === "agent/changed") {
         setAgentChangeSignal((prev) => prev + 1);
+        // 智能体草稿提交/撤销不发 skill-suggestion/changed，activeDraftSessionIds 会滞后；
+        // 这条在自动化闸门之前，运行期间也能同步停靠卡的草稿抑制态。
+        void refreshSkillSuggestions();
         void rpcCall<{ items: AgentListItem[] }>("agent.invocableList")
           .then((res) => {
             if (!cancelled) setAtCatalog(Array.isArray(res.items) ? res.items : []);
@@ -2885,6 +2896,8 @@ export default function App() {
         return;
       }
       if (event.event === "agent/notice") {
+        // 草稿终态（提交/提案失败）只发 notice：同步一次候选，释放 activeDraftSessionIds 抑制。
+        void refreshSkillSuggestions();
         const target = targetTabFor(eventSessionId);
         if (target) {
           lastAgentNoticeRef.current[target] = event.text;
@@ -2893,6 +2906,8 @@ export default function App() {
         return;
       }
       if (event.event === "agent/confirm") {
+        // 草稿起点：确认卡出现即意味着该会话有活跃草稿，停靠卡须立即让位。
+        void refreshSkillSuggestions();
         const target = targetTabFor(eventSessionId);
         if (target) {
           setChatTabs((prev) =>
@@ -2909,6 +2924,8 @@ export default function App() {
       // 技能创建事件：确认卡/成功卡按会话归属路由，提示只写脚注。变更信号
       // （skill/changed）无会话归属,已在自动化泄漏门之前处理。
       if (event.event === "skill/confirm") {
+        // 技能草稿起点/终态都不发 skill-suggestion/changed，这里同步 activeDraftSessionIds。
+        void refreshSkillSuggestions();
         const target = targetTabFor(eventSessionId);
         if (target) {
           setChatTabs((prev) =>
@@ -2923,11 +2940,13 @@ export default function App() {
         return;
       }
       if (event.event === "skill/success") {
+        void refreshSkillSuggestions();
         // 同一 draftId 的重放返回原数组：补偿事件不产生第二张成功卡。
         setChannelItems((items) => upsertSkillSuccess(consumeSkillConfirmCards(items), event, allocId), event.sessionId);
         return;
       }
       if (event.event === "skill/notice") {
+        void refreshSkillSuggestions();
         // 仅取消成功的结构化终态消费活动确认卡；错误和一般 notice 不改变卡片状态。
         if (event.terminal === "cancelled") setChannelItems((items) => consumeSkillConfirmCards(items), event.sessionId, { growth: false });
         const target = targetTabFor(eventSessionId);
@@ -5253,7 +5272,9 @@ export default function App() {
               setView("skills");
             }}
             title="技能中心"
-            aria-label="技能中心"
+            // 按钮 aria-label 会覆盖子内容，角标自身 aria-hidden 后读屏器再也读不到计数：
+            // 把待确认条数并进可及名称，视觉角标保持装饰性。
+            aria-label={pendingCount > 0 ? `技能中心（${pendingCount} 项待确认技能建议）` : "技能中心"}
           >
             <IconSkills />
             <span className="lbl">技能中心</span>
@@ -5426,6 +5447,8 @@ export default function App() {
               onOpenSuggestionSettings={() => openSettings("permissions")}
               suggestionsUnavailable={sidecarDead || !ready || hostPhase !== "ok"}
               tabRequestSeq={skillsNavSeq}
+              disclosureCollapsed={skillsDisclosureCollapsed}
+              onDisclosureCollapsedChange={setSkillsDisclosureCollapsed}
             />
           ) : view === "automations" ? (
             <AutomationsView
@@ -5575,7 +5598,7 @@ export default function App() {
             </>
           )}
 
-          {activeDockSuggestion ? (
+          {activeDockSuggestion && !showSuggestionSuccess ? (
             <div className="skill-suggestion-dock">
               <SkillSuggestionCard
                 key={activeDockSuggestion.suggestionId}
@@ -5595,7 +5618,7 @@ export default function App() {
               />
             </div>
           ) : null}
-          {suggestionSuccess && activeSessionIdle && suggestionSuccess.sessionId === activeChat.sessionId ? (
+          {showSuggestionSuccess ? (
             <div className="skill-suggestion-dock skill-suggestion-success-dock">
               <SkillSuccessCard
                 name={suggestionSuccess.name}

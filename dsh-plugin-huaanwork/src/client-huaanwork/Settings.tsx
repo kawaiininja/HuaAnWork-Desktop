@@ -559,6 +559,8 @@ export default function Settings({
   const [osDisclosureAcked, setOsDisclosureAcked] = useState(false);
   const [skillSuppressedCount, setSkillSuppressedCount] = useState(0);
   const [skillPendingCount, setSkillPendingCount] = useState(0);
+  const [skillStateCorrupt, setSkillStateCorrupt] = useState("");
+  const skillDiscoveryInfoSeqRef = useRef(0);
   const [osObserverStatus, setOsObserverStatus] = useState<OsObserverStatus | null>(null);
   const [discoveryToggleBusy, setDiscoveryToggleBusy] = useState(false);
   const [discoveryActionBusy, setDiscoveryActionBusy] = useState(false);
@@ -648,11 +650,15 @@ export default function Settings({
 
   /** 对 skillSuggestion.list 返回值做缺省字段防御：兼容测试桩或旧端点回落 `{}`（items/suppressedCount 缺省）。 */
   const loadSkillDiscoveryInfo = useCallback(async () => {
+    const seq = ++skillDiscoveryInfoSeqRef.current;
     try {
       const res = await rpcCall<Partial<SkillSuggestionListResult> | undefined>("skillSuggestion.list");
+      // 单调序号：过期应答不覆盖更新的一次；离开「权限」分区或卸载时 cleanup 递增序号即取消。
+      if (seq !== skillDiscoveryInfoSeqRef.current) return;
       const items = Array.isArray(res?.items) ? res.items : [];
       setSkillPendingCount(items.length);
       setSkillSuppressedCount(typeof res?.suppressedCount === "number" ? res.suppressedCount : 0);
+      setSkillStateCorrupt(typeof res?.stateCorrupt === "string" ? res.stateCorrupt : "");
       if (isValidOsObserverStatus(res?.osObserverStatus)) setOsObserverStatus(res.osObserverStatus);
     } catch {
       // 状态读取失败保留上一次已知的 OS 状态，不清空已展示的入口。
@@ -675,6 +681,7 @@ export default function Settings({
     })();
     return () => {
       cancelled = true;
+      skillDiscoveryInfoSeqRef.current += 1;
     };
   }, [section, loadSkillDiscoveryInfo]);
 
@@ -747,6 +754,7 @@ export default function Settings({
       const result = await rpcCall<SkillSuggestionResetFiltersResult>("skillSuggestion.resetFilters", {});
       if (result?.ok !== false) {
         setSkillSuppressedCount(0);
+        setSkillStateCorrupt("");
         onSkillDiscoveryChange?.();
         setStatus("已重置已忽略模式（冷却期与永久抑制已清空）");
       }
@@ -1279,6 +1287,19 @@ export default function Settings({
                 </div>
                 <div className="perm-pane skill-discovery-settings" style={{ marginTop: 20 }}>
                   <h3>自动技能发现</h3>
+                  {skillStateCorrupt ? (
+                    <div className="banner warn skill-discovery-corrupt" role="alert">
+                      <span>技能发现过滤状态异常：{skillStateCorrupt}</span>
+                      <button
+                        type="button"
+                        className="filter-tab"
+                        disabled={discoveryActionBusy}
+                        onClick={() => void resetDiscoveryFiltersInSettings()}
+                      >
+                        重置过滤状态
+                      </button>
+                    </div>
+                  ) : null}
                   <label className="perm-row">
                     <input
                       type="checkbox"
@@ -1360,7 +1381,8 @@ export default function Settings({
                         </div>
                       </div>
                     ) : null}
-                    {osDisclosureAcked || osObserverStatus?.state === "active" ? (
+                    {(osDisclosureAcked || osObserverStatus?.state === "active") &&
+                    osObserverStatus?.platform === "win32" ? (
                       <p className="hint">管理员提权窗口受 UIPI 限制自动跳过（普通权限即可运行，不弹 UAC）。</p>
                     ) : null}
                     {discoveryError ? <p className="banner error">{discoveryError}</p> : null}

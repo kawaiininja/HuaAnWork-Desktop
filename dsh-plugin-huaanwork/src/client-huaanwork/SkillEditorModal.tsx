@@ -44,8 +44,10 @@ function toErrorMap(fieldErrors: readonly SkillFieldError[] | undefined): Record
   const mapped: Record<string, string> = {}
   const extra: string[] = []
   for (const item of fieldErrors ?? []) {
-    if (INLINE_ERROR_FIELDS.has(item.field)) mapped[item.field] = item.message
-    else extra.push(item.message)
+    // 同一字段可能返回多条（例如 name 同时命中格式与重名）：拼接而非覆盖，否则只剩最后一条。
+    if (INLINE_ERROR_FIELDS.has(item.field)) {
+      mapped[item.field] = [mapped[item.field] ?? '', item.message].filter(Boolean).join('；')
+    } else extra.push(item.message)
   }
   if (extra.length > 0) {
     mapped.form = [mapped.form ?? '', ...extra].filter(Boolean).join('；')

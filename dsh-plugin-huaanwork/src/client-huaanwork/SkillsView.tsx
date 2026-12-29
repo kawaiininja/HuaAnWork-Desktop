@@ -64,7 +64,7 @@ function isOsObserverStatus(value: unknown): value is OsObserverStatus {
   return typeof state === "string" && OS_OBSERVER_STATES.includes(state as OsObserverState);
 }
 
-function osObserverStatusText(status: OsObserverStatus | undefined): string {
+function osObserverStateText(status: OsObserverStatus | undefined): string {
   if (!status) return "系统级操作监测：状态暂不可用（应用内主会话与子会话监测不受影响）";
   switch (status.state) {
     case "active":
@@ -82,6 +82,12 @@ function osObserverStatusText(status: OsObserverStatus | undefined): string {
   }
 }
 
+function osObserverStatusText(status: OsObserverStatus | undefined): string {
+  const text = osObserverStateText(status);
+  // 与 Settings 的 OS 状态行同口径带上 detail，否则降级/失败原因在技能页完全不可见。
+  return status?.detail ? `${text}（${status.detail}）` : text;
+}
+
 export default function SkillsView({
   refreshSignal = 0,
   initialTab = "center",
@@ -95,6 +101,8 @@ export default function SkillsView({
   onOpenSuggestionSettings,
   suggestionsUnavailable = false,
   tabRequestSeq,
+  disclosureCollapsed: disclosureCollapsedProp,
+  onDisclosureCollapsedChange,
 }: {
   refreshSignal?: number;
   /** 挂载时打开的标签；“前往我的技能”用它直达“我的技能”而不是技能中心。 */
@@ -112,6 +120,12 @@ export default function SkillsView({
   suggestionsUnavailable?: boolean;
   /** App 侧栏导航请求序号：同一 initialTab 值重复导航时也按新一次显式导航落到目标页签。 */
   tabRequestSeq?: number;
+  /**
+   * 「暂不开启」折叠态由 App 持有：技能页是条件渲染，放在组件内 state 会在每次切回时
+   * 重置并反复重弹披露卡。未传时退化为组件内 state（独立挂载/测试）。
+   */
+  disclosureCollapsed?: boolean;
+  onDisclosureCollapsedChange?: (collapsed: boolean) => void;
 }) {
   const [tab, setTab] = useState<SkillTab>(initialTab);
   const [centerSkills, setCenterSkills] = useState<CenterSkillInfo[]>([]);
@@ -142,12 +156,18 @@ export default function SkillsView({
   const [overlay, setOverlay] = useState<Partial<SkillSuggestionListResult>>({});
   const [removedIds, setRemovedIds] = useState<ReadonlySet<string>>(new Set());
   const settledIdsRef = useRef<Set<string>>(new Set());
+  const localSuggestionSeqRef = useRef(0);
   const [suggestionBusyIds, setSuggestionBusyIds] = useState<ReadonlySet<string>>(new Set());
   const suggestionBusyRef = useRef<Set<string>>(new Set());
   const [suggestionErrors, setSuggestionErrors] = useState<Record<string, string>>({});
   const [conflictIds, setConflictIds] = useState<ReadonlySet<string>>(new Set());
   const [editingSuggestion, setEditingSuggestion] = useState<{ item: SkillSuggestionItem; focusName?: boolean } | null>(null);
-  const [disclosureCollapsed, setDisclosureCollapsed] = useState(false);
+  const [localDisclosureCollapsed, setLocalDisclosureCollapsed] = useState(false);
+  const disclosureCollapsed = disclosureCollapsedProp ?? localDisclosureCollapsed;
+  const setDisclosureCollapsed = (next: boolean) => {
+    if (onDisclosureCollapsedChange) onDisclosureCollapsedChange(next);
+    else setLocalDisclosureCollapsed(next);
+  };
   const [osActionBusy, setOsActionBusy] = useState(false);
   const [osGuideNote, setOsGuideNote] = useState("");
   const [discoveryToggleBusy, setDiscoveryToggleBusy] = useState(false);
@@ -168,6 +188,8 @@ export default function SkillsView({
   );
   const showWindowsDisclosure = osStatus?.state === "disclosure-required" && !disclosureCollapsed;
   const showStatusBarReopenDisclosure = osStatus?.state === "disclosure-required" && disclosureCollapsed;
+  /** 乐观 OS 覆盖建立时的真实 state：用于区分「真实源还没追上」与「真实源已迁移到第三个状态」。 */
+  const overlayOsBaselineRef = useRef<string | undefined>(undefined);
 
   // 当权威/降级源追上本地覆盖值（真实宿主刷新完成）后清掉对应覆盖项，回到单一数据源展示。
   useEffect(() => {
@@ -185,15 +207,20 @@ export default function SkillsView({
         delete next.suppressedCount;
         changed = true;
       }
-      if (
-        next.osObserverStatus &&
-        base.osObserverStatus &&
-        next.osObserverStatus.state === base.osObserverStatus.state &&
-        next.osObserverStatus.platform === base.osObserverStatus.platform &&
-        next.osObserverStatus.detail === base.osObserverStatus.detail
-      ) {
-        delete next.osObserverStatus;
-        changed = true;
+      if (next.osObserverStatus && base.osObserverStatus) {
+        const converged =
+          next.osObserverStatus.state === base.osObserverStatus.state &&
+          next.osObserverStatus.platform === base.osObserverStatus.platform &&
+          next.osObserverStatus.detail === base.osObserverStatus.detail;
+        // active→degraded 这类真实迁移不会等于乐观值，只靠「全等」清会让旧乐观值长期遮蔽真实状态。
+        // baseline 只由 applySuggestionPatch 写入，每次建立覆盖时刷新，故此处只读不写（updater 需保持纯函数）。
+        const migrated =
+          overlayOsBaselineRef.current !== undefined &&
+          base.osObserverStatus.state !== overlayOsBaselineRef.current;
+        if (converged || migrated) {
+          delete next.osObserverStatus;
+          changed = true;
+        }
       }
       return changed ? next : prev;
     });
@@ -249,8 +276,11 @@ export default function SkillsView({
   }, [tab, refreshSignal, refreshCenter, refreshMine]);
 
   const loadLocalSuggestions = useCallback(async () => {
+    const seq = ++localSuggestionSeqRef.current;
     try {
       const listed = await rpcCall<SkillSuggestionListResult>("skillSuggestion.list");
+      // 单调序号：并发/切页签导致的过期应答不得覆盖更新的一次；卸载时 cleanup 递增序号即取消。
+      if (seq !== localSuggestionSeqRef.current) return;
       if (!listed || typeof listed !== "object") return;
       const rawItems = Array.isArray(listed.items) ? listed.items : [];
       setLocalSuggestions({
@@ -271,6 +301,10 @@ export default function SkillsView({
   useEffect(() => {
     if (hasAuthoritativeSuggestions || tab !== "mine") return;
     void loadLocalSuggestions();
+    return () => {
+      // 离开「我的技能」或卸载：作废在途降级拉取，回来时重新拉一次。
+      localSuggestionSeqRef.current += 1;
+    };
   }, [hasAuthoritativeSuggestions, tab, loadLocalSuggestions]);
 
   const refreshSuggestions = useCallback(async () => {
@@ -282,6 +316,9 @@ export default function SkillsView({
   }, [onRefreshSuggestions, hasAuthoritativeSuggestions, loadLocalSuggestions]);
 
   const applySuggestionPatch = (patch: Partial<SkillSuggestionListResult>) => {
+    if (patch.osObserverStatus) {
+      overlayOsBaselineRef.current = (authoritativeSuggestions ?? localSuggestions)?.osObserverStatus?.state;
+    }
     setOverlay((prev) => ({ ...prev, ...patch }));
     onSuggestionsPatch?.(patch);
   };
@@ -410,7 +447,7 @@ export default function SkillsView({
   };
 
   const handleClearPending = async () => {
-    if (clearBusy) return;
+    if (clearBusy || suggestionsUnavailable) return;
     // 只标记点击确认那一刻已在队列里的候选；清空后新生成的候选若真实存在仍可从 list 拉回。
     const ids = suggestionItems.map((item) => item.suggestionId);
     setClearBusy(true);
@@ -429,6 +466,13 @@ export default function SkillsView({
     } finally {
       setClearBusy(false);
     }
+  };
+
+  const openClearConfirm = () => {
+    // 0 条待确认时不开确认框（否则会渲染「全部 0 条」的空确认），断连时同样不开。
+    if (suggestionsUnavailable || suggestionItems.length === 0) return;
+    setClearError("");
+    setClearConfirmOpen(true);
   };
 
   const handleAckOsDisclosure = async () => {
@@ -483,7 +527,7 @@ export default function SkillsView({
   };
 
   const handleResetFilters = async () => {
-    if (filterResetBusy) return;
+    if (filterResetBusy || suggestionsUnavailable) return;
     setFilterResetBusy(true);
     try {
       const result = await rpcCall<SkillSuggestionResetFiltersResult>("skillSuggestion.resetFilters", {});
@@ -745,7 +789,7 @@ export default function SkillsView({
               <button
                 type="button"
                 className="filter-tab"
-                disabled={filterResetBusy}
+                disabled={filterResetBusy || suggestionsUnavailable}
                 onClick={() => void handleResetFilters()}
               >
                 重置过滤状态
@@ -799,15 +843,20 @@ export default function SkillsView({
                   开启系统级监测
                 </button>
               ) : null}
-              {osStatus?.state === "active" ? (
+              {osStatus?.state === "active" && osStatus.platform === "win32" ? (
                 <span className="hint">管理员提权窗口受 UIPI 限制自动跳过</span>
               ) : null}
               <span className="composer-spacer" />
-              <span className="hint">已忽略 {suggestionSuppressedCount} 项</span>
+              <span className="hint">已忽略 {suggestionSuppressedCount} 项（永久抑制，不含冷却期）</span>
               <button type="button" className="filter-tab" onClick={() => onOpenSuggestionSettings?.()}>
                 打开权限设置
               </button>
-              <button type="button" className="filter-tab" onClick={() => { setClearError(""); setClearConfirmOpen(true); }}>
+              <button
+                type="button"
+                className="filter-tab"
+                disabled={suggestionsUnavailable || clearBusy || suggestionItems.length === 0}
+                onClick={openClearConfirm}
+              >
                 一键清空
               </button>
             </div>
