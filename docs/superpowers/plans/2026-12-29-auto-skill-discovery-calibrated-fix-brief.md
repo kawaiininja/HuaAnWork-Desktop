@@ -131,7 +131,8 @@
 
 ### B6（I16-3，Minor）乐观 overlay 第三态永久遮蔽
 `SkillsView.tsx:188-197` 要求 state+platform+detail **三者全等**才 delete overlay；`supervisor.ts:293` active→degraded 真实存在 → 旧乐观值长期残留。
-- 改为真实状态迁移到任何不同值即清除（或按 field 语义清除），不要只在完全相等时清。
+- **保留收敛判定，另加"基线相对迁移"判定**：在建立乐观覆盖时捕获当时的真实 state 作为基线；真实源仍等于基线说明它还没追上（保留覆盖），真实源已不等于基线说明它迁移到了第三态（清除覆盖）。
+- **不要按字面"任何不同值即清除"实现**：那会在宿主列表仍停在 `disclosure-required` 时把 ack 后的乐观值抹掉，**回归 ack 流程**。（本条原措辞有害，由 B.UI 席指出并于 2026-12-29 修正。）
 
 ### B7（I16-5，Minor）fieldErrors 覆盖 / 成功卡与建议卡叠层 / 已忽略计数口径
 - `SkillEditorModal.tsx:46` `mapped[item.field] = item.message` 同字段多条被最后一条覆盖 → 用 `；` 拼接。
