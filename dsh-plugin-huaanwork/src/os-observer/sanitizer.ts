@@ -27,16 +27,46 @@ export const SENSITIVE_APP_NAMES: ReadonlySet<string> = new Set([
   'passwords',
   'lastpass',
   'dashlane',
+  'enpass',
+  'keeper',
+  'nordpass',
+  'roboform',
   'loginwindow',
   'securityagent',
   'credentialuibroker',
   'consent',
   'consent.exe',
+  'lockapp',
+  'logonui',
   'huaanwork',
+  // 简/繁中文系统敏感应用（macOS 密码/钥匙串、Windows 凭据管理器）。
+  '密码',
+  '密碼',
+  '钥匙串访问',
+  '鑰匙圈存取',
+  '凭据管理器',
+  '認證管理員',
 ])
 
+/**
+ * 带版本号/后缀的密码管理器家族按前缀匹配（尾随空格避免误伤无关词）：
+ * `1password 7`/`1password 8`、`keepass 2`、`bitwarden desktop` 等精确集合无法穷举的变体。
+ */
+const SENSITIVE_APP_NAME_PREFIXES: readonly string[] = ['1password ', 'keepass ', 'bitwarden ']
+
+/**
+ * 捕获侧敏感应用名判定（sanitizer.push、worker 起点快照与 CG 回退高层 owner 共用口径）：
+ * 仍按**原始规范化显示名**匹配，绝不按派生 `app-<12hex>`（派生 id 不可逆）。
+ * 空名不在此判定为敏感（由调用方按各自语义拒绝/跳过）。
+ */
+export function isSensitiveOsAppName(rawAppName: string): boolean {
+  const normApp = normalizeOsAppName(rawAppName)
+  if (SENSITIVE_APP_NAMES.has(normApp) || normApp.includes('huaanwork')) return true
+  return SENSITIVE_APP_NAME_PREFIXES.some(prefix => normApp.startsWith(prefix))
+}
+
 export const SENSITIVE_TITLE_RE =
-  /inprivate|incognito|private\s+browsing|无痕|隐私|password|vault|keychain|payment|checkout|信用卡|银行卡|支付密码/iu
+  /inprivate|incognito|private\s+browsing|—\s*private\b|无痕|無痕|隐私|隱私|password|vault|keychain|payment|checkout|信用卡|银行卡|銀行卡|支付密码|支付密碼/iu
 
 const KNOWN_SEMANTIC_ACTIONS: ReadonlySet<string> = new Set([
   'os:copy',
@@ -134,7 +164,7 @@ export function createOsSanitizer(options: OsSanitizerOptions): OsSanitizer {
       if (!isAllowedAction(event.action)) return false
 
       const normApp = normalizeOsAppName(event.appId)
-      if (!normApp || SENSITIVE_APP_NAMES.has(normApp) || normApp.includes('huaanwork')) return false
+      if (!normApp || isSensitiveOsAppName(event.appId)) return false
       if (SENSITIVE_TITLE_RE.test(event.windowTitle)) return false
       // 与 worker 的 app:<id> 动作共用同一派生：本地化/非 ASCII 应用名得到稳定 `app-<hash>`，
       // 绝不再折叠为通用 `app`。黑名单仍按原始规范化名称（normApp）匹配，语义不变。

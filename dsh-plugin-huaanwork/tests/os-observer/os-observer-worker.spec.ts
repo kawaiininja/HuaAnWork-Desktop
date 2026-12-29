@@ -27,7 +27,7 @@ function installWorkerHarness(options: {
   })
   let probeCallIndex = 0
   const defaultResult: ProbeResult = { kind: 'ok', pid: 777, appName: 'TextEdit', title: 't13a-pin' }
-  const query = (): ProbeResult => {
+  const query = vi.fn((): ProbeResult => {
     if (options.queryFn) return options.queryFn()
     if (options.queryResults && options.queryResults.length > 0) {
       const result = options.queryResults[Math.min(probeCallIndex, options.queryResults.length - 1)] ?? defaultResult
@@ -35,7 +35,7 @@ function installWorkerHarness(options: {
       return result
     }
     return options.queryResult ?? defaultResult
-  }
+  })
 
   const fakePort = {
     on(event: string, listener: ParentListener): void {
@@ -65,7 +65,12 @@ function installWorkerHarness(options: {
       start: uioStart,
       stop: uioStop,
     },
-    UiohookKey: { Tab: 0x000F, C: 0x002E, V: 0x0016, S: 0x001F, F: 0x0021 },
+    UiohookKey: {
+      Tab: 0x000F, C: 0x002E, V: 0x0016, S: 0x001F, F: 0x0021,
+      // 纯修饰键常量（与 uiohook-napi dist/index.d.ts 一致），A1 回归载体。
+      CapsLock: 58, Ctrl: 29, CtrlRight: 3613, Alt: 56, AltRight: 3640,
+      Shift: 42, ShiftRight: 54, Meta: 3675, MetaRight: 3676,
+    },
   }))
   vi.doMock('../../src/os-observer/foreground-window.ts', () => ({
     createForegroundWindowProbe: () => ({
@@ -88,14 +93,32 @@ function installWorkerHarness(options: {
     vi.resetModules()
   }
 
-  return { outbound, order, exitCodes, handlers, uioStart, uioStop, probeDispose, send, cleanup }
+  return { outbound, order, exitCodes, handlers, uioStart, uioStop, probeDispose, query, send, cleanup }
 }
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.restoreAllMocks()
   const processWithPort = process as unknown as Record<string, unknown>
   delete processWithPort['parentPort']
 })
+
+/** 临时改写 process.platform（configurable），用于在 darwin CI 上模拟 win32 AltGr 行为。 */
+function withPlatform<T>(platform: NodeJS.Platform, fn: () => T): T {
+  const original = Object.getOwnPropertyDescriptor(process, 'platform')!
+  Object.defineProperty(process, 'platform', { value: platform, configurable: true })
+  try {
+    return fn()
+  } finally {
+    Object.defineProperty(process, 'platform', original)
+  }
+}
+
+function eventsOf(outbound: WorkerOutboundMessage[]): Array<Record<string, unknown>> {
+  return outbound
+    .filter((msg): msg is Extract<WorkerOutboundMessage, { type: 'batch' }> => msg.type === 'batch')
+    .flatMap(msg => msg.batch.events as unknown as Array<Record<string, unknown>>)
+}
 
 describe('os-observer-worker native start confirmation and stop protocol', () => {
   it('posts ready only after uIOhook.start() completes native start, and never loads uiohook before start message', async () => {
@@ -233,6 +256,254 @@ describe('os-observer-worker native start confirmation and stop protocol', () =>
       expect(events[0]!.windowTitle).toBe('季度报告.txt')
       expect(events.slice(1).every(event => event.action === 'os:click')).toBe(true)
       harness.send({ type: 'stop' })
+    } finally {
+      await harness.cleanup()
+    }
+  })
+})
+
+describe('os-observer-worker keyboard semantics, burst attribution and stop discard (A1/A2/A3/A7/A10)', () => {
+  const workerPath = '../../src/os-observer/os-observer-worker.ts'
+  const okWindow = { kind: 'ok' as const, pid: 777, appName: 'TextEdit', title: 'doc.txt' }
+
+  async function startReady(harness: ReturnType<typeof installWorkerHarness>): Promise<void> {
+    await import(workerPath)
+    harness.send({ type: 'start', selfPid: 4321 })
+    await vi.waitFor(() => {
+      expect(harness.outbound).toContainEqual({ type: 'ready' })
+    })
+  }
+
+  it('A1 positive: a single Cmd+C yields only os:copy, never a spurious os:shortcut:mod+<Meta keycode>', async () => {
+    const harness = installWorkerHarness({ queryResult: okWindow })
+    try {
+      await startReady(harness)
+      vi.useFakeTimers()
+      const keydown = harness.handlers.get('keydown')!
+      keydown({ keycode: 3675, metaKey: true }) // Meta 自身
+      keydown({ keycode: 0x002E, metaKey: true }) // C
+      await vi.advanceTimersByTimeAsync(2_000)
+      const actions = eventsOf(harness.outbound).map(e => e['action'])
+      expect(actions).toContain('os:copy')
+      expect(actions.some(a => String(a).startsWith('os:shortcut:'))).toBe(false)
+      expect(actions).not.toContain('os:shortcut:mod+3675')
+      harness.send({ type: 'stop' })
+    } finally {
+      await harness.cleanup()
+    }
+  })
+
+  it('A1 negative: bare modifier keydowns produce zero events and zero typing burst', async () => {
+    const harness = installWorkerHarness({ queryResult: okWindow })
+    try {
+      await startReady(harness)
+      vi.useFakeTimers()
+      const keydown = harness.handlers.get('keydown')!
+      for (const keycode of [58, 29, 3613, 56, 3640, 42, 54, 3675, 3676]) {
+        keydown({ keycode, metaKey: true, ctrlKey: true, altKey: true, shiftKey: true })
+      }
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(eventsOf(harness.outbound)).toEqual([])
+      // 纯修饰键既不产 shortcut 也不计入突发：起点快照查询从未发生。
+      expect(harness.query).not.toHaveBeenCalled()
+      harness.send({ type: 'stop' })
+    } finally {
+      await harness.cleanup()
+    }
+  })
+
+  it('A2 positive: win32 AltGr (Ctrl+Alt, no Meta) is character input — burst, not shortcut/switch-app', async () => {
+    const harness = installWorkerHarness({ queryResult: okWindow })
+    try {
+      await startReady(harness)
+      vi.useFakeTimers()
+      const keydown = harness.handlers.get('keydown')!
+      withPlatform('win32', () => {
+        keydown({ keycode: 0x002E, ctrlKey: true, altKey: true }) // AltGr+C（国际布局普通字符）
+        keydown({ keycode: 0x000F, ctrlKey: true, altKey: true }) // AltGr+Tab 不得误判 os:switch-app
+      })
+      await vi.advanceTimersByTimeAsync(2_000)
+      const actions = eventsOf(harness.outbound).map(e => e['action'])
+      expect(actions.some(a => String(a).startsWith('os:shortcut:'))).toBe(false)
+      expect(actions).not.toContain('os:copy')
+      expect(actions).not.toContain('os:switch-app')
+      expect(actions).toContain('os:typing-burst:short')
+      harness.send({ type: 'stop' })
+    } finally {
+      await harness.cleanup()
+    }
+  })
+
+  it('A2 negative: darwin Ctrl+Alt+key remains a legitimate shortcut (behavior unchanged)', async () => {
+    const harness = installWorkerHarness({ queryResult: okWindow })
+    try {
+      await startReady(harness)
+      vi.useFakeTimers()
+      const keydown = harness.handlers.get('keydown')!
+      withPlatform('darwin', () => {
+        keydown({ keycode: 0x002E, ctrlKey: true, altKey: true }) // Ctrl+Alt+C → os:copy
+        keydown({ keycode: 0x000F, ctrlKey: true, altKey: true }) // Ctrl+Alt+Tab → os:switch-app
+      })
+      await vi.advanceTimersByTimeAsync(2_000)
+      const actions = eventsOf(harness.outbound).map(e => e['action'])
+      expect(actions).toContain('os:copy')
+      expect(actions).toContain('os:switch-app')
+      expect(actions.some(a => String(a).startsWith('os:typing-burst:'))).toBe(false)
+      harness.send({ type: 'stop' })
+    } finally {
+      await harness.cleanup()
+    }
+  })
+
+  it('A3 positive: a burst started in window A stays attributed to A even after focus switches to B', async () => {
+    let current: ProbeResult = { kind: 'ok', pid: 777, appName: 'TextEdit', title: 'doc.txt' }
+    const harness = installWorkerHarness({ queryFn: () => current })
+    try {
+      await startReady(harness)
+      vi.useFakeTimers()
+      const keydown = harness.handlers.get('keydown')!
+      keydown({ keycode: 0x002E })
+      keydown({ keycode: 0x002E })
+      // 起点已捕获 A；随后焦点切到 B。
+      current = { kind: 'ok', pid: 888, appName: 'Slack', title: 'general' }
+      await vi.advanceTimersByTimeAsync(2_000)
+      const events = eventsOf(harness.outbound)
+      expect(events.length).toBeGreaterThan(0)
+      for (const e of events) expect(e['appId']).toBe(deriveOsAppId('TextEdit'))
+      expect(events.some(e => e['appId'] === deriveOsAppId('Slack'))).toBe(false)
+      // 起点只查询一次；flush 绝不以新焦点补查询。
+      expect(harness.query).toHaveBeenCalledTimes(1)
+      harness.send({ type: 'stop' })
+    } finally {
+      await harness.cleanup()
+    }
+  })
+
+  it('A3 negative: a burst started in a sensitive window is suppressed for the whole segment', async () => {
+    const harness = installWorkerHarness({
+      queryResult: { kind: 'ok', pid: 777, appName: '1Password 7', title: 'vault' },
+    })
+    try {
+      await startReady(harness)
+      vi.useFakeTimers()
+      const keydown = harness.handlers.get('keydown')!
+      for (let i = 0; i < 5; i += 1) keydown({ keycode: 0x002E })
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(eventsOf(harness.outbound)).toEqual([])
+      harness.send({ type: 'stop' })
+    } finally {
+      await harness.cleanup()
+    }
+  })
+
+  it('A3 negative: an unavailable burst start yields zero events and never pollutes probe-health', async () => {
+    const harness = installWorkerHarness({ queryResult: { kind: 'unavailable' } })
+    try {
+      await startReady(harness)
+      vi.useFakeTimers()
+      const keydown = harness.handlers.get('keydown')!
+      // 三段独立突发：若 flush 走实时查询健康计数，第 3 段会冒出 probe-health false。
+      for (let burst = 0; burst < 3; burst += 1) {
+        keydown({ keycode: 0x002E })
+        await vi.advanceTimersByTimeAsync(2_000)
+      }
+      expect(eventsOf(harness.outbound)).toEqual([])
+      expect(harness.outbound.some(m => m.type === 'probe-health')).toBe(false)
+      harness.send({ type: 'stop' })
+    } finally {
+      await harness.cleanup()
+    }
+  })
+
+  it('A10: keydown shortcut mapping covers copy/paste/save/find and generic mod+keycode', async () => {
+    const harness = installWorkerHarness({ queryResult: okWindow })
+    try {
+      await startReady(harness)
+      vi.useFakeTimers()
+      const keydown = harness.handlers.get('keydown')!
+      keydown({ keycode: 0x002E, metaKey: true }) // C
+      keydown({ keycode: 0x0016, metaKey: true }) // V
+      keydown({ keycode: 0x001F, metaKey: true }) // S
+      keydown({ keycode: 0x0021, metaKey: true }) // F
+      keydown({ keycode: 0x0032, metaKey: true }) // 未知键 → os:shortcut:mod+50
+      await vi.advanceTimersByTimeAsync(2_000)
+      const actions = eventsOf(harness.outbound).map(e => e['action'])
+      expect(actions).toContain('os:copy')
+      expect(actions).toContain('os:paste')
+      expect(actions).toContain('os:save')
+      expect(actions).toContain('os:find')
+      expect(actions).toContain('os:shortcut:mod+50')
+      harness.send({ type: 'stop' })
+    } finally {
+      await harness.cleanup()
+    }
+  })
+
+  it('A10: typing burst buckets short(<8)/medium(<32)/long(>=32) at the 1200 ms boundary', async () => {
+    const harness = installWorkerHarness({ queryResult: okWindow })
+    try {
+      await startReady(harness)
+      vi.useFakeTimers()
+      const keydown = harness.handlers.get('keydown')!
+      const burst = async (count: number): Promise<string[]> => {
+        for (let i = 0; i < count; i += 1) keydown({ keycode: 0x002E })
+        await vi.advanceTimersByTimeAsync(2_000)
+        const actions = eventsOf(harness.outbound).map(e => String(e['action']))
+        harness.outbound.length = 0
+        return actions
+      }
+      expect(await burst(7)).toContain('os:typing-burst:short')
+      expect(await burst(8)).toContain('os:typing-burst:medium')
+      expect(await burst(31)).toContain('os:typing-burst:medium')
+      expect(await burst(32)).toContain('os:typing-burst:long')
+      harness.send({ type: 'stop' })
+    } finally {
+      await harness.cleanup()
+    }
+  })
+
+  it('A10: >=12 px displacement emits os:drag and suppresses the trailing click; wheel is throttled', async () => {
+    const harness = installWorkerHarness({ queryResult: okWindow })
+    try {
+      await startReady(harness)
+      vi.useFakeTimers()
+      const mousedown = harness.handlers.get('mousedown')!
+      const mouseup = harness.handlers.get('mouseup')!
+      const click = harness.handlers.get('click')!
+      const wheel = harness.handlers.get('wheel')!
+      mousedown({ x: 0, y: 0 })
+      mouseup({ x: 20, y: 0 }) // 20 px >= 12 → drag
+      click({ button: 1, clicks: 1 }) // 250 ms 抑制窗内 → 丢弃
+      wheel({})
+      wheel({}) // 500 ms 节流 → 第二次丢弃
+      await vi.advanceTimersByTimeAsync(2_000)
+      const actions = eventsOf(harness.outbound).map(e => e['action'])
+      expect(actions).toContain('os:drag')
+      expect(actions).not.toContain('os:click')
+      expect(actions.filter(a => a === 'os:scroll')).toHaveLength(1)
+      harness.send({ type: 'stop' })
+    } finally {
+      await harness.cleanup()
+    }
+  })
+
+  it('A7: stop discards a pending typing burst without leaking a batch or querying the probe', async () => {
+    const harness = installWorkerHarness({ queryResult: okWindow })
+    try {
+      await startReady(harness)
+      const click = harness.handlers.get('click')!
+      const keydown = harness.handlers.get('keydown')!
+      // 预填 63 条事件（首击 app+click=2，再 61 击=61），使缓冲逼近 64 阈值但未触发批量。
+      for (let i = 0; i < 62; i += 1) click({ button: 1, clicks: 1 })
+      expect(eventsOf(harness.outbound)).toEqual([])
+      keydown({ keycode: 0x002E }) // 装填一段未结算突发
+      const queriesBeforeStop = harness.query.mock.calls.length
+      harness.order.length = 0
+      harness.send({ type: 'stop' })
+      // 停机不得 flush：否则第 64 条事件会同步触发批量泄漏；且不得再做前景探测。
+      expect(eventsOf(harness.outbound)).toEqual([])
+      expect(harness.query.mock.calls.length).toBe(queriesBeforeStop)
+      expect(harness.order).toEqual(['uIOhook.stop', 'exit:0'])
     } finally {
       await harness.cleanup()
     }

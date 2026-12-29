@@ -1029,6 +1029,9 @@ export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCap
   }
 
   syncOsObserverState(input: { enabled: boolean; disclosureAcked: boolean }): Promise<OsObserverStatus> {
+    // 防御性 quitting 守卫：prepareToQuit 时 Host 已 dispose 且同 tick app.exit，生产场景不可达；
+    // 廉价兜底避免退出窗口内再驱动 supervisor 启停（非修复可达缺陷）。
+    if (this.quitting) return Promise.resolve(this.osObserverSupervisor.getStatus())
     return this.osObserverSupervisor.syncState(input)
   }
 

@@ -469,9 +469,13 @@ export function createOsObserverSupervisor(options: OsObserverSupervisorOptions)
         if (!input.enabled) {
           probeDegraded = false
           status = { platform, state: 'disabled' }
-          await stopLiveWorkers(DEFAULT_STOP_TIMEOUT_MS)
-          crashTimestamps = []
-          status = { platform, state: 'disabled' }
+          try {
+            await stopLiveWorkers(DEFAULT_STOP_TIMEOUT_MS)
+            status = { platform, state: 'disabled' }
+          } finally {
+            // 停机超时 reject 时也复位崩溃窗口，避免旧崩溃计数把下次启用误压进 degraded。
+            crashTimestamps = []
+          }
           return { status }
         }
 

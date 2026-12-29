@@ -453,6 +453,62 @@ describe('os-observer sanitizer: 500 ms / 64 event batching', () => {
   })
 })
 
+describe('os-observer sanitizer: localized/versioned sensitive blacklist and long-slug consistency (A5/A6)', () => {
+  function acceptOf(appName: string, action: OsSemanticAction = 'os:click', title = 'doc.txt'): boolean {
+    const batches: OsActivityBatch[] = []
+    const sanitizer = createOsSanitizer({ selfPid: 99, onBatch: b => batches.push(b) })
+    const accepted = sanitizer.push({ timestamp: 1, appId: appName, windowTitle: title, action })
+    sanitizer.dispose()
+    return accepted
+  }
+
+  it('A5 positive: localized system apps, lock/logon screens and versioned password managers are all dropped', () => {
+    const leaked = [
+      '密码', '密碼', '钥匙串访问', '鑰匙圈存取', '凭据管理器', '認證管理員',
+      '1Password 7', '1Password 8', 'Bitwarden Desktop', 'Enpass', 'LockApp', 'LogonUI',
+      'KeePass 2', 'Keeper', 'NordPass', 'Roboform',
+    ]
+    for (const name of leaked) {
+      expect(acceptOf(name), name).toBe(false)
+    }
+  })
+
+  it('A5 negative: already-covered sensitive names still drop and benign apps still pass (no over-blocking)', () => {
+    for (const name of ['CredentialUIBroker', 'consent.exe', 'Keychain Access', 'Passwords', '1password', 'HuaAnWork']) {
+      expect(acceptOf(name), name).toBe(false)
+    }
+    for (const name of ['文本编辑', 'Google Chrome for Testing', 'CotEditor']) {
+      expect(acceptOf(name), name).toBe(true)
+    }
+    // 繁体/变体隐私标题同样丢弃（保持无 $ 锚，任意位置匹配）。
+    expect(acceptOf('Google Chrome for Testing', 'os:click', '文件 — 隱私瀏覽')).toBe(false)
+    expect(acceptOf('Google Chrome for Testing', 'os:click', '無痕視窗')).toBe(false)
+  })
+
+  it('A6: an over-64-char pure-ASCII app name yields an accepted app: action consistent with os: actions', () => {
+    const longName = 'a'.repeat(65)
+    const id = deriveOsAppId(longName)
+    // 超长 slug 改走稳定哈希，落在 sanitizer 白名单长度内。
+    expect(id.startsWith('app-')).toBe(true)
+    expect(id.length).toBeLessThanOrEqual(64)
+    const batches: OsActivityBatch[] = []
+    const sanitizer = createOsSanitizer({ selfPid: 99, onBatch: b => batches.push(b) })
+    expect(sanitizer.push({ timestamp: 1, appId: longName, windowTitle: 'doc.txt', action: `app:${id}` })).toBe(true)
+    expect(sanitizer.push({ timestamp: 2, appId: longName, windowTitle: 'doc.txt', action: 'os:click' })).toBe(true)
+    sanitizer.flush()
+    const events = batches.flatMap(b => b.events)
+    expect(events).toHaveLength(2)
+    expect(events[0]!.appId).toBe(id)
+    expect(events[1]!.appId).toBe(id)
+    sanitizer.dispose()
+
+    // 边界：恰好 64 字符仍走 slug（不被误改走哈希）。
+    const boundary = 'b'.repeat(64)
+    expect(deriveOsAppId(boundary)).toBe(boundary)
+    expect(acceptOf(boundary, `app:${boundary}` as OsSemanticAction)).toBe(true)
+  })
+})
+
 describe('os-observer worker-paths and protocol', () => {
   it('resolves <pkgRoot>/lib/os-observer/os-observer-worker.js regardless of caller module depth', () => {
     const expected = join(packageRoot, 'lib', 'os-observer', 'os-observer-worker.js')
@@ -709,6 +765,7 @@ describe('os-observer foreground-window FFI probes with injected platform stubs'
 
     const attrNames: string[] = []
     const encodings: number[] = []
+    const messagingTimeoutCalls: Array<{ element: unknown; timeout: number }> = []
     let systemWideHandle: object | undefined
 
     const cf = libraryFrom({
@@ -793,6 +850,10 @@ describe('os-observer foreground-window FFI probes with injected platform stubs'
         out[0] = state.pid.value
         return state.pid.status
       },
+      AXUIElementSetMessagingTimeout: (element: unknown, timeout: number) => {
+        messagingTimeoutCalls.push({ element, timeout })
+        return 0
+      },
     })
 
     const loadLibrary = (path: string): StubLibrary => {
@@ -800,7 +861,7 @@ describe('os-observer foreground-window FFI probes with injected platform stubs'
       if (path.includes('CoreFoundation')) return cf
       throw new Error(`unexpected framework ${path}`)
     }
-    return { loadLibrary, state, released, persistent, attrNames, encodings, getSystemWide: () => systemWideHandle }
+    return { loadLibrary, state, released, persistent, attrNames, encodings, messagingTimeoutCalls, getSystemWide: () => systemWideHandle }
   }
 
   it('macOS decodes UTF-8 CFString titles and releases every temporary AX/CF handle in finally without touching persistent handles', () => {
@@ -819,24 +880,26 @@ describe('os-observer foreground-window FFI probes with injected platform stubs'
     expect(firstBatchReleased).toContain(fixture.state.windowTitle.ref)
     for (const ref of firstBatchReleased) expect(persistentSet.has(ref)).toBe(false)
 
-    // Window without title / title read failure keeps window handle released and returns empty title.
+    // 隐私不变量收紧（A4）：主路径空标题不再放行 ok/title:''，而是 fail-closed unavailable，
+    // 与 CG 回退口径一致（文件头自述全局 fail-closed）。窗口句柄仍在 finally 释放。
     fixture.state.windowTitle.status = -25205
-    expect(probe.query()).toEqual({ kind: 'ok', pid: 902, appName: 'Preview App', title: '' })
+    expect(probe.query()).toEqual({ kind: 'unavailable' })
     expect(fixture.released).toHaveLength(3)
     fixture.released.splice(0)
 
-    // Window title ref present but not a CFString / CFStringGetCString fails => title '' and still released.
+    // 标题 ref 存在但非 CFString / CFStringGetCString 失败 => 空标题 fail-closed，句柄仍释放。
     fixture.state.windowTitle.status = 0
     fixture.state.windowTitle.isString = false
-    expect(probe.query()).toEqual({ kind: 'ok', pid: 902, appName: 'Preview App', title: '' })
+    expect(probe.query()).toEqual({ kind: 'unavailable' })
     expect(fixture.released).toContain(fixture.state.windowTitle.ref)
     expect(fixture.released).toHaveLength(4)
     fixture.released.splice(0)
     fixture.state.windowTitle.isString = true
 
-    // App title non-CFString (CFGetTypeID mismatch) => appName 'unknown', appTitleRef still released.
+    // 应用名非 CFString（CFGetTypeID 失配）=> 无法套用敏感应用黑名单，fail-closed（不再回落 'unknown'）；
+    // appTitleRef 仍释放，且因提前返回不再读取窗口标题。
     fixture.state.appTitle.isString = false
-    expect(probe.query()).toEqual({ kind: 'ok', pid: 902, appName: 'unknown', title: 'Document 1' })
+    expect(probe.query()).toEqual({ kind: 'unavailable' })
     expect(fixture.released).toContain(fixture.state.appTitle.ref)
     fixture.state.appTitle.isString = true
     probe.dispose()
@@ -858,11 +921,11 @@ describe('os-observer foreground-window FFI probes with injected platform stubs'
     expect(p2.query()).toEqual({ kind: 'unavailable' })
     expect(f2.released).toEqual([f2.state.focusedApp.ref])
 
-    // App title query fails -> appName 'unknown' fallback and window title still read.
+    // 应用名查询失败 => 无法套用敏感应用黑名单，fail-closed（A4：不再回落 'unknown' 放行）。
     const f3 = createDarwinFixture()
     f3.state.appTitle.status = -25205
     const p3 = createForegroundWindowProbe({ platform: 'darwin', loadLibrary: f3.loadLibrary })
-    expect(p3.query()).toEqual({ kind: 'ok', pid: 902, appName: 'unknown', title: 'Document 1' })
+    expect(p3.query()).toEqual({ kind: 'unavailable' })
     expect(f3.released).toContain(f3.state.focusedApp.ref)
 
     // FFI throws mid-query after appRef obtained -> unavailable, appRef still released, zero throw.
@@ -997,6 +1060,7 @@ describe('os-observer foreground-window FFI probes with injected platform stubs'
         out[0] = 4242
         return 0
       },
+      AXUIElementSetMessagingTimeout: () => 0,
     })
 
     const loadLibrary = (path: string): StubLibrary => {
@@ -1266,6 +1330,7 @@ describe('os-observer foreground-window FFI probes with injected platform stubs'
         out[0] = pid
         return 0
       },
+      AXUIElementSetMessagingTimeout: () => 0,
     })
 
     const loadLibrary = (path: string): StubLibrary => {
@@ -1400,12 +1465,12 @@ describe('os-observer foreground-window FFI probes with injected platform stubs'
     expect(badPid.released).toContain(badPid.listHandles[0])
     p2.dispose()
 
-    // ownerName 缺失时 appName 与 AX 路径一致回落 'unknown'（仍需要非空窗口标题）。
+    // ownerName 缺失 => 无法套用敏感应用黑名单，fail-closed（A4：与主路径 appName 口径一致，不再回落 'unknown'）。
     const unknownOwner = createDarwinFallbackFixture({
       windows: [{ layer: 0, pid: 77, owner: null, name: 'doc', axTitle: 'Document' }],
     })
     const p3 = createForegroundWindowProbe({ platform: 'darwin', loadLibrary: unknownOwner.loadLibrary })
-    expect(p3.query()).toEqual({ kind: 'ok', pid: 77, appName: 'unknown', title: 'Document' })
+    expect(p3.query()).toEqual({ kind: 'unavailable' })
     p3.dispose()
   })
 
@@ -1487,6 +1552,61 @@ describe('os-observer foreground-window FFI probes with injected platform stubs'
     expect(JSON.stringify(batches)).not.toContain('Keychain')
     p2.dispose()
     sanitizer.dispose()
+  })
+
+  it('A4: queryAx fail-closes on an overlong title that overflows the CFString buffer, while a normal title stays ok', () => {
+    const fixture = createDarwinFixture()
+    const probe = createForegroundWindowProbe({ platform: 'darwin', loadLibrary: fixture.loadLibrary })
+    // 正常标题 → ok（正向）。
+    expect(probe.query()).toEqual({ kind: 'ok', pid: 902, appName: 'Preview App', title: 'Document 1' })
+    // 超长标题（>1023 UTF-8 字节）使 CFStringGetCString 返回 false → 空标题 → fail-closed（负向）。
+    fixture.state.windowTitle.text = 'x'.repeat(2000)
+    expect(probe.query()).toEqual({ kind: 'unavailable' })
+    probe.dispose()
+  })
+
+  it('A7: createDarwinProbe bounds AX messaging timeout to 0.2 s on the system-wide element', () => {
+    const fixture = createDarwinFixture()
+    const probe = createForegroundWindowProbe({ platform: 'darwin', loadLibrary: fixture.loadLibrary })
+    expect(fixture.messagingTimeoutCalls).toHaveLength(1)
+    expect(fixture.messagingTimeoutCalls[0]!.timeout).toBe(0.2)
+    expect(fixture.messagingTimeoutCalls[0]!.element).toBe(fixture.getSystemWide())
+    // 设置超时后探针仍正常读取（尽力而为，不阻塞构建）。
+    expect(probe.query()).toEqual({ kind: 'ok', pid: 902, appName: 'Preview App', title: 'Document 1' })
+    probe.dispose()
+  })
+
+  it('A12: CG fallback fail-closes when a front high-layer window belongs to a security/sensitive app', () => {
+    // 高层 SecurityAgent 弹窗占据前台，其后是普通 layer-0 浏览器：绝不把活动归因到浏览器（张冠李戴）。
+    for (const owner of ['SecurityAgent', 'loginwindow', '1Password 7', '钥匙串访问']) {
+      const fixture = createDarwinFallbackFixture({
+        windows: [
+          { layer: 8, pid: 1, owner, name: 'auth', axTitle: 'auth' },
+          { layer: 0, pid: 24103, owner: 'Google Chrome for Testing', name: 'doc', axTitle: 'doc - Google Chrome for Testing' },
+        ],
+      })
+      const probe = createForegroundWindowProbe({ platform: 'darwin', loadLibrary: fixture.loadLibrary })
+      expect(probe.query()).toEqual({ kind: 'unavailable' })
+      // fail-closed 仍释放 CG 数组句柄，不泄漏。
+      expect(fixture.released).toContain(fixture.listHandles[0])
+      probe.dispose()
+    }
+
+    // 负向防过度拦截：benign 高层窗口（Window Server 菜单栏）不得阻断其后的普通 layer-0 窗口。
+    const benign = createDarwinFallbackFixture({
+      windows: [
+        { layer: 25, pid: 1, owner: 'Window Server', name: 'Menubar', axTitle: 'Menubar' },
+        { layer: 0, pid: 24103, owner: 'Google Chrome for Testing', name: 'doc', axTitle: 'doc - Google Chrome for Testing' },
+      ],
+    })
+    const p = createForegroundWindowProbe({ platform: 'darwin', loadLibrary: benign.loadLibrary })
+    expect(p.query()).toEqual({
+      kind: 'ok',
+      pid: 24103,
+      appName: 'Google Chrome for Testing',
+      title: 'doc - Google Chrome for Testing',
+    })
+    p.dispose()
   })
 
   it.runIf(process.platform === 'darwin')('macOS real koffi bindings load passively and dispose without prompts or throws', () => {
@@ -2445,6 +2565,60 @@ describe('os-observer supervisor: platform gates, crash isolation and <=150 ms s
     expect(supervisor.getStatus()).toEqual({ platform: 'darwin', state: 'disabled' })
     expect(workers[0]!.listenerCounts()).toEqual({ message: 0, exit: 0 })
   })
+
+  it('A8: a disable stop-timeout still resets the crash window so re-enable is not suppressed by stale crashes', async () => {
+    vi.useFakeTimers()
+    const workers: FakeWorker[] = []
+    const fork = vi.fn(() => {
+      const w = new FakeWorker() // autoReady, ignores graceful stop
+      workers.push(w)
+      return w
+    })
+    const supervisor = createOsObserverSupervisor({
+      platform: 'win32',
+      probePermissions: () => ({ supported: true, tccGranted: true }),
+      fork,
+      onBatch: () => undefined,
+    })
+    await supervisor.syncState({ enabled: true, disclosureAcked: true })
+    expect(supervisor.getStatus().state).toBe('active')
+
+    // 三次运行期崩溃填满 10 分钟崩溃窗口（每次预算内重启），保留一个存活的当前子进程。
+    for (let i = 0; i < 3; i += 1) {
+      workers.at(-1)!.emitExit(1)
+      await vi.advanceTimersByTimeAsync(0)
+    }
+    expect(supervisor.getStatus().state).toBe('active')
+    expect(fork).toHaveBeenCalledTimes(4)
+    const wedged = workers.at(-1)!
+    wedged.kill.mockImplementation(() => true) // 停机超时：kill 后不退出
+
+    let disableOutcome: 'pending' | 'resolved' | 'rejected' = 'pending'
+    const disable = supervisor.syncState({ enabled: false, disclosureAcked: true }).then(
+      () => { disableOutcome = 'resolved' },
+      () => { disableOutcome = 'rejected' },
+    )
+    await vi.advanceTimersByTimeAsync(150)
+    expect(disableOutcome).toBe('rejected')
+    await disable
+
+    // 后台回收 wedged 子进程，再启用：崩溃窗口若未复位，下一次崩溃会立即永久降级。
+    wedged.emitExit(0)
+    await vi.advanceTimersByTimeAsync(0)
+    await supervisor.syncState({ enabled: true, disclosureAcked: true })
+    expect(supervisor.getStatus().state).toBe('active')
+    expect(fork).toHaveBeenCalledTimes(5)
+
+    workers.at(-1)!.emitExit(1)
+    await vi.advanceTimersByTimeAsync(0)
+    // 复位后这次崩溃仍在预算内 → 重启并恢复 active（而非连续崩溃永久 degraded、不再 fork）。
+    expect(fork).toHaveBeenCalledTimes(6)
+    expect(supervisor.getStatus().state).toBe('active')
+
+    const cleanup = supervisor.stop(150)
+    await vi.advanceTimersByTimeAsync(150)
+    await cleanup
+  })
 })
 
 describe('host-runtime-bridge OsObserverRuntime seam', () => {
@@ -2649,10 +2823,12 @@ describe('ElectronDesktopRuntime OsObserverRuntime integration (mocked electron 
   it('wires supervisor, utilityProcess.fork, 4 bridge methods, non-blocking prepareToQuit and awaited shell disposer stop', async () => {
     vi.resetModules()
     const children: FakeWorker[] = []
+    // A11：第二个子进程的退出由显式 gate 控制，消除 5 ms vs 25 ms 实钟竞态（事件循环停顿 >25 ms 会假红）。
+    let releaseSecondChildExit: (() => void) | undefined
     const forkSpy = vi.fn(() => {
       const index = children.length
       const child = new FakeWorker((msg, self) => {
-        if (msg.type === 'stop' && index === 1) setTimeout(() => self.emitExit(0), 25)
+        if (msg.type === 'stop' && index === 1) releaseSecondChildExit = () => self.emitExit(0)
         if (msg.type === 'stop' && index === 0) setTimeout(() => self.emitExit(0), 5)
       })
       children.push(child)
@@ -2733,8 +2909,17 @@ describe('ElectronDesktopRuntime OsObserverRuntime integration (mocked electron 
     expect(children[0]!.kill).not.toHaveBeenCalled()
     expect((await runtime.getOsObserverStatus()).state).toBe('disabled')
 
-    // Restart cleanly, then verify shell disposer awaits child exit (well inside 1 s quit budget).
-    await runtime.syncOsObserverState({ enabled: true, disclosureAcked: true })
+    // A9：prepareToQuit 后 quitting 闩永久生效，syncOsObserverState 防御性返回当前状态且不再 fork
+    // （生产不可达：prepareToQuit 同 tick app.exit；此处显式证明守卫生效）。
+    const guarded = await runtime.syncOsObserverState({ enabled: true, disclosureAcked: true })
+    expect(guarded).toEqual({ platform: process.platform, state: 'disabled' })
+    expect(forkSpy).toHaveBeenCalledTimes(1)
+
+    // 用全新 runtime 验证 shell disposer awaits 子进程退出（1 s 退出预算内）；
+    // 退出时机由显式 gate 控制，证明停机预算内未结算（A11：无实钟竞态、不削弱断言语义）。
+    const runtime2 = new ElectronDesktopRuntime(async () => {})
+    await runtime2.syncOsObserverState({ enabled: true, disclosureAcked: true })
+    expect(forkSpy).toHaveBeenCalledTimes(2)
     const spec = {
       url: 'http://127.0.0.1:43123/',
       mode: 'compatibility',
@@ -2743,18 +2928,23 @@ describe('ElectronDesktopRuntime OsObserverRuntime integration (mocked electron 
       requestQuit: () => {},
       requestModeChange: async () => {},
     } as unknown as DesktopShellSpec
-    const dispose = runtime.schedule(spec)
+    const dispose = runtime2.schedule(spec)
     const startedAt = Date.now()
     let settled = false
     const disposePromise = dispose().then(() => { settled = true })
-    await new Promise(resolve => setTimeout(resolve, 5))
-    expect(children[1]!.posted.at(-1)).toEqual({ type: 'stop' })
+    await vi.waitFor(() => {
+      expect(children[1]!.posted.at(-1)).toEqual({ type: 'stop' })
+    })
+    // 子进程尚未退出：disposer 绝不能提前假报完成。
     expect(settled).toBe(false)
+    expect(releaseSecondChildExit).toBeDefined()
+    releaseSecondChildExit!()
     await disposePromise
+    expect(settled).toBe(true)
     const elapsed = Date.now() - startedAt
     expect(elapsed).toBeLessThan(1_000)
     expect(children[1]!.kill).not.toHaveBeenCalled()
-    expect(await runtime.getOsObserverStatus()).toEqual({ platform: process.platform, state: 'disabled' })
+    expect(await runtime2.getOsObserverStatus()).toEqual({ platform: process.platform, state: 'disabled' })
     expect(await runtime.openOsPermissionSettings()).toEqual({ opened: true })
     expect(openPermissionSettings).toHaveBeenCalledTimes(1)
   })

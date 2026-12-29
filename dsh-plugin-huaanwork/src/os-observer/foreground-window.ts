@@ -17,6 +17,7 @@
 
 import { createRequire } from 'node:module'
 import { win32 } from 'node:path'
+import { isSensitiveOsAppName } from './sanitizer.ts'
 
 export type ForegroundWindowResult =
   | { kind: 'ok'; pid: number; appName: string; title: string }
@@ -126,6 +127,7 @@ function createDarwinProbe(loadLibrary: LoadForegroundLibrary): ForegroundWindow
     'int32 AXUIElementCopyAttributeValue(void *, void *, _Out_ void **)',
   )
   const axGetPid = ax.func('int32 AXUIElementGetPid(void *, _Out_ int32 *)')
+  const axSetMessagingTimeout = ax.func('int32 AXUIElementSetMessagingTimeout(void *, float)')
   const cfStringCreate = cf.func('void *CFStringCreateWithCString(void *, const char *, uint32)')
   const cfStringGetCString = cf.func('bool CFStringGetCString(void *, uint8 *, long, uint32)')
   const cfGetTypeID = cf.func('uint64 CFGetTypeID(void *)')
@@ -134,6 +136,9 @@ function createDarwinProbe(loadLibrary: LoadForegroundLibrary): ForegroundWindow
 
   const stringTypeId = cfStringGetTypeID()
   let systemWide: unknown = axCreateSystemWide()
+  // 约束本进程 AX 消息等待上限（0.2 s）：系统级元素设置对本进程所有 AX 消息生效，避免前台应用无响应时
+  // 默认长超时击穿 150 ms 停机预算。尽力而为：FFI 异常不阻塞探针构建（supervisor 仅 SIGTERM，无 SIGKILL）。
+  try { if (systemWide) axSetMessagingTimeout(systemWide, 0.2) } catch { /* ignore */ }
   let attrFocusedApp: unknown = cfStringCreate(null, 'AXFocusedApplication', K_CF_STRING_ENCODING_UTF8)
   let attrFocusedWindow: unknown = cfStringCreate(null, 'AXFocusedWindow', K_CF_STRING_ENCODING_UTF8)
   let attrTitle: unknown = cfStringCreate(null, 'AXTitle', K_CF_STRING_ENCODING_UTF8)
@@ -274,12 +279,15 @@ function createDarwinProbe(loadLibrary: LoadForegroundLibrary): ForegroundWindow
         const pid = pidOut[0] ?? 0
         if (!Number.isFinite(pid) || pid <= 0) return { kind: 'unavailable' }
 
-        let appName = 'unknown'
+        let appName = ''
         const appTitleOut: unknown[] = [null]
         if (axCopyAttributeValue(appRef, attrTitle, appTitleOut) === 0 && appTitleOut[0]) {
           appTitleRef = appTitleOut[0]
-          appName = readCfString(appTitleRef) || 'unknown'
+          appName = readCfString(appTitleRef)
         }
+        // 隐私不变量：应用名不可读（失败/非 CFString/空）时无法套用敏感应用黑名单，fail-closed，
+        // 绝不回落 'unknown' 放行（与 Win32 侧 uipi-skipped 口径一致）。
+        if (appName.trim().length === 0) return { kind: 'unavailable' }
 
         let title = ''
         const winOut: unknown[] = [null]
@@ -291,6 +299,8 @@ function createDarwinProbe(loadLibrary: LoadForegroundLibrary): ForegroundWindow
             title = readCfString(titleRef)
           }
         }
+        // 隐私不变量：主路径同样要求非空窗口标题，否则空标题会绕过敏感标题检测；与 CG 回退口径一致 fail-closed。
+        if (title.trim().length === 0) return { kind: 'unavailable' }
         return { kind: 'ok', pid, appName, title }
       } finally {
         safeRelease(titleRef)
@@ -318,11 +328,22 @@ function createDarwinProbe(loadLibrary: LoadForegroundLibrary): ForegroundWindow
         const windowDict = api.arrayValueAtIndex(listRef, i)
         if (!windowDict) continue
         const layer = readCfInt32(api, api.dictionaryGetValue(windowDict, cgKeyWindowLayer))
-        if (layer !== 0) continue
+        if (layer !== 0) {
+          // A12：落到首个 layer-0 窗口前，若前置高层窗口 owner 命中敏感/安全应用（SecurityAgent/loginwindow/
+          // 密码管理器等），说明前台被安全弹窗占据，fail-closed 绝不把活动归因到其后的普通窗口（张冠李戴）。
+          // 桌面/壁纸层为负值、读失败为 undefined，均按非 0 跳过；仅对可读的正层 owner 名做黑名单判定。
+          if (layer !== undefined && layer > 0) {
+            const owner = readCfString(api.dictionaryGetValue(windowDict, cgKeyOwnerName))
+            if (owner && isSensitiveOsAppName(owner)) return { kind: 'unavailable' }
+          }
+          continue
+        }
         // 首个可见 layer-0 窗口即最前窗：PID 无效必须 fail-closed，绝不跳到下一个窗口张冠李戴。
         const pid = readCfInt32(api, api.dictionaryGetValue(windowDict, cgKeyOwnerPid))
         if (pid === undefined || !Number.isInteger(pid) || pid <= 0) return { kind: 'unavailable' }
-        const appName = readCfString(api.dictionaryGetValue(windowDict, cgKeyOwnerName)) || 'unknown'
+        const appName = readCfString(api.dictionaryGetValue(windowDict, cgKeyOwnerName))
+        // 隐私不变量：owner 名不可读时无法套用敏感应用黑名单，fail-closed（与主路径 appName 口径一致）。
+        if (appName.trim().length === 0) return { kind: 'unavailable' }
         // 窗口标题来自直接应用 AX（按 PID 的 AXFocusedWindow/AXTitle），与系统窗口标题一致并携带
         // 无痕/InPrivate 等敏感后缀；CG 的 kCGWindowName 只有页面标题，单用会绕过敏感标题检测。
         let appEl: unknown = null
