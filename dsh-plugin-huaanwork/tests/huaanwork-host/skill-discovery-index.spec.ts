@@ -692,8 +692,13 @@ test('warm dirty flush meets <100ms median budget and clean flush is immediate; 
 })
 
 test('dispose cancels debounce without background writes and post-dispose mutations do not dirty disk', async () => {
-  // 实钟 120ms 远小于 2000ms 防抖,删掉 dispose 的 clearTimeout 也测不出来（空洞）;
-  // 用假定时器推进整个防抖窗口,未取消防抖的变异必然落盘变红。
+  // 实钟 120ms 远小于 2000ms 防抖,删掉 dispose 的 clearTimeout 也测不出来（空洞）。
+  // 用假定时器推进整个防抖窗口后**必须回到实钟沉降**:假定时器只推进定时器,不等待真实 fs I/O,
+  // 已发起的原子写盘此刻尚未落盘,直接 existsSync 会让「未取消防抖」的变异假绿(实测确认)。
+  const settled = async (): Promise<void> => {
+    vi.useRealTimers()
+    await new Promise((resolve) => setTimeout(resolve, 150))
+  }
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const dir = makeTempDir()
   const nowMs = Date.UTC(2026, 11, 27, 12, 0, 0)
@@ -703,11 +708,14 @@ test('dispose cancels debounce without background writes and post-dispose mutati
   // 未显式 flush 直接 dispose：必须立即取消防抖且绝不发起后台写盘（不干扰随后的目录删除）
   store.dispose()
   await vi.advanceTimersByTimeAsync(FLUSH_DEBOUNCE_MS + 500)
+  await settled()
   expect(existsSync(join(dir, 'skill-discovery', 'observations.json'))).toBe(false)
 
   // dispose 后再 record：不会置脏也不会调度写盘
   store.record(mkStoreDraft('after-dispose'))
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   await vi.advanceTimersByTimeAsync(FLUSH_DEBOUNCE_MS + 500)
+  await settled()
   expect(existsSync(join(dir, 'skill-discovery', 'observations.json'))).toBe(false)
 })
 
