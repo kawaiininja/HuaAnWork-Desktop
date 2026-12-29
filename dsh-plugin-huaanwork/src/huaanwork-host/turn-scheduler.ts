@@ -246,10 +246,16 @@ export function createTurnScheduler(options: {
         if (preemptTarget !== undefined) {
           // 已接受的窗口:写者在这里移出 rootWriters,但旧 agent 的 dispose 还没完成;
           // 随后 drainQueue 可以把与它同根的用户回合准入(整理槽另有 inFlightOrganizeByKb 串行)。
-          preemptTarget.writer.onPreempt?.()
-          rootWriters.delete(preemptTarget.root)
-          activeTurns -= 1
-          preempted = true
+          // I9 廉价加固:先腾名额再回调,onPreempt 异常不得让 activeTurns 记账失真。
+          if (rootWriters.delete(preemptTarget.root)) {
+            activeTurns -= 1
+            preempted = true
+          }
+          try {
+            preemptTarget.writer.onPreempt?.()
+          } catch {
+            // 回调异常不影响已腾出的名额与后续准入。
+          }
         }
       }
       // FIFO(2026-11-26):抢占腾出的名额先给更早入队的用户;只有调用前队列为空时,

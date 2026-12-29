@@ -2198,3 +2198,90 @@ describe('logical collaboration rollup across subagent continuations (Task 13B)'
     expect(h3.units()[0]!.turnAnchorId).toBe('store-auto-anchor')
   })
 })
+
+describe('校准修复回归(E7/E12/E24)', () => {
+  test('E7: onSessionRemoved 先取消引用该会话的在途批次再清理轨迹;取消异常不阻断隐私清理', async () => {
+    const cancelSpy = vi.fn()
+    const h = makeHarness({ cancelClusterForSession: cancelSpy })
+    runSimpleTurn(h, 'removed-root')
+    await h.indexStore.flush()
+    expect(readUnitsOnDisk(h.profileDir)).toHaveLength(1)
+
+    await h.collector.onSessionRemoved('removed-root')
+    expect(cancelSpy).toHaveBeenCalledWith('removed-root')
+    expect(h.removeSessionMock).toHaveBeenCalledWith('removed-root')
+    // 取消必须先于轨迹清理(变异把取消挪到清理之后 → 顺序断言红)。
+    expect(cancelSpy.mock.invocationCallOrder[0]!).toBeLessThan(h.removeSessionMock.mock.invocationCallOrder[0]!)
+    expect(readUnitsOnDisk(h.profileDir)).toEqual([])
+
+    // 负向:取消回调抛错不得阻断后续轨迹/候选清理。
+    const throwing = makeHarness({
+      cancelClusterForSession: () => {
+        throw new Error('cancel boom')
+      },
+    })
+    runSimpleTurn(throwing, 'throw-root')
+    await throwing.indexStore.flush()
+    await expect(throwing.collector.onSessionRemoved('throw-root')).resolves.toBeUndefined()
+    expect(throwing.removeSessionMock).toHaveBeenCalledWith('throw-root')
+    expect(readUnitsOnDisk(throwing.profileDir)).toEqual([])
+  })
+
+  test('E12: 热关后已装填的 OS 空闲定时器到期不得结算落盘(settleOsEpisode isEnabled 门)', async () => {
+    vi.useFakeTimers()
+    let enabled = true
+    const h = makeHarness({ isEnabled: () => enabled })
+    const base = h.clock.now
+    pushOs(h.collector, [
+      osEvent('code', 'app:code', base, 'main.ts'),
+      osEvent('code', 'os:find', base + 1_000, 'main.ts'),
+      osEvent('code', 'os:copy', base + 2_000, 'main.ts'),
+    ])
+    expect(h.recordMock).not.toHaveBeenCalled()
+
+    // 设置热关(isEnabled 翻 false),但 onDisabled 尚未清定时器:已装填定时器到期须被门拦下。
+    enabled = false
+    await vi.advanceTimersByTimeAsync(31_000)
+    expect(h.recordMock).not.toHaveBeenCalled()
+    expect(readUnitsOnDisk(h.profileDir)).toEqual([])
+
+    // 正向对照:保持开启时同一组装填事件经定时器正常结算一集(证明负向断言非空)。
+    const h2 = makeHarness()
+    const base2 = h2.clock.now
+    pushOs(h2.collector, [
+      osEvent('code', 'app:code', base2, 'main.ts'),
+      osEvent('code', 'os:find', base2 + 1_000, 'main.ts'),
+      osEvent('code', 'os:copy', base2 + 2_000, 'main.ts'),
+    ])
+    await vi.advanceTimersByTimeAsync(31_000)
+    expect(h2.recordMock).toHaveBeenCalledTimes(1)
+  })
+
+  test('E24: 时钟回拨(负差值)立即切分 OS 集,单集 completedAt 绝不倒退', async () => {
+    vi.useFakeTimers()
+    const h = makeHarness()
+    const base = h.clock.now
+    pushOs(h.collector, [
+      osEvent('code', 'app:code', base),
+      osEvent('code', 'os:find', base + 1_000),
+      osEvent('code', 'os:copy', base + 2_000),
+    ])
+    // 回拨事件 timestamp(base+500) < lastTs(base+2000):负差值立即切分前一集。
+    pushOs(h.collector, [
+      osEvent('excel', 'app:excel', base + 500, 'budget.xlsx'),
+      osEvent('excel', 'os:copy', base + 1_500, 'budget.xlsx'),
+      osEvent('excel', 'os:paste', base + 2_500, 'budget.xlsx'),
+    ], 'rollback')
+    expect(h.recordMock).toHaveBeenCalledTimes(1)
+    const first = h.units()[0]!
+    expect(first.osAppIds).toEqual(['code'])
+    expect(first.completedAt).toBe(base + 2_000)
+
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(h.recordMock).toHaveBeenCalledTimes(2)
+    const second = h.units()[1]!
+    expect(second.osAppIds).toEqual(['excel'])
+    expect(second.completedAt).toBe(base + 2_500)
+    // 变异删 `event.timestamp < lastTs` 切分条件 → 回拨事件并入 code 集,首集不会立即落盘 → 红。
+  })
+})

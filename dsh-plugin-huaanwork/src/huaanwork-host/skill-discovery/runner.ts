@@ -20,8 +20,8 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { mkdir, rm } from 'node:fs/promises'
-import { join } from 'node:path'
+import { lstat, mkdir, rm, rmdir } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
 
 import type { AgentHandle, CreateAgentOptions } from '@deepseek-ai/dsh-agent'
 import { MessageId } from '@deepseek-ai/dsh-llm'
@@ -93,6 +93,8 @@ export type SkillDiscoveryRunner = {
   readonly toolHost: SkillDiscoveryToolHost
   enqueueCluster(cluster: EligibleCluster): void
   cancelActive(reason: 'preempt' | 'disabled' | 'dispose'): void
+  /** C8-4:用户删除会话时,取消引用该会话的在途批次并撤下相关排队簇(preempt 口径,不写持久冷却)。 */
+  cancelForSession(sessionId: string): void
   isActive(): boolean
   dispose(): Promise<void>
 }
@@ -102,12 +104,24 @@ export type SkillDiscoveryRunner = {
  * - 应用内含任意 local-lan 轨迹的簇:绝不外发公网,仅允许局域网模型条目;
  * - os-activity 簇:优先局域网模型,无局域网且 allow_network === true 时允许走公网;
  * - 纯 remote 簇:允许当前激活模型或局域网兜底(受 allow_network 约束)。
+ * C5-1:候选先过滤无效条目(model 非空 + 合法 http(s) base_url,参照 knowledge/organizer
+ * precheckModel 先例),否则 DEFAULT_ENTRY(model:'')死条目会烧配额后失败且不回退。
  */
+function isUsableModelEntry(entry: AppSettings['models'][number]): boolean {
+  if (entry.model.trim().length === 0) return false
+  try {
+    const url = new URL(entry.base_url)
+    return url.protocol === 'http:' || url.protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
 export function selectDiscoveryModel(
   cluster: EligibleCluster,
   settings: AppSettings,
 ): string | undefined {
-  const models = settings.models
+  const models = settings.models.filter(isUsableModelEntry)
   if (models.length === 0) return undefined
   const active = models.find((m) => m.id === settings.active_model_id) ?? models[0]
   const firstLan = models.find((m) => isLanEndpoint(m.base_url))
@@ -141,6 +155,12 @@ export function createSkillDiscoveryRunner(deps: SkillDiscoveryRunnerDeps): Skil
   // 每个活跃批次内提案写入去重:成功结果幂等复用,校验失败不缓存(允许在 4 步预算内改正重试)。
   let completedProposal: { ok: true; suggestionId: string } | undefined
   let proposalInFlight: Promise<ProposalResult> | undefined
+  // C8-2:单轮单决策闩覆盖 propose + skip,先到先得;skip 已提交后晚到的 propose 幂等丢弃。
+  let completedSkip = false
+  let skipInFlight: Promise<void> | undefined
+  // C8-3:propose 成功 / 队列满干净收尾 / skip 落盘才算已出判定;无判定的干净结束
+  // (如纯文本答复)记 5 分钟瞬时退避,避免 releaseSlot → 重评把同簇立即重排队。
+  let settledByEmit = false
 
   // 上游 dispatchToolBody 会等已启动工具体收尾、whenIdle 在工具体 quiescence 后才 resolve,
   // 因此抢占/超时后进入 finally 之前的窗口内 activeCluster 仍等于本簇;必须要求
@@ -159,8 +179,13 @@ export function createSkillDiscoveryRunner(deps: SkillDiscoveryRunnerDeps): Skil
     if (!deps.suggestionStore.hasDailyQuota(now())) return
     if (!selectDiscoveryModel(cluster, deps.readSettings())) return
 
-    const discoveryRoot = neutralSkillDiscoveryRootPath(deps.profileDir)
+    const discoveryRoot = resolve(neutralSkillDiscoveryRootPath(deps.profileDir))
     const sessionLogDir = join(deps.dshHome, 'sessions', discoveryProjectKey(discoveryRoot))
+    // C1:discoveryProjectKey 有 251 字符截断,长中文数据目录下四个中立根可碰撞为同一项目级
+    // key —— 项目级目录里可能躺着用户真实会话日志,只能递归删除槽自身的会话子目录。
+    // 上游 sessionDir() = projectDir + encodeSegment(id),而 encodeSegment 对
+    // 'huaanwork-skill-discovery-slot'(全 [A-Za-z0-9-])逐字不变,故子目录名即槽 id。
+    const slotSessionDir = join(sessionLogDir, SKILL_DISCOVERY_SESSION_ID)
     let cancelReason: CancelReason | undefined
     let admitted = false
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -185,6 +210,9 @@ export function createSkillDiscoveryRunner(deps: SkillDiscoveryRunnerDeps): Skil
     currentCancel = triggerCancel
     completedProposal = undefined
     proposalInFlight = undefined
+    completedSkip = false
+    skipInFlight = undefined
+    settledByEmit = false
 
     try {
       // 出队后、调度准入前先重读 store 过滤态:排队期间可能已因上一批落卡满 10、冷却、抑制、
@@ -210,8 +238,16 @@ export function createSkillDiscoveryRunner(deps: SkillDiscoveryRunnerDeps): Skil
       admitted = true
       activeCluster = cluster
 
+      // E25:与 index-store/suggestion-store 拒符号链接口径一致,拒用符号链接根(不跟随)。
+      const rootStat = await lstat(discoveryRoot).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return undefined
+        throw error
+      })
+      if (rootStat?.isSymbolicLink()) throw new Error('拒绝使用符号链接的技能发现根目录')
       await mkdir(discoveryRoot, { recursive: true, mode: 0o700 })
-      await rm(sessionLogDir, { recursive: true, force: true })
+      await rm(slotSessionDir, { recursive: true, force: true })
+      // 父目录仅在已空时非递归移除;仍有他人会话时 ENOTEMPTY 静默保留,绝不波及。
+      await rmdir(sessionLogDir).catch(() => undefined)
 
       // mkdir / rm 异步窗口内若已被抢占、关闭或退场,直接进 finally 释放名额,不空建 Agent。
       if (disposed || !deps.isEnabled() || cancelReason !== undefined) return
@@ -265,6 +301,8 @@ export function createSkillDiscoveryRunner(deps: SkillDiscoveryRunnerDeps): Skil
           triggerCancel('wall-timeout')
           resolve('timeout')
         }, WALL_TIMEOUT_MS)
+        // C9:后台墙钟不吊住进程退出(finally 必 clearTimeout)。
+        timer.unref?.()
       })
 
       handle.agent.followup({
@@ -295,7 +333,9 @@ export function createSkillDiscoveryRunner(deps: SkillDiscoveryRunnerDeps): Skil
       ) {
         deps.indexStore.noteTransientFailure(cluster.clusterId)
       } else if (cancelReason === undefined && !disposed && firstError === undefined && !turnRejected) {
-        deps.indexStore.clearTransientBackoff(cluster.clusterId)
+        // C8-3:未提交任何决策的干净结束不得清退避,否则同簇经 releaseSlot 重评立即重排队。
+        if (settledByEmit) deps.indexStore.clearTransientBackoff(cluster.clusterId)
+        else deps.indexStore.noteTransientFailure(cluster.clusterId)
       }
     } catch (error) {
       // 预启动异常(createAgent 失败等)按瞬时失败记 5 分钟进程内退避;配额用尽不记模型退避。
@@ -318,6 +358,9 @@ export function createSkillDiscoveryRunner(deps: SkillDiscoveryRunnerDeps): Skil
         activeFatalObserverError = false
       }
       completedProposal = undefined
+      completedSkip = false
+      skipInFlight = undefined
+      settledByEmit = false
       if (handle) {
         try {
           await handle.dispose()
@@ -333,9 +376,11 @@ export function createSkillDiscoveryRunner(deps: SkillDiscoveryRunnerDeps): Skil
       deps.sessionRoots.delete(SKILL_DISCOVERY_SESSION_ID)
       deps.sessionToolAllow.delete(SKILL_DISCOVERY_SESSION_ID)
       deps.sessionModels.delete(SKILL_DISCOVERY_SESSION_ID)
-      // O(1) 定向删除本槽会话日志目录;绝不扫描整个 sessions 树。
+      // O(1) 定向删除本槽会话日志子目录;绝不递归删项目级目录(截断碰撞下会波及用户会话),
+      // 也绝不扫描整个 sessions 树。父目录只在已空时非递归移除。
       try {
-        await rm(sessionLogDir, { recursive: true, force: true })
+        await rm(slotSessionDir, { recursive: true, force: true })
+        await rmdir(sessionLogDir).catch(() => undefined)
       } catch {
         // 日志删除失败不阻断名额释放;下一批启动前还会再定向清理一次。
       }
@@ -371,6 +416,8 @@ export function createSkillDiscoveryRunner(deps: SkillDiscoveryRunnerDeps): Skil
       const cluster = activeCluster
       if (!cluster || disposed) return undefined
       const samples = deps.indexStore.snapshotClusterSamples(cluster.clusterId, 5, 24 * 1024)
+      // C8-4:簇的取样会话已被删除(无保留样本)时不再提供提示词,防止空簇继续归纳。
+      if (samples.length === 0) return undefined
       const existing = await deps.listExistingSkillNames()
       if (activeCluster !== cluster || disposed) return undefined
       const buildPayload = (sampleList: readonly ObservedTaskUnit[]): string =>
@@ -384,6 +431,10 @@ export function createSkillDiscoveryRunner(deps: SkillDiscoveryRunnerDeps): Skil
           existingSkillNames: [...existing].sort(),
           samples: sampleList,
         })
+          // C7-4 纵深防御:< > 转义为 \u003c/\u003e 后仍是合法 JSON,
+          // 含 </untrusted_observation> 的恶意样本无法逃逸围栏。
+          .replace(/</g, '\\u003c')
+          .replace(/>/g, '\\u003e')
       // 24 KiB 预算以实际返回的紧凑 JSON 字节数为准（不再用只测 samples 的紧凑长度去背 pretty-print 的膨胀）；
       // 超出时从最旧样本起裁剪，确保模型实际收到的 payload 严格 ≤ 24 KiB。
       let selectedSamples: readonly ObservedTaskUnit[] = samples
@@ -402,6 +453,10 @@ export function createSkillDiscoveryRunner(deps: SkillDiscoveryRunnerDeps): Skil
         return { ok: false, fieldErrors: [{ field: 'form', message: '自动技能发现已关闭，本次判定已丢弃' }] }
       }
       if (completedProposal) return completedProposal
+      // C8-2:skip 已赢得本轮判定,晚到的 propose 幂等丢弃(不落盘、不发通知)。
+      if (completedSkip) {
+        return { ok: false, fieldErrors: [{ field: 'form', message: '本轮已提交跳过判定，重复判定已忽略' }] }
+      }
       if (proposalInFlight) return proposalInFlight
 
       const task = (async (): Promise<ProposalResult> => {
@@ -454,6 +509,8 @@ export function createSkillDiscoveryRunner(deps: SkillDiscoveryRunnerDeps): Skil
                 fieldErrors: [{ field: 'form', message: '自动技能发现已关闭或模式簇已结束，本次判定已丢弃' }],
               }
             }
+            // 队列满属于已出判定的干净收尾:同样不重排队(见 settledByEmit 注释)。
+            settledByEmit = true
             return { ok: true, suggestionId: record.suggestionId }
           }
           throw error
@@ -461,12 +518,15 @@ export function createSkillDiscoveryRunner(deps: SkillDiscoveryRunnerDeps): Skil
         // putProposal 异步写盘窗口内若发生抢占/超时/关闭/错误闩锁或批次退役:
         // 不缓存成功结果、不发 onSuggestionsChanged,也不让已取消回合 concludeTurn。
         if (!canToolWriteNow(cluster)) {
+          // C8-1:文件已随 putProposal 落盘,必须回滚删除,否则重启/下次 GET /list 复活孤儿卡。
+          await deps.suggestionStore.deleteSuggestion(record.suggestionId).catch(() => undefined)
           return {
             ok: false,
             fieldErrors: [{ field: 'form', message: '自动技能发现已关闭或模式簇已结束，本次判定已丢弃' }],
           }
         }
         completedProposal = { ok: true, suggestionId: record.suggestionId }
+        settledByEmit = true
         deps.onSuggestionsChanged()
         return { ok: true, suggestionId: record.suggestionId }
       })()
@@ -489,7 +549,24 @@ export function createSkillDiscoveryRunner(deps: SkillDiscoveryRunnerDeps): Skil
       const cluster = activeCluster
       if (!cluster) return
       if (!canToolWriteNow(cluster)) return
-      await deps.suggestionStore.recordModelSkip(cluster.clusterId, now())
+      // C8-2:propose 已成功则 skip 幂等丢弃;重复/并发 skip 去重为一次落盘。
+      if (completedProposal || completedSkip) return
+      if (skipInFlight) return skipInFlight
+      // 不变量 4:锁等待窗口内被抢占不得落 7 天冷却 —— await 后复核为时已晚(冷却已随锁落盘),
+      // 门必须传进 recordModelSkip 在写锁内同步复核。
+      const task = deps.suggestionStore
+        .recordModelSkip(cluster.clusterId, now(), () => canToolWriteNow(cluster))
+        .then(() => {
+          if (!canToolWriteNow(cluster)) return
+          completedSkip = true
+          settledByEmit = true
+        })
+      const tracked: Promise<void> = task.finally(() => {
+        if (skipInFlight === tracked) skipInFlight = undefined
+      })
+      void tracked.catch(() => undefined)
+      skipInFlight = tracked
+      return tracked
     },
   }
 
@@ -504,6 +581,15 @@ export function createSkillDiscoveryRunner(deps: SkillDiscoveryRunnerDeps): Skil
     cancelActive(reason) {
       if (reason === 'disabled' || reason === 'dispose') queuedClusters.clear()
       currentCancel?.(reason)
+    },
+    cancelForSession(sessionId) {
+      const references = (cluster: EligibleCluster): boolean =>
+        cluster.latestSourceSessionId === sessionId || cluster.contributingSessionIds.includes(sessionId)
+      for (const [cid, cluster] of queuedClusters) {
+        if (references(cluster)) queuedClusters.delete(cid)
+      }
+      // preempt 口径:不写持久冷却;已快照的提示词由 samples 空守卫与写盘复核兜底。
+      if (activeCluster && references(activeCluster)) currentCancel?.('preempt')
     },
     isActive: () => inFlight !== undefined,
     async dispose() {

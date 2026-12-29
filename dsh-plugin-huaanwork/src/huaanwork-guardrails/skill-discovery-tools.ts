@@ -8,11 +8,14 @@
  */
 
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { sessionIdOfAgentRef } from '@huaanwork/policy/channels'
 
 import type { SkillFieldError } from '../client-huaanwork/rpc-types.ts'
 import type { SkillInput } from '../huaanwork-host/skills-host.ts'
 import { validateSkillFields } from '../huaanwork-host/skills-host.ts'
+import { isSkillDiscoverySessionId } from '../huaanwork-host/skill-discovery/session-ids.ts'
 import type { SkillSuggestionProposal } from '../huaanwork-host/skill-discovery/types.ts'
+import { isAgentToolAttached, type AttachmentMaps } from './agent-attachments.ts'
 
 export const SKILL_DISCOVERY_GET_CLUSTER_TOOL = 'skill_discovery_get_cluster'
 export const SKILL_DISCOVERY_EMIT_CANDIDATE_TOOL = 'skill_discovery_emit_candidate'
@@ -122,11 +125,23 @@ export function validateAcceptSuggestionInput(
     }
     return validateDiscoveryProposal(merged, taken)
   }
+  // 宽松支同样校验**合并后**字段:省略 description 时用 proposal 原值补齐,否则 validateSkillFields
+  // 的「描述必填」会把合法的「只改正文」拒绝掉,而下游 skills-host 又按合并值落盘,校验与落盘口径必须一致。
+  const mergedInput: SkillInput = {
+    name: override.name ?? proposal.name,
+    description: override.description ?? proposal.description,
+    whenToUse: override.whenToUse ?? proposal.whenToUse,
+    content: override.content,
+    ...(override.disableModelInvocation !== undefined
+      ? { disableModelInvocation: override.disableModelInvocation }
+      : {}),
+    ...(override.userInvocable !== undefined ? { userInvocable: override.userInvocable } : {}),
+  }
   return [
-    ...validateSkillFields(override, taken),
-    ...validateDiscoveryStructure(override.content),
-    ...structureErrorsForField('description', override.description),
-    ...structureErrorsForField('whenToUse', override.whenToUse),
+    ...validateSkillFields(mergedInput, taken),
+    ...validateDiscoveryStructure(mergedInput.content),
+    ...structureErrorsForField('description', mergedInput.description),
+    ...structureErrorsForField('whenToUse', mergedInput.whenToUse),
   ]
 }
 
@@ -154,19 +169,36 @@ export function registerSkillDiscoveryTools(
   ctx: unknown,
   getHost: () => SkillDiscoveryToolHost | undefined,
 ): () => void {
-  const c = ctx as { tools?: { register(definition: unknown): () => void } }
+  const c = ctx as {
+    tools?: { register(definition: unknown): () => void }
+    huaanworkAttachments?: AttachmentMaps
+  }
   if (!c.tools?.register) return () => undefined
   const requireHost = (): SkillDiscoveryToolHost => {
     const host = getHost()
     if (!host) throw new Error('自动技能发现宿主未就绪')
     return host
   }
+  // I12-b 纵深防御:即便外层 present-as 可见性 / sessionToolAllow / runner activeCluster 已 fail-closed,
+  // 执行入口仍复核会话身份与附件(对齐 query-tools / org-tools 先例),非发现槽一律拒。
+  const requireDiscoveryIdentity = (exec: unknown, toolName: string): void => {
+    const sessionId = sessionIdOfAgentRef(
+      (exec as { agent?: { id?: string; session?: { id?: string } } } | undefined)?.agent,
+    )
+    if (sessionId === undefined || !isSkillDiscoverySessionId(sessionId)) {
+      throw new Error('skill-discovery-session-required')
+    }
+    if (c.huaanworkAttachments !== undefined && !isAgentToolAttached(c.huaanworkAttachments, sessionId, toolName)) {
+      throw new Error(`skill-discovery-not-attached: ${toolName}`)
+    }
+  }
   const getTool = defineTool({
     name: SKILL_DISCOVERY_GET_CLUSTER_TOOL,
     description: '获取当前后台模式簇的脱敏样本、统计依据与现有技能名清单（只读，无需参数）。',
     parameters: {},
     output: textOutput,
-    async execute() {
+    async execute(_args: unknown, exec: unknown) {
+      requireDiscoveryIdentity(exec, SKILL_DISCOVERY_GET_CLUSTER_TOOL)
       const cluster = await requireHost().getCurrentClusterPrompt()
       if (!cluster) throw new Error('当前没有待归纳的模式簇')
       return cluster
@@ -186,6 +218,7 @@ export function registerSkillDiscoveryTools(
     },
     output: textOutput,
     async execute(args: Record<string, unknown>, exec: { concludeTurn?: () => void }) {
+      requireDiscoveryIdentity(exec, SKILL_DISCOVERY_EMIT_CANDIDATE_TOOL)
       const host = requireHost()
       // 落盘前二次实时校验开关状态,已关闭则直接丢弃。
       if (!host.isEnabled()) {

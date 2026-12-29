@@ -41,6 +41,7 @@ import {
 } from '../../huaanwork-guardrails/skill-discovery-tools.ts'
 import { listBundledSkills } from '../../huaanwork-guardrails/skills.ts'
 import { parentSessionOf } from '../child-sessions.ts'
+import { RouteError } from '../route-errors.ts'
 import { resolveSessionModel } from '../session-models.ts'
 import type { AppSettings } from '../settings.ts'
 import {
@@ -134,7 +135,8 @@ export function getSkillDiscoveryHost(): SkillDiscoveryHost | undefined {
 }
 
 export function requireSkillDiscoveryHost(): SkillDiscoveryHost {
-  if (!activeHost) throw new Error('skill discovery host unavailable')
+  // I12-c:与 routes.ts requireAgentPackageHost 先例一致,宿主未接线属运行时不可用(503)而非请求错误(400)。
+  if (!activeHost) throw new RouteError(503, 'runtime-unavailable', 'skill discovery host is not initialized')
   return activeHost
 }
 
@@ -166,14 +168,22 @@ export function createSkillDiscoveryHost(deps: {
     sourceSessionId?: string,
     targetEmit: (event: RpcEvent) => void = deps.emit,
   ) => {
-    const listed = await suggestionStore.listPending()
-    const latest = listed.items[0]
-    targetEmit({
-      event: 'skill-suggestion/changed',
-      pendingCount: listed.items.length,
-      ...(latest ? { latestSuggestionId: latest.suggestionId } : {}),
-      ...(sourceSessionId ? { sourceSessionId } : {}),
-    })
+    // I11-3:内部兜底 catch —— 任何 `void emitChanged()` 调用点的失败都不得成为
+    // unhandledRejection(installFailLoud 会据此退出进程),只记诊断。
+    try {
+      const listed = await suggestionStore.listPending()
+      const latest = listed.items[0]
+      targetEmit({
+        event: 'skill-suggestion/changed',
+        pendingCount: listed.items.length,
+        ...(latest ? { latestSuggestionId: latest.suggestionId } : {}),
+        ...(sourceSessionId ? { sourceSessionId } : {}),
+      })
+    } catch (error) {
+      console.warn(
+        `[skill-discovery] skill-suggestion/changed 广播失败:${error instanceof Error ? error.message : String(error)}`,
+      )
+    }
   }
   const runner = createSkillDiscoveryRunner({
     profileDir: deps.profileDir,
@@ -214,6 +224,7 @@ export function createSkillDiscoveryHost(deps: {
     ...(deps.currentTurnAnchorId !== undefined ? { currentTurnAnchorId: deps.currentTurnAnchorId } : {}),
     resolveEndpointTier: deps.resolveEndpointTier,
     onCandidateReady: (cluster) => runner.enqueueCluster(cluster),
+    cancelClusterForSession: (sessionId) => runner.cancelForSession(sessionId),
     onSuggestionsChanged: () => {
       void emitChanged()
     },
@@ -248,6 +259,8 @@ export function createSkillDiscoveryHost(deps: {
 
   const onDisabled = async () => {
     runner.cancelActive('disabled')
+    // I13-1:热关必须同时清掉已装填的 osIdleTimer 与缓冲,否则 30 s 后仍结算落盘。
+    collector.onDisabled()
     await syncOs()
   }
 
@@ -297,6 +310,8 @@ export function createSkillDiscoveryHost(deps: {
       }
     },
     async accept(profileDir, suggestionId, override, emit) {
+      // I10-d:入口统一小写,凭证检索与暂存寻址同口径,大小写重放不丢 alreadyCommitted。
+      suggestionId = suggestionId.toLowerCase()
       // 凭证先于暂存与 takenNames 检查（对齐 skill-creation-drafts.ts:315-324 与规格 §8.4(1)）：
       // 覆盖顺序重复提交与写盘后删暂存前的崩溃窗口重试。
       const existing = await findSkillBySuggestionId(profileDir, suggestionId)
@@ -324,17 +339,38 @@ export function createSkillDiscoveryHost(deps: {
       const taken = await takenNames(profileDir)
       const validationErrors = validateAcceptSuggestionInput(record.proposal, override, taken)
       if (validationErrors.length > 0) return { ok: false, fieldErrors: validationErrors }
-      const input: SkillInput = override ?? {
-        name: record.proposal.name,
-        description: record.proposal.description,
-        whenToUse: record.proposal.whenToUse,
-        content: record.proposal.body,
+      // I10-c:宽松支校验用 proposal 补齐省略字段,落盘必须同一合并口径,
+      // 否则「改正文 + 省略 description」会在 skills-host 的 input.description.trim() 抛 TypeError。
+      // override 合法携带的布尔字段(disableModelInvocation/userInvocable)原样透传。
+      const input: SkillInput = {
+        name: override?.name ?? record.proposal.name,
+        description: override?.description ?? record.proposal.description,
+        whenToUse: override?.whenToUse ?? record.proposal.whenToUse,
+        content: override?.content ?? record.proposal.body,
+        ...(override?.disableModelInvocation !== undefined
+          ? { disableModelInvocation: override.disableModelInvocation }
+          : {}),
+        ...(override?.userInvocable !== undefined ? { userInvocable: override.userInvocable } : {}),
       }
       const saved = await createSkillFromSuggestion(profileDir, input, suggestionId)
       if (!saved.ok) return { ok: false, fieldErrors: saved.fieldErrors }
-      await suggestionStore.deleteSuggestion(suggestionId)
+      // I11-1:正式技能已成功落盘,后续清理/广播失败(如 Windows EBUSY)不得把成功变成错误响应;
+      // 凭证使重试返回 alreadyCommitted,不产生重复技能。
+      try {
+        await suggestionStore.deleteSuggestion(suggestionId)
+      } catch (error) {
+        console.warn(
+          `[skill-discovery] 保存后删暂存失败(凭证可幂等重放):${error instanceof Error ? error.message : String(error)}`,
+        )
+      }
       emit({ event: 'skill/changed', name: saved.name, origin: { kind: 'created' } })
-      await emitChanged(record.sourceSessionId, emit)
+      try {
+        await emitChanged(record.sourceSessionId, emit)
+      } catch (error) {
+        console.warn(
+          `[skill-discovery] 保存后广播失败:${error instanceof Error ? error.message : String(error)}`,
+        )
+      }
       void collector.triggerReevaluation('queue-slot-freed')
       return { ok: true, name: saved.name, ...(saved.alreadyCommitted ? { alreadyCommitted: true } : {}) }
     },
@@ -381,6 +417,18 @@ export function createSkillDiscoveryHost(deps: {
       if (prev.skill_discovery_enabled && !next.skill_discovery_enabled) {
         await onDisabled()
         return
+      }
+      // C5-2:model.ts 每次 stream 都重读 settings,运行中改模型面(列表/active/base_url/model/
+      // allow_network)可把 local-lan 轨迹外发公网 —— 取消在途槽并重评。用 'preempt' 而非
+      // 'disabled':按 runner 不变量 4,preempt 不写持久冷却。
+      if (
+        prev.allow_network !== next.allow_network ||
+        prev.active_model_id !== next.active_model_id ||
+        prev.base_url !== next.base_url ||
+        prev.model !== next.model ||
+        JSON.stringify(prev.models) !== JSON.stringify(next.models)
+      ) {
+        runner.cancelActive('preempt')
       }
       await syncOs()
       if (next.skill_discovery_enabled) void collector.triggerReevaluation('settings-changed')

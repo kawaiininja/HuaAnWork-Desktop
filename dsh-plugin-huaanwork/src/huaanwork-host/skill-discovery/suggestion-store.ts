@@ -21,7 +21,7 @@ import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { SKILL_NAME_RE } from '@huaanwork/skill-format/markdown'
 
 import type { SkillSuggestionItem } from '../../client-huaanwork/rpc-types.ts'
-import { readSkillLocalState } from '../skill-local-state.ts'
+import { CorruptSkillLocalStateError, readSkillLocalState } from '../skill-local-state.ts'
 import { UUID_V4_RE } from './types.ts'
 import type { SkillDiscoveryStateFile, SkillSuggestionRecord } from './types.ts'
 
@@ -74,7 +74,7 @@ export type SkillSuggestionStore = {
   deleteSuggestion(suggestionId: string): Promise<void>
   dismissSuggestion(suggestionId: string): Promise<boolean>
   suppressSuggestion(suggestionId: string): Promise<{ removed: boolean; suppressedCount: number }>
-  recordModelSkip(clusterId: string, nowMs?: number): Promise<void>
+  recordModelSkip(clusterId: string, nowMs?: number, shouldCommit?: () => boolean): Promise<void>
   clearPending(): Promise<number>
   resetFilters(): Promise<boolean>
   hasDailyQuota(nowMs?: number): boolean
@@ -210,6 +210,12 @@ function assertValidSuggestionId(value: unknown): asserts value is string {
       `suggestionId 必须是合法 UUIDv4:${String(value)}`,
     )
   }
+}
+
+/** I10-d:UUID_V4_RE 带 /i,大写 id 可入路由;按 id 寻址的入口统一小写,凭证重放不丢 alreadyCommitted。 */
+function normalizeSuggestionId(value: string): string {
+  assertValidSuggestionId(value)
+  return value.toLowerCase()
 }
 
 function errorCode(error: unknown): string | undefined {
@@ -363,6 +369,12 @@ export function createSkillSuggestionStore(options: {
   }
 
   async function writeStateFile(state: SkillDiscoveryStateFile): Promise<void> {
+    // M6:写路径统一裁剪已过期冷却键,防止 state.json 无界增长(读路径保留原值供 fail-closed 判定)。
+    const stamp = now()
+    state = {
+      ...state,
+      cooldowns: Object.fromEntries(Object.entries(state.cooldowns).filter(([, until]) => until > stamp)),
+    }
     await ensurePrivateDir(storeDir)
     await lstatNoSymlink(statePath)
     await writeFileAtomic(statePath, `${JSON.stringify(state, null, 2)}\n`, {
@@ -406,6 +418,8 @@ export function createSkillSuggestionStore(options: {
     if (!isValidRecord(parsed)) {
       throw new SkillSuggestionStoreError('item-corrupt', `暂存候选结构非法:${path}`)
     }
+    // I10-d:过期此前仅在启动 purge 与 scanPending 生效;按 id 寻址(accept/dismiss/suppress)同样拒绝过期项。
+    if (now() >= Date.parse(parsed.expiresAt)) return undefined
     return parsed
   }
 
@@ -436,9 +450,19 @@ export function createSkillSuggestionStore(options: {
     }
   }
 
-  /** 幽灵卡集合: `skill-local-state.json` 中已有 `discoverySuggestionId` 的全部 ID。 */
-  function committedSuggestionIds(): Set<string> {
-    const doc = readSkillLocalState(profileDir)
+  /**
+   * 幽灵卡集合: `skill-local-state.json` 中已有 `discoverySuggestionId` 的全部 ID。
+   * I13-5:只读路径(listPending/readEligibilitySnapshot)在本地技能状态损坏时降级为空集,
+   * 保住 GET /list 可用;写路径(putProposal)与 accept 仍 fail-closed,不得在损坏态下落盘。
+   */
+  function committedSuggestionIds(degradeOnCorrupt: boolean): Set<string> {
+    let doc: ReturnType<typeof readSkillLocalState>
+    try {
+      doc = readSkillLocalState(profileDir)
+    } catch (error) {
+      if (degradeOnCorrupt && error instanceof CorruptSkillLocalStateError) return new Set()
+      throw error
+    }
     const ids = new Set<string>()
     for (const entry of Object.values(doc.skills)) {
       if (typeof entry.discoverySuggestionId === 'string') ids.add(entry.discoverySuggestionId)
@@ -450,13 +474,13 @@ export function createSkillSuggestionStore(options: {
    * `listPending` / `readEligibilitySnapshot` / `putProposal` 共用的纯只读扫描:
    * 过滤过期与幽灵卡,单个损坏候选文件跳过但不删盘,符号链接一律拒止。
    */
-  async function scanPending(nowMs: number): Promise<{
+  async function scanPending(nowMs: number, degradeGhostOnCorrupt = false): Promise<{
     records: SkillSuggestionRecord[]
     state: SkillDiscoveryStateFile | undefined
     stateCorrupt: string | undefined
   }> {
     const stateResult = await readStateForRead()
-    const ghostIds = committedSuggestionIds()
+    const ghostIds = committedSuggestionIds(degradeGhostOnCorrupt)
     const names = await listItemFileNames()
     const byId = new Map<string, SkillSuggestionRecord>()
     for (const name of names) {
@@ -491,7 +515,7 @@ export function createSkillSuggestionStore(options: {
 
   return {
     async listPending(): Promise<SkillSuggestionListPendingResult> {
-      const { records, state, stateCorrupt } = await scanPending(now())
+      const { records, state, stateCorrupt } = await scanPending(now(), true)
       return {
         items: records.map(toItem),
         suppressedCount: state?.suppressedFingerprints.length ?? 0,
@@ -500,7 +524,7 @@ export function createSkillSuggestionStore(options: {
     },
 
     async readSuggestion(suggestionId: string): Promise<SkillSuggestionRecord | undefined> {
-      assertValidSuggestionId(suggestionId)
+      suggestionId = normalizeSuggestionId(suggestionId)
       return readItemRecordRaw(suggestionId)
     },
 
@@ -529,14 +553,14 @@ export function createSkillSuggestionStore(options: {
     },
 
     async deleteSuggestion(suggestionId: string): Promise<void> {
-      assertValidSuggestionId(suggestionId)
+      suggestionId = normalizeSuggestionId(suggestionId)
       await withStoreWriteLock(profileDir, async () => {
         await unlinkItemRaw(suggestionId)
       })
     },
 
     async dismissSuggestion(suggestionId: string): Promise<boolean> {
-      assertValidSuggestionId(suggestionId)
+      suggestionId = normalizeSuggestionId(suggestionId)
       return withStoreWriteLock(profileDir, async () => {
         const record = await readItemRecordRaw(suggestionId)
         if (record === undefined) return false
@@ -550,7 +574,7 @@ export function createSkillSuggestionStore(options: {
     },
 
     async suppressSuggestion(suggestionId: string): Promise<{ removed: boolean; suppressedCount: number }> {
-      assertValidSuggestionId(suggestionId)
+      suggestionId = normalizeSuggestionId(suggestionId)
       return withStoreWriteLock(profileDir, async () => {
         const record = await readItemRecordRaw(suggestionId)
         if (record === undefined) {
@@ -570,11 +594,14 @@ export function createSkillSuggestionStore(options: {
       })
     },
 
-    async recordModelSkip(clusterId: string, nowMs?: number): Promise<void> {
+    async recordModelSkip(clusterId: string, nowMs?: number, shouldCommit?: () => boolean): Promise<void> {
       if (typeof clusterId !== 'string' || clusterId.length === 0) {
         throw new SkillSuggestionStoreError('invalid-fingerprint', 'recordModelSkip 的 clusterId 必须是非空字符串')
       }
       await withStoreWriteLock(profileDir, async () => {
+        // runner 不变量 4:锁等待窗口内被抢占/关闭/退场不得落 7 天持久冷却;
+        // 门必须在写锁内、写盘前同步复核(await 后复核为时已晚)。
+        if (shouldCommit !== undefined && !shouldCommit()) return
         const state = await readStateForWrite()
         const stamp = nowMs ?? now()
         state.cooldowns[clusterId] = stamp + MODEL_SKIP_COOLDOWN_MS
@@ -720,7 +747,7 @@ export function createSkillSuggestionStore(options: {
     },
 
     async readEligibilitySnapshot(): Promise<SkillSuggestionEligibilitySnapshot> {
-      const { records, state, stateCorrupt } = await scanPending(now())
+      const { records, state, stateCorrupt } = await scanPending(now(), true)
       return {
         pendingCount: records.length,
         pendingFingerprints: new Set(records.map((record) => record.patternFingerprint)),

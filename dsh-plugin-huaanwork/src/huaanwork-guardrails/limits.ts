@@ -57,7 +57,6 @@ export function apply(ctx: Context): void {
   const sessions = new WeakMap<object, SessionState>();
   const anonymous = new Map<string, SessionState>();
   const discoveryToolSteps = new WeakMap<object, number>();
-  const anonymousDiscoveryToolSteps = new Map<string, number>();
 
   const stateOf = (agent: Agent | undefined): SessionState => {
     if (agent) {
@@ -107,8 +106,11 @@ export function apply(ctx: Context): void {
       const sessionId = sessionIdOfAgentRef(execution.agent);
       // 发现槽硬 4 步上限:每一次 tools/pre-execute 都 +1(含重复 get_cluster 与参数校验失败重试);
       // 第 5 次起立即 deny + hook cancel + 观察器错误,绝不走广播 session/end 的 deny/stop 路径。
-      if (isSkillDiscoverySessionId(sessionId)) {
-        const steps = discoveryStepsNext(discoveryToolSteps, anonymousDiscoveryToolSteps, execution.agent, sessionId);
+      // sessionId 派生自 execution.agent(agent 缺席 ⇒ undefined ⇒ 不进此分支),按 agent 身份计数即可,
+      // 新 Agent 对象天然重置;不存在需要会话键兜底表的可达路径。
+      if (isSkillDiscoverySessionId(sessionId) && execution.agent !== undefined) {
+        const steps = (discoveryToolSteps.get(execution.agent) ?? 0) + 1;
+        discoveryToolSteps.set(execution.agent, steps);
         if (steps > MAX_SKILL_DISCOVERY_STEPS) {
           noteSkillDiscoveryError(sessionId, SKILL_DISCOVERY_STEP_LIMIT);
           execution.agent?.cancel?.({ kind: "hook", reason: SKILL_DISCOVERY_STEP_LIMIT });
@@ -158,23 +160,6 @@ export function apply(ctx: Context): void {
     state.failKey = "";
     state.failCount = 0;
   }) as never);
-}
-
-function discoveryStepsNext(
-  byAgent: WeakMap<object, number>,
-  fallbackBySession: Map<string, number>,
-  agent: Agent | undefined,
-  sessionId: string | undefined,
-): number {
-  if (agent !== undefined) {
-    const steps = (byAgent.get(agent) ?? 0) + 1;
-    byAgent.set(agent, steps);
-    return steps;
-  }
-  const key = sessionId ?? "default";
-  const steps = (fallbackBySession.get(key) ?? 0) + 1;
-  fallbackBySession.set(key, steps);
-  return steps;
 }
 
 function newState(): SessionState {

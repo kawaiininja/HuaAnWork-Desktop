@@ -1757,6 +1757,18 @@ function resolveSendKnowledge(
 }
 
 /**
+ * I12-a 纵深防御:内部保留槽(知识整理 / 自动技能发现)不是用户会话,
+ * send/resume/open/remove/cancel 五个 RPC 入口一律拒绝伪造的保留 id,
+ * 防止经会话通道铸造全权活体 agent 或删改内部槽日志。
+ */
+function assertNotReservedSlotSession(sessionId: string | undefined): void {
+  if (sessionId === undefined) return
+  if (isSkillDiscoverySessionId(sessionId) || isKbOrganizeSessionId(sessionId)) {
+    throw new Error(`reserved-session-id: ${sessionId}`)
+  }
+}
+
+/**
  * 用户发送:已登记根的会话沿用登记根,其余先载入项目/任务/header 推导可写根;
  * 按本次 `modelId` 过门禁与调度器准入,然后交给 `sendToAgent`。只占名额不等待回合:
  * 已开始返回 `started: true`,排队返回 `waiting: true`。
@@ -1771,6 +1783,7 @@ export async function sessionSend(ctx: SessionRuntimeContext, routeCtx: RouteCon
   if (!tabId) throw new Error('session.send 缺少标签')
 
   const sessionId = objectString(params, 'sessionId') ?? sessionIdFor(routeCtx.workspaceRoot.current)
+  assertNotReservedSlotSession(sessionId)
   // 专家团准入(设计 §11.2 / §17):空任务与「同父会话已有活跃/stopping 团队」在
   // `admitUserTurn` 之前拒绝,第二次团队调用绝不进入 turn-scheduler 静默排队。
   if (atKind === 'expert-team') {
@@ -1902,6 +1915,7 @@ export async function sessionSend(ctx: SessionRuntimeContext, routeCtx: RouteCon
 }
 
 export function sessionCancel(ctx: SessionRuntimeContext, routeCtx: RouteContext, params: unknown): unknown {
+  assertNotReservedSlotSession(objectString(params, 'sessionId'))
   const queueItemId = objectString(params, 'queueItemId')
   if (queueItemId !== undefined) {
     // 只移除等待项:活动写者仍在执行,不能顺手取消它的 agent 或释放名额。
@@ -1925,6 +1939,7 @@ export async function sessionList(routeCtx: RouteContext, root: string | undefin
 }
 
 export async function sessionOpen(routeCtx: RouteContext, params: unknown): Promise<unknown> {
+  assertNotReservedSlotSession(objectString(params, 'sessionId'))
   return openSession(join(routeCtx.dshHome, 'sessions'), params)
 }
 
@@ -1933,6 +1948,7 @@ export async function sessionRemove(
   routeCtx: RouteContext,
   params: unknown,
 ): Promise<{ removed: true; artifactCleanup?: ArtifactCleanupReport }> {
+  assertNotReservedSlotSession(objectString(params, 'sessionId'))
   return removeSession(ctx, join(routeCtx.dshHome, 'sessions'), params, {
     profileDir: routeCtx.profileDir,
     logger: routeCtx.logger,
@@ -1964,6 +1980,7 @@ export async function sessionResume(
 ): Promise<{ sessionId: string; resumed: true }> {
   const sessionId = objectString(params, 'sessionId')
   if (!sessionId) throw new Error('session.resume requires params.sessionId')
+  assertNotReservedSlotSession(sessionId)
   const persisted = await findSessionHeader(join(routeCtx.dshHome, 'sessions'), sessionId)
   if (!persisted) throw new Error(`session ${sessionId} was not found`)
   await ensureChannelAgent(ctx, routeCtx, sessionId)

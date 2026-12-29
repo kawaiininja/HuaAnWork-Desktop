@@ -31,7 +31,9 @@ const DIR_MODE = 0o700
 const FILE_MODE = 0o600
 
 const TOKEN_SPLIT_RE = /\p{Script=Han}+|[A-Za-z0-9_]+/gu
-const STRUCTURED_LINE_RE = /^\s*(?:[-*+]|\d+[.)]|#{1,6}\s+|\|.*\|)\s*/mu
+// I8:规格冻结式要求列表标记后强制空白(#{1,6} 标题与 |表格| 为实现扩展);
+// 丢失 \s+ 会把 **加粗**/-foo/+1/1.5 误判为结构化约束。
+const STRUCTURED_LINE_RE = /^\s*(?:(?:[-*+]|\d+[.)]|#{1,6})\s+|\|.*\|)/mu
 const CONSTRAINT_KEYWORD_RE = /JSON|CSV|Markdown|表格|模板|格式|步骤|清单|严格按照|必须包含|不要包含|输出要求/u
 const EXT_RE = /\.[a-z0-9]{1,10}\b/giu
 const AT_REF_RE = /@([a-z0-9][a-z0-9_-]*)/giu
@@ -257,6 +259,28 @@ function countSpacedEpisodes(units: readonly ObservedTaskUnit[], minGapMs: numbe
   return count
 }
 
+// M3:single-session(3 分钟间隔触发)的证据口径必须保留 isClusterEligible 的
+// 「按自然日分组 + 单日≥5」约束:只计入达标自然日的间隔集数,裸跨 14 天计数会高报。
+function countQualifyingDayEpisodes(
+  units: readonly ObservedTaskUnit[],
+  minGapMs: number,
+  minPerDay: number,
+): number {
+  const byDay = new Map<string, ObservedTaskUnit[]>()
+  for (const u of units) {
+    const day = localDayKey(u.completedAt)
+    const list = byDay.get(day) ?? []
+    list.push(u)
+    byDay.set(day, list)
+  }
+  let total = 0
+  for (const dayUnits of byDay.values()) {
+    const count = countSpacedEpisodes(dayUnits, minGapMs)
+    if (count >= minPerDay) total += count
+  }
+  return total
+}
+
 export function isClusterEligible(
   clusterUnits: readonly ObservedTaskUnit[],
   nowMs: number,
@@ -386,6 +410,10 @@ export function createDiscoveryIndexStore(options: {
   let flushTimer: ReturnType<typeof setTimeout> | undefined
   let flushing: Promise<void> | undefined
   const transientBackoffUntil = new Map<string, number>()
+  // I13-4:cleaner 注册先于 load()(index.ts 接线),启动窗口内 removeSession 可能返回 0;
+  // 记录删除墓碑供 load 读盘时过滤,防止盲赋复活已删会话轨迹。load 结算后即清空。
+  const pendingRemovalTombstones = new Set<string>()
+  let loaded = false
 
   const prune = (nowMs: number): number => {
     const cutoff = nowMs - RETENTION_MS
@@ -471,6 +499,8 @@ export function createDiscoveryIndexStore(options: {
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
           units = []
+          loaded = true
+          pendingRemovalTombstones.clear()
           return
         }
         throw err
@@ -486,12 +516,21 @@ export function createDiscoveryIndexStore(options: {
         ) {
           throw new Error('invalid observations schema')
         }
-        units = parsed.units
-        if (prune(now()) > 0) scheduleFlush()
+        // I13-4:尊重启动窗口内的删除墓碑,绝不盲赋复活已删会话轨迹。
+        const tombstoned = (u: ObservedTaskUnit): boolean =>
+          pendingRemovalTombstones.has(u.sessionId) ||
+          (u.contributingChildSessionIds?.some((id) => pendingRemovalTombstones.has(id)) ?? false)
+        units = parsed.units.filter((u) => !tombstoned(u))
+        const resurrected = units.length !== parsed.units.length
+        loaded = true
+        pendingRemovalTombstones.clear()
+        if (prune(now()) > 0 || resurrected) scheduleFlush()
       } catch {
         const backupPath = join(storeDir, `observations.corrupt.${now()}.json`)
         await rename(storePath, backupPath)
         units = []
+        loaded = true
+        pendingRemovalTombstones.clear()
         dirty = true
         await flush()
       }
@@ -552,11 +591,15 @@ export function createDiscoveryIndexStore(options: {
         // 信任域按全部留存成员计算（snapshotClusterSamples 也从全部 members 取样，含 14 天窗口外的
         // 30 天留存记录），确保导出样本里含 local-lan 轨迹时簇必标 local-lan（spec §7.1(1) 信任域不升级）。
         const hasLan = members.some((u) => u.endpointTier === 'local-lan')
+        // I13-4:contributingSessionIds 与 snapshotClusterSamples 同口径覆盖全部留存成员(30 天),
+        // 删除 15–30 天前被取样的会话也能经 reconcileSessionRemoval 级联清候选。
+        for (const u of members) {
+          contributingSet.add(u.sessionId)
+          for (const cid of u.contributingChildSessionIds ?? []) contributingSet.add(cid)
+        }
         let hasChildSessions = false
         for (const u of recent) {
           sessionSet.add(u.sessionId)
-          contributingSet.add(u.sessionId)
-          for (const cid of u.contributingChildSessionIds ?? []) contributingSet.add(cid)
           for (const appId of u.osAppIds ?? []) appSet.add(appId)
           if (u.hasChildSessions || (u.contributingChildSessionIds?.length ?? 0) > 0) hasChildSessions = true
         }
@@ -566,7 +609,12 @@ export function createDiscoveryIndexStore(options: {
           sourceKind: first.sourceKind,
           triggerKind,
           hitCount: recent.length,
-          sessionCount: first.sourceKind === 'os-activity' ? countSpacedEpisodes(recent, 10 * 60_000) : sessionSet.size,
+          sessionCount:
+            first.sourceKind === 'os-activity'
+              ? triggerKind === 'single-session'
+                ? countQualifyingDayEpisodes(recent.filter(meetsOsQualityGate), 3 * 60_000, 5)
+                : countSpacedEpisodes(recent, 10 * 60_000)
+              : sessionSet.size,
           windowDays: 14,
           hasChildSessions,
           osAppIds: [...appSet].sort(),
@@ -595,6 +643,14 @@ export function createDiscoveryIndexStore(options: {
     },
 
     removeSession(sessionId) {
+      // I13-4:load 结算前的删除(含返回 0 的调用)记墓碑,load 读盘时过滤;有界防滥用。
+      if (!loaded) {
+        if (pendingRemovalTombstones.size >= 1024) {
+          const oldest = pendingRemovalTombstones.values().next().value
+          if (oldest !== undefined) pendingRemovalTombstones.delete(oldest)
+        }
+        pendingRemovalTombstones.add(sessionId)
+      }
       const before = units.length
       units = units.filter(
         (u) =>

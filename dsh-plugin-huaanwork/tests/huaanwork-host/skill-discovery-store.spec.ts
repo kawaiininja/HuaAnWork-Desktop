@@ -390,6 +390,7 @@ describe('2. 权限与符号链接拒止', () => {
   })
 
   test('items/<uuid>.json 为符号链接时所有读写路径经 lstat 拒绝且不触碰目标', async () => {
+    if (process.platform === 'win32') return // Windows 无特权符号链接;对照 index.spec 既有守卫先例。
     const home = makeHome()
     const outsideHome = makeHome()
     const store = makeStore(home)
@@ -419,6 +420,7 @@ describe('2. 权限与符号链接拒止', () => {
   })
 
   test('state.json 为符号链接时拒绝读写;resetFilters 也不得覆盖符号链接', async () => {
+    if (process.platform === 'win32') return // Windows 无特权符号链接;对照 index.spec 既有守卫先例。
     const home = makeHome()
     const store = makeStore(home)
     await store.putProposal(makeRecord())
@@ -443,6 +445,7 @@ describe('2. 权限与符号链接拒止', () => {
   })
 
   test('items 目录或 skill-suggestions 目录为符号链接时拒绝读写且不清空外部目录', async () => {
+    if (process.platform === 'win32') return // Windows 无特权符号链接;对照 index.spec 既有守卫先例。
     const home = makeHome()
     const externalDir = join(makeHome(), 'external-items')
     mkdirSync(externalDir, { recursive: true })
@@ -1188,5 +1191,101 @@ describe('6. validateEntry、createSkillFromSuggestion 幂等与 10 处调用点
       total += occurrences
     }
     expect(total).toBe(10)
+  })
+})
+
+describe('校准修复回归(E4b/E11/E16/E24)', () => {
+  test('E4b: recordModelSkip 的 shouldCommit 门在写锁内同步复核,false 零落盘、true 正常落 7 天冷却', async () => {
+    const home = makeHome()
+    const store = makeStore(home)
+    const paths = storePaths(home)
+
+    // 负向:门返回 false(模拟锁等待窗口内被抢占)→ 不写 state.json、零冷却。
+    await store.recordModelSkip('fp-gated-out', undefined, () => false)
+    expect(existsSync(paths.statePath)).toBe(false)
+    expect((await store.readEligibilitySnapshot()).cooldowns).toEqual({})
+
+    // 正向:门返回 true → 正常落 7 天冷却;无门(默认)同样落盘。
+    await store.recordModelSkip('fp-gated-in', undefined, () => true)
+    await store.recordModelSkip('fp-no-gate')
+    const cooldowns = (await store.readEligibilitySnapshot()).cooldowns
+    expect(cooldowns['fp-gated-in']).toBe(BASE_NOW + SKIP_COOLDOWN_MS)
+    expect(cooldowns['fp-no-gate']).toBe(BASE_NOW + SKIP_COOLDOWN_MS)
+    expect(cooldowns['fp-gated-out']).toBeUndefined()
+  })
+
+  test('E11: skill-local-state.json 损坏时只读路径降级为空幽灵集保住 GET /list,putProposal 仍 fail-closed', async () => {
+    const home = makeHome()
+    const store = makeStore(home)
+    const alive = makeRecord({}, { name: 'discovery-alive-e11' })
+    await store.putProposal(alive)
+
+    // 正向对照:健康本地状态下幽灵卡被隐藏(证明降级断言非空)。
+    writeLocalStateRaw(home, {
+      'discovery-ghost-e11': {
+        origin: { kind: 'created' },
+        contentDigest: 'sha256:abc',
+        discoverySuggestionId: alive.suggestionId,
+      },
+    })
+    expect((await store.listPending()).items).toHaveLength(0)
+
+    // 损坏本地状态:只读路径降级为空幽灵集,卡片重新可见且不抛错、不删盘。
+    writeFileSync(skillLocalStatePath(home), '{这不是合法 JSON', 'utf8')
+    const listed = await store.listPending()
+    expect(listed.items.map((item) => item.suggestionId)).toEqual([alive.suggestionId])
+    const snap = await store.readEligibilitySnapshot()
+    expect(snap.pendingCount).toBe(1)
+    expect(snap.pendingFingerprints).toEqual(new Set([alive.patternFingerprint]))
+    expect(existsSync(storePaths(home).itemPath(alive.suggestionId))).toBe(true)
+
+    // 写路径 fail-closed:损坏态下 putProposal 抛 CorruptSkillLocalStateError,不落新卡。
+    const next = makeRecord({}, { name: 'discovery-next-e11' })
+    await expect(store.putProposal(next)).rejects.toBeInstanceOf(CorruptSkillLocalStateError)
+    expect(existsSync(storePaths(home).itemPath(next.suggestionId))).toBe(false)
+  })
+
+  test('E16: 过期候选按 id 寻址(read/dismiss/suppress)一律拒绝且不删盘;大写 UUIDv4 归一化后仍可寻址', async () => {
+    const home = makeHome()
+    const store = makeStore(home)
+    const paths = storePaths(home)
+    const rec = makeRecord({}, { name: 'discovery-expiry-e16' })
+    await store.putProposal(rec)
+
+    // 大写 id 归一化:未过期时 read/dismiss 均命中小写文件名。
+    expect((await store.readSuggestion(rec.suggestionId.toUpperCase()))?.suggestionId).toBe(rec.suggestionId)
+    const upperDismiss = makeRecord({}, { name: 'discovery-upper-e16' })
+    await store.putProposal(upperDismiss)
+    expect(await store.dismissSuggestion(upperDismiss.suggestionId.toUpperCase())).toBe(true)
+    expect(existsSync(paths.itemPath(upperDismiss.suggestionId))).toBe(false)
+    expect((await store.readEligibilitySnapshot()).cooldowns[upperDismiss.patternFingerprint]).toBe(BASE_NOW + DISMISS_COOLDOWN_MS)
+
+    // 过期后:read undefined、dismiss false、suppress removed:false,文件保留(只有 purge 物理删)。
+    clockNow += ITEM_TTL_MS + 1000
+    expect(await store.readSuggestion(rec.suggestionId)).toBeUndefined()
+    expect(await store.dismissSuggestion(rec.suggestionId)).toBe(false)
+    expect(await store.suppressSuggestion(rec.suggestionId)).toMatchObject({ removed: false })
+    expect(existsSync(paths.itemPath(rec.suggestionId))).toBe(true)
+    // 过期 dismiss 不得写冷却(变异删过期门 → 落 14 天冷却 → 红)。
+    expect((await store.readEligibilitySnapshot()).cooldowns[rec.patternFingerprint]).toBeUndefined()
+  })
+
+  test('E24: writeStateFile 统一裁剪已过期冷却键,未过期键原样保留', async () => {
+    const home = makeHome()
+    const store = makeStore(home)
+    const paths = storePaths(home)
+    const readCooldownKeys = (): string[] =>
+      Object.keys((JSON.parse(readFileSync(paths.statePath, 'utf8')) as { cooldowns: Record<string, number> }).cooldowns).sort()
+
+    await store.recordModelSkip('fp-old')
+    clockNow += 6 * DAY_MS
+    // fp-old 尚未过期(7 天冷却):此次写入必须保留它。
+    await store.recordModelSkip('fp-mid')
+    expect(readCooldownKeys()).toEqual(['fp-mid', 'fp-old'])
+
+    clockNow += 2 * DAY_MS
+    // fp-old 已过期、fp-mid 仍在:新写入裁掉 fp-old,保留 fp-mid 与新键。
+    await store.recordModelSkip('fp-new')
+    expect(readCooldownKeys()).toEqual(['fp-mid', 'fp-new'])
   })
 })

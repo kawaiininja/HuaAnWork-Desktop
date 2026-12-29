@@ -6,7 +6,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -19,10 +19,11 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import type { RpcEvent, SkillFieldError } from '../../src/client-huaanwork/rpc-types.ts'
 import type { OsObserverRuntime } from '../../src/host-runtime-bridge.ts'
-import { emptyAttachments } from '../../src/huaanwork-guardrails/agent-attachments.ts'
+import { attachAgentTools, detachAgentTools, emptyAttachments } from '../../src/huaanwork-guardrails/agent-attachments.ts'
 import {
   SKILL_DISCOVERY_EMIT_CANDIDATE_TOOL,
   SKILL_DISCOVERY_GET_CLUSTER_TOOL,
+  SKILL_DISCOVERY_TOOLS,
 } from '../../src/huaanwork-guardrails/skill-discovery-tools.ts'
 import {
   forgetChildSession,
@@ -69,6 +70,7 @@ import {
   type SkillSuggestionStore,
 } from '../../src/huaanwork-host/skill-discovery/suggestion-store.ts'
 import { SKILL_DISCOVERY_SESSION_ID } from '../../src/huaanwork-host/skill-discovery/session-ids.ts'
+import { RouteError } from '../../src/huaanwork-host/route-errors.ts'
 import {
   createSkillDiscoveryHost,
   getSkillDiscoveryHost,
@@ -1214,7 +1216,15 @@ describe('dismiss, suppress, clearPending, resetFilters and OS routes', () => {
   test('全局门面 holder：get/require/set 与按身份校验 disposer', async () => {
     setSkillDiscoveryHost(undefined)
     expect(getSkillDiscoveryHost()).toBeUndefined()
-    expect(() => requireSkillDiscoveryHost()).toThrow('skill discovery host unavailable')
+    // I12-c:宿主未接线属运行时不可用(503 runtime-unavailable),而非请求错误(400 store-error)。
+    let caught: unknown
+    try {
+      requireSkillDiscoveryHost()
+    } catch (error) {
+      caught = error
+    }
+    expect(caught).toBeInstanceOf(RouteError)
+    expect(caught).toMatchObject({ status: 503, code: 'runtime-unavailable' })
 
     const h1 = await makeHarness()
     setSkillDiscoveryHost(undefined)
@@ -1231,7 +1241,7 @@ describe('dismiss, suppress, clearPending, resetFilters and OS routes', () => {
 
     dispose2()
     expect(getSkillDiscoveryHost()).toBeUndefined()
-    expect(() => requireSkillDiscoveryHost()).toThrow('skill discovery host unavailable')
+    expect(() => requireSkillDiscoveryHost()).toThrow(RouteError)
     dispose2()
   })
 })
@@ -2030,7 +2040,7 @@ describe('index.ts composition', () => {
     mkdirSync(profileDir, { recursive: true })
     mkdirSync(dshHome, { recursive: true })
 
-    type ToolDef = { name: string; execute: (args: Record<string, unknown>, exec: { concludeTurn?: () => void }) => Promise<unknown> }
+    type ToolDef = { name: string; execute: (args: Record<string, unknown>, exec: { concludeTurn?: () => void; agent?: unknown }) => Promise<unknown> }
     const registered: ToolDef[] = []
     const ctx = new Context()
     ctx.provide('webServer', { port: 0, register: () => () => {}, registerUpgrade: () => () => {} } as never)
@@ -2061,9 +2071,24 @@ describe('index.ts composition', () => {
     )
     expect(getSkillDiscoveryHost()).toBeDefined()
 
-    // 通过活 getter 命中当前发现宿主 toolHost：当前无活跃簇时返回具名簇错误而非「宿主未就绪」。
+    // I12-b:执行入口先复核发现槽身份与附件,须携带 discovery agent 且已附件才能进入 toolHost。
     const getClusterTool = registered.find((t) => t.name === SKILL_DISCOVERY_GET_CLUSTER_TOOL)!
-    await expect(getClusterTool.execute({}, {})).rejects.toThrow('当前没有待归纳的模式簇')
+    const discoveryExec = { agent: { session: { id: SKILL_DISCOVERY_SESSION_ID } } }
+    // 负向:无 agent / 非发现槽 / 发现槽但未附件一律在执行入口拒绝(纵深防御,先于宿主 getter)。
+    await expect(getClusterTool.execute({}, {})).rejects.toThrow('skill-discovery-session-required')
+    await expect(
+      getClusterTool.execute({}, { agent: { session: { id: 'user-session-1' } } }),
+    ).rejects.toThrow('skill-discovery-session-required')
+    await expect(getClusterTool.execute({}, discoveryExec)).rejects.toThrow('skill-discovery-not-attached')
+    // 按 runner 口径附件后,通过活 getter 命中当前发现宿主 toolHost:无活跃簇返回具名簇错误而非「宿主未就绪」。
+    const attachments = (ctx as unknown as { huaanworkAttachments: Parameters<typeof attachAgentTools>[0] })
+      .huaanworkAttachments
+    attachAgentTools(attachments, SKILL_DISCOVERY_SESSION_ID, SKILL_DISCOVERY_TOOLS)
+    try {
+      await expect(getClusterTool.execute({}, discoveryExec)).rejects.toThrow('当前没有待归纳的模式簇')
+    } finally {
+      detachAgentTools(attachments, SKILL_DISCOVERY_SESSION_ID, SKILL_DISCOVERY_TOOLS)
+    }
 
     await ctx.fiber.dispose()
     expect(registered.some((t) => t.name === SKILL_DISCOVERY_GET_CLUSTER_TOOL)).toBe(false)
@@ -2326,5 +2351,100 @@ describe('active-child collaboration wiring (createSkillDiscoveryHost + applyHua
 
     await capture.stores[0]!.flush()
     expect(readDiskUnits(profileDir)).toHaveLength(2)
+  })
+})
+
+describe('校准修复回归(E3/E9/E10/E15)', () => {
+  test('E3: 运行中改模型面(active_model_id)以 preempt 取消在途槽且不写持久冷却', async () => {
+    const h = await makeHarness({ settingsPatch: { skill_discovery_enabled: true } })
+    await seedThreeSessionObservations(h, 'cluster-model-preempt')
+    await h.host.start()
+    await vi.waitFor(() => expect(h.agentBridge.followupSpy).toHaveBeenCalledTimes(1), { timeout: 2_000 })
+
+    const res = await callHttp(h, 'PUT', '/huaanwork/settings', { active_model_id: LAN_MODEL.id })
+    expect(res.status).toBe(200)
+    // 模型面变更走 preempt(非 disabled):立即取消在途槽。
+    expect(h.agentBridge.cancelSpy).toHaveBeenCalledWith({ kind: 'hook', reason: 'skill-discovery-preempt' })
+    await vi.waitFor(() => expect(h.releaseSlotSpy).toHaveBeenCalledWith(SKILL_DISCOVERY_SESSION_ID), { timeout: 2_000 })
+    // 不变量 4:preempt 绝不写持久冷却(变异误用 disabled 或落冷却 → 红)。
+    expect(readStateJson(h.profileDir)['cooldowns']).toEqual({})
+  })
+
+  test('E9: emitChanged 内部兜底 catch,广播回调抛错仅 console.warn 不产生 unhandledRejection', async () => {
+    const h = await makeHarness({ settingsPatch: { skill_discovery_enabled: false } })
+    const c = h.host.collector
+    const t0 = Date.now()
+    c.onTurnStart({ sessionId: 'e9-root', rawText: '请把这份季度报告里的三张附表合并成一张汇总表并保存为 Markdown 文件' })
+    c.handleTurnActivity({ kind: 'tool/start', sessionId: 'e9-root', toolName: 'read', arguments: { file_path: 'a.md' }, isChild: false, timestamp: t0 })
+    c.handleTurnActivity({ kind: 'tool/start', sessionId: 'e9-root', toolName: 'edit', arguments: { file_path: 'b.md' }, isChild: false, timestamp: t0 + 10 })
+    c.handleTurnActivity({ kind: 'turn/end', sessionId: 'e9-root', reasonKind: 'completed', isChild: false, timestamp: t0 + 20 })
+
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown): void => { unhandled.push(reason) }
+    process.on('unhandledRejection', onUnhandled)
+    try {
+      // onSessionRemoved 只在真删到轨迹或候选时才广播(collector 的 removedUnits/removedSuggestions 门)。
+      // 关闭开关下不落轨迹,故必须播一条归属该会话的暂存候选,让 reconcileSessionRemoval 真删到它,
+      // 才能走到 onSuggestionsChanged → void emitChanged() 这条被保护的广播路径。
+      await h.store.putProposal(makeRecord(randomUUID(), {
+        sourceSessionId: 'e9-root',
+        contributingSessionIds: ['e9-root'],
+      }))
+      // 广播回调抛错:经 onSessionRemoved → onSuggestionsChanged → void emitChanged() 触发。
+      h.defaultEmit.mockImplementation(() => { throw new Error('emit boom') })
+      await c.onSessionRemoved('e9-root')
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      expect(h.defaultEmit).toHaveBeenCalled()
+      expect(warnSpy).toHaveBeenCalled()
+      expect(unhandled).toEqual([])
+    } finally {
+      process.off('unhandledRejection', onUnhandled)
+      warnSpy.mockRestore()
+    }
+  })
+
+  test('E10: 正式技能落盘后删暂存失败(EACCES)仍返回 ok:true,凭证可幂等重放', async () => {
+    if (process.platform === 'win32') return // Windows 无 POSIX 权限位,无法构造 EACCES。
+    const h = await makeHarness({ settingsPatch: { skill_discovery_enabled: false } })
+    const sid = randomUUID()
+    await h.store.putProposal(makeRecord(sid))
+    const itemsDir = join(h.profileDir, 'skill-suggestions', 'items')
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      // items 目录只读:unlink 暂存卡失败(EACCES),但 skills/ 与本地状态仍可写。
+      chmodSync(itemsDir, 0o555)
+      const res = await callHttp(h, 'POST', '/huaanwork/skill-suggestion/accept', { suggestionId: sid })
+      expect(res.status).toBe(200)
+      expect(res.body['ok']).toBe(true)
+      expect(existsSync(join(h.profileDir, 'skills', 'sd-weekly-digest', 'SKILL.md'))).toBe(true)
+      expect(warnSpy).toHaveBeenCalled()
+      // 删暂存失败 → 暂存卡仍在磁盘(变异删 try/catch → EACCES 上抛 500 → 红)。
+      expect(existsSync(itemPath(h.profileDir, sid))).toBe(true)
+    } finally {
+      chmodSync(itemsDir, 0o755)
+      warnSpy.mockRestore()
+    }
+    // 恢复权限后重试:凭证命中 alreadyCommitted,并清掉残留暂存卡。
+    const retry = await callHttp(h, 'POST', '/huaanwork/skill-suggestion/accept', { suggestionId: sid })
+    expect(retry.body['ok']).toBe(true)
+    expect(retry.body['alreadyCommitted']).toBe(true)
+    expect(existsSync(itemPath(h.profileDir, sid))).toBe(false)
+  })
+
+  test('E15: accept 改正文+省略 description 用 proposal 补齐合并落盘,不抛 TypeError', async () => {
+    const h = await makeHarness({ settingsPatch: { skill_discovery_enabled: false } })
+    const sid = randomUUID()
+    await h.store.putProposal(makeRecord(sid))
+    const res = await callHttp(h, 'POST', '/huaanwork/skill-suggestion/accept', {
+      suggestionId: sid,
+      override: { name: 'sd-weekly-digest', content: '用户改正后的全新正文内容' },
+    })
+    expect(res.status).toBe(200)
+    expect(res.body['ok']).toBe(true)
+    const skillMd = readFileSync(join(h.profileDir, 'skills', 'sd-weekly-digest', 'SKILL.md'), 'utf8')
+    expect(skillMd).toContain('用户改正后的全新正文内容')
+    // description 省略 → 用 proposal 原值补齐(变异直接透传 undefined → skills-host trim TypeError → 红)。
+    expect(skillMd).toContain('汇总每周工作进展并输出 Markdown 摘要')
   })
 })

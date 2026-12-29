@@ -87,6 +87,8 @@ export interface DiscoveryCollectorDeps {
   currentTurnAnchorId?: (sessionId: string) => string | undefined
   resolveEndpointTier: (sessionId: string) => 'local-lan' | 'remote'
   onCandidateReady: (cluster: EligibleCluster) => void
+  /** C8-4:删会话时取消引用该会话的在途/排队簇(host 接线到 runner.cancelForSession)。 */
+  cancelClusterForSession?: (sessionId: string) => void
   onSuggestionsChanged: () => void
   now?: () => number
 }
@@ -97,6 +99,8 @@ export type DiscoveryCollector = {
   onOsActivityBatch(batch: OsActivityBatch): void
   onSessionRemoved(sessionId: string): Promise<void>
   triggerReevaluation(reason: string): Promise<void>
+  /** I13-1:热关时清掉已装填的 osIdleTimer 与 OS 缓冲,防止关开关后仍结算落盘。 */
+  onDisabled(): void
   dispose(): void
 }
 
@@ -637,6 +641,12 @@ export function createDiscoveryCollector(deps: DiscoveryCollectorDeps): Discover
 
   const settleOsEpisode = (): void => {
     clearOsTimer()
+    // I13-1:热关/退场后已装填的定时器到期不得再结算落盘(隐私);缓冲一并丢弃。
+    if (disposed || !deps.isEnabled()) {
+      osEvents = []
+      osFoldedSteps = []
+      return
+    }
     if (osEvents.length === 0) {
       osFoldedSteps = []
       return
@@ -723,6 +733,8 @@ export function createDiscoveryCollector(deps: DiscoveryCollectorDeps): Discover
         const lastFolded = osFoldedSteps[osFoldedSteps.length - 1]
         const startsNewFold = token !== lastFolded
         if (
+          // M6:时钟回拨得负差值 → 立即切分,单集内 completedAt 绝不倒退。
+          event.timestamp < lastTs ||
           event.timestamp - lastTs >= OS_IDLE_GAP_MS ||
           event.timestamp - firstTs >= OS_MAX_DURATION_MS ||
           (startsNewFold && osFoldedSteps.length >= OS_MAX_FOLDED_STEPS) ||
@@ -760,6 +772,13 @@ export function createDiscoveryCollector(deps: DiscoveryCollectorDeps): Discover
 
   const onSessionRemoved = async (sessionId: string): Promise<void> => {
     if (typeof sessionId !== 'string' || sessionId.length === 0) return
+    // C8-4:先取消引用该会话的在途批次并撤下相关排队簇,再做轨迹/候选清理;
+    // 墓碑只拦采集,拦不住已在途的写盘,取消闩锁 + 写后回滚兜底。
+    try {
+      deps.cancelClusterForSession?.(sessionId)
+    } catch {
+      // 取消异常不阻断隐私清理链路。
+    }
     // 隐私清理不受 isEnabled 门控：关闭开关或删除会话时同样级联清除已采轨迹与受影响候选。
     rememberRemovedSession(sessionId)
     activeTurns.delete(sessionId)
@@ -803,6 +822,11 @@ export function createDiscoveryCollector(deps: DiscoveryCollectorDeps): Discover
     onOsActivityBatch,
     onSessionRemoved,
     triggerReevaluation,
+    onDisabled() {
+      clearOsTimer()
+      osEvents = []
+      osFoldedSteps = []
+    },
     dispose() {
       disposed = true
       reevalQueued = false
