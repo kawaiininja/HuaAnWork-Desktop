@@ -20,3 +20,6 @@ WindowsApp/
 
 # Local CSRC/NPC regulation corpus (R6) — keep binary regulation docs out of git
 docs/regulations/
+
+# Personal Claude Code settings
+.claude/settings.local.json
