@@ -6,7 +6,7 @@
 - **评审 `HEAD`**：`8dc14524fd6a2911619c378d8bc358df2c215b3f`（产品与测试代码 `HEAD`：`709dea629f`）
 - **变更规模**：110 个文件（`+34,504 / -309`）；`deepseek-harness/` 子模块零修改
 - **合并结论**：**No — 需修复关键缺陷后再合并（With fixes required）**
-- **当前结论（§10.7，2026-12-30，已提交 HEAD `d8df2b7f9a`）**：**Yes, with registered residuals** — 见 §10；§9.7 为提交前工作树复核，不以该节「未提交」状态替代本轮已提交 HEAD 复审。§1–§9 为历史评审与收口记录，发版门禁与 owner 裁定项仍保持开放
+- **当前结论（§11.5，2026-12-30，qwen4 审核，HEAD `df2a4a9bb3`）**：**With fixes** — 0 Critical / 2 Important 合并前必修（`R11-I1` 繁体/弯引号脱敏缺口、`R11-I2` URL 剥离绕过 `scripts/` 结构禁令）/ 7 Minor 非阻断；§10.7 的「Yes, with registered residuals」被本轮取代。§1–§10 为历史评审与收口记录，发版门禁与 owner 裁定项仍保持开放
 - **对照基准**：
   - 设计规格：[2026-12-27-auto-skill-discovery-meta-skill-design.md](../specs/2026-12-27-auto-skill-discovery-meta-skill-design.md)
   - 实施计划：[2026-12-27-auto-skill-discovery-meta-skill.md](./2026-12-27-auto-skill-discovery-meta-skill.md)
@@ -798,7 +798,9 @@ Keeper of Time => true
 
 ---
 
-## 十一、四次独立复核与校准（2026-12-30，HEAD `df2a4a9bb3`）
+## 十一、四次独立复核与校准（2026-12-30，HEAD `df2a4a9bb3`，qwen4 审核）
+
+**审核方**：qwen4（6 个只读评审席 + 控制器逐条源码对照与真实模块实证校准）。
 
 **复核基线**：`HEAD df2a4a9bb3a4cc98f94dfc08d554318996fd0c3d`（分支 `feat/auto-skill-discovery`，worktree `.claude/worktrees/feat+auto-skill-discovery`；merge-base `0ba062054c` 即当前 master，共 51 commits，116 files `+39437 / −330`；产品代码停在 `d8df2b7f9a`，其后 `df2a4a9bb3` 仅 §10 文档回写）。本轮按 `requesting-code-review` 派发 **6 个只读评审席**（A 引擎核心 / B Host 集成路由 / C OS 观察与脱敏 / D 护栏与 policy / E 客户端 UI / F 打包 CI 文档），席位**不读 §1–§10 旧结论**，对照规格、计划与 tech-debt 独立重读当前源码；控制器随后对全部 Important / Minor 做源码对照与真实模块实证校准，并重跑全量根门禁。席位自称测试计数仅作定向，以控制器根门禁复跑为准。
 
