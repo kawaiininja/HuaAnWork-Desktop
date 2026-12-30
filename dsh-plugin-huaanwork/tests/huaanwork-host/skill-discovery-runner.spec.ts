@@ -3290,3 +3290,96 @@ test('M7: writableRootForSession rejects a symlinked discovery root via lstat; a
   mkdirSync(discoveryRoot, { recursive: true })
   expect(writableRootForSession({ profileDir, sessionId: DISC, projects: [], tasks: [] })).toBe(resolve(discoveryRoot))
 })
+
+test('R3: cancelForSession cancels a cluster suspended in pre-admission readEligibilitySnapshot window', async () => {
+  const snapshotGate = deferred<void>()
+  cleanups.push(() => snapshotGate.resolve())
+  const h = createRunnerHarness()
+  const realSnapshot = h.suggestionStore.readEligibilitySnapshot.bind(h.suggestionStore)
+  let enteredSnapshot = false
+  vi.spyOn(h.suggestionStore, 'readEligibilitySnapshot').mockImplementation(async () => {
+    enteredSnapshot = true
+    await snapshotGate.promise
+    return realSnapshot()
+  })
+  const cid = seedClusterSample(h, 's-pre-admit').clusterId
+  h.runner.enqueueCluster(makeCluster({
+    clusterId: cid,
+    contributingSessionIds: ['s-pre-admit', 'other-s'],
+    latestSourceSessionId: 's-pre-admit',
+  }))
+  await waitFor(() => enteredSnapshot, 'entered pre-admission snapshot await')
+  // 此刻已出队但 activeCluster 尚未赋值；删会话必须命中 inFlightCluster 并置位 cancelReason。
+  h.runner.cancelForSession('s-pre-admit')
+  snapshotGate.resolve()
+  await waitFor(() => !h.runner.isActive(), 'pre-admit cancelled run settled')
+  await flushLoop(8)
+
+  expect(h.runs).toHaveLength(0)
+  expect(h.consumeSpy.mock.calls).toHaveLength(0)
+  expect((await h.suggestionStore.listPending()).items).toHaveLength(0)
+  expect((await h.suggestionStore.readEligibilitySnapshot()).cooldowns).toEqual({})
+  assertMapsAndToolsClean(h)
+})
+
+test('R8a: queue-full propose sets completedProposal so trailing skip writes no cooldown; concurrent propose+skip commits at most one', async () => {
+  // 1) queue-full 干净收尾后同轮尾随 skip 不得落 7 天冷却。
+  const hRef: { current?: RunnerHarness } = {}
+  let injected10th = false
+  const h = createRunnerHarness({
+    listExistingSkillNames: async () => {
+      if (!injected10th) {
+        injected10th = true
+        await hRef.current!.suggestionStore.putProposal(
+          seedProposalRecord(999, 'external-10th-card', hRef.current!.clockRef.clock),
+        )
+      }
+      return new Set<string>(['create-skill', 'skill-discovery'])
+    },
+    autoFollowup: async (run, hh) => {
+      const emitTool = hh.getRegisteredTool(SKILL_DISCOVERY_EMIT_CANDIDATE_TOOL)
+      await emitTool.execute({ decision: 'propose', ...baseProposal }, execWith())
+      await emitTool.execute({ decision: 'skip', reason: 'trailing-after-queue-full' }, execWith())
+      run.idle.resolve()
+    },
+  })
+  hRef.current = h
+  for (let i = 0; i < 9; i += 1) {
+    await h.suggestionStore.putProposal(seedProposalRecord(i, `seed-r8a-${i}`, h.clockRef.clock))
+  }
+  const cid = seedClusterSample(h, 's-r8a-qf').clusterId
+  h.runner.enqueueCluster(makeCluster({ clusterId: cid }))
+  await waitFor(() => !h.runner.isActive() && h.releaseCalls.length === 1, 'r8a queue-full settled')
+  expect(injected10th).toBe(true)
+  expect(h.skipSpy.mock.calls).toHaveLength(0)
+  expect((await h.suggestionStore.readEligibilitySnapshot()).cooldowns).toEqual({})
+
+  // 2) 并发 submitProposal + submitSkip：互等在途兄弟决策，绝不同时落提案与 7 天冷却。
+  const namesGate = deferred<void>()
+  cleanups.push(() => namesGate.resolve())
+  let enteredNames = false
+  const h2 = createRunnerHarness({
+    listExistingSkillNames: async () => {
+      enteredNames = true
+      await namesGate.promise
+      return new Set<string>(['create-skill', 'skill-discovery'])
+    },
+  })
+  const cid2 = seedClusterSample(h2, 's-r8a-race').clusterId
+  h2.runner.enqueueCluster(makeCluster({ clusterId: cid2 }))
+  await waitFor(() => h2.runs.length === 1 && h2.runs[0]!.followupMessages.length === 1, 'r8a race active')
+  const pPropose = h2.runner.toolHost.submitProposal({ ...baseProposal })
+  await waitFor(() => enteredNames, 'propose waiting on listExistingSkillNames')
+  const pSkip = h2.runner.toolHost.submitSkip('concurrent-skip')
+  namesGate.resolve()
+  const [propRes] = await Promise.all([pPropose, pSkip])
+  h2.runs[0]!.idle.resolve()
+  await waitFor(() => !h2.runner.isActive(), 'r8a race settled')
+
+  expect(propRes.ok).toBe(true)
+  const pending = (await h2.suggestionStore.listPending()).items
+  expect(pending.some((item) => item.patternFingerprint === cid2)).toBe(true)
+  expect(h2.skipSpy.mock.calls).toHaveLength(0)
+  expect((await h2.suggestionStore.readEligibilitySnapshot()).cooldowns).toEqual({})
+  assertMapsAndToolsClean(h2)
+})

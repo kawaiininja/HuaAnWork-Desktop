@@ -508,4 +508,32 @@ describe('os-observer-worker keyboard semantics, burst attribution and stop disc
       await harness.cleanup()
     }
   })
+
+  it('R6: mousedown flushes an active typing burst so a 1-11 px jitter click into a sensitive app cannot extend the old window burst', async () => {
+    let current: ProbeResult = { kind: 'ok', pid: 777, appName: 'TextEdit', title: 'doc.txt' }
+    const harness = installWorkerHarness({ queryFn: () => current })
+    try {
+      await startReady(harness)
+      vi.useFakeTimers()
+      const keydown = harness.handlers.get('keydown')!
+      const mousedown = harness.handlers.get('mousedown')!
+      const mouseup = harness.handlers.get('mouseup')!
+      // 在普通窗打字 3 下（short）。
+      for (let i = 0; i < 3; i += 1) keydown({ keycode: 0x002E })
+      // 4 px 微抖动点击切入 1Password（既不发 click 也不发 drag）：mousedown 必须先按 TextEdit 快照结算突发。
+      mousedown({ x: 10, y: 10 })
+      mouseup({ x: 14, y: 10 })
+      current = { kind: 'ok', pid: 999, appName: '1Password 7', title: 'vault' }
+      // 1.2 s 内在敏感窗继续键入 10 下：应作为新段在起点被抑制，绝不把 TextEdit 段撑成 medium。
+      for (let i = 0; i < 10; i += 1) keydown({ keycode: 0x002E })
+      await vi.advanceTimersByTimeAsync(2_000)
+      const events = eventsOf(harness.outbound)
+      expect(events.filter(e => e['action'] === 'os:typing-burst:short')).toHaveLength(1)
+      expect(events.filter(e => e['action'] === 'os:typing-burst:medium')).toHaveLength(0)
+      for (const e of events) expect(e['appId']).toBe(deriveOsAppId('TextEdit'))
+      harness.send({ type: 'stop' })
+    } finally {
+      await harness.cleanup()
+    }
+  })
 })

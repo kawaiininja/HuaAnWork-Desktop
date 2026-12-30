@@ -253,7 +253,9 @@ export function createSkillDiscoveryHost(deps: {
         disclosureAcked: s.os_observer_disclosure_acked,
       })
     } catch {
-      return defaultOsStatus()
+      // I5: syncOsObserverState 拒绝（如停机超时）时回读当前真实状态，避免向 UI 误报 platform unsupported；
+      // 仅当 getOsObserverStatus 也不可用/抛错时由 readOsStatus() 兜底回落 defaultOsStatus()。
+      return await readOsStatus()
     }
   }
 

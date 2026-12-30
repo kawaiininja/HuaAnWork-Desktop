@@ -1030,3 +1030,43 @@ test('E23: os-activity single-session 的 sessionCount 只计达标自然日的�
   await store.flush()
   store.dispose()
 })
+
+test('R5: pre-load record() survives load() across normal file, ENOENT and corrupt recovery while tombstones still filter disk', async () => {
+  const nowMs = Date.UTC(2026, 11, 27, 12, 0, 0)
+
+  // 1) 正常磁盘文件：磁盘有 on-disk 与 gone，load 前已 delete gone 且已 record pre-load。
+  const dir1 = makeTempDir()
+  const seed = createDiscoveryIndexStore({ profileDir: dir1, now: () => nowMs })
+  await seed.load()
+  seed.record(mkStoreDraft('on-disk'))
+  seed.record(mkStoreDraft('gone'))
+  await seed.flush()
+  seed.dispose()
+
+  const store1 = createDiscoveryIndexStore({ profileDir: dir1, now: () => nowMs })
+  store1.removeSession('gone')
+  store1.record(mkStoreDraft('pre-load'))
+  await store1.load()
+  await store1.flush()
+  expect(readPersisted(dir1).units.map((u) => u.sessionId).sort()).toEqual(['on-disk', 'pre-load'])
+  store1.dispose()
+
+  // 2) ENOENT：首次启动文件不存在时，load 前 record 的单元保留并调度落盘。
+  const dir2 = makeTempDir()
+  const store2 = createDiscoveryIndexStore({ profileDir: dir2, now: () => nowMs })
+  store2.record(mkStoreDraft('pre-load-enoent'))
+  await store2.load()
+  await store2.flush()
+  expect(readPersisted(dir2).units.map((u) => u.sessionId)).toEqual(['pre-load-enoent'])
+  store2.dispose()
+
+  // 3) 损坏文件恢复：损坏文件被备份重置，但 load 前内存 record 的单元仍保留落盘。
+  const dir3 = makeTempDir()
+  mkdirSync(join(dir3, 'skill-discovery'), { recursive: true })
+  writeFileSync(join(dir3, 'skill-discovery', 'observations.json'), '{corrupt', 'utf8')
+  const store3 = createDiscoveryIndexStore({ profileDir: dir3, now: () => nowMs })
+  store3.record(mkStoreDraft('pre-load-corrupt'))
+  await store3.load()
+  expect(readPersisted(dir3).units.map((u) => u.sessionId)).toEqual(['pre-load-corrupt'])
+  store3.dispose()
+})

@@ -175,6 +175,9 @@ if (parentPort) {
       })
       // 零 mousemove 监听：仅以 mousedown/mouseup 位移 ≥ 12px 判定 os:drag，避免高频噪声。
       uIOhook.on('mousedown', (ev) => {
+        // R6：1–11 px 微抖动切窗既不发 click 也不发 drag，mousedown 入口先按旧快照结算突发，
+        // 避免新窗（含敏感应用）1.2 s 内的键入继续累加到原普通窗（零额外 probe.query()）。
+        flushTypingBurst(sanitizer, selfPid)
         mouseDownPos = { x: ev.x, y: ev.y }
       })
       uIOhook.on('mouseup', (ev) => {

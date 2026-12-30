@@ -2284,4 +2284,32 @@ describe('校准修复回归(E7/E12/E24)', () => {
     expect(second.completedAt).toBe(base + 2_500)
     // 变异删 `event.timestamp < lastTs` 切分条件 → 回拨事件并入 code 集,首集不会立即落盘 → 红。
   })
+
+  test('R7: Host 侧 OS 黑名单与 sanitizer.ts 同口径（本地化/带版本号/action 携带与繁体标题）', async () => {
+    vi.useFakeTimers()
+    const h = makeHarness()
+    const base = h.clock.now
+    pushOs(h.collector, [
+      osEvent('密码', 'app:app-1', base, 'doc'),
+      osEvent('钥匙串访问', 'os:copy', base + 1, 'doc'),
+      osEvent('1Password 7', 'os:copy', base + 2, 'doc'),
+      osEvent('LockApp', 'os:copy', base + 3, 'doc'),
+      osEvent('benign', 'app:1password', base + 4, 'doc'),
+      osEvent('chrome', 'os:copy', base + 5, 'doc（無痕）'),
+      osEvent('firefox', 'os:copy', base + 6, 'doc — Private'),
+      osEvent('chrome', 'os:copy', base + 7, '銀行卡'),
+    ], 'r7-blocked')
+    await vi.advanceTimersByTimeAsync(31_000)
+    expect(h.recordMock).not.toHaveBeenCalled()
+
+    // 正向对照：正常跨应用片段照常保留。
+    pushOs(h.collector, [
+      osEvent('code', 'app:code', base + 100_000, 'report.md'),
+      osEvent('code', 'os:copy', base + 100_100, 'report.md'),
+      osEvent('excel', 'app:excel', base + 100_200, 'sheet.xlsx'),
+    ], 'r7-allowed')
+    await vi.advanceTimersByTimeAsync(31_000)
+    expect(h.recordMock).toHaveBeenCalledTimes(1)
+    expect(new Set(h.units()[0]!.osAppIds)).toEqual(new Set(['code', 'excel']))
+  })
 })

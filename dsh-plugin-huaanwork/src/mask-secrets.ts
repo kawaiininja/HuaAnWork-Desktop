@@ -9,6 +9,10 @@ const URL_TAIL = '[^\\s<>"\'`\\[\\]\\u3000-\\u303f\\uff00-\\uffef\\u2014\\u2026\
 const WEB_URL = new RegExp(`https?:\\/\\/${URL_TAIL}`, 'giu')
 const PEM_PRIVATE_KEY_BLOCK =
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/gu
+// 截断 PEM 私钥块（无 END 尾行，如 512/1024 截断在 Base64 正文中途）：
+// 要求至少一行 Base64 正文，避免误伤仅提及 PEM 头名的普通文本；无嵌套量词，线性时间防 ReDoS。
+const TRUNCATED_PEM_PRIVATE_KEY =
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:[ \t]*\r?\n(?:Proc-Type|DEK-Info):[^\r\n]*)*(?:[ \t]*\r?\n)?(?:[ \t]*\r?\n[A-Za-z0-9+/=]+[ \t]*)+/gu
 const NON_HTTP_DSN = new RegExp(
   `\\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\\+srv)?|redis|rediss|amqp|amqps|mssql|ftp|sftp):\\/\\/${URL_TAIL}`,
   'giu',
@@ -28,6 +32,12 @@ const QUOTED_NAMED_SECRET = new RegExp(
 const NAMED_SECRET_QUOTED_VALUE = new RegExp(
   String.raw`\b(${SECRET_FIELD_NAME})\b(\s*[:=]\s*)(["'])(?:\\.|(?!\3)[^\\])*\3`,
   'giu',
+)
+// 中文非引号键 + 引号值（密码="my secret pass" / 口令："top secret"）：
+// 不可用 \b（不匹配汉字），覆盖含空格引号值避免 CN_NAMED_SECRET 在首个空格前截断漏泄。
+const CN_NAMED_SECRET_QUOTED_VALUE = new RegExp(
+  String.raw`(${CN_SECRET_FIELD_NAME})(\s*[：:=]\s*)(["'])(?:\\.|(?!\3)[^\\])*\3`,
+  'gu',
 )
 const NAMED_SECRET = new RegExp(
   String.raw`\b(${SECRET_FIELD_NAME})\b(\s*[:=]\s*)(?!(?:Bearer|Basic)\b)[^\s,;&]+`,
@@ -60,8 +70,9 @@ function maskUrl(raw: string): string {
     return `${url.href}${trailing}`
   } catch {
     // 解析失败也绝不返回全明文:兜底遮蔽 userinfo 与敏感 query 值(纵深防御,正常路径仍走 WHATWG URL)。
+    // 用 [^/?#\s]+@ 而非 [^/\s]+@ 覆盖含 @ 的密码同时避免误吞 query/fragment 中的 @（如 ?email=foo@bar.com）。
     return raw
-      .replace(/:\/\/[^/\s@]+@/u, '://****@')
+      .replace(/:\/\/[^/?#\s]+@/u, '://****@')
       .replace(/([?&])([^=&#\s]+)=([^&#\s]*)/gu, (match, sep: string, key: string) =>
         SENSITIVE_QUERY_KEY.test(key) ? `${sep}${key}=${MASK}` : match)
   }
@@ -71,6 +82,7 @@ function maskUrl(raw: string): string {
 export function maskSecrets(text: string): string {
   let out = text
     .replace(PEM_PRIVATE_KEY_BLOCK, '[REDACTED_PRIVATE_KEY]')
+    .replace(TRUNCATED_PEM_PRIVATE_KEY, '[REDACTED_PRIVATE_KEY]')
     .replace(NON_HTTP_DSN, maskUrl)
     .replace(COOKIE_HEADER, (_match, name: string) => `${name}: ${MASK}`)
     .replace(WEB_URL, maskUrl)
@@ -82,6 +94,7 @@ export function maskSecrets(text: string): string {
     })
     .replace(NAMED_SECRET_QUOTED_VALUE, (_match, name: string, separator: string) => `${name}${separator}${MASK}`)
     .replace(NAMED_SECRET, (_match, name: string, separator: string) => `${name}${separator}${MASK}`)
+    .replace(CN_NAMED_SECRET_QUOTED_VALUE, (_match, label: string, separator: string) => `${label}${separator}${MASK}`)
     .replace(CN_NAMED_SECRET, (_match, label: string, separator: string) => `${label}${separator}${MASK}`)
   for (const pattern of SECRET_PATTERNS) {
     out = out.replace(pattern, (match) => {

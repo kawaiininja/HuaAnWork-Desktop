@@ -16,6 +16,7 @@
 
 import { randomUUID } from 'node:crypto'
 import { maskSecrets } from '../../mask-secrets.ts'
+import { isSensitiveOsAppName, SENSITIVE_TITLE_RE } from '../../os-observer/sanitizer.ts'
 import { AUTO_SESSION_PREFIX, LEGACY_CHAT_AUTO_SESSION_PREFIX } from '../automation-session-ids.ts'
 import { parentSessionOf, sessionChainOf } from '../child-sessions.ts'
 import { isKbOrganizeSessionId } from '../knowledge/session-ids.ts'
@@ -53,27 +54,6 @@ const MAX_COMMITTED_ANCHORS = 256
 const MAX_OS_SUMMARY_EVENTS = 200
 const MAX_OS_TITLE_CODE_POINTS = 60
 const REMOVAL_FLUSH_TIMEOUT_MS = 1_000
-
-/** 与 Task 7 `os-observer/sanitizer.ts` 捕获侧黑名单同口径的 Host 侧纵深防御。 */
-const SENSITIVE_OS_APP_NAMES: ReadonlySet<string> = new Set([
-  '1password',
-  'bitwarden',
-  'keepass',
-  'keepassxc',
-  'keychain access',
-  'keychain-access',
-  'passwords',
-  'lastpass',
-  'dashlane',
-  'loginwindow',
-  'securityagent',
-  'credentialuibroker',
-  'consent',
-  'consent.exe',
-])
-
-const SENSITIVE_OS_TITLE_RE =
-  /inprivate|incognito|private\s+browsing|无痕|隐私|password|vault|keychain|payment|checkout|信用卡|银行卡|支付密码/iu
 
 export interface DiscoveryCollectorDeps {
   profileDir: string
@@ -230,17 +210,16 @@ function isWireValidOsActivityEvent(value: unknown): value is OsActivityEvent {
 }
 
 function isBlacklistedOsEvent(event: OsActivityEvent): boolean {
-  const rawApp = event.appId.trim().toLowerCase()
-  const slugApp = rawApp.replace(/[^a-z0-9._-]+/g, '-')
+  const strippedApp = event.appId.trim().replace(/^app:/iu, '')
+  const slugApp = strippedApp.toLowerCase().replace(/[^a-z0-9._-]+/g, '-')
   if (
-    SENSITIVE_OS_APP_NAMES.has(rawApp) ||
-    SENSITIVE_OS_APP_NAMES.has(slugApp) ||
-    rawApp.includes('huaanwork') ||
-    slugApp.includes('huaanwork')
+    isSensitiveOsAppName(strippedApp) ||
+    isSensitiveOsAppName(slugApp) ||
+    (event.action.startsWith('app:') && isSensitiveOsAppName(event.action.slice(4)))
   ) {
     return true
   }
-  return SENSITIVE_OS_TITLE_RE.test(event.windowTitle)
+  return SENSITIVE_TITLE_RE.test(event.windowTitle)
 }
 
 export function createDiscoveryCollector(deps: DiscoveryCollectorDeps): DiscoveryCollector {

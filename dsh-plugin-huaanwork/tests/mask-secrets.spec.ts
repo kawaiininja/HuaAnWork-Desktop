@@ -221,4 +221,44 @@ describe('maskSecrets', () => {
       expect(maskSecrets(identifier), `should not mask: ${identifier}`).toBe(identifier)
     }
   })
+
+  // R4: 三处残余绕过（含截断 PEM，实证推翻 §7.2 C6 原校准论断）。
+  it('masks full authority userinfo containing @ in URL fallback without eating query/fragment @', () => {
+    const badPort = maskSecrets('postgres://admin:p@ssw0rd@10.0.0.5:badport/db')
+    expect(badPort).toBe('postgres://****@10.0.0.5:badport/db')
+    expect(badPort).not.toContain('ssw0rd')
+
+    const queryAt = maskSecrets('https://example.com:badport?email=foo@bar.com&token=abc')
+    expect(queryAt).toBe('https://example.com:badport?email=foo@bar.com&token=****')
+    expect(queryAt).toContain('email=foo@bar.com')
+    expect(queryAt).not.toContain('token=abc')
+  })
+
+  it('masks Chinese unquoted secret keys with quoted values without over-masking prose', () => {
+    expect(maskSecrets('密码="my secret pass" mode=1')).toBe('密码=**** mode=1')
+    expect(maskSecrets('口令："top secret 123" 结束')).toBe('口令：**** 结束')
+    // 无分隔符的普通中文语句（含「密码」与后续引号）不得被误吞；注：「密码：值」本就归既有 CN_NAMED_SECRET 处理。
+    expect(maskSecrets('遇到密码错误，请说"你好"')).toBe('遇到密码错误，请说"你好"')
+  })
+
+  it('masks truncated PEM private key blocks even when Base64 lines are split by / or +', () => {
+    const truncated = '-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA0Z3VS5JJcds3xfn/ygWyF8PbnGy0AHB7M\nabc1234567890\n\n请帮我排查'
+    const masked = maskSecrets(truncated)
+    expect(masked).toBe('[REDACTED_PRIVATE_KEY]\n\n请帮我排查')
+    expect(masked).not.toContain('MIIEowIBAAKCAQEA')
+    expect(masked).not.toContain('abc1234567890')
+
+    const encrypted = '-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,1234\n\nMIIEow/ygW+1234'
+    expect(maskSecrets(encrypted)).toBe('[REDACTED_PRIVATE_KEY]')
+
+    // 负向：仅提及 PEM 头名的普通散文不得被误替换。
+    const prose = '文件头通常是 -----BEGIN PRIVATE KEY----- 格式'
+    expect(maskSecrets(prose)).toBe(prose)
+
+    // 线性时间防 ReDoS 冒烟。
+    const hostile = `${'-----BEGIN PRIVATE KEY-----\n'.repeat(500)}${' '.repeat(5000)}!`
+    const t0 = performance.now()
+    maskSecrets(hostile)
+    expect(performance.now() - t0).toBeLessThan(200)
+  })
 })

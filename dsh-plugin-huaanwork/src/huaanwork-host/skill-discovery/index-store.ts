@@ -493,14 +493,26 @@ export function createDiscoveryIndexStore(options: {
     async load() {
       await assertNotSymlink(storeDir)
       await assertNotSymlink(storePath)
+      const mergePreLoad = (diskUnits: ObservedTaskUnit[]): { merged: ObservedTaskUnit[]; hasPreLoad: boolean } => {
+        if (loaded || units.length === 0) return { merged: diskUnits, hasPreLoad: false }
+        const seen = new Set(diskUnits.map((u) => u.id))
+        const extra = units.filter((u) => !seen.has(u.id))
+        return { merged: [...diskUnits, ...extra], hasPreLoad: extra.length > 0 }
+      }
       let raw: string
       try {
         raw = await readFile(storePath, 'utf8')
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-          units = []
+          // R5:仅在首次 load 期间保留先于 ENOENT 到达的内存 record() 单元并调度落盘。
+          const { merged, hasPreLoad } = mergePreLoad([])
+          units = merged
           loaded = true
           pendingRemovalTombstones.clear()
+          if (hasPreLoad) {
+            prune(now())
+            scheduleFlush()
+          }
           return
         }
         throw err
@@ -520,17 +532,21 @@ export function createDiscoveryIndexStore(options: {
         const tombstoned = (u: ObservedTaskUnit): boolean =>
           pendingRemovalTombstones.has(u.sessionId) ||
           (u.contributingChildSessionIds?.some((id) => pendingRemovalTombstones.has(id)) ?? false)
-        units = parsed.units.filter((u) => !tombstoned(u))
-        const resurrected = units.length !== parsed.units.length
+        const filteredDisk = parsed.units.filter((u) => !tombstoned(u))
+        const resurrected = filteredDisk.length !== parsed.units.length
+        const { merged, hasPreLoad } = mergePreLoad(filteredDisk)
+        units = merged
         loaded = true
         pendingRemovalTombstones.clear()
-        if (prune(now()) > 0 || resurrected) scheduleFlush()
+        if (prune(now()) > 0 || resurrected || hasPreLoad) scheduleFlush()
       } catch {
         const backupPath = join(storeDir, `observations.corrupt.${now()}.json`)
         await rename(storePath, backupPath)
-        units = []
+        const { merged } = mergePreLoad([])
+        units = merged
         loaded = true
         pendingRemovalTombstones.clear()
+        prune(now())
         dirty = true
         await flush()
       }

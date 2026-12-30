@@ -144,6 +144,9 @@ export function createSkillDiscoveryRunner(deps: SkillDiscoveryRunnerDeps): Skil
   const now = deps.now ?? (() => Date.now())
   let disposed = false
   let activeCluster: EligibleCluster | undefined
+  // R3:出队后、activeCluster 赋值前（readEligibilitySnapshot/admit 异步窗口）仍持有当前簇引用，
+  // 使 cancelForSession 在准入前窗口同样能命中并取消。
+  let inFlightCluster: EligibleCluster | undefined
   let currentCancel: ((reason: CancelReason) => void) | undefined
   let activeCancelReason: CancelReason | undefined
   // 步数上限/3 次同参失败/模型错误等经 observer 上报的错误闩锁:limits.ts 直接 agent.cancel
@@ -207,6 +210,7 @@ export function createSkillDiscoveryRunner(deps: SkillDiscoveryRunnerDeps): Skil
     // 并由窗口后的复核拦截准入与配额。批次内不复位 cancelReason,只有 finally 统一清理。
     activeCancelReason = undefined
     activeFatalObserverError = false
+    inFlightCluster = cluster
     currentCancel = triggerCancel
     completedProposal = undefined
     proposalInFlight = undefined
@@ -352,6 +356,7 @@ export function createSkillDiscoveryRunner(deps: SkillDiscoveryRunnerDeps): Skil
       }
       // 先退役 activeCluster 并解除本批取消句柄:handle.dispose 等待期间晚到的工具调用读不到簇,也写不了提案或冷却。
       if (activeCluster === cluster) activeCluster = undefined
+      if (inFlightCluster === cluster) inFlightCluster = undefined
       if (currentCancel === triggerCancel) {
         currentCancel = undefined
         activeCancelReason = undefined
@@ -452,6 +457,13 @@ export function createSkillDiscoveryRunner(deps: SkillDiscoveryRunnerDeps): Skil
       if (!canToolWriteNow(cluster)) {
         return { ok: false, fieldErrors: [{ field: 'form', message: '自动技能发现已关闭，本次判定已丢弃' }] }
       }
+      // R8a:若兄弟 skip 正在异步写锁中,先等其落定再判定单轮单决策,避免双决策并落。
+      if (skipInFlight) {
+        await skipInFlight.catch(() => undefined)
+        if (!canToolWriteNow(cluster)) {
+          return { ok: false, fieldErrors: [{ field: 'form', message: '自动技能发现已关闭，本次判定已丢弃' }] }
+        }
+      }
       if (completedProposal) return completedProposal
       // C8-2:skip 已赢得本轮判定,晚到的 propose 幂等丢弃(不落盘、不发通知)。
       if (completedSkip) {
@@ -509,9 +521,11 @@ export function createSkillDiscoveryRunner(deps: SkillDiscoveryRunnerDeps): Skil
                 fieldErrors: [{ field: 'form', message: '自动技能发现已关闭或模式簇已结束，本次判定已丢弃' }],
               }
             }
-            // 队列满属于已出判定的干净收尾:同样不重排队(见 settledByEmit 注释)。
+            // 队列满属于已出判定的干净收尾:同样置位 completedProposal 与 settledByEmit,
+            // 防止同轮尾随 skip 写入 7 天冷却或重排队。
+            completedProposal = { ok: true, suggestionId: record.suggestionId }
             settledByEmit = true
-            return { ok: true, suggestionId: record.suggestionId }
+            return completedProposal
           }
           throw error
         }
@@ -549,6 +563,11 @@ export function createSkillDiscoveryRunner(deps: SkillDiscoveryRunnerDeps): Skil
       const cluster = activeCluster
       if (!cluster) return
       if (!canToolWriteNow(cluster)) return
+      // R8a:若兄弟 propose 正在异步校验/写盘中,先等其落定再判定单轮单决策,避免双决策并落。
+      if (proposalInFlight) {
+        await proposalInFlight.catch(() => undefined)
+        if (!canToolWriteNow(cluster)) return
+      }
       // C8-2:propose 已成功则 skip 幂等丢弃;重复/并发 skip 去重为一次落盘。
       if (completedProposal || completedSkip) return
       if (skipInFlight) return skipInFlight
@@ -588,8 +607,9 @@ export function createSkillDiscoveryRunner(deps: SkillDiscoveryRunnerDeps): Skil
       for (const [cid, cluster] of queuedClusters) {
         if (references(cluster)) queuedClusters.delete(cid)
       }
-      // preempt 口径:不写持久冷却;已快照的提示词由 samples 空守卫与写盘复核兜底。
-      if (activeCluster && references(activeCluster)) currentCancel?.('preempt')
+      // preempt 口径:不写持久冷却;同时覆盖 activeCluster 与准入前 readEligibilitySnapshot 窗口的 inFlightCluster。
+      const target = activeCluster ?? inFlightCluster
+      if (target && references(target)) currentCancel?.('preempt')
     },
     isActive: () => inFlight !== undefined,
     async dispose() {

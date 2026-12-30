@@ -1536,11 +1536,12 @@ describe('OS bridge RPC failure isolation', () => {
     await expect(h.host.onDisabled()).resolves.toBeUndefined()
   })
 
-  test('syncOsObserverState reject 时 ack-os-disclosure 已落盘不误报失败：返回 200 ok:true 与降级 osObserverStatus', async () => {
+  test('syncOsObserverState reject 时 ack-os-disclosure 已落盘不误报失败：双 RPC 均不可用返回 unsupported', async () => {
     const h = await makeHarness({
       settingsPatch: { skill_discovery_enabled: true, os_observer_disclosure_acked: false, theme: 'dark' },
     })
     h.os.syncSpy.mockRejectedValue(new Error('Main process unavailable'))
+    h.os.getStatusSpy.mockRejectedValue(new Error('Main process unavailable'))
 
     const res = await callHttp(h, 'POST', '/huaanwork/skill-suggestion/ack-os-disclosure', {})
     expect(res.status).toBe(200)
@@ -1552,6 +1553,28 @@ describe('OS bridge RPC failure isolation', () => {
     expect(onDisk.skill_discovery_enabled).toBe(true)
     expect(onDisk.theme).toBe('dark')
     expect(h.os.syncSpy).toHaveBeenCalledWith({ enabled: true, disclosureAcked: true })
+  })
+
+  test('R2(I5): 仅 syncOsObserverState reject 时回读 getOsObserverStatus 返回真实状态而非误报 unsupported', async () => {
+    const h = await makeHarness({
+      settingsPatch: { skill_discovery_enabled: true, os_observer_disclosure_acked: false },
+    })
+    h.os.syncSpy.mockRejectedValue(new Error('stop timeout'))
+    h.os.getStatusSpy.mockResolvedValue({
+      platform: 'darwin',
+      state: 'permission-required',
+      detail: '需要辅助功能权限',
+    })
+
+    const res = await callHttp(h, 'POST', '/huaanwork/skill-suggestion/ack-os-disclosure', {})
+    expect(res.status).toBe(200)
+    expect(res.body['ok']).toBe(true)
+    expect(res.body['osObserverStatus']).toEqual({
+      platform: 'darwin',
+      state: 'permission-required',
+      detail: '需要辅助功能权限',
+    })
+    expect(h.os.getStatusSpy).toHaveBeenCalled()
   })
 
   test('真实 writeDisclosureAcked 落盘失败仍如实报错（不吞持久化错误）', async () => {
@@ -2446,5 +2469,22 @@ describe('校准修复回归(E3/E9/E10/E15)', () => {
     expect(skillMd).toContain('用户改正后的全新正文内容')
     // description 省略 → 用 proposal 原值补齐(变异直接透传 undefined → skills-host trim TypeError → 红)。
     expect(skillMd).toContain('汇总每周工作进展并输出 Markdown 摘要')
+  })
+
+  test('R1: accept 仅传 { name } 省略 content 与 description 返回 200 并合并 proposal 落盘', async () => {
+    const h = await makeHarness({ settingsPatch: { skill_discovery_enabled: false } })
+    const sid = randomUUID()
+    const record = makeRecord(sid)
+    await h.store.putProposal(record)
+    const res = await callHttp(h, 'POST', '/huaanwork/skill-suggestion/accept', {
+      suggestionId: sid,
+      override: { name: 'renamed-only' },
+    })
+    expect(res.status).toBe(200)
+    expect(res.body['ok']).toBe(true)
+    expect(res.body['name']).toBe('renamed-only')
+    const skillMd = readFileSync(join(h.profileDir, 'skills', 'renamed-only', 'SKILL.md'), 'utf8')
+    expect(skillMd).toContain(record.proposal.description)
+    expect(skillMd).toContain(record.proposal.body.trim())
   })
 })

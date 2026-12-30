@@ -112,9 +112,15 @@ export function validateAcceptSuggestionInput(
   taken: ReadonlySet<string>,
 ): SkillFieldError[] {
   // CRLF 归一:Windows <textarea> 归一换行后,仅改名也会因 \r\n vs \n 失配误入宽松支(64 KiB、跳过外联/whenToUse 必填)。
+  // override.content 省略(undefined)同样视为未改正文(parseSkillOverride 允许省略 content),避免误入宽松支后把 undefined 传给 validateDiscoveryStructure。
   const bodyUnchanged = override !== undefined
-    && typeof override.content === 'string'
-    && override.content.replace(/\r\n/gu, '\n') === proposal.body.replace(/\r\n/gu, '\n')
+    && (
+      override.content === undefined
+      || (
+        typeof override.content === 'string'
+        && override.content.replace(/\r\n/gu, '\n') === proposal.body.replace(/\r\n/gu, '\n')
+      )
+    )
   if (!override || bodyUnchanged) {
     const merged: SkillSuggestionProposal & { summarySteps: string[] } = {
       name: override?.name ?? proposal.name,
@@ -131,7 +137,7 @@ export function validateAcceptSuggestionInput(
     name: override.name ?? proposal.name,
     description: override.description ?? proposal.description,
     whenToUse: override.whenToUse ?? proposal.whenToUse,
-    content: override.content,
+    content: typeof override.content === 'string' ? override.content : '',
     ...(override.disableModelInvocation !== undefined
       ? { disableModelInvocation: override.disableModelInvocation }
       : {}),
