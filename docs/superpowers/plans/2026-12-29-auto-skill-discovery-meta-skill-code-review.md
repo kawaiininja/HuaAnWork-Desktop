@@ -795,3 +795,77 @@ Keeper of Time => true
 **Ready to merge? Yes, with registered residuals**
 
 提交前 HEAD `1d7804a94f` 因 `I-N1` / `I-N2` 不能合并。收口提交 `d8df2b7f9a` 之后，具名字段 AWS Secret / session token 已脱敏，典型 AKIA 配对 Secret 已遮蔽，密码管理器显示名/进程名/slug 变体已在捕获侧丢弃，Win32 标题与空进程名在代码/stub 层 fail-closed。剩余项是已登记残余、Minor 误伤/漏配，以及诚实标注的发版门禁。本轮只登记评审结论，未改产品代码。
+
+---
+
+## 十一、四次独立复核与校准（2026-12-30，HEAD `df2a4a9bb3`）
+
+**复核基线**：`HEAD df2a4a9bb3a4cc98f94dfc08d554318996fd0c3d`（分支 `feat/auto-skill-discovery`，worktree `.claude/worktrees/feat+auto-skill-discovery`；merge-base `0ba062054c` 即当前 master，共 51 commits，116 files `+39437 / −330`；产品代码停在 `d8df2b7f9a`，其后 `df2a4a9bb3` 仅 §10 文档回写）。本轮按 `requesting-code-review` 派发 **6 个只读评审席**（A 引擎核心 / B Host 集成路由 / C OS 观察与脱敏 / D 护栏与 policy / E 客户端 UI / F 打包 CI 文档），席位**不读 §1–§10 旧结论**，对照规格、计划与 tech-debt 独立重读当前源码；控制器随后对全部 Important / Minor 做源码对照与真实模块实证校准，并重跑全量根门禁。席位自称测试计数仅作定向，以控制器根门禁复跑为准。
+
+### 11.1 独立核验回执（基线 `df2a4a9bb3`）
+
+| 核验项 | 结果 | 备注 |
+| --- | --- | --- |
+| 工作区状态 / `git rev-parse HEAD` | **PASS** | 干净工作树，HEAD `df2a4a9bb3` |
+| `git diff --check 0ba062054c..HEAD` | **PASS** | exit 0 |
+| `deepseek-harness/` 子模块边界 | **PASS** | `git diff --name-only 0ba062054c..HEAD -- deepseek-harness` 为空 |
+| `env -u ELECTRON_RUN_AS_NODE corepack yarn workspace dsh-plugin-huaanwork typecheck` | **PASS** | 真实退出码 0（`ec=$?` 直取） |
+| `env -u ELECTRON_RUN_AS_NODE corepack yarn check`（全量根门禁） | **PASS** | 真实退出码 0；Desktop **396 passed / 4 skipped（400 文件）**，**6810 passed / 14 skipped（6824 测试，0 failed）**，与 `d8df2b7f9a` 产品基线一致；含 `verify:licenses`、`verify:profile-boot`（AA）等全部 verify 门；日志内 Error/FAIL 行均为负例用例预期日志，汇总行集合无 failed |
+| 门禁后工作树 | **PASS** | 根门禁未污染任何跟踪文件（`git status --porcelain` 为空） |
+| 真实模块探针 `maskSecrets`（HEAD vs master）/ `validateDiscoveryStructure`（逐字抽取） | **见 §11.2** | 控制器直接加载 HEAD `src/mask-secrets.ts` 与 `git show 0ba062054c:` master 版对照；结构校验器从 `skill-discovery-tools.ts:30-60` 逐字抽取实跑 |
+
+本轮**未**启动 GUI、未重跑真机探针、未重跑 `package:dir`。打包真验（`package:dir` exit 0 + 物理核验 arm64 产物）停留在 `fe1880f7c5`；其后产品代码有 `a33804c11f` / `d8df2b7f9a` 两波修复（含入包 src 文件），**发版前须重打包复验**，登记为 PENDING（§11.4）。
+
+### 11.2 六席判决与控制器校准总表
+
+六席原始判决：A **Yes**（0C/0I/1M）、B **Yes**（0C/0I/2M）、C **With fixes**（0C/1I/4M）、D **With fixes**（0C/1I/1M）、E **Yes**（0C/0I/2M）、F **Yes**（0C/0I/1M）。控制器逐条独立校准后：**2 项 Important 成立（合并前必修），7 项 Minor 成立（非阻断），1 项归入已登记残余，3 项驳回或降为非缺陷**。无 Critical。
+
+| 编号 | 席 | 问题摘要 | 校准结论 | 依据（控制器实证） |
+| --- | --- | --- | --- | --- |
+| **R11-I1** | C | 中文脱敏覆盖缺口：繁体键全明文 + 弯引号/角引号值漏尾 | **Important — 成立，合并前必修** | 真实模块探针：`密碼：hunter2supersecret`、`密鑰=abc987654321` HEAD 与 master **均原样**（master 本无中文规则，故为**新增加固的覆盖缺口，非回归**）；`密码：“admin 12345”` → `密码：**** 12345”`、`密码：「top secret pass」` → `**** secret pass」`（HEAD 漏尾，master 全明文）。口径不一致实证：`sanitizer.ts:44,46,87` 黑名单已含繁体「密碼/鑰匙圈存取/無痕/隱私/銀行卡/支付密碼」，而 `mask-secrets.ts:27,31` CN 规则仅简体「密码\|口令\|密钥\|令牌\|私钥」，引号值规则（`:44`）仅 ASCII `"'`。规格 §6.3（`:217`）明列「常见中文口令/密钥表达」，中文 IME 默认弯引号属常见形态。非 Critical：落盘本机 `0o600`、公网受 `allow_network` 门控。修复方向：CN 标签补繁体变体（密碼/密鑰/私鑰；口令/令牌繁简同形），引号值字符类纳入 `“”‘’「」`；补修复前必红单测，且不破坏既有 25 项 mask-secrets 用例（含中文负向散文）。 |
+| **R11-I2** | D | `HTTP_URL_STRIP_RE` 字符类过宽，中文紧邻/控制字符使 `scripts/` 结构禁令被整体吞掉绕过 | **Important — 成立，合并前必修** | `skill-discovery-tools.ts:39` 字符类 `[^\s<>"'`)\]]` 不排除 CJK/全角标点/控制字符。逐字抽取实跑：`参考https://x/a。运行scripts/evil.sh`、`参考https://x/a（见scripts/x.sh）`、`https://x/a\u0001scripts/evil.sh`、`参考https://x/a运行scripts/evil.sh` **全部 PASS-THROUGH**；正对照 `运行 scripts/evil.sh`、裸 `scripts/evil.sh`、全角空格分隔均 BLOCKED；负对照文档链接 `https://doc.example.com/scripts/a.js` 与 markdown 链接正确放行。该文件 merge-base 不存在，属本分支新代码；违反规格 §7.3「结构禁令所有 accept 路径均强制执行」（`:410`），且该指令不含冻结外联词，emit 与三条 accept 路径及 description/whenToUse 字段检查同时失守。非 Critical：候选仍需用户确认 + 手动启用，正文在卡片可见。修复方向：URL 字符类收紧为 ASCII URL 字符（排除非 ASCII 与控制字符），保留文档链接放行口径，**不动 §7.3 冻结外联表**；补 CJK 紧邻/控制字符先红后绿回归。与 mask-secrets `WEB_URL` CJK 项（M2-2 R-4 已裁定独立任务）是不同文件/规则，勿混淆。 |
+| **R11-M1** | A | `EXT_RE` 较规格冻结式多 `\b`，>10 字符扩展名整体丢弃而非截断匹配 | **Minor — 成立** | 规格 `:258` 冻结式 `\.[a-z0-9]{1,10}`；实现 `index-store.ts:38` 为 `/\.[a-z0-9]{1,10}\b/giu`。席方探针 `report.verylongext` 规格式得 `.verylongex`、实现得 null。`fileExtensions` 仅存储字段，不参与 `computeClusterSimilarity` 也不入候选证据，近零功能影响。去 `\b` 对齐或补注校准说明。 |
+| **R11-M2** | B | `sessionExitPlanMode` 未接 `assertNotReservedSlotSession` | **Minor — 成立** | `sessions.ts:1997-2012` 无守卫；I12-a 注释（`:1760-1763`）明列 send/resume/open/remove/cancel 五 RPC，exitPlanMode 不在清单。伪造保留槽 id 且槽在跑时经 `:2010` `agent.cancel({kind:'user'})` 中止后台归纳。本地 RPC、归纳本就可抢占、runner 优雅处理 cancel，纵深防御缺口非数据/隐私风险。 |
+| **R11-M3** | B | 五 RPC `reserved-session-id` 拒绝路径零直接单测 | **Minor — 成立** | 全 `tests/` grep `reserved-session-id` 命中 0；隔离 spec 只测 sessionList 隐藏。守卫本身正确（`sessions.ts:1764-1769`），建议补逐 RPC 拒绝伪造 discovery/kb-org id 的靶向测试。 |
+| **R11-M4** | C | 长 snake_case 标识符相对 master 新误伤（grep 回归） | **Minor — 成立（建议与 R11-I1 同波修）** | HEAD vs master 真实模块对照：`test_should_return_error_when_input_is_invalid` master 原样 / HEAD `tes****`；`MAX_CONCURRENT_BACKGROUND_WORKER_SLOTS` master 原样 / HEAD `MAX****`。分支长 token 兜底纳入 `_`（`mask-secrets.ts:60`）新吞下划线标识符，与 `5596efc6e9` / tech-debt:61「可 grep 标识符优先」原则同源冲突（当时为 `-` 显式排除并有测试钉扎，`_` 侧无钉扎）。仅日志可读性影响，非隐私/数据风险，定 Minor。修复方向（含 `_` 时要求混合大小写+数字再命中）有漏掉全小写密钥的取舍，须连取舍登记，不得静默扩类。 |
+| **R11-M5** | E | OS 状态校验器与文案映射在 SkillsView/Settings 重复维护 | **Minor — 成立** | `SkillsView.tsx:52` 与 `Settings.tsx:137` 各自 `OS_OBSERVER_STATES` + 守卫 + 文案函数，措辞相近但独立，新增状态易漂移。建议抽 `logic/` 共享。 |
+| **R11-M6** | E | `completeInPageAccept` 未断言 `result.ok` | **Minor — 成立** | `SkillsView.tsx:383` 无条件 `markSettled`；当前两调用方均保证 ok（`:401-405` 有 `!result?.ok` 前置检查），防御性缺口，未来新调用方传失败结果会误标 settled。入口加 `if (!result.ok) return`。 |
+| **R11-M7** | F | `yarn.lock` 给 uiohook-napi 记 `node-gyp: "npm:latest"` 与真实 manifest 不符 | **Minor — 成立（良性）** | `yarn.lock:17112` vs 安装树 manifest 仅 `node-gyp-build: ^4.8.4`（控制器复核一致）。沿袭 fs-ext 既有 `latest` 写法，安装门禁绿、node-gyp 已由 fs-ext 提供。后续与真实 manifest 对齐/钉扎，非合并阻断。 |
+| **R11-R1** | C | AWS 配对密钥边界形态（首/尾 `/`、无数字）漏网 | **已登记残余 — 不另开新单** | 探针证实 `AKIA… /wJalr…`、`AKIA… …KE/`、无数字配对 40 位均原文。与 §10.5 `R10-1`（首尾 `/`）及 tech-debt:61 裸密钥残余同族；具名字段路径已覆盖常见粘贴。收口只允许在已配对候选边缘放宽，禁止无上下文 40 位 regex。 |
+| **R11-X1** | C | 既有过度脱敏（exit code / ERR_TIMEOUT / sessionId / git SHA） | **驳回为新发现（master 既有）** | HEAD vs master 探针 4 项均 SAME（master 已如此），非本分支引入，不计合并阻断。席方所列 `?keyword=` 子项被探针证伪（两侧均原样），撤回。 |
+| **R11-X2** | C | 支付/凭据标题特征丢弃开发者文件标题（checkout.tsx — VS Code 等） | **非缺陷（规格明文）** | 规格 §6.2(3)（`:209`）明确要求「窗口标题命中凭据/支付特征的场景」捕获侧丢弃。实现合规；开发者受众信号损失属**规格层面权衡**，仅作 spec-issue 观察记录，不改代码。 |
+| **R11-X3** | D | skip 缺 reason 静默兜底 `low-value`、超 256 截断 | **非缺陷（计划明示）** | 计划 `:2246` 逐字给出 `…slice(0, 256) : 'low-value'` 兜底，方向安全（不写冷却）。属计划明示允许行为，不作缺陷；规格 §7.2「必填」措辞与计划兜底的口径差仅作文档观察。 |
+
+### 11.3 当前 HEAD 上仍闭合的既有结论（本轮席位重验）
+
+- **C1 数据丢失**：runner 仅递归删槽自身会话子目录、父目录非递归 rmdir（A/B 席重验 `runner.ts:185-191,252-254`）。
+- **未确认零正式写盘**：`createSkillFromSuggestion`（`skills-host.ts:532`）唯一正式落盘入口，仅经 POST /accept 显式确认调用；引擎不 import 写函数（B 席 grep 证实）。
+- **字符脱盲 / 捕获侧丢弃 / fail-closed**：worker 不读 keychar、patch 删 `EVENT_KEY_TYPED` 改 ListenOnly、敏感目标双层黑名单、Win32 截断/空名与 macOS 空标题/空 owner fail-closed（C 席重验）。
+- **护栏四处联动 / 围栏转义 / 信任域**：挂载即 allow 未挂载 deny、execute() 身份复核、`\u003c/\u003e` 围栏转义、local-lan 簇绝不选公网、模型面变更取消在途（D 席重验）。
+- **UI 竞态 / 双击 / XSS / 披露闸门**：单调 seq + settled ref、按 id 同步锁、React 文本子节点、UIPI 文案仅 win32、undefined 基线守卫正确（E 席重验）。
+- **补丁钉扎 / 双架构原生校验 / 最小权限 entitlements / 文档诚实**：patch 校验和与缓存一致、全 darwin 架构影子拒绝、plist 与上游逐字节一致、acceptance 未把单测/无签名当签名 PASS（F 席重验）。
+- §8 R1–R8a、§9/§10 I-N1/I-N2/M-N1/M-N2/R9-3 闭合项本轮未翻案（C/D 席探针与 §10.4 一致）。
+
+### 11.4 仍开放、但不算新的合并阻断代码缺陷
+
+- Windows 实机 OS observer（披露流、UIPI、安装包）：**BLOCKED**
+- macOS 签名+公证干净系统 TCC（含 `NSInputMonitoringUsageDescription` 去留裁定）：**BLOCKED**
+- C.5 真实密码管理器负对照：**BLOCKED**；C.3 真实模型 skip reason 文本：**PARTIAL**
+- 静态 `libuiohook` LGPL 合规：**OPEN**（阻断发版，非合并）
+- **打包真验 PENDING（本轮新登记）**：`package:dir` + 物理核验停留在 `fe1880f7c5`，其后 `a33804c11f` / `d8df2b7f9a` 改了入包 src；发版前须重打包复验。
+- Owner 仍待裁定：`C7-2` 冻结外联正则是否扩表；`C9` 是否引入代际令牌后再做有界退出。
+- 已登记延期：I1、I6、I10-e、I13-2、I13-4、I13-5、M4、M9、M6、无前缀连字符长 token / `glpat-` / `xoxb-`、裸 AWS Secret（tech-debt:61）、R10-1 配对边缘、R9-2/R9-4、M-N4。
+
+### 11.5 本轮合并判决
+
+| 级别 | 数量 |
+| --- | --- |
+| Critical | 0 |
+| Important（合并前必修） | 2（`R11-I1` 繁体/弯引号脱敏、`R11-I2` URL 剥离绕过结构禁令） |
+| Minor（非阻断） | 7（`R11-M1`–`R11-M7`） |
+| 已登记残余 | 1（`R11-R1`） |
+| 驳回 / 非缺陷 | 3（`R11-X1` master 既有、`R11-X2` 规格明文、`R11-X3` 计划明示） |
+
+**Ready to merge? With fixes**
+
+架构、隔离、未确认零正式写盘与历轮 Critical/Important 修复在当前 HEAD 上仍站得住；全量根门禁 exit 0（6810 passed / 0 failed）。但本轮两处**新代码**缺口经控制器真实模块实证成立且均为规格明文要求：中文脱敏的繁体/弯引号形态（§6.3）与 `scripts/` 结构禁令的中文紧邻绕过（§7.3），须合并前修复并补先红后绿回归。两处改动均小且局部（CN 标签/引号类扩展、URL 字符类收紧为 ASCII），不触碰冻结外联表、Yarn patch 与 notices。7 项 Minor 非阻断，其中 R11-M4（snake_case 误伤）建议与 R11-I1 同波处理。发版门禁、owner 裁定与打包复验 PENDING 不因合入 master 自动解除。本轮只登记评审结论，未改产品代码。
