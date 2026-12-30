@@ -2312,4 +2312,29 @@ describe('校准修复回归(E7/E12/E24)', () => {
     expect(h.recordMock).toHaveBeenCalledTimes(1)
     expect(new Set(h.units()[0]!.osAppIds)).toEqual(new Set(['code', 'excel']))
   })
+
+  test('I-N2: Host 侧 OS 黑名单拦截密码管理器 ASCII slug 变体且不误伤无关应用', async () => {
+    vi.useFakeTimers()
+    const h = makeHarness()
+    const base = h.clock.now
+    // 使用交替动作（非单一重复 os:copy），保证若黑名单失效会通过 isRetainableOsEpisode 入账，避免空洞测试。
+    pushOs(h.collector, [
+      osEvent('1password-7', 'app:1password-7', base, 'Work Item'),
+      osEvent('keeper-password-manager', 'os:copy', base + 1, 'Work Item'),
+      osEvent('lastpass-helper', 'os:paste', base + 2, 'Work Item'),
+      osEvent('keepassxc-password-safe', 'os:click', base + 3, 'Work Item'),
+      osEvent('enpass-password-manager', 'os:save', base + 4, 'Work Item'),
+    ], 'in2-blocked')
+    await vi.advanceTimersByTimeAsync(31_000)
+    expect(h.recordMock).not.toHaveBeenCalled()
+
+    pushOs(h.collector, [
+      osEvent('Enpassant', 'app:enpassant', base + 100_000, 'board.pgn'),
+      osEvent('Enpassant', 'os:copy', base + 100_100, 'board.pgn'),
+      osEvent('KeeperRL', 'app:keeperrl', base + 100_200, 'save.dat'),
+    ], 'in2-allowed')
+    await vi.advanceTimersByTimeAsync(31_000)
+    expect(h.recordMock).toHaveBeenCalledTimes(1)
+    expect(new Set(h.units()[0]!.osAppIds)).toEqual(new Set(['Enpassant', 'KeeperRL']))
+  })
 })

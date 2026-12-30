@@ -40,6 +40,9 @@ export type ForegroundWindowProbeOptions = {
 // 使用 PROCESS_QUERY_INFORMATION (0x0400) 而非 PROCESS_QUERY_LIMITED_INFORMATION (0x1000)，
 // 确保对更高完整性级别（管理员提权）进程稳定返回 NULL / ERROR_ACCESS_DENIED，触发静默跳过。
 const PROCESS_QUERY_INFORMATION = 0x0400
+// Win32 GetWindowTextW 缓冲上限（含 NUL）：4096 UTF-16 码元覆盖常见浏览器完整标题（含末尾无痕后缀）；
+// 返回长度 >= 上限 - 1 视为潜在截断并 fail-closed，零新增 FFI 符号、无 length→text TOCTOU。
+const WIN32_TITLE_MAX_CHARS = 4096
 const K_CF_STRING_ENCODING_UTF8 = 0x08000100
 // kAXErrorCannotComplete: AX server cold-start returns this until WindowServer state is warmed.
 const K_AX_ERROR_CANNOT_COMPLETE = -25204
@@ -91,11 +94,15 @@ function createWin32Probe(loadLibrary: LoadForegroundLibrary): ForegroundWindowP
           return { kind: 'uipi-skipped' }
         }
         try {
-          const titleBuf = Buffer.alloc(512 * 2)
-          const titleLen = getWindowTextW(hwnd, titleBuf, 512)
+          const titleBuf = Buffer.alloc(WIN32_TITLE_MAX_CHARS * 2)
+          const titleLen = getWindowTextW(hwnd, titleBuf, WIN32_TITLE_MAX_CHARS)
           if (titleLen <= 0) {
             // 标题不可读同样按 UIPI/受保护窗口静默跳过，避免泄露提权窗口进程名。
             return { kind: 'uipi-skipped' }
+          }
+          if (titleLen >= WIN32_TITLE_MAX_CHARS - 1) {
+            // 标题达到缓冲上限时可能已截断末尾无痕/隐私标记：与 macOS A4 同口径 fail-closed。
+            return { kind: 'unavailable' }
           }
           const pathBuf = Buffer.alloc(1024 * 2)
           const sizeOut = [1024]
@@ -103,8 +110,16 @@ function createWin32Probe(loadLibrary: LoadForegroundLibrary): ForegroundWindowP
           if (!ok) return { kind: 'uipi-skipped' }
           const fullPath = decodeUtf16Le(pathBuf, sizeOut[0] ?? 0)
           // 统一用 win32.basename，兼容 Windows 反斜杠路径与跨平台测试桩路径。
-          const appName = win32.basename(fullPath).replace(/\.exe$/i, '') || 'unknown'
+          // 隐私不变量：路径无文件名或进程名为空时无法套用敏感应用黑名单，fail-closed，绝不回落 'unknown'。
+          const trimmedPath = fullPath.trim()
+          const appName =
+            trimmedPath.length === 0 || /[\\/]$/u.test(trimmedPath)
+              ? ''
+              : win32.basename(trimmedPath).replace(/\.exe$/i, '').trim()
+          if (appName.length === 0) return { kind: 'unavailable' }
           const title = decodeUtf16Le(titleBuf, titleLen)
+          // 隐私不变量：纯空白标题无法做敏感标题检测，与 macOS 同口径 fail-closed。
+          if (title.trim().length === 0) return { kind: 'unavailable' }
           return { kind: 'ok', pid, appName, title }
         } finally {
           closeHandle(hProc)

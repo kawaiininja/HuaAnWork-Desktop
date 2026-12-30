@@ -6,6 +6,7 @@
 - **评审 `HEAD`**：`8dc14524fd6a2911619c378d8bc358df2c215b3f`（产品与测试代码 `HEAD`：`709dea629f`）
 - **变更规模**：110 个文件（`+34,504 / -309`）；`deepseek-harness/` 子模块零修改
 - **合并结论**：**No — 需修复关键缺陷后再合并（With fixes required）**
+- **当前结论（§9.7，2026-12-30，基线 `1d7804a94f` 工作树已修未提交）**：**Yes, with registered residuals** — 见 §9.7；§9.6 为修复席自称收口，不以该节「Yes」替代本轮独立复核。§1–§9.5 为历史评审与收口记录，发版门禁与 owner 裁定项仍保持开放
 - **对照基准**：
   - 设计规格：[2026-12-27-auto-skill-discovery-meta-skill-design.md](../specs/2026-12-27-auto-skill-discovery-meta-skill-design.md)
   - 实施计划：[2026-12-27-auto-skill-discovery-meta-skill.md](./2026-12-27-auto-skill-discovery-meta-skill.md)
@@ -483,3 +484,164 @@
 | `deepseek-harness/` 子模块边界 | **PASS** | 零修改 |
 
 - **最终合并判决**：**Yes（代码侧就绪，可进入合并评审）**。`R1`–`R8a` 全部确认项已修复并经全量构建、类型检查、布局守卫与 6804 条单元测试通过验证，`R8b` 确认为误报保持原样。本轮未改 `patches/uiohook-napi@1.5.5.patch` 与 `THIRD_PARTY_NOTICES.md`，未重跑真机探针或全量根 `yarn check` / `package:dir`。既有 **2 项 owner 裁定**（`C7-2` 是否扩冻结外联正则清单、`C9` 是否引入代际令牌）与既有发版门禁（Windows 实机、macOS 签名公证干净系统 TCC、C.5 真实密码管理器、C.3 `skip` reason、静态 `libuiohook` LGPL 合规）继续按台账跟踪，不因合入 `master` 自动解除。
+
+---
+
+## 九、三次独立复核与校准（2026-12-30，HEAD `1d7804a94f`）
+
+**复核基线**：`HEAD 1d7804a94f8d740dd5b8306a1b78dd4a5b8a9d65`（分支 `feat/auto-skill-discovery`，worktree `.claude/worktrees/feat+auto-skill-discovery`，相对 merge-base `0ba062054c` 共 49 个提交；产品代码 HEAD 仍为 `a33804c11f`，其后仅 `1d7804a94f` 回写 §8 文档）。本轮按 `requesting-code-review` 派发只读评审席，对照规格、计划、验收证据与 tech-debt 独立重读当前源码；先前 §1–§8 仅作定向，结论均按当前 HEAD 复核。随后由控制器对评审席全部 Important / Minor 做源码对照与实证探针校准。
+
+### 9.1 独立核验回执（基线 `1d7804a94f`）
+
+| 核验项 | 结果 | 备注 |
+| --- | --- | --- |
+| 工作区状态 & `git diff --check 0ba062054c..1d7804a94f` | **PASS** | 干净工作树，无空白/冲突标记 |
+| `deepseek-harness/` 子模块边界 | **PASS** | `git diff --name-only 0ba062054c..HEAD -- deepseek-harness` 为空 |
+| `corepack yarn workspace @huaanwork/policy test` | **PASS** | 71 tests（69 pass / 2 skipped / 0 fail）；含 `skill_discovery_*` 三档放行用例 |
+| `env -u ELECTRON_RUN_AS_NODE corepack yarn workspace dsh-plugin-huaanwork typecheck` | **PASS** | exit 0 |
+| 19 个聚焦测试套件（`vitest run`：`mask-secrets` / `os-observer*` / `skill-discovery-*` / UI / 打包钉扎） | **PASS** | **19/19 文件，650 passed / 1 skipped（651）** |
+| 真实模块探针 `maskSecrets` / `isSensitiveOsAppName` | **见 §9.2** | 控制器在当前 HEAD 直接加载 `src/mask-secrets.ts` 与 `src/os-observer/sanitizer.ts` |
+| 本机 `1Password 7.app` 显示名 | **实证** | `CFBundleName` / `CFBundleExecutable` 均为 `1Password 7`，当前前缀规则可拦截 |
+
+本轮未跑全量 `corepack yarn check`、未启动 GUI、未重跑真机探针、未重跑 `package:dir`。Policy 首次在 sandbox 内因写 `/var/folders/.../.git/config` 触发 `EPERM` 假红，随后在非 sandbox 复跑通过；该失败不计入产品缺陷。
+
+### 9.2 评审项双检校准总表
+
+对三次复核提出的全部 6 项问题逐条对照源码、规格、计划与现有测试进行独立双检与实证复现。结论为：**2 项 Important 成立，4 项 Minor 成立；无 Critical；无整项误报。** 其中 `I-N1` 不是签署计划 Task 1 的漏做（计划只点名 Access Key ID），但仍是规格 §6.3「AWS Key / 硬化脱敏」下的真实凭据缺口；`I-N2` 的 `LastPass 4` 作为现役显示名证据偏弱，家族后缀/Helper 变体成立。
+
+| 编号 | 问题摘要 | 校准结论 | 依据与修复要点 |
+| --- | --- | --- | --- |
+| **I-N1** | `mask-secrets.ts` 漏掉 AWS Secret Access Key 与 `aws_secret_access_key` / `secret_access_key` 字段 | **Important — 成立（非计划 Task 1 漏做）** | 规格 §6.3（`:217`）要求采集文本走硬化脱敏并点名「AWS Key」；计划 Task 1（`:108,150`）与现有测试（`mask-secrets.spec.ts:76-80`）只锁 Access Key ID。当前实现仅有 `AWS_ACCESS_KEY`（`mask-secrets.ts:21,50`）。`SECRET_FIELD_NAME`（`:24`）的 `\bsecret\b` 匹配不到 `aws_secret_access_key`（`_` 是单词字符）；`QUOTED_NAMED_SECRET` 要求引号键整词等于名单项。长 token 兜底字符类是 `[A-Za-z0-9_]{32,}`（`:55`），AWS Secret 常含 `/` `+`，会被切断。**当前 HEAD 实证**：`AKIAIOSFODNN7EXAMPLE` → `AKI****`；`aws_secret_access_key=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY`、对应 JSON、`AWS_SECRET_ACCESS_KEY=`、`secret_access_key=`、裸串 `wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY` 均**原文不变**；不含 `/` 的 40 位串 `wJalrXUtnFEMIK7MDENGbPxRfiCYEXAMPLEKEY12` 会被打成 `wJa****`。`collector.ts:465,474` 将回合原文送入 `maskSecrets` / `buildIntentSummary`，漏网密钥可进入本机 `0o600` 的 `observations.json`。定级 Important 而非 Critical：落盘是本机文件，公网外发仍受 `allow_network` 约束。修复：为 `aws_secret_access_key` / `secret_access_key` 增加字段名规则，并对 40 位 AWS secret 形态做独立模式；**不要**把 `/` `+` 扩进长 token 兜底（会误伤路径和普通文本）。补上修复前必红的单测。先前 C6/R4 修了 DSN、`sk-`、截断 PEM、中文 JSON，未覆盖这一形态。 |
+| **I-N2** | 敏感应用黑名单仍按精确名匹配，密码管理器显示名/进程名变体漏网 | **Important — 成立（`LastPass 4` 例证偏弱，家族变体成立）** | 规格 §6.2(3)（`:209`）要求捕获侧丢弃主流密码管理器（含「等」）。精确集合（`sanitizer.ts:21-49`）含 `keeper` / `lastpass` / `dashlane` / `enpass` / `nordpass` / `roboform` / `keepassxc`，前缀（`:55`）只有 `1password ` / `keepass ` / `bitwarden `。`isSensitiveOsAppName`（`:62-66`）按规范化显示名精确或前缀匹配。**当前 HEAD 实证**：`Keeper` / `LastPass` / `Dashlane` / `1Password 7` → true；`Keeper Password Manager` / `KeeperPasswordManager` / `LastPass Helper` / `LastPass 4` / `KeePassXC Password Safe` / `Enpass Password Manager` → **false**。本机真实应用名是 `1Password 7`，说明版本化显示名不是假想。标题规则 `SENSITIVE_TITLE_RE`（`:69`）含 `password`，故窗口标题若正好是 `Keeper Password Manager` 仍会被丢掉；真正漏记条件是**应用名是变体，且窗口标题不含 `password` / `vault` / `keychain` 等词**（例如标题只是 `Keeper` 或某条记录名）。`LastPass Helper` 标题也不含这些词，漏记更直接。A5 测试（`os-observer.spec.ts:465-473`）只锁了 `'Keeper'`。Host 侧 `collector.ts:212-221` 复用同一函数，但 sanitizer 已把 ASCII 名派生成 slug（`Keeper Password Manager` → `keeper-password-manager`），第二层无法从哈希/slug 恢复原始显示名。C.5 真机密码管理器负对照仍 BLOCKED，本条目前只有代码层证据。修复：为上述家族补上与 `1password ` 同类的前缀规则（含无空格进程名如 `KeeperPasswordManager` 的明确口径），并加负向单测；继续按原始显示名匹配，不要按派生 `app-<hash>`。 |
+| **M-N1** | Win32 `GetWindowTextW` 仍用 512 上限，超长标题会丢掉末尾无痕标记 | **Minor — 成立（仍在，非新引入）** | `foreground-window.ts:94-107` 使用 `Buffer.alloc(512 * 2)` 且全仓无 `GetWindowTextLengthW`。标题超过 511 UTF-16 码元时 API 静默截断。`SENSITIVE_TITLE_RE` 无 `$` 锚，只有页面标题本身 ≳490 码元才会把末尾无痕后缀切掉。低可达性；Windows 实机仍 BLOCKED。先前 C3-2 已校准为 Minor。 |
+| **M-N2** | Win32 进程名为空时回落 `'unknown'` | **Minor — 成立（仍在，非新引入）** | `foreground-window.ts:106`：`win32.basename(fullPath).replace(/\.exe$/i, '') \|\| 'unknown'`。空名无法套黑名单。罕见；标题敏感时仍会被标题规则丢掉。 |
+| **M-N3** | `docs/tech-debt.md` 行号相对当前 HEAD 漂移 | **Minor — 成立（文档漂移）** | `tech-debt.md:51` 仍写 `host.ts:402`、`runner.ts:509-514`；`:60` 仍写 `index-store.ts:330,403-404,443`。当前实际：`host.ts:452` `await runner.dispose()`，`runner.ts:615-620`，flush 注释在 `index-store.ts:354`，`writeNow` 在 `:430-432`，`flush` 在 `:460-471`。机制本身仍是已登记的 C9 / I13-4 残余。 |
+| **M-N4** | CG 回退遇到高层窗口但 owner 名不可读时继续找 layer-0 | **Minor — 成立（仍在，非新引入）** | `foreground-window.ts:335-337`：`if (owner && isSensitiveOsAppName(owner))`。owner 为空时不 fail-closed，可能把后面的普通窗口当前台。回退路径、可达性低。先前 I2 已降为 Minor。 |
+
+### 9.3 当前 HEAD 上仍闭合的既有结论
+
+先前 Critical 与 §8 确认项在当前源码上复核仍成立，不重复开单：
+
+- **C1 数据丢失**：`runner.ts:185-191` 只递归删除 `.../sessions/<projectKey>/huaanwork-skill-discovery-slot`，不再按项目目录清空用户会话。
+- **未确认零正式写盘**：正式技能只经 `skills-host.ts:532-563` 的 `createSkillFromSuggestion` 落盘。
+- **字符脱盲**：`os-observer-worker.ts:165` 不读 `keychar`；纯修饰键忽略（`:150-153`）；打字突发在起点取窗口快照（`:166-171`）；`mousedown` 先结算突发（`:177-181`）。
+- **§8 R1–R8a**：省略 `content` 的 accept、`syncOs` 失败回读（`host.ts:255-258`）、`inFlightCluster`（`runner.ts:149,213,359,611`）、截断 PEM、load 合并、mousedown 结算突发、Host 黑名单复用 sanitizer、queue-full 单决策。`R8b` 维持不改 `SkillsView`。
+- **本机 `1Password 7`**：前缀规则已覆盖，A5 修复仍然有效。
+
+计划内功能在代码层齐全：默认开启、三源采集、子会话上卷、双通道阈值、可抢占单槽、双入口确认、保存后默认未启用。`max_tokens: 8_192`、C7-2 不扩冻结外联正则、C9 不加裸 `Promise.race`，均与既有规格/校准一致。
+
+### 9.4 仍开放、但不算新的合并阻断代码缺陷
+
+- Windows 实机 OS observer（披露流、UIPI、安装包）：**BLOCKED**
+- macOS 签名+公证干净系统 TCC（含是否保留 `NSInputMonitoringUsageDescription`）：**BLOCKED**
+- C.5 真实密码管理器负对照：**BLOCKED**
+- C.3 真实模型 skip reason 文本：**PARTIAL**
+- `uiohook-napi` 静态链接 `libuiohook` LGPL 合规：**OPEN**（阻断发版）
+- Owner 仍待裁定：`C7-2` 冻结外联正则是否扩表；`C9` 是否引入代际令牌后再做有界退出
+- 已登记延期：I1 TCC prompt、I6 原生 mousemove、I10-e 双锁、I13-2 子运行上卷、I13-5 Windows 路径大小写、无前缀连字符长 token / `glpat-` / `xoxb-` 前缀枚举
+
+### 9.5 本轮合并判决
+
+| 级别 | 数量 |
+| --- | --- |
+| Critical | 0 |
+| Important | 2（`I-N1`、`I-N2`） |
+| Minor | 4（`M-N1`–`M-N4`） |
+
+**Ready to merge? With fixes**
+
+架构、隔离、未确认零正式写盘，以及前几轮 Critical / Important 修复在当前 HEAD 上站得住；typecheck、policy 测试与 19 个聚焦套件通过。合并前应补上 AWS Secret 脱敏和密码管理器显示名/进程名黑名单这两处规格隐私缺口，并补会在修复前失败的单测。其余开放项按发版门禁和 owner 裁定跟踪，不因合入 `master` 自动解除。本轮只登记评审结论，未改产品代码。
+
+### 9.6 §九复核校准与收口修复（2026-12-30）
+
+按 `/receiving-code-review` 对 §9.2 全部 6 项评审意见完成源码核对与技术校准，基于校准结论直接在 worktree `.claude/worktrees/feat+auto-skill-discovery`（基线 `1d7804a94f`，未提交、未推送）完成修复与回归测试：
+
+| 编号 | 校准裁决 | 修复/驳回依据与变更位置 |
+| --- | --- | --- |
+| **I-N1** | **部分采纳（驳回无上下文裸 40 位 regex）** | `SECRET_FIELD_NAME` 新增 `(?:aws[_-]?)?secret[_-]?(?:access[_-]?)?key` 与 `(?:aws[_-])?session[_-]?token`（覆盖 `aws_secret_access_key`、`secret_access_key`、`aws-secret-access-key`、`awsSecretAccessKey`、`aws_secret_key`、`AWS_SESSION_TOKEN` 等），并新增 `maskPairedAwsSecrets()` 在 `AWS_ACCESS_KEY` 替换为 `AKI****` **之前**按 200 字符窗口配对遮蔽含大写/小写/数字且含 `/` 或 `+` 的 40 位 Base64 token（严格线性复杂度）。**驳回无上下文裸 40 位 `[A-Za-z0-9+/]{40}` 规则**：`maskSecrets` 同时作用于应用日志、OS 标题与聊天回合，无上下文规则会误伤 40 字符相对路径/分支名（如 `client/HuaAnWorkDesktopV2/SettingsView01`、`refs/heads/feature/AutoSkillDiscoveryV21`），违背 `5596efc6e9` 既有日志定位原则；纯裸无上下文残余已登记 `docs/tech-debt.md` 第 61 行。变更：`dsh-plugin-huaanwork/src/mask-secrets.ts`、`tests/mask-secrets.spec.ts`（+3 测试，先红后绿）。 |
+| **I-N2** | **采纳（附词干防误伤守卫与 slug 纵深）** | 将品牌唯一词干（`1password`、`bitwarden`、`keepass`、`lastpass`、`dashlane`、`nordpass`、`roboform`）改为 `startsWith` 前缀匹配以覆盖显示名、无空格进程名与 ASCII slug 变体；较短易碰撞词干（`keeper`/`enpass`）经 `QUALIFIED_PASSWORD_MANAGER_RE` 仅匹配分隔符或明确密码管理器/进程后缀，避免误伤 `Enpassant`、`KeeperRL`、`Timekeeper`、`Zookeeper`、`Bookkeeper`、`Gatekeeper`。变更：`dsh-plugin-huaanwork/src/os-observer/sanitizer.ts`、`tests/os-observer/os-observer.spec.ts`、`tests/huaanwork-host/skill-discovery-collector.spec.ts`（+2 非空洞测试，交替动作先红后绿）。 |
+| **M-N1** | **采纳（扩缓冲 + 截断 fail-closed）** | `createWin32Probe` 将 `GetWindowTextW` 缓冲上限扩至 `WIN32_TITLE_MAX_CHARS = 4096`（零新增 FFI 符号、避免 `GetWindowTextLengthW`→`GetWindowTextW` TOCTOU），保留 `titleLen <= 0` 返回 `uipi-skipped` 的既有契约，并对 `titleLen >= 4095`（潜在截断）及纯空白标题返回 `unavailable`（与 macOS A4 同口径）。变更：`dsh-plugin-huaanwork/src/os-observer/foreground-window.ts`、`tests/os-observer/os-observer.spec.ts`。 |
+| **M-N2** | **采纳** | 移除 `createWin32Probe` 中 `appName` 的 `\|\| 'unknown'` 回落；对空路径、尾部 `\`/`/` 分隔符（防止 `win32.basename('C:\\Apps\\')` 返回 `'Apps'`）、仅 `.exe` 或纯空白 `.exe` 一律返回 `unavailable` 并照常在 `finally` 关闭句柄。变更：`dsh-plugin-huaanwork/src/os-observer/foreground-window.ts`、`tests/os-observer/os-observer.spec.ts`（`M-N1`/`M-N2` 合并新增测试，先红后绿）。 |
+| **M-N3** | **采纳（并扩至第 50–61 行全量校对）** | 校对并更新 `docs/tech-debt.md` 第 50、51、52（`permissions.ts`）、55、56、58、59、60、61 行的实际行号引用，并在第 61 行补记 `I-N1` 纯裸无上下文 AWS Secret 残余。 |
+| **M-N4** | **驳回（不改代码）** | CoreGraphics 文档将 `kCGWindowOwnerName` 标为可选字段，macOS 常驻 `layer > 0` 系统覆盖层可缺失 owner 名；若对高层窗口 `!owner` 强制 fail-closed，会永久阻断 `queryCgFallback()` 对默认 Chromium/Electron/VS Code/Slack 的前景探测并把 OS observer 锁死在 `degraded`。`layer === 0` 已在 `:359-361` 对空 owner fail-closed。维持 `foreground-window.ts:335-337`（现 `:350-352`）原样。 |
+
+**验证回执（均在 `.claude/worktrees/feat+auto-skill-discovery` 实跑）**：
+
+| 门禁 | 结果 | 备注 |
+| --- | --- | --- |
+| 聚焦测试套件（5 文件：`mask-secrets` / `logging-integration` / `os-observer` / `os-observer-worker` / `skill-discovery-collector`） | **PASS** | 5/5 文件，**172 passed / 0 failed** |
+| `corepack yarn workspace @huaanwork/policy check` | **PASS** | 71 tests（69 pass / 2 skipped / 0 fail）+ typecheck exit 0 |
+| `corepack yarn workspace dsh-plugin-huaanwork build` | **PASS** | exit 0 |
+| `corepack yarn workspace dsh-plugin-huaanwork typecheck` | **PASS** | exit 0 |
+| `corepack yarn check:whitespace && corepack yarn check:layout` | **PASS** | exit 0（含 `verify-layout`、`test:gate-scripts` 3/3、`verify-readme-versions` 6/6） |
+| `corepack yarn workspace dsh-plugin-huaanwork test`（全量） | **PASS** | **396 passed / 4 skipped（400 文件）**；**6810 passed / 14 skipped（6824 测试，0 failed）**（较 §8.3 基线 6804 passed 净增 6 条通过用例） |
+| `git diff --check` / 子模块边界 | **PASS** | `git diff --check`、`git diff --check 0ba062054c..HEAD` 均 exit 0；`deepseek-harness/` 零修改；未改动 `patches/uiohook-napi@1.5.5.patch`、`THIRD_PARTY_NOTICES.md` 或根 `master` 检出 |
+
+**本轮后结论**：**Yes（代码侧就绪，可进入合并评审）**。既有发版门禁（Windows 实机、macOS 签名公证干净系统 TCC、C.5 真实密码管理器负对照、C.3 `skip` reason、静态 `libuiohook` LGPL 合规）与 2 项 owner 裁定（`C7-2` 冻结外联正则是否扩表、`C9` 是否引入代际令牌）维持开放，不因合入 `master` 自动解除。
+
+### 9.7 §9.6 修复独立复核与校准（2026-12-30）
+
+**复核对象**：相对已提交 HEAD `1d7804a94f8d740dd5b8306a1b78dd4a5b8a9d65` 的**未提交工作树**（8 个修改文件），不是 §9.6 自称回执。本轮按 `requesting-code-review` 派发只读评审席对照 §9.2 / §9.6 逐项核验；随后由控制器对评审席全部闭合判定、Important / Minor 做源码对照、HEAD vs 工作树探针与测试复跑。§9.6 的修复说明与门禁数字仅作定向，不以自称替代实证。
+
+#### 9.7.1 独立核验回执（工作树，基线仍为 `1d7804a94f`）
+
+| 核验项 | 结果 | 备注 |
+| --- | --- | --- |
+| `git rev-parse HEAD` / `git status --short` | **未提交** | HEAD 仍为 `1d7804a94f`；工作树 8 文件修改，与 §9.6 修复范围一致 |
+| `git diff --check` | **PASS** | exit 0 |
+| `env -u ELECTRON_RUN_AS_NODE corepack yarn workspace dsh-plugin-huaanwork typecheck` | **PASS** | exit 0 |
+| 聚焦 vitest：`mask-secrets` / `logging-integration` / `os-observer` / `os-observer-worker` / `skill-discovery-collector` | **PASS** | **5/5 文件，172 passed / 0 failed**；与 §9.6 聚焦回执一致。`logging-integration.spec.ts:71` 的 `crash in main` 是既有故意失败日志用例，不是本轮回归 |
+| `corepack yarn workspace dsh-plugin-huaanwork test`（全量） | **PASS** | **396 passed / 4 skipped（400 文件）**；**6810 passed / 14 skipped（6824 测试，0 failed）**；与 §9.6 自称一致 |
+| 真实模块探针 `maskSecrets` / `isSensitiveOsAppName` | **见 §9.7.2 / §9.7.3** | 控制器直接加载当前工作树 `src/mask-secrets.ts` 与 `src/os-observer/sanitizer.ts` |
+
+本轮**未**重跑 §9.6 自称的 `build`、`@huaanwork/policy check`、`check:whitespace && check:layout`，那些数字不作为本轮独立证据。未启动 GUI，未重跑真机探针或 `package:dir`。
+
+#### 9.7.2 §9.2 原 6 项闭合校准
+
+| 编号 | 复审结论 | 依据 |
+| --- | --- | --- |
+| **I-N1** | **部分闭合** | 具名字段已修好：工作树实测 `aws_secret_access_key=…`、对应 JSON、`AWS_SECRET_ACCESS_KEY=`、`secret_access_key=`、`awsSecretAccessKey`、`secretAccessKey` 均变为 `****`；`AKIAIOSFODNN7EXAMPLE` 仍为 `AKI****`；与 AKIA 邻近的裸 Secret 配对遮蔽生效（`AKI****,wJa****`）。**未闭合**：§9.2 点名的裸串 `wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY`、反引号包裹、无字段名 JSON 字符串仍原文不变。§9.6 驳回无上下文 `[A-Za-z0-9+/]{40}` **成立**：`client/HuaAnWorkDesktopV2/SettingsView01` 正好 40 字符且含 `/`、大小写与数字，与 AWS Secret 形态不可区分；无 AKIA 时该路径保持原文。残余已登记 `docs/tech-debt.md` 第 61 行。`collector.ts:465,474` 仍把回合原文送入 `maskSecrets` / `buildIntentSummary`。 |
+| **I-N2** | **闭合** | 工作树实测 `Keeper Password Manager` / `KeeperPasswordManager` / `LastPass Helper` / `LastPass 4` / `KeePassXC Password Safe` / `Enpass Password Manager` 及 slug `keeper-password-manager` / `lastpass-helper` / `keepassxc-password-safe` 均为 sensitive `true`。`文本编辑` / `Google Chrome for Testing` / `CotEditor` / `KeeperRL` / `Enpassant` 仍放行。仍按原始规范化显示名匹配（`sanitizer.ts:78-83`），不是 `app-<hash>`。Host 侧继续复用 `isSensitiveOsAppName`（`collector.ts:19,212-221`）。`os-observer.spec.ts` 与 `skill-discovery-collector.spec.ts` 新增用例使用中性标题与交替动作，回退前缀规则会失败。 |
+| **M-N1** | **闭合（代码/stub 层）** | `foreground-window.ts:45,97-105,121-122`：缓冲扩至 4096，`titleLen >= 4095` 与纯空白标题 fail-closed。新增 Win32 stub 测试覆盖 >511 码元且末尾含 `InPrivate` 的长标题。Windows 实机仍 **BLOCKED**。 |
+| **M-N2** | **闭合（代码/stub 层）** | `foreground-window.ts:113-119` 去掉 `'unknown'` 回落；空路径、尾部分隔符、仅 `.exe` 返回 `unavailable`，句柄仍在 `finally` 关闭。 |
+| **M-N3** | **基本闭合，留一处行号偏差** | `host.ts:452`、`runner.ts:615-620`、`index-store.ts:354,431-432,471`、`skill-discovery-index.spec.ts:849-885`、`skill-discovery-runner.spec.ts:1945-1966`、`skill-discovery-tools.ts:42-49`、`turn-scheduler.ts:282,298,314`、`suggestion-store.ts:264`、`os-observer-worker.ts:187`、`host.ts:272-298` 已与现文件对齐。`tech-debt.md:52` 写 `permissions.ts:21,32`：`:21` 是 `cg.func('bool CGPreflightListenEventAccess()')` 绑定，被动探测调用在 `:22` 与 `:32`。 |
+| **M-N4** | **未改代码；驳回可接受，维持 Minor 残余** | `foreground-window.ts:350-352` 仍是 `if (owner && isSensitiveOsAppName(owner))`。高层 owner 不可读时继续找 layer-0。§9.6 以「常驻高层覆盖层可缺失 owner 名，fail-closed 会锁死 CG 回退」驳回；`layer === 0` 已在 `:359-361` 对空 owner fail-closed。原项本就是 Minor，不升格为合并阻断。 |
+
+#### 9.7.3 本轮新发现
+
+对 §9.6 修复引入或未覆盖的缺口做实证复现。结论为：**无 Critical；无新的合并前 Important；3 项 Minor 成立。** 评审席曾将裸 AWS Secret 残余继续定为 Important；控制器校准为**已登记残余，不维持合并阻断**，理由是：具名字段与 AKIA 配对已覆盖 env / JSON / CSV 主泄漏面；无上下文 40 位规则会误伤已测路径；本仓对同类 `mask-secrets` 残余（连字符长 token）此前即登记 tech-debt 而非阻断合并。§9.6 将「部分采纳」直接写成无保留 **Yes** 不够精确，本轮改判为 **Yes, with registered residuals**。
+
+| 编号 | 问题摘要 | 校准结论 | 依据 |
+| --- | --- | --- | --- |
+| **R9-1** | 裸 AWS Secret Access Key 仍漏脱敏 | **残余 — 成立，不维持 Important 合并阻断** | `mask-secrets.ts:86-93,131` 的配对规则仅在邻近 `AWS_ACCESS_KEY` 时触发。工作树实证：`maskSecrets('wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY')` 原文返回。规格 §6.3 要求采集文本走硬化脱敏；但无上下文规则会误伤 40 字符路径/分支名。已登记 `docs/tech-debt.md:61`。后续若要收口，须先解决路径碰撞，禁止直接加无上下文 40 位 regex。 |
+| **R9-2** | 配对规则误伤 AKIA 邻近的 40 字符路径 | **Minor — 成立（本轮新引入）** | `mask-secrets.ts:86-109`。实证：`AKIAIOSFODNN7EXAMPLE client/HuaAnWorkDesktopV2/SettingsView01` → `AKI**** cli****`。`mask-secrets.spec.ts:299-314` 只覆盖无 AKIA、或相距 220 字符的路径，未锁邻近窗口。影响是观察/日志可读性，不是密钥泄漏。 |
+| **R9-3** | `awsSessionToken` / `AWSSessionToken` 未纳入字段名规则 | **Minor — 成立** | `mask-secrets.ts:29` 写成 `(?:aws[_-])?session[_-]?token`，要求 `aws` 后必须有 `_`/`-`。实证：`sessionToken`、`AWS_SESSION_TOKEN` 已遮蔽；`{"awsSessionToken":"IQoJb3JpZ2luX2VjE+123/abc=="}` 与 `awsSessionToken=…` 原文保留。`awsSecretAccessKey` 能匹配，是因为对应分支用了 `[_-]?`。 |
+| **R9-4** | `keeper` / `enpass` 遇空格即拦截 | **Minor — 成立** | `sanitizer.ts:70-71` 的 `QUALIFIED_PASSWORD_MANAGER_RE` 把 `[\s._-]` 当作合法后缀。实证：`Keeper of Time` → sensitive `true`。测试只锁了 `KeeperRL` / `Enpassant` 等无分隔后缀（`os-observer.spec.ts` I-N2 负向名单）。`KeeperChat` 仍放行，不属于 §9.2 点名的密码管理器显示名集合。 |
+
+#### 9.7.4 仍开放、但不算新的合并阻断代码缺陷
+
+- Windows 实机 OS observer（披露流、UIPI、安装包）：**BLOCKED**
+- macOS 签名+公证干净系统 TCC：**BLOCKED**
+- C.5 真实密码管理器负对照：**BLOCKED**
+- C.3 真实模型 skip reason 文本：**PARTIAL**
+- `uiohook-napi` 静态链接 `libuiohook` LGPL 合规：**OPEN**（阻断发版）
+- Owner 仍待裁定：`C7-2` 冻结外联正则是否扩表；`C9` 是否引入代际令牌后再做有界退出
+- 已登记延期：I1、I6、I10-e、I13-2、I13-5、无前缀连字符长 token / `glpat-` / `xoxb-`，以及本轮确认的裸 AWS Secret 残余（`tech-debt.md:61`）
+
+#### 9.7.5 本轮合并判决
+
+| 级别 | 数量 |
+| --- | --- |
+| Critical | 0 |
+| Important（合并前） | 0 |
+| 原 6 项 Closed | 3（`I-N2`、`M-N1`、`M-N2`） |
+| Partially closed | 2（`I-N1`、`M-N3`） |
+| Not closed / 驳回维持残余 | 1（`M-N4`） |
+| 新 Minor | 3（`R9-2`、`R9-3`、`R9-4`） |
+| 已登记残余 | 1（`R9-1` 裸 AWS Secret） |
+
+**Ready to merge? Yes, with registered residuals**
+
+I-N2 与 Win32 两项 Minor 已在工作树闭合；I-N1 的具名字段与 AKIA 配对泄漏已堵住。无上下文裸 AWS Secret 仍漏，但驳回有害的 40 位 regex 成立，残余已登记 tech-debt，不按合并前 Important 重开。§9.6 的无保留 **Yes** 超出「I-N1 全部闭合」的字面含义，本轮改判为 **Yes, with registered residuals**。修订仍未提交。发版门禁与 owner 裁定不因本轮复核自动解除。本轮只登记复核结论，未改产品代码。
+
+> **§9.7 后续顺手收口（2026-12-30，未提交）**：已补齐 `R9-3`（`mask-secrets.ts:29` 改为 `(?:aws[_-]?)?session[_-]?token`，并在 `mask-secrets.spec.ts` 新增 `awsSessionToken` / `AWSSessionToken` 先红后绿断言）与 `M-N3` 行号微调（`docs/tech-debt.md:52` 两处改为 `permissions.ts:22,32`）；`R9-1`/`R9-2`/`R9-4`/`M-N4` 维持原判不改代码。

@@ -49,10 +49,26 @@ export const SENSITIVE_APP_NAMES: ReadonlySet<string> = new Set([
 ])
 
 /**
- * 带版本号/后缀的密码管理器家族按前缀匹配（尾随空格避免误伤无关词）：
- * `1password 7`/`1password 8`、`keepass 2`、`bitwarden desktop` 等精确集合无法穷举的变体。
+ * 品牌唯一词干密码管理器家族：按前缀匹配全部显示名、ASCII slug 及无空格进程名变体
+ * （如 `1Password 7`、`1password-7`、`Bitwarden Desktop`、`KeePassXC Password Safe`、
+ * `LastPass Helper`、`Dashlane Helper`、`NordPass Desktop`、`RoboFormTaskBarIcon`）。
  */
-const SENSITIVE_APP_NAME_PREFIXES: readonly string[] = ['1password ', 'keepass ', 'bitwarden ']
+const UNIQUE_PASSWORD_MANAGER_PREFIXES: readonly string[] = [
+  '1password',
+  'bitwarden',
+  'keepass',
+  'lastpass',
+  'dashlane',
+  'nordpass',
+  'roboform',
+]
+
+/**
+ * 较短或可能与普通词前缀重叠的密码管理器词干（`keeper` / `enpass`）：
+ * 仅匹配分隔符（空格/`-`/`_`/`.`）或明确密码管理器/进程后缀，避免误伤 `Enpassant`、`KeeperRL` 等无关应用。
+ */
+const QUALIFIED_PASSWORD_MANAGER_RE =
+  /^(?:keeper|enpass)(?:[\s._-]|(?:password|vault|desktop|helper|fill|security|commander|manager|agent|broker|service|cli|\d))/u
 
 /**
  * 捕获侧敏感应用名判定（sanitizer.push、worker 起点快照与 CG 回退高层 owner 共用口径）：
@@ -61,8 +77,10 @@ const SENSITIVE_APP_NAME_PREFIXES: readonly string[] = ['1password ', 'keepass '
  */
 export function isSensitiveOsAppName(rawAppName: string): boolean {
   const normApp = normalizeOsAppName(rawAppName)
+  if (normApp.length === 0) return false
   if (SENSITIVE_APP_NAMES.has(normApp) || normApp.includes('huaanwork')) return true
-  return SENSITIVE_APP_NAME_PREFIXES.some(prefix => normApp.startsWith(prefix))
+  if (UNIQUE_PASSWORD_MANAGER_PREFIXES.some(prefix => normApp.startsWith(prefix))) return true
+  return QUALIFIED_PASSWORD_MANAGER_RE.test(normApp)
 }
 
 export const SENSITIVE_TITLE_RE =

@@ -19,9 +19,14 @@ const NON_HTTP_DSN = new RegExp(
 )
 const JWT_TOKEN = /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-])/gu
 const AWS_ACCESS_KEY = /\b(?:AKIA|ASIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA)[A-Z0-9]{16}\b/gu
+const AWS_PAIRED_SECRET_PROXIMITY = 200
+// 仅在同段文本邻近存在 AWS_ACCESS_KEY（AKIA/ASIA/...）时触发：匹配 40 位 Base64 形态（不以 / 起止），
+// 具体字符类与距离在替换回调中线性校验。不做无上下文的裸 40 位匹配，避免与 40 字符相对路径/分支名冲突。
+const AWS_PAIRED_SECRET_CANDIDATE =
+  /(?<![A-Za-z0-9/+=_-])[A-Za-z0-9+][A-Za-z0-9+/]{38}[A-Za-z0-9+](?![A-Za-z0-9/+=_-])/gu
 const CN_NAMED_SECRET = /(密码|口令|密钥|令牌|私钥)(\s*[：:=]\s*)[^\s，。；,;&]+/gu
 const SENSITIVE_QUERY_KEY = /(?:auth|code|credential|key|password|secret|signature|token)/iu
-const SECRET_FIELD_NAME = String.raw`access[_-]?token|(?:x[_-])?api[_-]?key|authorization|auth|client[_-]?secret|code|credential|id[_-]?token|password|passwd|private[_-]?key|refresh[_-]?token|secret|session(?:id)?|signature|token|(?:set[_-])?cookie`
+const SECRET_FIELD_NAME = String.raw`access[_-]?token|(?:x[_-])?api[_-]?key|authorization|auth|(?:aws[_-]?)?secret[_-]?(?:access[_-]?)?key|(?:aws[_-]?)?session[_-]?token|client[_-]?secret|code|credential|id[_-]?token|password|passwd|private[_-]?key|refresh[_-]?token|secret|session(?:id)?|signature|token|(?:set[_-])?cookie`
 // 中文密钥字段名:供引号键 JSON({"密码": "…"})命中;非引号中文表达仍由 CN_NAMED_SECRET 处理。
 const CN_SECRET_FIELD_NAME = '密码|口令|密钥|令牌|私钥'
 const QUOTED_NAMED_SECRET = new RegExp(
@@ -78,6 +83,33 @@ function maskUrl(raw: string): string {
   }
 }
 
+function maskPairedAwsSecrets(text: string): string {
+  const accessKeySpans: Array<[number, number]> = []
+  for (const match of text.matchAll(AWS_ACCESS_KEY)) {
+    if (match.index !== undefined) {
+      accessKeySpans.push([match.index, match.index + match[0].length])
+    }
+  }
+  if (accessKeySpans.length === 0) return text
+  return text.replace(AWS_PAIRED_SECRET_CANDIDATE, (candidate, offset: number) => {
+    if (
+      !/[A-Z]/u.test(candidate) ||
+      !/[a-z]/u.test(candidate) ||
+      !/[0-9]/u.test(candidate) ||
+      !/[+/]/u.test(candidate)
+    ) {
+      return candidate
+    }
+    const candidateEnd = offset + candidate.length
+    const nearAccessKey = accessKeySpans.some(
+      ([keyStart, keyEnd]) =>
+        candidateEnd >= keyStart - AWS_PAIRED_SECRET_PROXIMITY &&
+        offset <= keyEnd + AWS_PAIRED_SECRET_PROXIMITY,
+    )
+    return nearAccessKey ? `${candidate.slice(0, 3)}${MASK}` : candidate
+  })
+}
+
 /** Replace secret-shaped substrings, preserving a short leading prefix. */
 export function maskSecrets(text: string): string {
   let out = text
@@ -96,6 +128,7 @@ export function maskSecrets(text: string): string {
     .replace(NAMED_SECRET, (_match, name: string, separator: string) => `${name}${separator}${MASK}`)
     .replace(CN_NAMED_SECRET_QUOTED_VALUE, (_match, label: string, separator: string) => `${label}${separator}${MASK}`)
     .replace(CN_NAMED_SECRET, (_match, label: string, separator: string) => `${label}${separator}${MASK}`)
+  out = maskPairedAwsSecrets(out)
   for (const pattern of SECRET_PATTERNS) {
     out = out.replace(pattern, (match) => {
       const authorizationScheme = /^(Bearer|Basic)/iu.exec(match)?.[1]

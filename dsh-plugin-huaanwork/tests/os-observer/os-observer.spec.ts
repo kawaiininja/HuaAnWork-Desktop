@@ -485,6 +485,32 @@ describe('os-observer sanitizer: localized/versioned sensitive blacklist and lon
     expect(acceptOf('Google Chrome for Testing', 'os:click', '無痕視窗')).toBe(false)
   })
 
+  it('I-N2: drops password manager display-name/process variants with neutral titles without over-blocking benign apps', () => {
+    const variants = [
+      'Keeper Password Manager',
+      'KeeperPasswordManager',
+      'KeeperPasswordManager.exe',
+      'KeeperFill',
+      'LastPass Helper',
+      'LastPass 4',
+      'KeePassXC Password Safe',
+      'Enpass Password Manager',
+      'EnpassHelper',
+      'Dashlane Helper',
+      'NordPass Desktop',
+      'RoboFormTaskBarIcon.exe',
+      '1Password Browser Helper',
+    ]
+    for (const name of variants) {
+      expect(acceptOf(name, 'os:click', 'Work Item'), name).toBe(false)
+    }
+
+    const benign = ['Enpassant', 'KeeperRL', 'Timekeeper', 'Zookeeper', 'Bookkeeper', 'Gatekeeper']
+    for (const name of benign) {
+      expect(acceptOf(name, 'os:click', 'Work Item'), name).toBe(true)
+    }
+  })
+
   it('A6: an over-64-char pure-ASCII app name yields an accepted app: action consistent with os: actions', () => {
     const longName = 'a'.repeat(65)
     const id = deriveOsAppId(longName)
@@ -736,6 +762,73 @@ describe('os-observer foreground-window FFI probes with injected platform stubs'
 
     const custom: ForegroundWindowProbe = { query: () => ({ kind: 'ok', pid: 7, appName: 'Custom', title: 'T' }), dispose: vi.fn() }
     expect(createForegroundWindowProbe({ platform: 'win32', customProbe: custom })).toBe(custom)
+  })
+
+  it('M-N1/M-N2: Win32 reads up to 4096 UTF-16 chars, fail-closes on truncation/whitespace title and empty appName', () => {
+    const hProc = 24680n
+    const closeHandle = vi.fn(() => 1)
+    let titleMaxSeen = 0
+    let simulatedTitle = `${'a'.repeat(600)} - Microsoft Edge (InPrivate)`
+    let simulatedPath = 'C:\\Program Files\\Microsoft\\Edge\\msedge.exe'
+    let forceTitleLen: number | undefined
+
+    const user32 = libraryFrom({
+      GetForegroundWindow: () => 999n,
+      GetWindowThreadProcessId: (_hwnd: unknown, out: number[]) => { out[0] = 3210; return 12 },
+      GetWindowTextW: (_hwnd: unknown, buf: Buffer, nMaxCount: number) => {
+        titleMaxSeen = nMaxCount
+        const maxWrite = Math.max(0, nMaxCount - 1)
+        const text = forceTitleLen !== undefined ? 'x'.repeat(Math.min(forceTitleLen, maxWrite)) : simulatedTitle.slice(0, maxWrite)
+        return writeUtf16(buf, text)
+      },
+    })
+    const kernel32 = libraryFrom({
+      OpenProcess: () => hProc,
+      QueryFullProcessImageNameW: (_proc: unknown, _flags: number, buf: Buffer, sizeOut: number[]) => {
+        sizeOut[0] = simulatedPath.length === 0 ? 0 : writeUtf16(buf, simulatedPath)
+        return 1
+      },
+      CloseHandle: closeHandle,
+    })
+    const loadLibrary = (name: string): StubLibrary => name === 'user32.dll' ? user32 : kernel32
+    const probe = createForegroundWindowProbe({ platform: 'win32', loadLibrary })
+
+    // M-N1 正向：>511 码元且末尾含 InPrivate 的长标题完整保留并被 sanitizer 丢弃。
+    const longInPrivate = probe.query()
+    expect(titleMaxSeen).toBe(4096)
+    expect(longInPrivate).toEqual({
+      kind: 'ok',
+      pid: 3210,
+      appName: 'msedge',
+      title: simulatedTitle,
+    })
+    const batches: OsActivityBatch[] = []
+    const sanitizer = createOsSanitizer({ selfPid: 99, onBatch: b => batches.push(b) })
+    if (longInPrivate.kind === 'ok') {
+      expect(sanitizer.push({
+        timestamp: 1,
+        appId: longInPrivate.appName,
+        windowTitle: longInPrivate.title,
+        action: 'os:click',
+      })).toBe(false)
+    }
+    sanitizer.dispose()
+
+    // M-N1 负向：达到截断边界（4095）或纯空白标题均 fail-closed，句柄仍关闭。
+    forceTitleLen = 4095
+    expect(probe.query()).toEqual({ kind: 'unavailable' })
+    forceTitleLen = undefined
+    simulatedTitle = '   '
+    expect(probe.query()).toEqual({ kind: 'unavailable' })
+
+    // M-N2 负向：进程路径为空/无 basename/仅 .exe/纯空白 .exe 一律 fail-closed，绝不回落 'unknown'。
+    simulatedTitle = 'Doc'
+    for (const emptyPath of ['', 'C:\\Apps\\', '.exe', '   .exe']) {
+      simulatedPath = emptyPath
+      expect(probe.query(), JSON.stringify(emptyPath)).toEqual({ kind: 'unavailable' })
+    }
+    expect(closeHandle).toHaveBeenCalledTimes(7)
+    probe.dispose()
   })
 
   function createDarwinFixture() {

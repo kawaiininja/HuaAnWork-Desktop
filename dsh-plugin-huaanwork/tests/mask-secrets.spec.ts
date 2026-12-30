@@ -261,4 +261,63 @@ describe('maskSecrets', () => {
     maskSecrets(hostile)
     expect(performance.now() - t0).toBeLessThan(200)
   })
+
+  // I-N1: AWS Secret Access Key 字段名与 Access Key ID 邻近配对脱敏；
+  // 拒绝无上下文裸 40 位 regex 以免误伤 40 字符相对路径/分支名。
+  it('masks AWS secret access key and session token named fields', () => {
+    const secret = 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY'
+    const cases: Array<[string, string]> = [
+      [`aws_secret_access_key=${secret}`, 'aws_secret_access_key=****'],
+      [`AWS_SECRET_ACCESS_KEY=${secret}`, 'AWS_SECRET_ACCESS_KEY=****'],
+      [`aws_secret_access_key = ${secret}`, 'aws_secret_access_key = ****'],
+      [`secret_access_key=${secret}`, 'secret_access_key=****'],
+      [`aws-secret-access-key: ${secret}`, 'aws-secret-access-key: ****'],
+      [`awsSecretAccessKey: ${secret}`, 'awsSecretAccessKey: ****'],
+      [`aws_secret_key=${secret}`, 'aws_secret_key=****'],
+      [JSON.stringify({ aws_secret_access_key: secret }), '{"aws_secret_access_key":"****"}'],
+      [JSON.stringify({ secret_access_key: secret }), '{"secret_access_key":"****"}'],
+      [`aws_secret_access_key="${secret}"`, 'aws_secret_access_key=****'],
+      ['AWS_SESSION_TOKEN=IQoJb3JpZ2luX2VjE+123/abc==', 'AWS_SESSION_TOKEN=****'],
+      ['awsSessionToken=IQoJb3JpZ2luX2VjE+123/abc==', 'awsSessionToken=****'],
+      [JSON.stringify({ awsSessionToken: 'IQoJb3JpZ2luX2VjE+123/abc==' }), '{"awsSessionToken":"****"}'],
+      ['AWSSessionToken: IQoJb3JpZ2luX2VjE+123/abc==', 'AWSSessionToken: ****'],
+    ]
+    for (const [input, expected] of cases) {
+      const masked = maskSecrets(input)
+      expect(masked, input).toBe(expected)
+      expect(masked, input).not.toContain('bPxRfiCYEXAMPLEKEY')
+      expect(masked, input).not.toContain('IQoJb3JpZ2luX2VjE')
+    }
+  })
+
+  it('masks 40-char AWS secret values paired near an AWS access key ID', () => {
+    const secret = 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY'
+    const plusSecret = 'wJalrXUtnFEMI+K7MDENG/bPxRfiCYEXAMPLEKEY'
+    expect(maskSecrets(`AKIAIOSFODNN7EXAMPLE,${secret}`)).toBe('AKI****,wJa****')
+    expect(maskSecrets(`AKIAIOSFODNN7EXAMPLE\n${plusSecret}`)).toBe('AKI****\nwJa****')
+    expect(maskSecrets(`["ASIAIOSFODNN7EXAMPLE", "${secret}"]`)).toBe('["ASI****", "wJa****"]')
+    expect(maskSecrets(`${secret} (AKIAIOSFODNN7EXAMPLE)`)).toBe('wJa**** (AKI****)')
+  })
+
+  it('does not mask context-free 40-char paths, git refs, or distant tokens near an access key', () => {
+    const paths = [
+      'client/HuaAnWorkDesktopV2/SettingsView01',
+      'refs/heads/feature/AutoSkillDiscoveryV21',
+      'src/v2/components/UserDashboard2026/View',
+      'System/Library/Frameworks/CoreFoundation',
+    ]
+    for (const p of paths) {
+      expect(p).toHaveLength(40)
+      expect(maskSecrets(p), p).toBe(p)
+    }
+
+    const far = `AKIAIOSFODNN7EXAMPLE ${'x'.repeat(220)} client/HuaAnWorkDesktopV2/SettingsView01`
+    const maskedFar = maskSecrets(far)
+    expect(maskedFar).toContain('AKI****')
+    expect(maskedFar).toContain('client/HuaAnWorkDesktopV2/SettingsView01')
+
+    const t0 = performance.now()
+    maskSecrets(`AKIAIOSFODNN7EXAMPLE ${'a'.repeat(50_000)}`)
+    expect(performance.now() - t0).toBeLessThan(100)
+  })
 })
