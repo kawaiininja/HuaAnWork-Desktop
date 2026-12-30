@@ -213,6 +213,12 @@ describe('packaged desktop runtime verification', () => {
   it('keeps stable root files explicit without hand-listing desktop lib output', () => {
     expect(REQUIRED_PACKAGED_RUNTIME_ENTRIES).toContain('package.json')
     expect(REQUIRED_PACKAGED_RUNTIME_ENTRIES).toContain('cordis.patch.yml')
+    expect(REQUIRED_PACKAGED_RUNTIME_ENTRIES).toContain('THIRD_PARTY_NOTICES.md')
+    expect(REQUIRED_PACKAGED_RUNTIME_ENTRIES).toContain('licenses/libuiohook-NOTICE.md')
+    expect(REQUIRED_PACKAGED_RUNTIME_ENTRIES).toContain('licenses/LGPL-3.0.txt')
+    expect(REQUIRED_PACKAGED_RUNTIME_ENTRIES).toContain('licenses/GPL-3.0.txt')
+    expect(REQUIRED_PACKAGED_RUNTIME_ENTRIES).toContain('licenses/uiohook-napi@1.5.5.patch')
+    expect(REQUIRED_PACKAGED_RUNTIME_ENTRIES).toContain('licenses/uiohook-napi-binding.gyp')
     expect(REQUIRED_PACKAGED_RUNTIME_ENTRIES.some(entry => entry.startsWith('lib/'))).toBe(false)
     expect(DESKTOP_RUNTIME_ENTRIES).toContain('lib/main.js')
     expect(DESKTOP_RUNTIME_ENTRIES).toContain('lib/native-ui/setup-wizard.html')

@@ -165,6 +165,7 @@
     "README.zh.md",
     "README.i18n.yaml",
     "THIRD_PARTY_NOTICES.md",
+    "licenses/**",
     "skills/",
     "templates/"
   ],
@@ -504,6 +505,8 @@
       "cordis.patch.yml",
       "lib/**",
       "package.json",
+      "THIRD_PARTY_NOTICES.md",
+      "licenses/**",
       "skills/**",
       "!node_modules/node-pty/build/**",
       "!node_modules/fs-ext/build/**",

@@ -148,6 +148,12 @@ export interface PackagedRuntimeContext {
 export const REQUIRED_PACKAGED_RUNTIME_ENTRIES = [
   'package.json',
   'cordis.patch.yml',
+  'THIRD_PARTY_NOTICES.md',
+  'licenses/libuiohook-NOTICE.md',
+  'licenses/LGPL-3.0.txt',
+  'licenses/GPL-3.0.txt',
+  'licenses/uiohook-napi@1.5.5.patch',
+  'licenses/uiohook-napi-binding.gyp',
   ...REQUIRED_DSH_CLI_RUNTIME_ENTRIES,
   'node_modules/@deepseek-ai/dsh-subprocess-local/lib/index.js',
   'node_modules/@deepseek-ai/dsh-web-frontend/dist/index.html',

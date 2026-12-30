@@ -941,6 +941,8 @@ describe('published package surface', () => {
       'build/tray-icon.svg',
       'build/tray-icon*.png',
       'docs/**',
+      'THIRD_PARTY_NOTICES.md',
+      'licenses/**',
     ]))
     expect(manifest.build?.files).toEqual([
       'build/app-icon.png',
@@ -951,6 +953,8 @@ describe('published package surface', () => {
       'cordis.patch.yml',
       'lib/**',
       'package.json',
+      'THIRD_PARTY_NOTICES.md',
+      'licenses/**',
       'skills/**',
       '!node_modules/node-pty/build/**',
       '!node_modules/fs-ext/build/**',

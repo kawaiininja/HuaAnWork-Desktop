@@ -1,0 +1,137 @@
+diff --git a/binding.gyp b/binding.gyp
+index 679ac7ac9d195f0d17023749f93732a63e50e730..7172c7bfe234ca72cc4d51c455720facfe4cec90 100644
+--- a/binding.gyp
++++ b/binding.gyp
+@@ -57,7 +57,7 @@
+         }],
+         ['OS=="mac"', {
+           "defines":[
+-            "__MACOSX_CORE__","USE_IOKIT","USE_APPLICATION_SERVICES","USE_OBJC"
++            "__MACOSX_CORE__","USE_IOKIT","USE_APPLICATION_SERVICES"
+           ],
+           "link_settings": {
+             "libraries": [
+diff --git a/libuiohook/src/darwin/input_hook.c b/libuiohook/src/darwin/input_hook.c
+index e6cd6cec9c3c5a26cda5eccc5fe9eb087752eef9..029a70716c9b3d85522f109c6950214839d9c187 100644
+--- a/libuiohook/src/darwin/input_hook.c
++++ b/libuiohook/src/darwin/input_hook.c
+@@ -16,6 +16,23 @@
+  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+  */
+ 
++/* ============================================================================
++ * HuaAnWork MODIFICATION NOTICE (2026-12-29)
++ * Modified by HuaAnWork on 2026-12-29 (licensed under LGPL-3.0-or-later, same
++ * terms as the libUIOHook license above).
++ * Local changes to libuiohook for Electron utilityProcess compatibility:
++ * 1) Removed the unconsumed EVENT_KEY_TYPED Unicode translation block after
++ *    EVENT_KEY_PRESSED in process_key_pressed(): the N-API wrapper never reads
++ *    or forwards keychar / EVENT_KEY_TYPED, and that block synchronously called
++ *    dispatch_sync_f on _dispatch_main_q (or waited on main_runloop_cond), which
++ *    deadlocks the hook thread inside a Node utilityProcess message pump.
++ * 2) Changed CGEventTapCreate from kCGEventTapOptionDefault to passive
++ *    kCGEventTapOptionListenOnly so observation never filters user input.
++ * Additionally binding.gyp no longer defines USE_OBJC on macOS, so system keys
++ * use the synchronous-free CGEventCreateData path instead of dispatch_sync_f.
++ * ============================================================================
++ */
++
+ #include <dlfcn.h>
+ #include <mach/mach_time.h>
+ 
+@@ -268,84 +285,8 @@ static inline void process_key_pressed(uint64_t timestamp, CGEventRef event_ref)
+     // Fire key pressed event.
+     dispatch_event(&event);
+ 
+-    // If the pressed event was not consumed...
+-    if (event.reserved ^ 0x01) {
+-        tis_keycode_message->event = event_ref;
+-        tis_keycode_message->length = 0;
+-        bool is_runloop_main = CFEqual(event_loop, CFRunLoopGetMain());
+-
+-        if (dispatch_sync_f_f != NULL && dispatch_main_queue_s != NULL && !is_runloop_main) {
+-            logger(LOG_LEVEL_DEBUG, "%s [%u]: Using dispatch_sync_f for key typed events.\n",
+-                    __FUNCTION__, __LINE__);
+-            (*dispatch_sync_f_f)(dispatch_main_queue_s, tis_keycode_message, &keycode_to_lookup);
+-        }
+-        #if !defined(USE_CARBON_LEGACY) && defined(USE_APPLICATION_SERVICES)
+-        else if (!is_runloop_main) {
+-            logger(LOG_LEVEL_DEBUG, "%s [%u]: Using CFRunLoopWakeUp for key typed events.\n",
+-                    __FUNCTION__, __LINE__);
+-
+-            // Lock for code dealing with the main runloop.
+-            pthread_mutex_lock(&main_runloop_mutex);
+-
+-            // Check to see if the main runloop is still running.
+-            // TODO I would rather this be a check on hook_enable(),
+-            // but it makes the usage complicated by requiring a separate
+-            // thread for the main runloop and hook registration.
+-            CFStringRef mode = CFRunLoopCopyCurrentMode(CFRunLoopGetMain());
+-            if (mode != NULL) {
+-                CFRelease(mode);
+-
+-                // Lookup the Unicode representation for this event.
+-                //CFRunLoopSourceContext context = { .version = 0 };
+-                //CFRunLoopSourceGetContext(main_runloop_keycode->source, &context);
+-
+-                // Get the run loop context info pointer.
+-                //TISKeycodeMessage *info = (TISKeycodeMessage *) context.info;
+-
+-                // Set the event pointer.
+-                //info->event = event_ref;
+-
+-
+-                // Signal the custom source and wakeup the main runloop.
+-                CFRunLoopSourceSignal(main_runloop_keycode->source);
+-                CFRunLoopWakeUp(CFRunLoopGetMain());
+-
+-                // Wait for a lock while the main runloop processes they key typed event.
+-                pthread_cond_wait(&main_runloop_cond, &main_runloop_mutex);
+-            }
+-            else {
+-                logger(LOG_LEVEL_WARN, "%s [%u]: Failed to signal RunLoop main!\n",
+-                        __FUNCTION__, __LINE__);
+-            }
+-
+-            // Unlock for code dealing with the main runloop.
+-            pthread_mutex_unlock(&main_runloop_mutex);
+-        }
+-        #endif
+-        else {
+-            keycode_to_lookup(tis_keycode_message);
+-        }
+-
+-        for (unsigned int i = 0; i < tis_keycode_message->length; i++) {
+-            // Populate key typed event.
+-            event.time = timestamp;
+-            event.reserved = 0x00;
+-
+-            event.type = EVENT_KEY_TYPED;
+-            event.mask = get_modifiers();
+-
+-            event.data.keyboard.keycode = VC_UNDEFINED;
+-            event.data.keyboard.rawcode = keycode;
+-            event.data.keyboard.keychar = tis_keycode_message->buffer[i];
+-
+-            logger(LOG_LEVEL_DEBUG, "%s [%u]: Key %#X typed. (%lc)\n",
+-                    __FUNCTION__, __LINE__, event.data.keyboard.keycode,
+-                    (wint_t) event.data.keyboard.keychar);
+-
+-            // Populate key typed event.
+-            dispatch_event(&event);
+-        }
+-    }
++    /* HuaAnWork (2026-12-29): unconsumed EVENT_KEY_TYPED main-queue translation removed;
++     * see HuaAnWork MODIFICATION NOTICE at top of file. */
+ }
+ 
+ static inline void process_key_released(uint64_t timestamp, CGEventRef event_ref) {
+@@ -1176,7 +1117,7 @@ static int create_event_runloop_info(event_runloop_info **hook) {
+     (*hook)->port = CGEventTapCreate(
+             kCGSessionEventTap,       // kCGHIDEventTap
+             kCGHeadInsertEventTap,    // kCGTailAppendEventTap
+-            kCGEventTapOptionDefault, // kCGEventTapOptionListenOnly See https://github.com/kwhat/jnativehook/issues/22
++            kCGEventTapOptionListenOnly, // HuaAnWork (2026-12-29): passive listen-only tap; never consume user input
+             event_mask,
+             hook_event_proc,
+             NULL);
