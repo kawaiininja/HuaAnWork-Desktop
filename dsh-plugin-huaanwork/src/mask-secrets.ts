@@ -24,43 +24,55 @@ const AWS_PAIRED_SECRET_PROXIMITY = 200
 // 具体字符类与距离在替换回调中线性校验。不做无上下文的裸 40 位匹配，避免与 40 字符相对路径/分支名冲突。
 const AWS_PAIRED_SECRET_CANDIDATE =
   /(?<![A-Za-z0-9/+=_-])[A-Za-z0-9+][A-Za-z0-9+/]{38}[A-Za-z0-9+](?![A-Za-z0-9/+=_-])/gu
-const CN_NAMED_SECRET = /(密码|口令|密钥|令牌|私钥)(\s*[：:=]\s*)[^\s，。；,;&]+/gu
+// 简/繁中文密钥标签（口令/令牌繁简同形）：供无引号与引号键 JSON 规则共用。
+const CN_SECRET_FIELD_NAME = '密码|密碼|口令|密钥|密鑰|令牌|私钥|私鑰'
+// 成对对称/非对称引号值字面量：弯引号与角引号开闭字符不同，必须按对列举（不能共用反向引用 \1）；
+// CJK 弯/角引号排除换行以防未闭合引号跨段误吞。
+const QUOTED_VALUE_LITERAL = String.raw`(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|“[^”\r\n]*”|‘[^’\r\n]*’|「[^」\r\n]*」|『[^』\r\n]*』)`
+const CN_NAMED_SECRET = new RegExp(
+  String.raw`(${CN_SECRET_FIELD_NAME})(\s*[：:=]\s*)(?:${QUOTED_VALUE_LITERAL}|[^\s，。；,;&]+)`,
+  'gu',
+)
 const SENSITIVE_QUERY_KEY = /(?:auth|code|credential|key|password|secret|signature|token)/iu
 const SECRET_FIELD_NAME = String.raw`access[_-]?token|(?:x[_-])?api[_-]?key|authorization|auth|(?:aws[_-]?)?secret[_-]?(?:access[_-]?)?key|(?:aws[_-]?)?session[_-]?token|client[_-]?secret|code|credential|id[_-]?token|password|passwd|private[_-]?key|refresh[_-]?token|secret|session(?:id)?|signature|token|(?:set[_-])?cookie`
-// 中文密钥字段名:供引号键 JSON({"密码": "…"})命中;非引号中文表达仍由 CN_NAMED_SECRET 处理。
-const CN_SECRET_FIELD_NAME = '密码|口令|密钥|令牌|私钥'
 const QUOTED_NAMED_SECRET = new RegExp(
   String.raw`(["'])(${SECRET_FIELD_NAME}|${CN_SECRET_FIELD_NAME})\1(\s*:\s*)(["'])(?:\\.|(?!\4)[^\\])*\4`,
   'giu',
 )
-// 非引号键 + 引号值(password="my secret pass"):整体吞掉引号值,避免 NAMED_SECRET 只匹配到首个空格前留下残余明文。
-const NAMED_SECRET_QUOTED_VALUE = new RegExp(
-  String.raw`\b(${SECRET_FIELD_NAME})\b(\s*[:=]\s*)(["'])(?:\\.|(?!\3)[^\\])*\3`,
-  'giu',
-)
-// 中文非引号键 + 引号值（密码="my secret pass" / 口令："top secret"）：
-// 不可用 \b（不匹配汉字），覆盖含空格引号值避免 CN_NAMED_SECRET 在首个空格前截断漏泄。
-const CN_NAMED_SECRET_QUOTED_VALUE = new RegExp(
-  String.raw`(${CN_SECRET_FIELD_NAME})(\s*[：:=]\s*)(["'])(?:\\.|(?!\3)[^\\])*\3`,
-  'gu',
-)
+// 合并为单次匹配，覆盖含空格引号值与无引号值，避免二次替换吞掉紧邻引号结束符的正文（如 密码：「single」后续）。
 const NAMED_SECRET = new RegExp(
-  String.raw`\b(${SECRET_FIELD_NAME})\b(\s*[:=]\s*)(?!(?:Bearer|Basic)\b)[^\s,;&]+`,
+  String.raw`\b(${SECRET_FIELD_NAME})\b(\s*[:=]\s*)(?!(?:Bearer|Basic)\b)(?:${QUOTED_VALUE_LITERAL}|[^\s,;&]+)`,
   'giu',
 )
 
-/** Secret-shaped patterns applied in order to a rendered log line. */
-const SECRET_PATTERNS: readonly RegExp[] = [
+// 长 base64url token:允许 _ 但**不允许 -**。旧 \b 在 token 含 _ 时无尾边界故失效,需 lookaround 定界;
+// 但把 - 纳入字符类会整段吞掉带 UUID 的会话 id(ws-1-session-<uuid>)等可 grep 的日志标识符,
+// 经 slice(0,3) 变成 ws-**** 而破坏故障定位。带连字符的真实密钥几乎都有可识别前缀(sk- 已由前序规则覆盖)。
+// 含 _ 时进一步要求同时具备大小写字母与数字（见 maskLongToken），避免误打码 snake_case / SCREAMING_SNAKE_CASE 标识符。
+const LONG_TOKEN_PATTERN = /(?<![A-Za-z0-9_-])[A-Za-z0-9_]{32,}(?![A-Za-z0-9_-])/gu
+
+/** Secret-shaped patterns applied before {@link LONG_TOKEN_PATTERN}. */
+const PRE_LONG_TOKEN_PATTERNS: readonly RegExp[] = [
   JWT_TOKEN, // JWT tokens (eyJ header.payload.signature) -> eyJ****
   AWS_ACCESS_KEY, // AWS access key IDs (AKIA/ASIA/...) -> 3-char prefix + ****
   /\bsk-[A-Za-z0-9_-]{12,}/gu, // OpenAI/DeepSeek/Anthropic-style sk- keys(含 -/_ 的现代前缀)
-  // 长 base64url token:允许 _ 但**不允许 -**。旧 \b 在 token 含 _ 时无尾边界故失效,需 lookaround 定界;
-  // 但把 - 纳入字符类会整段吞掉带 UUID 的会话 id(ws-1-session-<uuid>)等可 grep 的日志标识符,
-  // 经 slice(0,3) 变成 ws-**** 而破坏故障定位。带连字符的真实密钥几乎都有可识别前缀(sk- 已由上一条覆盖)。
-  /(?<![A-Za-z0-9_-])[A-Za-z0-9_]{32,}(?![A-Za-z0-9_-])/gu,
+]
+
+/** Secret-shaped patterns applied after {@link LONG_TOKEN_PATTERN}. */
+const POST_LONG_TOKEN_PATTERNS: readonly RegExp[] = [
   /Bearer\s+[A-Za-z0-9._-]+/giu, // Authorization bearer tokens
   /Basic\s+[A-Za-z0-9+/]+={0,2}/giu, // Authorization basic credentials
 ]
+
+function maskLongToken(match: string): string {
+  if (
+    match.includes('_') &&
+    (!/[A-Z]/u.test(match) || !/[a-z]/u.test(match) || !/[0-9]/u.test(match))
+  ) {
+    return match
+  }
+  return `${match.slice(0, 3)}${MASK}`
+}
 
 function maskUrl(raw: string): string {
   const trailing = /[),.;]+$/u.exec(raw)?.[0] ?? ''
@@ -124,12 +136,14 @@ export function maskSecrets(text: string): string {
       const scheme = /^(Bearer|Basic)\b/iu.exec(value)?.[1]
       return `Authorization: ${scheme === undefined ? '' : `${scheme} `}${MASK}`
     })
-    .replace(NAMED_SECRET_QUOTED_VALUE, (_match, name: string, separator: string) => `${name}${separator}${MASK}`)
     .replace(NAMED_SECRET, (_match, name: string, separator: string) => `${name}${separator}${MASK}`)
-    .replace(CN_NAMED_SECRET_QUOTED_VALUE, (_match, label: string, separator: string) => `${label}${separator}${MASK}`)
     .replace(CN_NAMED_SECRET, (_match, label: string, separator: string) => `${label}${separator}${MASK}`)
   out = maskPairedAwsSecrets(out)
-  for (const pattern of SECRET_PATTERNS) {
+  for (const pattern of PRE_LONG_TOKEN_PATTERNS) {
+    out = out.replace(pattern, (match) => `${match.slice(0, 3)}${MASK}`)
+  }
+  out = out.replace(LONG_TOKEN_PATTERN, maskLongToken)
+  for (const pattern of POST_LONG_TOKEN_PATTERNS) {
     out = out.replace(pattern, (match) => {
       const authorizationScheme = /^(Bearer|Basic)/iu.exec(match)?.[1]
       if (authorizationScheme !== undefined) return `${authorizationScheme} ****`

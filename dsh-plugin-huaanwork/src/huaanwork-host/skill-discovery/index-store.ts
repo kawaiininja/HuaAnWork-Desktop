@@ -35,6 +35,7 @@ const TOKEN_SPLIT_RE = /\p{Script=Han}+|[A-Za-z0-9_]+/gu
 // 丢失 \s+ 会把 **加粗**/-foo/+1/1.5 误判为结构化约束。
 const STRUCTURED_LINE_RE = /^\s*(?:(?:[-*+]|\d+[.)]|#{1,6})\s+|\|.*\|)/mu
 const CONSTRAINT_KEYWORD_RE = /JSON|CSV|Markdown|表格|模板|格式|步骤|清单|严格按照|必须包含|不要包含|输出要求/u
+// R11-M1:保留 \b 防止 >10 字符后缀（如 report.verylongext）被截断为假扩展名 .verylongex。
 const EXT_RE = /\.[a-z0-9]{1,10}\b/giu
 const AT_REF_RE = /@([a-z0-9][a-z0-9_-]*)/giu
 const EXPERT_TEAM_REF_RE = /\bexpert-team:([a-z0-9][a-z0-9_-]*)/giu

@@ -42,6 +42,7 @@ import {
   type GuardMode,
 } from "./logic/guardMode.ts";
 import { clampLeftWidth, clampRightWidth, resolveColumnWidths } from "./logic/columnResize.ts";
+import { isOsObserverStatus } from "./logic/osObserverStatus.ts";
 import {
   detectDesktopPlatform,
   humanizeKnowledgeError,
@@ -1848,10 +1849,9 @@ export default function App() {
         enabled: typeof listed.enabled === "boolean" ? listed.enabled : prev.enabled,
         suppressedCount: typeof listed.suppressedCount === "number" ? listed.suppressedCount : prev.suppressedCount,
         activeDraftSessionIds: Array.isArray(listed.activeDraftSessionIds) ? listed.activeDraftSessionIds : [],
-        osObserverStatus:
-          listed.osObserverStatus && typeof listed.osObserverStatus.state === "string"
-            ? listed.osObserverStatus
-            : prev.osObserverStatus,
+        osObserverStatus: isOsObserverStatus(listed.osObserverStatus)
+          ? listed.osObserverStatus
+          : prev.osObserverStatus,
         ...(typeof listed.stateCorrupt === "string" && listed.stateCorrupt ? { stateCorrupt: listed.stateCorrupt } : {}),
       }));
     } catch {

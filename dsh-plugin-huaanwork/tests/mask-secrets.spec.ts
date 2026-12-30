@@ -320,4 +320,51 @@ describe('maskSecrets', () => {
     maskSecrets(`AKIAIOSFODNN7EXAMPLE ${'a'.repeat(50_000)}`)
     expect(performance.now() - t0).toBeLessThan(100)
   })
+
+  // R11-I1: 繁体中文密钥标签（密碼/密鑰/私鑰）及非对称弯/角引号含空格值（含英文键 + 弯引号）。
+  it('masks Traditional Chinese secret keys and smart/corner quoted values', () => {
+    const cases: Array<[string, string]> = [
+      ['密碼：hunter2supersecret', '密碼：****'],
+      ['密鑰=abc987654321', '密鑰=****'],
+      ['私鑰：secret123', '私鑰：****'],
+      ['{"密碼": "s3cr3t"}', '{"密碼": "****"}'],
+      ['{"密鑰": "s3cr3t"}', '{"密鑰": "****"}'],
+      ['{"私鑰": "s3cr3t"}', '{"私鑰": "****"}'],
+      ['密码：“admin 12345”', '密码：****'],
+      ['密码：「top secret pass」', '密码：****'],
+      ['密码：‘my pass word’', '密码：****'],
+      ['口令=『my secret phrase』', '口令=****'],
+      ['密碼：「admin 12345」 后续', '密碼：**** 后续'],
+      ['密码：「single」后续', '密码：****后续'],
+      ['password=“my secret pass” mode=1', 'password=**** mode=1'],
+    ]
+    for (const [input, expected] of cases) {
+      expect(maskSecrets(input), input).toBe(expected)
+    }
+    for (const ordinary of [
+      '遇到密码错误，请说“你好”',
+      '遇到密碼錯誤，請說「你好」',
+    ]) {
+      expect(maskSecrets(ordinary), ordinary).toBe(ordinary)
+    }
+  })
+
+  // R11-M4: 含 _ 的 ≥32 长串要求同时具备大小写字母与数字，避免误打码 snake_case / SCREAMING_SNAKE_CASE 标识符。
+  it('preserves long underscore identifiers while still masking high-entropy and pure-alnum tokens', () => {
+    for (const identifier of [
+      'test_should_return_error_when_input_is_invalid',
+      'MAX_CONCURRENT_BACKGROUND_WORKER_SLOTS',
+      'SKILL_DISCOVERY_EMIT_CANDIDATE_TOOL',
+      'ERR_PNPM_UNEXPECTED_STORE_VERSION_MISMATCH',
+      'HTTP_200_RESPONSE_BODY_TRUNCATED_AT_LIMIT',
+      'test_case_01_should_handle_long_input',
+      'my_very_long_snake_case_variable_name_123',
+    ]) {
+      expect(maskSecrets(identifier), identifier).toBe(identifier)
+    }
+    expect(maskSecrets('A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6_T3st')).toBe('A1b****')
+    expect(maskSecrets('ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p67890')).toBe('ghp****')
+    expect(maskSecrets('github_pat_11ABCDEFG0123456789_xyzABC123')).toBe('git****')
+    expect(maskSecrets('a1b2c3d4e5f67890a1b2c3d4e5f67890')).toBe('a1b****')
+  })
 })

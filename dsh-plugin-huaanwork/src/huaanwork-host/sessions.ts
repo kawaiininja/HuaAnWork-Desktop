@@ -1758,8 +1758,8 @@ function resolveSendKnowledge(
 
 /**
  * I12-a 纵深防御:内部保留槽(知识整理 / 自动技能发现)不是用户会话,
- * send/resume/open/remove/cancel 五个 RPC 入口一律拒绝伪造的保留 id,
- * 防止经会话通道铸造全权活体 agent 或删改内部槽日志。
+ * send/resume/open/remove/cancel/exitPlanMode 六个 RPC 入口一律拒绝伪造的保留 id,
+ * 防止经会话通道铸造全权活体 agent、中止后台归纳或删改内部槽日志。
  */
 function assertNotReservedSlotSession(sessionId: string | undefined): void {
   if (sessionId === undefined) return
@@ -2000,6 +2000,7 @@ export function sessionExitPlanMode(
   params: unknown,
 ): { exited: boolean } {
   const sessionId = objectString(params, 'sessionId') ?? sessionIdFor(routeCtx.workspaceRoot.current)
+  assertNotReservedSlotSession(sessionId)
   // 目标会话没有 live agent 时不能借通道默认 agent 退出计划模式——那可能是兄弟会话。
   const agent = findAgentBySession(ctx, sessionId)
   const planMode = ctx.get?.('planMode') as { set?: (agent: unknown, active: boolean) => unknown } | undefined

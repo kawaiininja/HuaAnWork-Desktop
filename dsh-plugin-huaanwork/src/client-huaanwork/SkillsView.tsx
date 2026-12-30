@@ -26,9 +26,8 @@ import {
   type SkillTab,
   type SkillWriteResult,
 } from "./logic/skillsLogic.ts";
+import { formatOsObserverStatusText, isOsObserverStatus } from "./logic/osObserverStatus.ts";
 import type {
-  OsObserverState,
-  OsObserverStatus,
   SkillSuggestionAcceptResult,
   SkillSuggestionAckOsDisclosureResult,
   SkillSuggestionClearPendingResult,
@@ -48,45 +47,6 @@ type Modal =
   | { kind: "import-pick" }
   | { kind: "import-confirm"; path: string; preview: Extract<SkillImportPreview, { ok: true }>["preview"] }
   | { kind: "duplicate"; skill: LocalSkillInfo };
-
-const OS_OBSERVER_STATES: readonly OsObserverState[] = [
-  "active",
-  "permission-required",
-  "disclosure-required",
-  "degraded",
-  "disabled",
-  "unsupported",
-];
-
-function isOsObserverStatus(value: unknown): value is OsObserverStatus {
-  if (!value || typeof value !== "object") return false;
-  const state = (value as { state?: unknown }).state;
-  return typeof state === "string" && OS_OBSERVER_STATES.includes(state as OsObserverState);
-}
-
-function osObserverStateText(status: OsObserverStatus | undefined): string {
-  if (!status) return "系统级操作监测：状态暂不可用（应用内主会话与子会话监测不受影响）";
-  switch (status.state) {
-    case "active":
-      return "系统级操作监测运行中（字符脱盲，轨迹仅存本机）";
-    case "permission-required":
-      return "系统级操作监测待授权：当前仅运行应用内监测，授权后自动开启";
-    case "disclosure-required":
-      return "系统级操作监测待首次披露确认：当前仅运行应用内监测";
-    case "degraded":
-      return "系统级操作监测已降级：已回退为仅应用内监测";
-    case "disabled":
-      return "系统级操作监测未开启：应用内监测按上方开关运行";
-    case "unsupported":
-      return "当前平台不支持系统级操作监测：仅运行应用内监测";
-  }
-}
-
-function osObserverStatusText(status: OsObserverStatus | undefined): string {
-  const text = osObserverStateText(status);
-  // 与 Settings 的 OS 状态行同口径带上 detail，否则降级/失败原因在技能页完全不可见。
-  return status?.detail ? `${text}（${status.detail}）` : text;
-}
 
 export default function SkillsView({
   refreshSignal = 0,
@@ -381,6 +341,7 @@ export default function SkillsView({
   };
 
   const completeInPageAccept = async (item: SkillSuggestionItem, result: SkillSuggestionAcceptResult) => {
+    if (!result?.ok) return;
     markSettled([item.suggestionId]);
     const savedName = result.name || item.proposal.name;
     setTab("mine");
@@ -821,7 +782,7 @@ export default function SkillsView({
             </p>
             <div className="skill-discovery-status-tools">
               <span className="hint" data-os-observer-state={osStatus?.state ?? "unknown"}>
-                {osObserverStatusText(osStatus)}
+                {formatOsObserverStatusText(osStatus, "skills")}
               </span>
               {osStatus?.state === "permission-required" ? (
                 <button

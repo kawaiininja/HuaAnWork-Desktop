@@ -47,7 +47,16 @@ import { setKnowledgeHost } from '../../src/huaanwork-host/knowledge/host-ref.ts
 import { isKbOrganizeSessionId } from '../../src/huaanwork-host/knowledge/session-ids.ts'
 import { KB_QUERY_TOOLS } from '../../src/huaanwork-host/knowledge/tool-names.ts'
 import { sweepProjectLegacySessions } from '../../src/huaanwork-host/session-sweep.ts'
-import { sessionList, turnOriginForSession } from '../../src/huaanwork-host/sessions.ts'
+import {
+  sessionCancel,
+  sessionExitPlanMode,
+  sessionList,
+  sessionOpen,
+  sessionRemove,
+  sessionResume,
+  sessionSend,
+  turnOriginForSession,
+} from '../../src/huaanwork-host/sessions.ts'
 import {
   noteSkillDiscoveryError,
   registerSkillDiscoveryActivity,
@@ -1406,4 +1415,38 @@ test('huaanwork-host/index.ts includes neutralSkillDiscoveryRootPath in protecte
     ?? source.match(/sweepProjectLegacySessionsOncePerProcess\([\s\S]*?\[([\s\S]*?)\]/)?.[1]
   expect(protectedBlock).toBeDefined()
   expect(protectedBlock).toContain('neutralSkillDiscoveryRootPath(config.profileDir)')
+})
+
+test('all six session RPCs reject reserved discovery and kb-organize session IDs without side effects', async () => {
+  const root = tmpDir('huaanwork-disc-reserved-rpc-')
+  const routeCtx = {
+    dshHome: join(root, 'dsh'),
+    profileDir: root,
+    pluginInventoryScope: 'fixture-scope',
+    workspaceRoot: { current: join(root, 'workspace') },
+    emit: () => undefined,
+    logger: () => undefined,
+    requestRestart: async () => true,
+  }
+  const reservedIds = [DISC, 'huaanwork-skill-discovery-other', ORG]
+  for (const id of reservedIds) {
+    const cancelSpy = vi.fn()
+    const setPlanModeSpy = vi.fn()
+    const liveAgent = { id, status: 'running', cancel: cancelSpy }
+    const runtimeCtx = {
+      agents: { list: () => [liveAgent] },
+      get: (key: string) => (key === 'planMode' ? { set: setPlanModeSpy } : undefined),
+    } as never
+
+    await expect(
+      sessionSend(runtimeCtx, routeCtx, { sessionId: id, tabId: 'tab-1', text: 'hi' }),
+    ).rejects.toThrow(/reserved-session-id/)
+    expect(() => sessionCancel(runtimeCtx, routeCtx, { sessionId: id })).toThrow(/reserved-session-id/)
+    await expect(sessionOpen(routeCtx, { sessionId: id })).rejects.toThrow(/reserved-session-id/)
+    await expect(sessionRemove(runtimeCtx, routeCtx, { sessionId: id })).rejects.toThrow(/reserved-session-id/)
+    await expect(sessionResume(runtimeCtx, routeCtx, { sessionId: id })).rejects.toThrow(/reserved-session-id/)
+    expect(() => sessionExitPlanMode(runtimeCtx, routeCtx, { sessionId: id })).toThrow(/reserved-session-id/)
+    expect(setPlanModeSpy).not.toHaveBeenCalled()
+    expect(cancelSpy).not.toHaveBeenCalled()
+  }
 })

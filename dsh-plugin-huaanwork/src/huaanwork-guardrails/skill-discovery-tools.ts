@@ -34,9 +34,12 @@ const STRUCTURE_FORBIDDEN_RE: readonly { re: RegExp; message: string; stripUrls?
   { re: /\bmcp__[a-z0-9_]+/iu, message: '自动发现技能不得引用 mcp__ 工具配置' },
 ]
 
-// 剥 http(s) URL 用:排除空白/引号/反引号/右括号与右方括号,使 markdown 链接 [x](https://…/scripts/a.js)
-// 与裸文档链接整体移除,而相对路径 scripts/ 残留得以命中(规格 §7.3 明令不得一刀切拦文档链接)。
-const HTTP_URL_STRIP_RE = /https?:\/\/[^\s<>"'`)\]]+/giu
+// 剥 http(s) URL 用：严格线性分段纯 ASCII URL（authority+path / ?query / #fragment），
+// 排除空白、引号、反引号、括号、逗号、分号、竖线、反斜杠、非 ASCII 与控制字符，
+// 防止中文紧邻/控制字符/分隔符把后续 scripts/ 路径吞进 URL 而绕过结构禁令；
+// 同时保留文档链接（含 query &、fragment # 与括号路径）放行口径（规格 §7.3）。
+const HTTP_URL_STRIP_RE =
+  /https?:\/\/[A-Za-z0-9\-._~:/@!$*+=%]+(?:\?[A-Za-z0-9\-._~:/?@!$&*+=%]*)?(?:#[A-Za-z0-9\-._~:/?@!$&*+=%]*)?/giu
 
 // 规格 §7.3 模型提案反注入规则(严禁按裸 https:// 子串一刀切拦截文档链接)。
 const MODEL_EGRESS_FORBIDDEN_RE: readonly { re: RegExp; message: string }[] = [

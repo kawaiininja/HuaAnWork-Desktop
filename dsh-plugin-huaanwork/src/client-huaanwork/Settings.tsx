@@ -2,10 +2,10 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Keyboar
 import { useModalLayer } from "@deepseek-ai/dsh-client-ui-primitives";
 import type { ThemePref } from "./logic/accountStatus.ts";
 import { looksLikeLanUrl } from "./logic/agentsLogic.ts";
+import { formatOsObserverStatusText, isOsObserverStatus } from "./logic/osObserverStatus.ts";
 import type { PluginMarketController, PluginMarketSnapshot } from "./logic/pluginMarketController.ts";
 import MarketSourcePanel from "./MarketSourcePanel.tsx";
 import type {
-  OsObserverState,
   OsObserverStatus,
   SkillSuggestionAckOsDisclosureResult,
   SkillSuggestionListResult,
@@ -132,39 +132,6 @@ function normalizeKnowledgeEmbedding(value: unknown): KnowledgeEmbeddingPayload 
     model: typeof record.model === "string" ? record.model : "",
     api_key: typeof record.api_key === "string" ? record.api_key : "",
   };
-}
-
-const OS_OBSERVER_STATES: readonly OsObserverState[] = [
-  "active",
-  "permission-required",
-  "disclosure-required",
-  "degraded",
-  "disabled",
-  "unsupported",
-];
-
-function isValidOsObserverStatus(value: unknown): value is OsObserverStatus {
-  if (!value || typeof value !== "object") return false;
-  const state = (value as { state?: unknown }).state;
-  return typeof state === "string" && OS_OBSERVER_STATES.includes(state as OsObserverState);
-}
-
-function osObserverSettingsStatusText(status: OsObserverStatus | null): string {
-  if (!status) return "系统级操作监测：状态暂不可用（应用内监测照常运行）";
-  switch (status.state) {
-    case "active":
-      return "系统级操作监测：运行中（已字符脱盲，轨迹仅存本机）";
-    case "permission-required":
-      return "系统级操作监测：待系统授权（当前仅运行应用内主会话与子会话监测）";
-    case "disclosure-required":
-      return "系统级操作监测：待首次披露确认（确认前仅运行应用内监测，绝不静默启动全局钩子）";
-    case "degraded":
-      return "系统级操作监测：已降级（已回退为仅应用内监测）";
-    case "disabled":
-      return "系统级操作监测：未开启（应用内监测按上方开关运行）";
-    case "unsupported":
-      return "系统级操作监测：当前平台不支持（仅支持应用内监测）";
-  }
 }
 
 /**
@@ -659,7 +626,7 @@ export default function Settings({
       setSkillPendingCount(items.length);
       setSkillSuppressedCount(typeof res?.suppressedCount === "number" ? res.suppressedCount : 0);
       setSkillStateCorrupt(typeof res?.stateCorrupt === "string" ? res.stateCorrupt : "");
-      if (isValidOsObserverStatus(res?.osObserverStatus)) setOsObserverStatus(res.osObserverStatus);
+      if (isOsObserverStatus(res?.osObserverStatus)) setOsObserverStatus(res.osObserverStatus);
     } catch {
       // 状态读取失败保留上一次已知的 OS 状态，不清空已展示的入口。
     }
@@ -715,7 +682,7 @@ export default function Settings({
       const result = await rpcCall<SkillSuggestionAckOsDisclosureResult>("skillSuggestion.ackOsDisclosure", {});
       if (result?.ok) {
         setOsDisclosureAcked(true);
-        if (isValidOsObserverStatus(result.osObserverStatus)) {
+        if (isOsObserverStatus(result.osObserverStatus)) {
           // ack 返回的已是宿主 syncOs 后的最新权威状态，不再用可能滞后的 list 覆盖它。
           setOsObserverStatus(result.osObserverStatus);
         }
@@ -1336,8 +1303,7 @@ export default function Settings({
 
                   <div className="skill-discovery-os-box" data-os-observer-state={osObserverStatus?.state ?? "unknown"}>
                     <p className="hint" style={{ marginBottom: 6 }}>
-                      OS 采集状态：{osObserverSettingsStatusText(osObserverStatus)}
-                      {osObserverStatus?.detail ? `（${osObserverStatus.detail}）` : ""}
+                      OS 采集状态：{formatOsObserverStatusText(osObserverStatus, "settings")}
                     </p>
                     {osObserverStatus?.state === "permission-required" ? (
                       <div className="page-tools" style={{ marginBottom: 8 }}>
