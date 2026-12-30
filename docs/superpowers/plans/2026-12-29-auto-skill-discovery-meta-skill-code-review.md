@@ -6,7 +6,7 @@
 - **评审 `HEAD`**：`8dc14524fd6a2911619c378d8bc358df2c215b3f`（产品与测试代码 `HEAD`：`709dea629f`）
 - **变更规模**：110 个文件（`+34,504 / -309`）；`deepseek-harness/` 子模块零修改
 - **合并结论**：**No — 需修复关键缺陷后再合并（With fixes required）**
-- **当前结论（§9.7，2026-12-30，基线 `1d7804a94f` 工作树已修未提交）**：**Yes, with registered residuals** — 见 §9.7；§9.6 为修复席自称收口，不以该节「Yes」替代本轮独立复核。§1–§9.5 为历史评审与收口记录，发版门禁与 owner 裁定项仍保持开放
+- **当前结论（§10.7，2026-12-30，已提交 HEAD `d8df2b7f9a`）**：**Yes, with registered residuals** — 见 §10；§9.7 为提交前工作树复核，不以该节「未提交」状态替代本轮已提交 HEAD 复审。§1–§9 为历史评审与收口记录，发版门禁与 owner 裁定项仍保持开放
 - **对照基准**：
   - 设计规格：[2026-12-27-auto-skill-discovery-meta-skill-design.md](../specs/2026-12-27-auto-skill-discovery-meta-skill-design.md)
   - 实施计划：[2026-12-27-auto-skill-discovery-meta-skill.md](./2026-12-27-auto-skill-discovery-meta-skill.md)
@@ -645,3 +645,153 @@
 I-N2 与 Win32 两项 Minor 已在工作树闭合；I-N1 的具名字段与 AKIA 配对泄漏已堵住。无上下文裸 AWS Secret 仍漏，但驳回有害的 40 位 regex 成立，残余已登记 tech-debt，不按合并前 Important 重开。§9.6 的无保留 **Yes** 超出「I-N1 全部闭合」的字面含义，本轮改判为 **Yes, with registered residuals**。修订仍未提交。发版门禁与 owner 裁定不因本轮复核自动解除。本轮只登记复核结论，未改产品代码。
 
 > **§9.7 后续顺手收口（2026-12-30，未提交）**：已补齐 `R9-3`（`mask-secrets.ts:29` 改为 `(?:aws[_-]?)?session[_-]?token`，并在 `mask-secrets.spec.ts` 新增 `awsSessionToken` / `AWSSessionToken` 先红后绿断言）与 `M-N3` 行号微调（`docs/tech-debt.md:52` 两处改为 `permissions.ts:22,32`）；`R9-1`/`R9-2`/`R9-4`/`M-N4` 维持原判不改代码。
+
+---
+
+## 十、提交前合并评审、收口提交与提交后独立复审（2026-12-30）
+
+**复核对象**：先评已提交 HEAD `1d7804a94f8d740dd5b8306a1b78dd4a5b8a9d65` 与当时未提交工作树；随后将 §9.6/§9.7 产品与测试修复提交为 `d8df2b7f9ab8f6bb45d70f315cc416348c1cbf8c`，再对该干净 HEAD 做独立复审。分支 `feat/auto-skill-discovery`，worktree `.claude/worktrees/feat+auto-skill-discovery`。本轮按 `requesting-code-review` 派发只读评审席；先前 §1–§9 仅作定向，结论均按当时源码复核。随后由控制器对评审席 Important / Minor 做源码对照与实证探针校准。§9.6 自称回执与 §9.7 工作树判决不以自称替代本轮实证。
+
+### 10.1 提交前独立复核（基线 `1d7804a94f`）
+
+提交前工作树含 8 个未提交文件（评审文档、`docs/tech-debt.md`、`mask-secrets.ts`、`foreground-window.ts`、`sanitizer.ts` 与 3 个测试文件）。评审席与控制器将**已提交 HEAD** 与**未提交工作树**分开判定，不以未提交修复替代当时可合并对象。
+
+| 核验项 | 结果 | 备注 |
+| --- | --- | --- |
+| `git rev-parse HEAD` / `git status --short` | **未提交修复仍在工作树** | HEAD 仍为 `1d7804a94f`；8 文件修改 |
+| `deepseek-harness/` 子模块边界 | **PASS** | `git diff --name-only 0ba062054c..HEAD -- deepseek-harness` 为空 |
+| HEAD 模块探针 `maskSecrets` / `isSensitiveOsAppName` | **见下表** | 控制器用 `git show HEAD:path` 抽出已提交模块后直接加载 |
+| 工作树模块探针 | **见 §10.4** | 与提交后 HEAD 探针同口径 |
+| 工作树聚焦 vitest（6 文件：`mask-secrets` / `os-observer*` / `skill-discovery-{collector,store,runner}`） | **PASS** | **6/6 文件，257 passed / 0 failed** |
+
+本轮提交前未跑全量 `corepack yarn check`、未启动 GUI、未重跑真机探针或 `package:dir`。
+
+对已提交 HEAD `1d7804a94f` 的独立探针：
+
+```text
+AKIAIOSFODNN7EXAMPLE => AKI****
+aws_secret_access_key=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY => 原文不变
+{"aws_secret_access_key":"..."} => 原文不变
+AWS_SESSION_TOKEN=... => 原文不变
+AKIA...,wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY => AKI****,原文 Secret
+1Password 7 / Keeper => sensitive true
+1password-7 / Keeper Password Manager / LastPass Helper / KeePassXC Password Safe => sensitive false
+```
+
+| 编号 | 提交前 HEAD 结论 | 依据 |
+| --- | --- | --- |
+| **I-N1** | **Important — 成立，合并前必修** | 已提交 `mask-secrets.ts:21,24,55` 只锁 Access Key ID；`\bsecret\b` 匹配不到 `aws_secret_access_key`；长 token 兜底不含 `/` `+`。规格 §6.3（`:217`）要求采集文本走硬化脱敏。`collector.ts:465` 与 `buildIntentSummary`（`index-store.ts:101-102`）把回合原文送入 `maskSecrets`。 |
+| **I-N2** | **Important — 成立，合并前必修** | 已提交 `sanitizer.ts:21-66` 精确名 + 三个带尾随空格前缀，漏掉显示名/进程名/slug 变体。Host 侧 `collector.ts:212-221` 复用同一判定，但 sanitizer 已把 ASCII 名派生成 slug，第二层无法恢复原始显示名。规格 §6.2(3)（`:209`）。 |
+| **M-N1 / M-N2** | **Minor — 成立** | 已提交 Win32 标题缓冲 512、空进程名回落 `'unknown'`（当时 `foreground-window.ts:94-107`）。 |
+| **M-N3 / M-N4** | **Minor — 成立** | 文档行号漂移；CG 高层 owner 不可读时继续找 layer-0。 |
+
+**提交前合并判决（已提交 HEAD `1d7804a94f`）**：**With fixes**。无 Critical；2 项 Important（`I-N1`、`I-N2`）未闭合。未提交工作树已包含对应产品/测试修复，但未提交修复不能使当时 HEAD 可合并。
+
+既有闭合项在提交前 HEAD 上复核仍成立，不重复开单：C1 只删槽会话子目录（`runner.ts:185-191`）、未确认零正式写盘（`skills-host.ts:532-563`）、worker 不读 `keychar`（`os-observer-worker.ts:165`）。
+
+### 10.2 收口提交
+
+用户要求先提交再复审。提交前在 worktree 实跑：
+
+| 门禁 | 结果 | 备注 |
+| --- | --- | --- |
+| `git diff --check` | **PASS** | exit 0 |
+| `env -u ELECTRON_RUN_AS_NODE corepack yarn workspace dsh-plugin-huaanwork typecheck` | **PASS** | exit 0 |
+| 聚焦 vitest：`mask-secrets` / `os-observer` / `os-observer-worker` / `skill-discovery-collector` | **PASS** | **4/4 文件，167 passed / 0 failed** |
+
+提交：`d8df2b7f9ab8f6bb45d70f315cc416348c1cbf8c`
+
+```text
+fix(skill-discovery): mask AWS secret fields and close password-manager name variants
+```
+
+8 files, `+422 / -17`。提交后工作树干净。未推送。本提交把 §9.6/§9.7 已校准的产品与测试修复，以及当时的评审文档 / tech-debt 回写一并入库。
+
+### 10.3 提交后独立复审回执（基线 `d8df2b7f9a`）
+
+| 核验项 | 结果 | 备注 |
+| --- | --- | --- |
+| `git rev-parse HEAD` / `git status --short` | **PASS** | HEAD `d8df2b7f9ab8f6bb45d70f315cc416348c1cbf8c`；工作树干净 |
+| 相对 merge-base | **50 commits** | `0ba062054c..d8df2b7f9a`；116 files，`+39287 / -330` |
+| `git diff --stat 1d7804a94f..d8df2b7f9a` | **8 files** | 与 §10.2 提交范围一致 |
+| `deepseek-harness/` 子模块边界 | **PASS** | 零修改 |
+| 评审席自称门禁 | **仅作定向** | 评审席报告 typecheck exit 0、11 个聚焦套件 390/390、UI/settings 131/131、`@huaanwork/policy test` 69 pass / 2 skip。控制器未把这些自称数字当作本轮独立证据 |
+| 控制器独立复跑 | **见 §10.4** | typecheck、7 个聚焦套件、HEAD 模块探针、`git diff --check` |
+
+本轮提交后**未**重跑全量根 `corepack yarn check`、未启动 GUI、未重跑真机探针或 `package:dir`。不得把本机 macOS / 单测结果写成 Windows、签名 TCC 或 C.5 已通过。
+
+### 10.4 控制器独立校准（已提交 HEAD `d8df2b7f9a`）
+
+| 核验项 | 结果 | 备注 |
+| --- | --- | --- |
+| `env -u ELECTRON_RUN_AS_NODE corepack yarn workspace dsh-plugin-huaanwork typecheck` | **PASS** | exit 0 |
+| 聚焦 vitest：`mask-secrets` / `os-observer` / `os-observer-worker` / `skill-discovery-{collector,store,runner,routes}` | **PASS** | **7/7 文件，313 passed / 0 failed** |
+| `git diff --check 0ba062054c..HEAD` | **PASS** | exit 0 |
+| 真实模块探针 `maskSecrets` / `isSensitiveOsAppName` | **见下** | 直接加载当前 HEAD `src/mask-secrets.ts` 与 `src/os-observer/sanitizer.ts` |
+
+HEAD 探针：
+
+```text
+aws_secret_access_key=wJalr...EXAMPLEKEY => aws_secret_access_key=****
+{"aws_secret_access_key":"..."} => {"aws_secret_access_key":"****"}
+awsSecretAccessKey / secretAccessKey => ****
+AWS_SESSION_TOKEN / awsSessionToken / AWSSessionToken => ****
+AKIAIOSFODNN7EXAMPLE,wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY => AKI****,wJa****
+裸 Secret wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY => 原文不变
+client/HuaAnWorkDesktopV2/SettingsView01 => 原文不变
+AKIA... client/HuaAnWorkDesktopV2/SettingsView01 => AKI**** cli****
+AKIA...,/JalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY => AKI****,原文（40 位且以 / 起）
+aws_secret_access_key=/Jalr...EXAMPLEKEY => aws_secret_access_key=****
+1Password 7 / 1password-7 / Keeper Password Manager / KeeperPasswordManager => true
+LastPass Helper / KeePassXC Password Safe / Enpass Password Manager / RoboFormTaskBarIcon => true
+KeeperRL / Enpassant / 文本编辑 / Google Chrome for Testing => false
+Keeper of Time => true
+```
+
+| 编号 | 复审结论 | 依据 |
+| --- | --- | --- |
+| **I-N1** | **闭合到合并门槛；裸 Secret 维持已登记残余** | `SECRET_FIELD_NAME`（`mask-secrets.ts:29`）覆盖 `aws_secret_access_key` / `secret_access_key` / camelCase 与 `(?:aws[_-]?)?session[_-]?token`。`maskPairedAwsSecrets()`（`:86-111`）仅在邻近 `AWS_ACCESS_KEY` 的 200 字符窗口内遮蔽含大小写、数字且含 `/` 或 `+` 的 40 位候选。无上下文 40 位路径/分支名保持原文。测试：`mask-secrets.spec.ts:267-322`。无上下文 `[A-Za-z0-9+/]{40}` 仍会误伤 `client/HuaAnWorkDesktopV2/SettingsView01`，驳回该修法成立。裸 Secret 残余见 `docs/tech-debt.md:61`。 |
+| **I-N2** | **闭合** | `UNIQUE_PASSWORD_MANAGER_PREFIXES`（`sanitizer.ts:56-64`）与 `QUALIFIED_PASSWORD_MANAGER_RE`（`:70-71`）覆盖显示名、无空格进程名与 ASCII slug。仍按原始规范化显示名匹配（`:78-83`），不是 `app-<hash>`。Host 继续复用 `isSensitiveOsAppName`（`collector.ts:212-221`）。测试：`os-observer.spec.ts:488-512`、`skill-discovery-collector.spec.ts:2316`。 |
+| **M-N1** | **闭合（代码/stub 层）** | `WIN32_TITLE_MAX_CHARS = 4096`（`foreground-window.ts:45`）；`titleLen >= 4095` 与纯空白标题返回 `unavailable`（`:103-122`）。测试：`os-observer.spec.ts:767`。Windows 实机仍 **BLOCKED**。 |
+| **M-N2** | **闭合（代码/stub 层）** | 空路径、尾部分隔符、仅 `.exe` 返回 `unavailable`（`foreground-window.ts:113-119`），不再回落 `'unknown'`。 |
+| **R9-3** | **闭合** | `awsSessionToken` / `AWSSessionToken` 已遮蔽；`mask-secrets.spec.ts:281-283` 锁定。 |
+| **M-N3** | **对本提交文档大体闭合；§9.7 仍写「未提交」** | tech-debt 行号已随 `d8df2b7f9a` 入库。§9.7 作为历史工作树复核保留原文；当前判决以本节为准。 |
+
+### 10.5 本轮新登记、不阻断合并的 Minor / 残余
+
+| 编号 | 问题摘要 | 校准结论 | 依据 |
+| --- | --- | --- | --- |
+| **R9-1** | 裸 AWS Secret Access Key 仍漏脱敏 | **残余 — 成立，不维持 Important 合并阻断** | `maskSecrets('wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY')` 原文返回。具名字段与 AKIA 配对已覆盖 env / JSON / CSV 主泄漏面。已登记 `docs/tech-debt.md:61`。禁止直接加无上下文 40 位 regex。 |
+| **R9-2** | 配对规则误伤 AKIA 邻近的 40 字符路径 | **Minor — 成立** | `mask-secrets.ts:86-111`。实证：`AKIAIOSFODNN7EXAMPLE client/HuaAnWorkDesktopV2/SettingsView01` → `AKI**** cli****`。`mask-secrets.spec.ts:314-317` 只锁相距 220 字符的路径。影响是观察/日志可读性。 |
+| **R10-1** | 配对规则漏掉以 `/` 起止的 40 位 Secret | **Minor — 成立（本轮新登记）** | 候选正则（`mask-secrets.ts:25-26`）要求不以 `/` 起止。实证：邻近 AKIA 的 `/JalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY` 与 `...EXAMPLEKE/` 保持原文；同一值写在 `aws_secret_access_key=` 下仍被字段名规则遮蔽。具名字段覆盖凭据文件主路径。若收口，只允许在已配对候选边缘放宽 `/`，禁止改成无上下文 40 位规则。 |
+| **R9-4** | `keeper` / `enpass` 遇空格即拦截 | **Minor — 成立** | `sanitizer.ts:70-71`。实证：`Keeper of Time` → sensitive `true`。测试负向名单（`os-observer.spec.ts:508-510`）未锁该例。少见误伤，不是泄漏。 |
+| **M-N4** | CG 回退遇到高层窗口但 owner 名不可读时继续找 layer-0 | **Minor 残余 — 维持驳回强制 fail-closed** | `foreground-window.ts:350-352` 仍是 `if (owner && isSensitiveOsAppName(owner))`。layer-0 空 owner 已在 `:359-361` fail-closed。对高层 `!owner` 强制 fail-closed 可能把默认 Chromium/Electron 前景探测锁在 `degraded`。 |
+
+无 Critical；无新的合并前 Important。
+
+### 10.6 仍开放、但不算新的合并阻断代码缺陷
+
+- Windows 实机 OS observer（披露流、UIPI、安装包）：**BLOCKED**
+- macOS 签名+公证干净系统 TCC（含是否保留 `NSInputMonitoringUsageDescription`）：**BLOCKED**
+- C.5 真实密码管理器负对照：**BLOCKED**
+- C.3 真实模型 skip reason 文本：**PARTIAL**
+- `uiohook-napi` 静态链接 `libuiohook` LGPL 合规：**OPEN**（阻断发版）
+- Owner 仍待裁定：`C7-2` 冻结外联正则是否扩表；`C9` 是否引入代际令牌后再做有界退出
+- 已登记延期：I1、I6、I10-e、I13-2、I13-5、无前缀连字符长 token / `glpat-` / `xoxb-`，以及裸 AWS Secret 残余（`tech-debt.md:61`）
+
+上述发版门禁与 owner 裁定不因本轮复审或日后合入 `master` 自动解除。
+
+### 10.7 本轮合并判决
+
+| 级别 | 数量 |
+| --- | --- |
+| Critical | 0 |
+| Important（合并前） | 0 |
+| 提交前 Important 闭合 | 2（`I-N1` 达合并门槛、`I-N2`） |
+| 提交前 Minor 闭合 | 2（`M-N1`、`M-N2`，代码/stub 层） |
+| 已登记残余 | 1（`R9-1` 裸 AWS Secret） |
+| Minor / 文档滞后 | `R9-2`、`R9-4`、`R10-1`、`M-N4`、§9.7「未提交」历史表述 |
+
+**Ready to merge? Yes, with registered residuals**
+
+提交前 HEAD `1d7804a94f` 因 `I-N1` / `I-N2` 不能合并。收口提交 `d8df2b7f9a` 之后，具名字段 AWS Secret / session token 已脱敏，典型 AKIA 配对 Secret 已遮蔽，密码管理器显示名/进程名/slug 变体已在捕获侧丢弃，Win32 标题与空进程名在代码/stub 层 fail-closed。剩余项是已登记残余、Minor 误伤/漏配，以及诚实标注的发版门禁。本轮只登记评审结论，未改产品代码。
