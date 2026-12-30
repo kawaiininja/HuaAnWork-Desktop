@@ -432,3 +432,54 @@
 - 其余 11 项延期 + 1 项脱敏残余已逐条登记 `docs/tech-debt.md`，写明真实行号、触发条件与"误报/规格要求/不可达/处方有害"的区分。
 
 **校准后合并判决**：本波已修完校准认定的全部合并前必修项（1 Critical + 22 Important），全量无头门禁与打包门禁在最终 HEAD 全绿，定向真机复验三项 PASS。**代码侧具备合并条件**；是否合并仍需 owner 对上述 2 项裁定与既有发版门禁表态，且 Windows/签名/LGPL 等门禁不因合入 master 自动解除。
+
+---
+
+## 八、二次独立复核、校准与收口修复（2026-12-30）
+
+**复核基线**：`HEAD fe1880f7c58798804fb1d604d4daf673848a44a1`（分支 `feat/auto-skill-discovery`，worktree `.claude/worktrees/feat+auto-skill-discovery`，`8dc14524fd..fe1880f7c5` 共 16 个修订提交）。
+
+### 8.1 二次复核独立回执（基线 `fe1880f7c5`）
+
+| 核验项 | 结果 | 备注 |
+| --- | --- | --- |
+| 工作区状态 & `git diff --check 0ba062054c..fe1880f7c5` | **PASS** | 干净工作树，无空白/冲突标记 |
+| `deepseek-harness/` 子模块边界 | **PASS** | 零修改 |
+| `corepack yarn workspace @huaanwork/policy check` | **PASS** | 71 tests（69 pass / 2 skipped / 0 fail）+ typecheck exit 0 |
+| `corepack yarn check:whitespace && corepack yarn check:layout` | **PASS** | exit 0（含 `test:gate-scripts` 3/3） |
+| `corepack yarn workspace dsh-plugin-huaanwork typecheck` | **PASS** | exit 0 |
+| 17 个修订相关测试套件（`vitest run`） | **PASS** | 17/17 文件，583/583 通过 |
+
+### 8.2 复核项双检校准总表
+
+对二次复核提出的全部 8 项问题逐条对照源码、规格与现有测试进行独立双检与实证复现，结论为：**8 项子项成立（含 4 处 Important / 4 处 Minor，其中 `R4` 截断 PEM 实证推翻 §7.2 `C6` 的原校准论断），1 项子项撤回（`R8b` 误报）**：
+
+| 编号 | 问题摘要 | 校准结论 | 依据与修复要点 |
+| --- | --- | --- | --- |
+| **R1** | `POST /accept` 省略 `content` 的部分 `override` 触发未捕获 `TypeError` → HTTP 500 | **Important — 成立** | `parseSkillOverride`（`routes.ts:301-329`）仅强制 `name: string` 并允许省略 `content`；`validateAcceptSuggestionInput`（`skill-discovery-tools.ts:115-145`）要求 `typeof override.content === 'string'` 才算 `bodyUnchanged`，导致 `{ name: 'renamed-ok' }` 误落入宽松支并以 `mergedInput.content = undefined` 传入 `validateDiscoveryStructure(undefined)` 抛出 `TypeError: Cannot read properties of undefined (reading 'replace')`（已实证复现）。修复：将 `override.content === undefined` 视为 `bodyUnchanged = true`，并在宽松支兜底 `typeof override.content === 'string' ? override.content : ''`。 |
+| **R2** | `I5` Host 侧 `syncOs()` 异常仍返回 `unsupported` 而非回读 `readOsStatus()` | **Important — 成立（须同步更新既有测试契约）** | `host.ts:245-256` 原由校准 brief A8 指定交 E 席修复但 §E 漏列，仍为 `catch { return defaultOsStatus() }`。双检发现 `skill-discovery-routes.spec.ts:1539-1555` 仅让 `syncSpy` reject（`getStatusSpy` 仍返回 `permission-required`）却断言 `unsupported`；修复为回读 `await readOsStatus()`，并拆分测试覆盖「双 RPC 均不可用 → `unsupported`」与「仅 `syncOsObserverState` reject → 真实状态」。 |
+| **R3** | `C8-4` `runner.cancelForSession()` 漏掉准入前 `readEligibilitySnapshot()` 异步窗口 | **Important — 成立** | `runOne` 出队并在 `runner.ts:210` 挂接 `currentCancel` 后 `await readEligibilitySnapshot()`（`:218`），直到 `:239` 才赋值 `activeCluster = cluster`。此窗口内删会话，`cancelForSession`（`:585-593`）在 `queuedClusters` 与 `activeCluster` 中均找不到该簇而跳过。修复：同步维护 `inFlightCluster`（`:210` 置位、`finally` 清空），`cancelForSession` 检查 `activeCluster ?? inFlightCluster`。 |
+| **R4** | `mask-secrets.ts` 3 处残余绕过（截断 PEM、`maskUrl` 异常含 `@`、中文非引号键+引号值） | **成立（截断 PEM 升级 Important；其余 2 处 Minor）** | 3 处均已在 `fe1880f7c5` 实证复现。**§7.2 `C6` 关于「截断 PEM 每行 ≥32 alnum 段仍被打码、密钥不可重建」的论断被实证推翻**：Base64 含 `/` 与 `+` 会将 64 字符行切为 `<32` 字符段，`-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA0Z3VS5JJcds3xfn/ygWyF8PbnGy0AHB7M\nabc1234567890` 原样透出。修复要点：① 截断 PEM 正则须线性时间防 ReDoS 且要求至少一行 Base64 正文（不误伤仅提及头名的散文）；② URL 兜底须用 `/:\/\/[^/?#\s]+@/u`（而非 `[^/\s]+@`），避免误吞 `?email=foo@bar.com` / `#sec@1`；③ 中文非引号键引号值规则不可使用 `\b`（不匹配汉字）。 |
+| **R5** | `index-store.ts:load()` 会覆写启动窗口内先于 `load()` 完成的 `record()` 单元 | **Minor — 成立** | `index.ts:533-544` 在 `load()` 完成前已接线 `onTurnActivity`；`load()`（`index-store.ts:500-535`）虽已过滤删除墓碑，但仍会盲覆读盘期间已 `record()` 的内存单元。修复：仅在 `!loaded` 时将内存既有单元按 `id` 去重并入 `ENOENT`/正常解析/损坏恢复三条分支，并触发 `scheduleFlush()`。 |
+| **R6** | `os-observer-worker.ts` 未在 `mousedown` 入口结算打字突发 | **Minor — 成立** | `mousedown`（`os-observer-worker.ts:177-179`）未调用 `flushTypingBurst`，普通窗打字后若经 1–11 px 微抖动切入敏感应用并在 1.2 s 内继续键入，会继续累加进原普通窗的 `burstCount`。`flushTypingBurst` 只消费缓存的 `burstWindow`，零额外 `probe.query()` 与健康计数副作用。 |
+| **R7** | `collector.ts` Host 侧 OS 黑名单与 `sanitizer.ts` 漂移 | **Minor — 成立** | `collector.ts:57-76,228-240` 仍保留旧英文精确集合与旧 `SENSITIVE_OS_TITLE_RE`。`sanitizer.ts` 零 Electron 依赖且仅对 `types.ts` 做 type-only 导入，无循环依赖；复用 `isSensitiveOsAppName` 与 `SENSITIVE_TITLE_RE` 并剥 `app:` 前缀保持双层同口径。 |
+| **R8a** | `runner.ts` `queue-full` 分支未置位 `completedProposal` 且 `submitProposal`/`submitSkip` 未互等在途兄弟决策 | **Minor — 成立** | `queue-full`（`runner.ts:500-515`）未置 `completedProposal`，同轮 `[propose, skip]` 在满队时尾随 `skip` 仍会落 7 天冷却；`submitProposal`/`submitSkip` 入口亦补互等对方在途 Promise 后复核。 |
+| **R8b** | `SkillsView.tsx:217-220` 初始 `base.osObserverStatus` 为 `undefined` 时 `overlayOsBaselineRef` 不触发 `migrated` | **驳回（误报，不改）** | 既有 `overlayOsBaselineRef.current !== undefined` 判断有意且正确：独立挂载 `localSuggestions` 尚未加载（`undefined`）时，若把 `undefined` 当基线，首条 ack 前的响应（`disclosure-required`）会满足 `state !== undefined` 而提前抹掉乐观 `active` 覆盖。保持 `SkillsView.tsx` 原样。 |
+
+### 8.3 收口修复与最终门禁结果
+
+- **代码与回归测试提交**：`a33804c11f699cc5e7cbe17c74c4232bc8e21372`（14 文件，`+379 / -43`；覆盖 `R1`–`R8a` 全部确认项与正/负向回归单测，`R8b` 撤回未改 `SkillsView.tsx`）。
+- **验证回执（均在 worktree `.claude/worktrees/feat+auto-skill-discovery`、`a33804c11f` 对应工作内容上实跑）**：
+
+| 门禁 | 结果 | 备注 |
+| --- | --- | --- |
+| 11 个聚焦测试套件（初跑 + `mask-secrets` 修正复跑） | **PASS** | 初跑 411/412（唯一红项为新建中文负向散文 `遇到密码：请说"你好"` 被既有 `CN_NAMED_SECRET` 命中，改为无分隔符普通语句后 `tests/mask-secrets.spec.ts` 25/25 通过） |
+| `corepack yarn workspace dsh-plugin-huaanwork build` | **PASS** | exit 0 |
+| `corepack yarn workspace dsh-plugin-huaanwork typecheck` | **PASS** | exit 0 |
+| `corepack yarn workspace @huaanwork/policy check` | **PASS** | exit 0 |
+| `corepack yarn check:whitespace && corepack yarn check:layout` | **PASS** | exit 0（含 `verify-layout`、`test:gate-scripts`、`verify-readme-versions`） |
+| `corepack yarn workspace dsh-plugin-huaanwork test`（全量） | **PASS** | **396 passed / 4 skipped（400 文件）**；**6804 passed / 14 skipped（6818 测试，0 failed）**（较 `fe1880f7c5` 基线 6791 passed 净增 13 条通过用例） |
+| `git diff --check 0ba062054c..HEAD` | **PASS** | exit 0，无空白/冲突标记 |
+| `deepseek-harness/` 子模块边界 | **PASS** | 零修改 |
+
+- **最终合并判决**：**Yes（代码侧就绪，可进入合并评审）**。`R1`–`R8a` 全部确认项已修复并经全量构建、类型检查、布局守卫与 6804 条单元测试通过验证，`R8b` 确认为误报保持原样。本轮未改 `patches/uiohook-napi@1.5.5.patch` 与 `THIRD_PARTY_NOTICES.md`，未重跑真机探针或全量根 `yarn check` / `package:dir`。既有 **2 项 owner 裁定**（`C7-2` 是否扩冻结外联正则清单、`C9` 是否引入代际令牌）与既有发版门禁（Windows 实机、macOS 签名公证干净系统 TCC、C.5 真实密码管理器、C.3 `skip` reason、静态 `libuiohook` LGPL 合规）继续按台账跟踪，不因合入 `master` 自动解除。
