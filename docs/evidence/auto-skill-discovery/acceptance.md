@@ -1276,3 +1276,101 @@ burst 后与 settle 后 `osObserverStatus` 均为 `{platform:'darwin',state:'act
 - 本节不改写 §0–§16 的任何历史结论。**§16.4 中修复前的 `"os:shortcut:mod+3675"` 证据原样保留**，作为本轮 A1 的对照基线。
 - 本节新增的唯一结论是：在 §17.1 写明的限定条件下，A1 在真实产品里生效（虚假纯修饰键 shortcut 消失、真实 `os:copy` 保留），且正对照非空洞、无痕负对照不回归。
 - §15/§16 的 `BLOCKED` / `OPEN` / `PARTIAL`（Windows、签名+公证干净系统 TCC、C.5 真实密码管理器、C.3 真实模型槽、LGPL 合规）与 §17.8 的 `UNIT-ONLY` 项**全部继续有效**。
+
+## 18. 2026-12-30 §11.6 修复波后 `package:dir` 重打包物理复验（关闭 `PENDING`）
+
+> 本节仅记录选项 1（`C7-2`/`C9` Owner 裁定不做 + `package:dir` 重打包物理复验），**§§0–17 历史章节逐字保留**。
+
+### 18.1 基线与命令结果
+
+- **基线**：worktree `.claude/worktrees/feat+auto-skill-discovery`（分支 `feat/auto-skill-discovery`，`HEAD bd42ec5d3f` + 未提交 §11.6 修复工作树；未提交、未推送）。
+- **Owner 裁定闭环（已落盘 `docs/tech-debt.md:50-51`）**：`C7-2`（不扩展 §7.3 冻结外联正则表）与 `C9`（不引入代际令牌改造 `runner.dispose()`，接受 `DESKTOP_SHUTDOWN_TIMEOUT_MS = 5_000` 硬退出兜底）已于 `2026-12-30` 裁定不做。
+
+| 命令 | 结果 | 关键事实 |
+| --- | --- | --- |
+| `env -u ELECTRON_RUN_AS_NODE corepack yarn workspace dsh-plugin-huaanwork package:dir` | **PASS**（exit 0，33 s） | `Prepared fs-ext 2.1.1 for Electron 44.0.0 (darwin-arm64, ABI 149)`；`Prepared patched uiohook-napi 1.5.5 (darwin-arm64)`；`packaged runtime inventory: 30620 files / 917,789,099 bytes`；`@electron/fuses` 已执行于 `dist/mac-arm64/HuaAnWork.app`；无签名（`identity explicitly is set to null`） |
+| `node /tmp/t13c-verify-driver/inspect-app.mjs dist/mac-arm64/HuaAnWork.app /tmp/sd-pkg-reverify-2026-12-30.json` | **PASS** | 见 §18.2 物理核验表 |
+| `workspace dsh-plugin-huaanwork verify:closure`（打包后） | **PASS**（exit 0） | TAP `4/4`；`316 first-party nodes form a closed reachable runtime graph.` |
+| `workspace dsh-plugin-huaanwork verify:licenses`（打包后） | **PASS**（exit 0） | TAP `5/5`；`707 packages checked (10 bundled); 2 use notice-required licenses (LGPL-3.0-or-later); notices verified` |
+
+### 18.2 `dist/mac-arm64/HuaAnWork.app` 物理产物实测（`asar:false`）
+
+| 检查项 | 实测结果 |
+| --- | --- |
+| 全目录普通文件 / 字节 | `30,885` / `1,226,950,815` |
+| 主可执行文件架构 | `Mach-O 64-bit executable arm64`（`lipo -archs` = `arm64`） |
+| `uiohook-napi/prebuilds/darwin-arm64/uiohook-napi.node` | 存在，`83,616` B，`mode 755`，`arm64`，SHA-256 `3b45b266ec1aded89d523b43e3d73702a4e36ec5dc26b035c3bd180fb4f27a59`；`strings` 四项死锁标记 `0 / 0 / 0 / 0` |
+| `uiohook-napi/prebuilds/darwin-x64/uiohook-napi.node` | 存在，`58,256` B，`mode 755`，`x86_64`，SHA-256 `551e34a300b2dd31ed6928bde8bff894a9ad3ed7909388018b41fc33c170e1fb`；`strings` 四项死锁标记 `0 / 0 / 0 / 0` |
+| `uiohook-napi/build/` 与 `build/Release/` 影子二进制 | 均不存在（`false` / `false`） |
+| `libuiohook/src/darwin/input_hook.c` | 存在（`52,947` B），含 `HuaAnWork MODIFICATION NOTICE (2026-12-29)` 与 `kCGEventTapOptionListenOnly` |
+| `Info.plist` | `plutil -lint OK`；`NSAccessibilityUsageDescription` 与 `NSInputMonitoringUsageDescription` 均非空 |
+| §11.6 修复代码入包核验（`.app/Contents/Resources/app/lib/`） | `maskLongToken`（`client.js`, `mask-secrets-lex3WkIO.js`）、繁体键 `密碼/密鑰/私鑰`（`client.js`, `mask-secrets-lex3WkIO.js`）、`reserved-session-id` + `sessionExitPlanMode` 守卫（`sessions-Croj3N31.js`）、收紧后的 ASCII `HTTP_URL_STRIP_RE`（`routes-BvrBukoD.js`）、共享 OS 状态文案（`client.js`）均已命中 |
+| LGPL 缺口现状（诚实记录，未变） | `bindingGypExists: false`、`thirdPartyNoticesInApp: 0`、`shipsYarnPatchFile: false`；`lgplFullTextMatches` 仅命中 `libreoffice-kit` 两份 `LibreOffice-third-party.html` |
+
+### 18.3 门禁变更声明
+
+- **已关闭**：`C7-2` / `C9`（2026-12-30 Owner 裁定不做）；`package:dir` 重打包物理复验（`PENDING` → **`PASS`**，本轮未重跑 `dist:mac-smoke` Universal DMG）。
+- **维持开放（未解除）**：Windows 实机验收（`BLOCKED`）、macOS 签名+公证干净系统 TCC（`BLOCKED`）、C.5 真实密码管理器负对照（`BLOCKED`）、C.3 真实模型后台槽 `skip` reason 文本（`PARTIAL`）、静态 `libuiohook` LGPL 合规（`OPEN`，阻断发版）。
+
+## 19. 2026-12-30 选项 2 闭环：LGPL Route A 合规打包与 C.3 真实模型后台槽复验
+
+> 本节仅记录 Owner 2026-12-30 裁定后的选项 2 执行结果（1. LGPL **路线 A**；2. 立即启动隔离 **C.3** 真实模型后台槽验证；3. **C.5** 继续维持 `BLOCKED`），**§§0–18 历史章节逐字保留**。
+
+### 19.1 Stage A — LGPL Route A 合规实现、重打包与无头门禁
+
+- **方案与根因说明**：维持 `uiohook-napi@1.5.5` 静态链接修改版 `libuiohook`（`LGPL-3.0-or-later`，含 `2026-12-29` 修改），随包交付完整归属/修改/重链接说明、LGPL-3.0 与 GPL-3.0 全文、匹配补丁与 `binding.gyp`。打包验证中发现 `electron-builder` 的 `app-builder-lib/out/util/NodeModuleCopyHelper.js:20` 在应用用户 `build.files` 过滤前无条件剔除 `node_modules/**` 内的 `binding.gyp`，因此将与 `node_modules/uiohook-napi/binding.gyp` 逐字节一致的副本置于 `dsh-plugin-huaanwork/licenses/uiohook-napi-binding.gyp` 随包交付，并由 `verify-licenses.mjs` Pass 4 `hostFileMirrors` 强制校验字节一致。
+- **实现文件**：
+  - 新增 `dsh-plugin-huaanwork/licenses/{LGPL-3.0.txt,GPL-3.0.txt,libuiohook-NOTICE.md,uiohook-napi@1.5.5.patch,uiohook-napi-binding.gyp}`（其中 LGPL-3.0/GPL-3.0 全文取自本机 Homebrew 安装包 `/opt/homebrew/Cellar/ffmpeg/9.0.2_1/COPYING.LGPLv3` 与 `/opt/homebrew/Cellar/coreutils/9.11/COPYING` 的原版 FSF 文本，零尾随空格；`libuiohook-NOTICE.md` 使用 4 空格缩进命令块，不含独立 ` ``` ` 围栏行）。
+  - 更新 `dsh-plugin-huaanwork/scripts/verify-licenses.mjs`（新增 `STATIC_NATIVE_LIBRARIES`、Pass 4 合规文件/文本断言/围栏校验/补丁与 `binding.gyp` 镜像字节校验、`'static-native'` 类别与附录 freshness 检查）及 `scripts/verify-licenses.spec.mjs`。
+  - 通过 `verify:notices` 重新生成 `dsh-plugin-huaanwork/THIRD_PARTY_NOTICES.md`（未手改）。
+  - 更新 `dsh-plugin-huaanwork/package.json`（`files` 与 `build.files` 纳入 `THIRD_PARTY_NOTICES.md` 与 `licenses/**`）、`scripts/verify-packaged-runtime.ts`（`REQUIRED_PACKAGED_RUNTIME_ENTRIES` 强制校验 6 个合规条目）、`tests/package.spec.ts`、`tests/verify-packaged-runtime.spec.ts`。
+- **打包与物理检查（`asar:false`，回执 `/tmp/sd-lgpl-pkg-2026-12-30.json`）**：
+  - `verify:notices`、`check:whitespace`、`check:layout`、`workspace dsh-plugin-huaanwork package:dir`（exit 0，42 s）均通过。
+  - `HuaAnWork.app` 物理核验：`totalFiles: 30,891`、`totalBytes: 1,227,063,192`；主可执行 `Mach-O 64-bit executable arm64`；`prebuilds/darwin-arm64/uiohook-napi.node`（`83,616` B，`mode 755`，SHA-256 `6912c34416bcf4eee3d691c1922f6cdaea6835191774092afb89067cb97a6604`）与 `darwin-x64`（`58,256` B，`mode 755`，SHA-256 `551e34a300b2dd31ed6928bde8bff894a9ad3ed7909388018b41fc33c170e1fb`）四项 `staleMarkers` 全为 `0`；`buildDirExists: false`、`buildReleaseDirExists: false`；`thirdPartyNoticesInApp: 1`；`lgplFullTextMatches` 包含 `Contents/Resources/app/licenses/LGPL-3.0.txt`（`7,651` B）及两份 `LibreOffice-third-party.html`（`324,873` B）；`bindingGypFilesInApp` 包含 `Contents/Resources/app/licenses/uiohook-napi-binding.gyp`；`Info.plist` `plutil -lint OK`。
+
+| 包内路径（`Contents/Resources/app/`） | 对照源 | 字节 | 字节一致 | SHA-256 |
+| --- | --- | --- | --- | --- |
+| `THIRD_PARTY_NOTICES.md` | `dsh-plugin-huaanwork/THIRD_PARTY_NOTICES.md` | `55,217` | `true` | `89be53f762a50f001b3d3df857cb61f9ba806908c71b7d7bfab9e48bbbf2d95d` |
+| `licenses/libuiohook-NOTICE.md` | `dsh-plugin-huaanwork/licenses/libuiohook-NOTICE.md` | `3,960` | `true` | `ebb85c788e4e90ebae336025b75ea046fdb19efbccb4829997b44354a8d0aca1` |
+| `licenses/LGPL-3.0.txt` | `dsh-plugin-huaanwork/licenses/LGPL-3.0.txt` | `7,651` | `true` | `da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768` |
+| `licenses/GPL-3.0.txt` | `dsh-plugin-huaanwork/licenses/GPL-3.0.txt` | `35,149` | `true` | `3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986` |
+| `licenses/uiohook-napi@1.5.5.patch` | `patches/uiohook-napi@1.5.5.patch` | `6,393` | `true` | `c9412505c52eee0cace0b368c9b67e1cefda51ac93dbe06c56bb8e0261078a74` |
+| `licenses/uiohook-napi-binding.gyp` | `dsh-plugin-huaanwork/node_modules/uiohook-napi/binding.gyp` | `2,388` | `true` | `760dedc66f0f0ce9ee18ea569cf8f5a6a562496117de1fc78e02eeadc47aeef6` |
+
+- **串行无头门禁结果（Stage A 完成后）**：
+  - `verify:licenses`：**PASS**（6/6 测试；`707 packages checked (10 bundled); 3 use notice-required licenses (LGPL-3.0-or-later); notices verified`）
+  - `verify:closure`：**PASS**（4/4 测试；`316 first-party nodes form a closed reachable runtime graph.`）
+  - `verify:bundled`：**PASS**（11/11 测试；`160 files checked; 10 bundled packages are inlined; tar is compiled into lib`）
+  - `typecheck`：**PASS**（exit 0）
+  - `test`（全量）：**PASS**（`397 passed | 4 skipped (401)` 文件；`6818 passed | 14 skipped (6832)` 测试，0 failed，`57.31 s`）
+- **边界声明**：本节闭环为 LGPL Route A **工程与打包交付层**闭环；如发版流程要求正式公司法务/合规书面签字，仍属代码外流程门禁；`sharp-libvips` 上游包内 `LICENSE` 现状未变。
+
+### 19.2 Stage B — C.3 隔离真实模型后台槽复验（`PASS`）
+
+- **第 1 次 50 ms 轮询运行（诊断归档 `/tmp/sd-c3-evidence-run1/c3-facts.json`）**：UTC `2026-12-30T13:22:05.096Z`–`13:37:01.167Z`（14m57s），隔离主 PID `78561` / OS worker PID `78588`；5 个间隔 ≥3 min 合格单元（`[189314, 196275, 189930, 189695]` ms，`observationsSha256: cdd18186e105f89dde993b9cac2d8a0fd2e4df375ce21646e4e16365536cd5e0`），真实模型触发后台槽（`dailyRunsUsed=1`、7 天冷却 `os-activity:2e55efdf4dc74265 → 1799242611014`）；50 ms 轮询抓到 4 份快照（到 event 19 = step 2 start，`13:36:49.375Z`），但错过上游 `session-persistence-jsonl` 在 `handle.dispose() -> close() -> appendLines()` 追加最终 zstd frame 并 `fsync` 后立即 `rm(slotSessionDir)` 的 <10 ms 窗口，未抓到 `emit_candidate` 事件。清理干净（`tempDirsRemaining=[]`、`dailyUnchanged=true`、`secretScan=CLEAN`）。
+- **第 2 次 POSIX hardlink inode 捕获运行（权威回执 `/tmp/sd-c3-evidence/c3-facts.json`，零产品代码改动）**：在同 APFS 卷的 `/tmp/sd-c3-evidence/` 对 `session.v4.jsonl.zstd` 首次出现时建立硬链接 `captured-slot-inode-0.zst`，保留同一 inode 直至 `appendLines() + fsync + rm(slotSessionDir)` 完成后读回全部事件，随后 unlink 硬链接并执行密钥扫描。
+
+| 项目 | 实测值 |
+| --- | --- |
+| 运行时段（UTC） | `2026-12-30T13:40:14.501Z` – `2026-12-30T13:55:03.608Z`（14m50s） |
+| 隔离实例与自建编辑窗 | 主 PID `79494`，OS worker PID `79522`，TextEdit PID `79677`（`c3notes-da792a.txt`），CotEditor PID `79692`（`c3board-da792a.txt`）；`skillDiscoveryKeyOnDisk=false`（默认开启） |
+| 合格跨应用单元与间距 | `totalOsUnits=6`（含 warm-up），`countedMeasuredCount=5`，簇 `os-activity:63e9a7ec1a996577`，相邻间距 `[189303, 189415, 189566, 189685]` ms（`allGapsGe180s=true`），`observationsSha256: 8f01316ace8e3eb7603782869436044e1cd7429af9e8bfa4787bc9f9636fba63` |
+| 后台槽状态变迁 | `dailyRunsUsed=1`（`dailyQuotaDate: "2026-12-30"`）→ `cooldowns: {"os-activity:63e9a7ec1a996577": 1799243692145}`（精确 +7 天 = `604,800,000` ms）；`osCandidates=[]` |
+| hardlink 读回完整会话日志 | `hardlinkCount=1`，`slotDirsRemoved=true`（产品清理未受影响），post-rm 读取 **24 条事件**，完整止于 `turn/end`（`reason: { kind: "completed" }`，`1798638892148`） |
+| `skill_discovery_get_cluster` | `clusterId="os-activity:63e9a7ec1a996577"`，`sourceKind="os-activity"`，`triggerKind="single-session"`，`hitCount=6`，`sessionCount=5`，`windowDays=14`，`samplesCount=5` |
+| `skill_discovery_emit_candidate`（逐字） | `{"decision":"skip","reason":"not-mappable-to-huaanwork-skill"}`；工具返回文本：`已跳过候选：not-mappable-to-huaanwork-skill` |
+| 模型推理摘要（逐字） | 「样本是 os-activity：从一个应用（app-65d1c37c27e5，读 c3notes-da792a.txt）点击、打字、复制，然后切到 coteditor 打开 c3board-da792a.txt，再点击、打字、复制、点击。这只是纯 GUI 点击/打字序列，无输入输出结构，无明确文件路径操作可映射到 HuaAnWork 工具。按硬规则必须 skip。」 |
+| 清理、隔离与密钥扫描 | `cleanupElectron.remaining=[]`（`164 ms`），TextEdit/CotEditor/caffeinate 均已退出，`tempDirsRemaining=[]`，`dailyUnchanged=true`，`/tmp/sd-c3-evidence/secret-scan.json` `verdict="CLEAN"`（8 文件 / 0 命中），残留进程 0 |
+| **C.3 判定** | **`PASS`**（真实 OS 轨迹 → 聚类 → 后台单槽 → 真实模型 `get_cluster` → 按硬规则诚实 `skip` 并逐字给出 `not-mappable-to-huaanwork-skill` → 7 天冷却落盘 → 0 候选 → 槽目录干净销毁） |
+
+### 19.3 更新后总门禁台账（2026-12-30）
+
+| 门禁 | 当前状态 | 依据 |
+| --- | --- | --- |
+| §11.6 代码修复 + 全量无头回归 | **PASS** | `test` 397 passed / 4 skipped（6818 passed / 0 failed）、`typecheck` 0、`verify:closure` / `verify:bundled` / `verify:licenses` 全绿 |
+| `C7-2` / `C9` | **CLOSED（won't-do）** | 2026-12-30 Owner 裁定不做（`docs/tech-debt.md:50-51`） |
+| 静态 `libuiohook` LGPL 合规（Route A） | **工程与打包 CLOSED** | §19.1 6 文件字节一致入包 + `verify:licenses` Pass 4 + `verify-packaged-runtime.ts` fail-closed（正式法务书面签字属流程项） |
+| C.3 真实模型后台槽（含逐字 `skip` reason） | **PASS** | §19.2 第 2 次 hardlink 实测捕获（`not-mappable-to-huaanwork-skill`） |
+| C.5 真实密码管理器负对照 | **BLOCKED** | 2026-12-30 Owner 裁定继续维持 `BLOCKED`（不触碰真实保险库） |
+| Windows 实机 OS observer 与安装包验收 | **BLOCKED** | 无 Windows 主机 |
+| macOS 签名+公证干净系统 TCC 验收（含 `NSInputMonitoringUsageDescription` 裁决） | **BLOCKED** | 无签名证书与干净测试机 |
