@@ -150,8 +150,11 @@ async function flushLoop(turns = 2): Promise<void> {
   }
 }
 
-async function waitFor(cond: () => boolean, message = 'condition', maxTurns = 2000): Promise<void> {
-  for (let i = 0; i < maxTurns; i += 1) {
+async function waitFor(cond: () => boolean, message = 'condition', timeoutMs = 5_000): Promise<void> {
+  // 轮数不是墙钟:同样 2000 轮在 Linux/CI 慢盘上覆盖的真实时间远小于 macOS,
+  // 会让本已会结算的 run 被误判超时。按真实截止时间收敛,跨机器一致。
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
     if (scriptErrors.length > 0) throw scriptErrors[0]
     if (cond()) return
     await new Promise<void>((resolve) => {
