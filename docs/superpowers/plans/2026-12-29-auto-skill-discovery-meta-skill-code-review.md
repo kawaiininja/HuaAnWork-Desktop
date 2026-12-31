@@ -6,8 +6,11 @@
 - **评审 `HEAD`**：`8dc14524fd6a2911619c378d8bc358df2c215b3f`（产品与测试代码 `HEAD`：`709dea629f`）
 - **变更规模**：110 个文件（`+34,504 / -309`）；`deepseek-harness/` 子模块零修改
 - **合并结论**：**No — 需修复关键缺陷后再合并（With fixes required）**
-- **当前结论（§13.5，2026-12-31，kimi-k3.1 独立评审，HEAD `aecd33d8bf`）**：**No — Request changes**；三模型对抗终审为 0 Critical / 1 Important / 4 Minor / 1 Nit，`K3-I1`（macOS 授权后无自动复查与启动触发点）是唯一合并阻断项；本轮未复跑测试，§12.7 的代码侧 Yes 由本节最新结论取代
-- **历史结论（§12.7，2026-12-30，qwen4 独立复核 Gemini4 修复波，已提交 HEAD `aecd33d8bf`）**：**Yes（代码侧就绪）** — 0 Critical / 0 合并前 Important（§11 两项 `R11-I1`/`R11-I2` 经真实模块前后对照实证闭合）；`R11-M1`–`M6` 已处理、`R11-M7` 撤回误报；全量根门禁 exit 0（6818/0 failed）+ 控制器独立重跑 `package:dir` 物理核验全 PASS；Gemini4 对 §11 的 M7/X1/X3 反纠正与 I1 处方纠正经独立实证采纳。LGPL Route A 工程与打包闭环、C.3 真实模型 skip reason 闭合（端点披露缺口已注明）。**Owner 已于 2026-12-30 向 qwen4 确认 C7-2/C9 won't-do、C.5 维持 BLOCKED、LGPL Route A 裁定与授权一致**，合并前置裁定条件已解除；§11.6 的「待提交复核」由本轮取代，§1–§11 为历史记录，Windows/签名 TCC/法务签字等发版门禁仍开放
+- **当前结论（§16.8，2026-12-31，Qoder 控制器独立复核 gemini4 小修波，HEAD `d5c61ac3d8` + 6 文件未提交）**：**Yes（代码侧仍达可合并质量基准）—— gemini4 这轮小修全部接受**；**0 Critical / 0 Important / 1 Minor（债务表「只剩窄窗口」措辞过窄，已就地修正）/ 2 Nit（`R16-N1`/`R16-N2`）**。四发变异实证：`R14-M2`（App 渲染跳）与 `R14-M3`（dispose 用例）删触发点**精确打红**＝真闭合；夹带的 flush/reconcile 并发化经单独审认定**锁独立、文件集不重叠、安全且非空洞**（退回串行即打红）；`R14-M4` 修法构造正确但无测试钉住。gemini4 对 §14 的**三处纠正成立并采纳**（自动化路由因 `isExcludedSession` 生产不可达故撤回、`R14-M5` 降 Nit、其影响由「白烧配额」收窄为「烧步数」）；反向校准 gemini4 §15 两处：「预算倒挂定性失准」**瞄错常量**（`sessions.ts:1368` 路由预算与 `collector.ts:56` flush 自身预算是两个不同的 1000 ms），`isExcludedSession` 行号应为 `:289`。根门禁 **exit 0**（桌面 6831 / 14 skipped / 0 failed，401 文件；5 套件 7578 / 0 failed；licenses 707 包已验），他方未提交改动经 patch 快照 `diff -q` **逐字节保全**。**剩一项 Owner 裁定：是否授权提交并进入合并流程**
+- **历史结论（§15，2026-12-31，gemini4 `/receiving-code-review` 校准 + 极小收口修补，基于 HEAD `d5c61ac3d8` 工作树）**：**Yes（代码与文档收口均已就绪，可提交后合并）** — **0 Critical / 0 Important / 0 待修 Minor / 6 延期 Nit**。经 `/receiving-code-review` 独立复核校准后，`R14-M1` 的前两条子指控被驳回/校正（4 个自动化路由会话被 `AUTO_SESSION_PREFIX` 无条件排除采集；200 ms 退场排空预算相对 1000 ms 交互式路由预算属刻意收紧而非倒挂），`R14-M5` 降级为 Nit（`SKILL_NAME_RE` 仅允许 ASCII kebab-case，且重名校验不调 `concludeTurn()`）。已落实用户批准的极小修补（`collector.ts` 并发清理 + `R14-M4`、`host-runtime-bridge.ts` `R14-N1`、`R14-M2`/`R14-M3` 及并发清理回归测试）与 `docs/tech-debt.md` 收口（含 TCC 门禁「授权后自动启动」措辞与校准残余登记）。定向 4 套件 **239/239 passed**、两次变异反证均打红并已干净还原、全量 `NO_COLOR=1 corepack yarn check` **exit 0**（桌面 **6831 passed / 14 skipped / 0 failed**，401 文件；5 个 vitest 套件 **7578 passed / 0 failed**；`verify-licenses` **707 包** notices 已验）
+- **历史结论（§14.9，2026-12-31，Qoder 控制器 + 4 只读席独立复核 K3 修复波，HEAD `d5c61ac3d8`）**：**Yes（代码侧达到可合并质量基准）— 建议合并前补一个 docs-only 收口提交**；**0 Critical / 0 Important / 5 Minor / 5 Nit**，全部非阻断。§13 的唯一合并硬阻断 `K3-I1` 已**真实闭环**（真实触发链逐跳核实 + 变异打红对应用例），`K3-I3`/`M1`/`M2`/`M3` 亦真闭合，**`K3-I2` 原判 PARTIAL**（其中 4 个自动化路由与预算倒挂子项已由 §15 校准修正）。控制器实跑全量根门禁 **exit 0**（桌面 6829 passed / 14 skipped / 0 failed，401 文件）；其结论已由 §15 的校准与收口修补承接
+- **历史结论（§13.5，2026-12-31，kimi-k3.1 独立评审，HEAD `aecd33d8bf`）**：**No — Request changes**；三模型对抗终审为 0 Critical / 1 Important / 4 Minor / 1 Nit，`K3-I1`（macOS 授权后无自动复查与启动触发点）是唯一合并阻断项；该轮未复跑测试，其结论已由 §14 在修复波 `d5c61ac3d8` 上取代
+- **更早历史结论（§12.7，2026-12-30，qwen4 独立复核 Gemini4 修复波，已提交 HEAD `aecd33d8bf`）**：**Yes（代码侧就绪）** — 0 Critical / 0 合并前 Important（§11 两项 `R11-I1`/`R11-I2` 经真实模块前后对照实证闭合）；`R11-M1`–`M6` 已处理、`R11-M7` 撤回误报；全量根门禁 exit 0（6818/0 failed）+ 控制器独立重跑 `package:dir` 物理核验全 PASS；Gemini4 对 §11 的 M7/X1/X3 反纠正与 I1 处方纠正经独立实证采纳。LGPL Route A 工程与打包闭环、C.3 真实模型 skip reason 闭合（端点披露缺口已注明）。**Owner 已于 2026-12-30 向 qwen4 确认 C7-2/C9 won't-do、C.5 维持 BLOCKED、LGPL Route A 裁定与授权一致**，合并前置裁定条件已解除；§11.6 的「待提交复核」由本轮取代，§1–§11 为历史记录，Windows/签名 TCC/法务签字等发版门禁仍开放
 - **对照基准**：
   - 设计规格：[2026-12-27-auto-skill-discovery-meta-skill-design.md](../specs/2026-12-27-auto-skill-discovery-meta-skill-design.md)
   - 实施计划：[2026-12-27-auto-skill-discovery-meta-skill.md](./2026-12-27-auto-skill-discovery-meta-skill.md)
@@ -1095,3 +1098,223 @@ Owner 裁定：`1、路线 A`；`2. 立即启动 C.3`；`3. C.5 继续维持 BLO
 **Ready to merge? No — Request changes（当前未达到可合并质量基准）**
 
 唯一合并硬条件是闭环 **K3-I1**，优先实现应用重新激活后的权限复查与自动启动并补有效回归测试；若 Owner 选择明确的 won't-do 路径，则须按 §13.2 的完整替代条件落档，而非仅修改文案。K3-I2/I3/M1/M2 可排期，但建议登记并各补能复现失败路径的回归测试；K3-M3 可选。发版门禁不因本节评审或后续合入 `master` 自动解除。
+
+---
+
+## 十四、K3 修复波独立复核与校准（2026-12-31，HEAD `d5c61ac3d8`，Qoder 控制器 + 4 只读席）
+
+**评审方**：Qoder 控制器（基线复算、全量门禁、变异反证、逐项校准）+ 4 个按文件面拆分的只读评审席（A.OS 权限重激活 / B.会话级联 / C.配额与预算 / D.UI 与路由）。席位禁跑测试、typecheck、构建与真机探针；**全部测试与变异均由控制器实跑**，席位结论经控制器自证后才采纳。
+
+**评审对象**：`d5c61ac3d8`（`fix(skill-discovery): close K3 review findings`，17 文件 `+1077 / −43`）——即 §13 六项发现的修复波。该波**此前从未被独立复核**，且 §13 自身声明全程未复跑任何测试（§13.1 / §13.4）。§1–§13 保留为历史记录，本节不沿用 §13.5 的 No 自证。
+
+### 14.1 独立核验回执（控制器实跑）
+
+| 核验项 | 结果 | 备注 |
+| --- | --- | --- |
+| 基线复算 | **PASS** | merge-base `0ba062054cee`；HEAD `d5c61ac3d811`；**125 文件 `+41,396 / −351`**。与 §13 在 `aecd33d8bf` 的 `+40,362` 相差恰为 K3 波 `1077 − 43 = 1034`，两轮规模自洽 |
+| 相对 `master` | **1 behind / 59 ahead** | behind 的 `4a67fa7272` 是 master 上 docs-only 的评审稿提交（双基线，不 revert） |
+| `git merge-tree --write-tree master HEAD` | **PASS exit 0** | 无冲突；结果树 `2e6734cdb1` 保留本评审稿 |
+| `git diff --check 0ba062054c..HEAD` | **PASS exit 0** | 无空白/冲突标记问题 |
+| 子模块边界（`deepseek-harness/`） | **PASS** | 整支与 K3 波均零修改 |
+| `NO_COLOR=1 corepack yarn check` | **exit 0** | 桌面 **6829 passed / 14 skipped / 0 failed**（397 passed、4 skipped，共 401 文件）；5 个 vitest 套件合计 **7576 passed / 0 failed**；`verify-licenses` **707 包**（10 bundled、3 个 LGPL-3.0-or-later）notices 已验 |
+| 定向 6 个 K3 相关套件 | **exit 0** | **330 passed**（UI 52 / collector 67 / routes 59 / runner 59 / store 34 / os-observer 59） |
+| 新增用例数 | **11 个用例 + 1 个 describe** | 按 runner 增量核算：6818（§12 记录）+ 11 = 6829。**不数 describe** |
+| 工作树保护 | **PASS** | 三次变异均 `cp` 备份 + 还原后 `git diff` 空证；终态 `git status --short` 为空、HEAD 未变 |
+| 真机与签名行为 | **本轮未验证** | Windows、macOS 签名公证干净系统 TCC、真实密码管理器继续按发版门禁跟踪 |
+
+门禁日志内的 `failed` / `FAIL` 字样经逐条核对均为**用例名或负例日志**，非真实失败；判决取汇总行集合与日志内真实退出码，不取复合命令末命令退出码。
+
+### 14.2 §13 六项闭合校准总表
+
+| 编号 | §13 级别 | 本轮闭合判决 | 决定性证据 |
+| --- | --- | --- | --- |
+| **K3-I1** | Important（唯一合并阻断） | **GENUINE** | 真实触发链逐跳核实（见下）+ 变异打红对应用例（14.3 第 1 发）。属 §13.2 **路径 1**，非文案闭合 |
+| **K3-I2** | Minor | **PARTIAL** | 路由屏障仅覆盖 3 处；4 个自动化路由仍 fire-and-forget；dispose 预算倒挂；墓碑未持久化（R14-M1） |
+| **K3-I3** | Minor | **GENUINE** | `collector.ts:799-801` 三个内容数组按 `sourceSessionId` 逐字段过滤，`:808-811` 重算 `hasChildSessions`；`endpointTier` 保守不降级；无过删 |
+| **K3-M1** | Minor | **GENUINE** | `runner.ts:454` 用 `Buffer.byteLength(...,'utf8')` 真字节；`:457-458` 先判**完整围栏文本**；`:460` 名表预留 `min(名表JSON, 4096)`；`:462-467` 裁剪条件 `length > 1` **保证 ≥1 样本**；`:468` 单样本+空名表仍超限返回 `undefined` 抛有界错误；`:470-479` 名表前缀单调二分，收敛无 off-by-one |
+| **K3-M2** | Minor | **GENUINE** | `runner.ts:303-309` 扣减成功后 `canStillStart()` 复核 → `refundDailyQuota(quotaStamp)`；**守卫到 `followup` 之间零 await**（不会退掉已发起推理的额度）；全仓仅 1 个退款调用点（无双退）；退款复用同一 stamp 且真落盘。残留：无预留 id，同日 `used > 1` 时重复调用会多退（当前生产不可达） |
+| **K3-M3** | Nit | **GENUINE** | `host.ts:123` 24 h 常量、`:265-269` `setInterval` + `unref?.()` + 单飞守卫、`:494-496` dispose **同步** `clearInterval` 并置 `disposed`；`store` 用调用时 `now()`，跨日正确 |
+
+**K3-I1 端到端链（控制器逐跳核实）**：`host.start()` → `syncOsObserverState`（`electron-runtime.ts:1101-1110`）的 `finally` → `syncOsPermissionRecheckArming`（`:486-492`，仅 `darwin` + `permission-required` + `!quitting`）→ `armOsPermissionRecheck`（`:468-473`，挂 `did-become-active` / `browser-window-focus`）→ 250 ms 去抖（`:279`、`:494-510`，`timer.unref?.()`，回调内再查 `quitting`）→ `supervisor.recheckPermissions()`（`supervisor.ts:540-555`，守卫 `!desiredEnabled || state !== 'permission-required' || current` 直接 no-op，经串行队列，**被动探测不弹窗**）→ `startWorker()` → `await ready` → `notifyStatusChanged()` → runtime `onStatusChanged` → disarm + `subscribeOsStatus`（`:1083`）→ bridge（`host-runtime-bridge.ts:476-490` / `:265-284`，与 osActivity 兄弟同构、同信任域、`detachHostResources` 统一释放）→ `skill-discovery/host.ts:329-343` `emitChanged` → `App.tsx:2857-2862` → `Settings.tsx:659-664` 权限分区重拉（`host.ts:352-362` 实时读 supervisor，非缓存）。`prepareToQuit`（`:1594-1596`）与 shell disposer（`:617`）均 disarm 并清定时器。
+
+**文案未改**：`logic/osObserverStatus.ts:25` 仍为「系统级操作监测待授权：当前仅运行应用内监测，授权后自动开启」。该承诺现在有真实触发点支撑，因此**不构成虚假文案**；但其在干净系统上的实际兑现仍须由 macOS 签名+公证 TCC 门禁验证（见 14.6）。
+
+### 14.3 变异反证（控制器实跑，三发）
+
+| # | 变异 | 实测结果 | 结论 |
+| --- | --- | --- | --- |
+| 1 | 空化 `armOsPermissionRecheck`（在 `electron-runtime.ts:469` 插入 `if (true) return`） | **exit 1，1 failed / 58 passed**；失败用例正是 `K3-I1 darwin reactivation debounces permission recheck…`（`os-observer.spec.ts:3204`），`AssertionError: expected undefined to be 1` | K3-I1 **主进程触发点非空洞**，删触发点必红 |
+| 2 | 删除 `App.tsx:2861` 的 `setSkillDiscoverySignal((prev) => prev + 1)` | **exit 0，全量 397 文件 / 6829 passed 全绿** | K3-I1 **渲染器这一跳无任何测试覆盖**（R14-M2） |
+| 3 | 删除 `host.ts:518` 的 `await collector.drainPendingRemovals(200)` | **exit 0，routes + collector 两套件 126 passed 全绿** | 标题声称「有界等待…磁盘零残余」的 dispose 用例**空洞**（R14-M3） |
+
+**可复跑**：worktree 内 `NO_COLOR=1 corepack yarn workspace dsh-plugin-huaanwork test <spec>`；变异前 `cp` 备份，还原后以 `git diff` 空证确认。原始日志位于 `/tmp/asd-review-2026-12-31/`（`root-check.log` / `targeted-k3.log` / `mut-i1-arm.log` / `mut-app-signal.log` / `mut-drain.log`，**易失、未入库**；退出码另存同名 `.exit`）。
+
+### 14.4 本轮新增 Minor（5 项，均非合并阻断）
+
+- **R14-M1｜K3-I2 闭合声称过宽，实为 PARTIAL**。路由屏障只覆盖 `sessions.ts:1140`、`routes.ts:1515`、`:1827` 三处；`routes.ts:1659`（`automation.remove`）、`:1693`（`automation.deleteRun`）、`:1765`（`automation.pruneSessions`）、`:1496`（`project.remove` 的自动化腿，其会话不在 `cascadedSessionIds` 内）仍 fire-and-forget——它们经 `releaseAndDiscardSession`（`routes.ts:244-247`）→ `releaseSessionRuntime`（`sessions.ts:1010`）→ `postSessionDiscoveryCleanup`（`:1075`）投递了清理却从不等待。另有**预算倒挂**：`host.ts:518` 的 drain 给 **200 ms**，而清理自身 flush 预算为 **1000 ms**（`collector.ts:56` `REMOVAL_FLUSH_TIMEOUT_MS`，用于 `:761`），drain 可先超时，随后 `host.ts:528` 的 100 ms flush 只兜索引、兜不住 `reconcileSessionRemoval`；删除墓碑仍只在内存（`collector.ts:242`、`index-store.ts:416`），崩溃/强杀窗口未关闭。等待本身有界（`sessions.ts:1368` = 1000 ms、`unref`、`allSettled` + `race`、不抛错不回滚），**不会挂死 UI**。K3-I2 原本即 Minor，故不阻断；但 `d5c61ac3d8` 提交信息「wait for discovery cleanup」的口径需收窄为「session/task/project 主腿」。
+- **R14-M2｜K3-I1 渲染器跳无测试覆盖**。见 14.3 第 2 发：删掉 `App.tsx:2861`（及 `:6233` 的 prop 传递）后全量仍绿。主进程与 Host 两跳分别由 `os-observer.spec.ts:3204`、`skill-discovery-routes.spec.ts:2515` 真实钉住，唯独渲染器环节未成立 §13「删除触发点必须变红」。产品接线本身正确，属**测试缺口**而非产品缺陷。
+- **R14-M3｜dispose 用例空洞**。`skill-discovery-routes.spec.ts:2548` 标题为「K3-I2 host.dispose() 有界等待在途 onSessionRemoved 完成后再退场，磁盘零残余候选」，实际只 `await Promise.resolve()` 推进一个微任务就断言 `disposedDone === false`，且末尾同时 `await removePromise`，磁盘断言由 reconcile 自身兑现而非 drain。见 14.3 第 3 发实证。
+- **R14-M4｜`collector.ts:840` 派生 promise 无人接**。`void task.finally(() => pendingRemovals.delete(task))` 的派生 promise 未附 handler，`task` 一旦 reject 即 unhandledRejection（本仓 `installFailLoud` 会退进程）。**可达性极低**：`runSessionRemoved`（`:772`）内各 await 均已 try/catch，仅未包裹的同步段（`rememberRemovedSession`、Map/filter 操作）意外抛错才触发。一行 `.catch` 或 `task.then(cleanup, cleanup)` 即可消掉。
+- **R14-M5｜名表静默截断无标记**。`runner.ts:480` 以 `sortedNames.slice(0, lo)` 截断且不告知模型，而校验侧 `:506` 重新取**全量** `taken`、`:507` 据此校验重名 → 模型可能提出一个被截掉的重名而被拒，白烧一次配额与步数。**触发门槛为数百个技能**：控制器独立复算，ASCII 64 字符名的名表 JSON = `67n + 1` 字节，`RESERVED_SKILL_NAMES_BUDGET_BYTES = 4096` 在 `n = 62` 触顶（`n=61` 为 4088 B）；保留名数随样本基字节浮动，base = 1000 / 1510 / 3000 / 5000 B 时分别为 **351 / 344 / 322 / 292** 名；中文 64 字符名 `n = 130` 已达 24,791 B 越界，约 **120 名**量级。远超正常使用量，故非阻断。建议加 `truncated` 标记。
+
+### 14.5 本轮新增 Nit（5 项）
+
+- **R14-N1**：`host-runtime-bridge.ts:450` 注释「五个 handler 全部无条件注册」已失实，该块实为 **7** 个（`:452 / :467 / :476 / :491 / :500 / :505 / :517`）。
+- **R14-N2**：`getCurrentClusterPrompt` 因单样本超预算返回 `undefined` 时，`huaanwork-guardrails/skill-discovery-tools.ts:212` 抛「当前没有待归纳的模式簇」，与真因不符；该轮已扣配额并记退避，可空转。生产可达性低。
+- **R14-N3**：`runner.ts:307` 退款失败 `.catch(() => undefined)` 静默吞、无日志（白扣一次无诊断）；`electron-runtime.ts:507` 权限复查异常同样静默。两处均为防御性兜底，建议补诊断。
+- **R14-N4**：权限页开启时每个 `skill-suggestion/changed` 触发两次 `skillSuggestion.list`（App + Settings），有界重复，无渲染环。
+- **R14-N5**：`os-observer.spec.ts:2972-2975` 的 bare-stub 双 dispose 增补仅断言 `toBeTypeOf('function')` 并调用两次，`not.toHaveBeenCalled()` 断的是 activity 监听而非 status 监听——删掉 `subscribeOsStatus` 的 `active` 幂等守卫仍绿。
+
+### 14.6 文档与登记缺口（建议合并前顺手关闭，成本极低）
+
+- `d5c61ac3d8` **零文档改动**：无验收证据段（`acceptance.md` 仍止于 §19）、无技术债登记、无评审稿收口段。本节即补上评审稿侧的收口。
+- §13.4 明确要求把「授权后启动」场景并入 macOS 签名+公证干净系统 TCC 发版门禁，`docs/tech-debt.md:47` 至今未含该措辞。
+- R14-M1 的 PARTIAL 口径、R14-M2 / R14-M3 两处测试缺口、R14-M5 截断标记，均应在债务表具名登记（含理由分类，不可软化成「待优化」）。
+
+### 14.7 席位错误与控制器自纠（校准诚实性）
+
+- **席 C 事实错误**：声称「两工作区 `node_modules` 皆空、vitest 4.1.8 未安装」——控制器实跑 vitest **4.1.8** 成功，该声称不成立；其因此未能核实的 `vi.waitFor` 行为由控制器实跑覆盖（对应用例通过）。
+- **席 C 路径行号混写**：`skill-discovery-tools.ts:507` 不存在——真实路径为 `src/huaanwork-guardrails/skill-discovery-tools.ts`（**283 行**），`:507` 实属 **`runner.ts:507`**。实质指控（校验侧用全量名集）经控制器核实**成立**。
+- **席 C 字节数复算不符**：其「345 名 = 24,574 B」「名表 JSON 33,534 B」与控制器独立复算不一致，已以 14.4 R14-M5 的自算区间取代；量级结论（数百个技能）一致。
+- **控制器自纠**：本轮中途曾口径「新增 12 个用例」，实为 **11 个用例 + 1 个 describe**，已就地更正（见 14.1）。
+- **席 A / 席 D 引用的生产行号逐一精确命中**，其 K3-I1 GENUINE 结论、席 D 的渲染器缺口与自动化路由缺口指控，均经控制器独立自证（含两次全量变异）后采纳。席 B 的 PARTIAL、预算倒挂、dispose 空洞三项指控同样经实跑证实。
+
+### 14.8 仍开放（不因本节闭合）
+
+- **发版门禁**：Windows 实机全部项（OS observer / UIPI / 安装包）；macOS 签名+公证干净系统 TCC（**应含 K3-I1 授权后启动场景**）；C.5 真实密码管理器负对照；LGPL 正式法务书面签字。
+- **Owner 已 won't-do**：C7-2（冻结外联正则清单扩围）、C9（代际令牌有界退出，5 s 硬兜底存在）。本轮未重提。
+- **已登记延期**：校准修复波 11 项 + mask-secrets 兜底刻意排除 `-` 残余，见 `docs/tech-debt.md:45-62`。
+- **UNIT-ONLY**：本地化敏感应用拦截、空/超长标题 fail-closed，不得称真机通过。
+- **只读无法证实**：macOS 授予「辅助功能」后系统常要求退出重开，`did-become-active` 能否在干净系统上真正兑现「授权后自动开启」，须由签名 TCC 门禁验证；失败路径会落入 degraded 重试。
+
+### 14.9 本轮合并判决
+
+**Ready to merge? Yes（代码侧达到可合并质量基准）— 建议合并前补一个 docs-only 收口提交**
+
+**0 Critical / 0 Important / 5 Minor / 5 Nit**，全部非阻断。§13 的唯一合并硬条件 **K3-I1 已真实闭环**（真实触发链 + 变异打红），K3-I3 / M1 / M2 / M3 亦为真闭合；**K3-I2 为 PARTIAL**，其闭合声称需收窄。全量根门禁 exit 0（6829 / 0 failed）、合并干跑无冲突、子模块零修改。
+
+**待 Owner 裁定三项**：
+
+1. 是否认可「代码侧可合并」，并授权补一个 docs-only 收口提交（本节 §14 + 债务表登记 R14-M1/M2/M3/M5 + `tech-debt.md:47` 的 TCC 门禁措辞）？
+2. **R14-M1**（4 个自动化路由屏障 + 200 ms / 1000 ms 预算倒挂 + 持久墓碑）本轮补修，还是登记延期？
+3. **R14-M2 / R14-M3** 两处测试缺口本轮补钉，还是登记延期？
+
+发版门禁不因本节评审或后续合入 `master` 自动解除。
+
+---
+
+## 十五、§14 独立校准与极小收口修复（2026-12-31，基于 HEAD `d5c61ac3d8` 工作树）
+
+**执行范围**：按 `/receiving-code-review` 逐项复核 §14（对照 worktree `.claude/worktrees/feat+auto-skill-discovery` 的全部 17 个变更文件与上下游调用链），并按用户批准执行极小收口修补 + 文档收口。**本轮未自动提交**，`$WT`（6 文件 `+77 / -20`）与 `$MAIN`（仅本评审稿）均保持待用户审阅状态。
+
+### 15.1 对 §14 评审结论的校准修正
+
+- **维持 §14.9 总体判决（`Yes — 0 Critical / 0 Important`）**，同时 `K3-I1` / `K3-I3` / `K3-M1` / `K3-M2` / `K3-M3` 的 `GENUINE` 判决与 `R14-M2` / `R14-M3` / `R14-M4` / `R14-N1`–`R14-N5` 事实均经代码核实成立。
+- **`R14-M1`（`K3-I2 PARTIAL`）三项子指控校准**：
+  1. **4 个自动化路由未等待清理（`routes.ts:1496,1659,1693,1765`）—— 生产无实际影响**：所有自动化运行会话均由 `automation-session-ids.ts:7` 铸造 `huaanwork-auto-` 前缀（且 `stores.ts:265-335` 禁止重绑已占 `sessionId`），而 `collector.ts:304-316` 的 `isExcludedSession()` 对 `AUTO_SESSION_PREFIX` / `LEGACY_CHAT_AUTO_SESSION_PREFIX` 整条父子链无条件排除采集，因此四条路由在生产中恒为 0-unit / 0-suggestion no-op。
+  2. **200 ms vs 1000 ms 「预算倒挂」—— 定性失准**：`1,000 ms` 是交互式删会话路由的单次预算（`sessions.ts:1368`、`collector.ts:56`），`drainPendingRemovals(200)` 位于应用退出 `1 s` 总预算内（`host.ts:518`），刻意收紧并非倒挂；实际可改进点仅是 `runSessionRemoved` 原先串行执行 `flushIndexBestEffort()` 与 `reconcileSessionRemoval()`（本轮已改为并发）。
+  3. **内存墓碑 —— 属实但按 YAGNI 延期**：仅剩 `unlink` 到清理完成毫秒级的强杀/断电窗口，持久化墓碑需新造文件/锁/损坏恢复面，已登记至 `docs/tech-debt.md`。
+- **`R14-M5`（`existingSkillNames` 静默截断）—— 降级为 Nit**：`skills-host.ts:228-234` 的 `SKILL_NAME_RE` 仅允许小写 ASCII kebab-case，§14 的「中文 64 字符 ~120 名触发」不可达；真实满长 64 字符 ASCII 需 292–351 个（常见 ~20 字符名需 ~800–1,000 个）；且 `skill-discovery-tools.ts:264-267` 返回重名错误时不调用 `concludeTurn()`，模型可在 4 步硬限内直接换名重试，不会直接白烧当日配额。
+- **补充 1 项低风险 Nit**：`App.tsx:2580-2581` 在 `sidecar/status` `ready` 重连对账时调用 `refreshSkillSuggestions()`，但未递增 `skillDiscoverySignal`（重连瞬间停留在「设置 → 权限」页时 OS 状态不自动刷新，已并入 `docs/tech-debt.md`）。
+
+### 15.2 已落实的极小修补（worktree `.claude/worktrees/feat+auto-skill-discovery`，6 文件 `+77 / -20`）
+
+| 文件 | 变更内容 |
+| --- | --- |
+| `dsh-plugin-huaanwork/src/huaanwork-host/skill-discovery/collector.ts` | `runSessionRemoved` 将 `flushIndexBestEffort()` 与 `suggestionStore.reconcileSessionRemoval()` 改为 `Promise.all` 并发执行（保留同步 `removeSession` 与 `drainPendingRemovals(200)` 不变）；**`R14-M4`** 将 `void task.finally(...)` 改为 `void task.then(cleanup, cleanup)` 消除派生 promise 无 rejection handler |
+| `dsh-plugin-huaanwork/src/host-runtime-bridge.ts` | **`R14-N1`**：line 450 注释由「五个 handler」更正为「七个 handler」 |
+| `dsh-plugin-huaanwork/tests/client-huaanwork/skill-discovery-ui.spec.tsx` | **`R14-M2`**：新增 `<App />` → 点击「仅局域网」打开权限页 → 触发 WS `skill-suggestion/changed` → 断言 `permission-required` 实时刷新为 `active` 且「前往系统设置授权」消失 |
+| `dsh-plugin-huaanwork/tests/huaanwork-host/skill-discovery-routes.spec.ts` | **`R14-M3`**：重写 `K3-I2 host.dispose()` 排空用例（删除无用 fixture `h`，改为 40 ms 真实宏任务断言 `disposedDone === false`，释放后仅 `await disposePromise` 并断言磁盘零残余，`finally` 安全回收） |
+| `dsh-plugin-huaanwork/tests/huaanwork-host/skill-discovery-collector.spec.ts` | 新增并发清理回归用例：阻塞 `indexStore.flush()` 期间验证 `reconcileSessionRemoval()` 仍并发完成，`drainPendingRemovals(50)` 结算后立即返回 |
+| `docs/tech-debt.md` | line 47 macOS TCC 发版门禁补入 `K3-I1 post-grant reactivation auto-start without app restart`；末尾新增校准后 `K3-I2` / `R14-M5` / `R14-N2`–`N5` / `App.tsx:2581` 残余条目 |
+
+明确跳过项（不做）：4 个自动化路由等待屏障、放大 200 ms 退场排空预算、持久化删除墓碑、`R14-M5` 截断标记、`R14-N2`–`N5`、`App.tsx:2581`。
+
+### 15.3 独立核验与变异反证回执（本轮实跑）
+
+| 核验项 | 结果 | 备注 |
+| --- | --- | --- |
+| 定向 4 套件（UI / routes / collector / os-observer） | **PASS（239/239）** | UI 53 / routes 59 / collector 68 / os-observer 59（较 §14 新增 2 例） |
+| 变异反证 1（`R14-M2`：注释 `App.tsx:2861` `setSkillDiscoverySignal`） | **MUT1_EXIT=1（预期打红）** | 失败用例正是新增 `K3-I1 App 收到 WS skill-suggestion/changed…`（`expected 'permission-required' to be 'active'`）；已 `git checkout --` 还原并空 diff 确认 |
+| 变异反证 2（`R14-M3`：注释 `host.ts:518` `drainPendingRemovals(200)`） | **MUT2_EXIT=1（预期打红）** | 失败用例正是重写后的 `K3-I2 host.dispose()`（`expected true to be false`）；已 `git checkout --` 还原并空 diff 确认 |
+| 全量根门禁 `NO_COLOR=1 corepack yarn check` | **PASS（exit 0，3m45s）** | 桌面 **6831 passed / 14 skipped / 0 failed**（397 passed、4 skipped，共 401 文件）；5 个 vitest 套件合计 **7578 passed / 0 failed**（303 + 6831 + 244 + 88 + 112）；`verify-licenses` **707 包**（10 bundled、3 个 LGPL-3.0-or-later）notices 已验 |
+| `GIT_ATTR_SOURCE=d5c61ac3d8 git diff --check` | **PASS（exit 0）** | 无空白/冲突标记问题 |
+| 工作树边界 | **PASS** | `$WT` 仅含上述 6 个修改文件（`App.tsx` / `host.ts` / `deepseek-harness/` 均洁净）；`$MAIN` 仅含本评审稿改动（另保留原有未跟踪文档与 `.claude/`） |
+
+### 15.4 仍开放发版门禁（不变）
+
+- Windows 实机全部项（OS observer / UIPI / 首次披露 / 安装包）；
+- macOS 签名+公证干净系统 TCC 验收（已含 `K3-I1` 授权后不重启自动启动）；
+- C.5 真实密码管理器负对照（Owner 裁定维持 `BLOCKED`）；
+- 静态 `libuiohook` LGPL 正式法务书面签字（如发版流程要求）。
+
+---
+
+## 十六、gemini4 小修波独立复核（2026-12-31，HEAD `d5c61ac3d8` + 6 文件未提交，Qoder 控制器）
+
+**评审对象**：gemini4 针对 §14 的一轮小修，**未提交**，6 文件 `+77 / −20`：`docs/tech-debt.md`、`src/host-runtime-bridge.ts`、`src/huaanwork-host/skill-discovery/collector.ts`、`tests/client-huaanwork/skill-discovery-ui.spec.tsx`、`tests/huaanwork-host/skill-discovery-collector.spec.ts`、`tests/huaanwork-host/skill-discovery-routes.spec.ts`。`routes.ts` / `host.ts` / `App.tsx` / `runner.ts` / `electron-runtime.ts` / `os-observer.spec.ts` **均未触碰**。§1–§14 保留为历史记录。
+
+### 16.1 独立核验回执（控制器实跑）
+
+| 核验项 | 结果 | 备注 |
+| --- | --- | --- |
+| `NO_COLOR=1 corepack yarn check`（含 gemini4 改动） | **exit 0** | 桌面 **6831 passed / 14 skipped / 0 failed**（397 passed、4 skipped，共 401 文件）；5 个 vitest 套件合计 **7578 passed / 0 failed**；`verify-licenses` 707 包（10 bundled、3 LGPL）notices 已验 |
+| 用例增量 | **+2** | 6829（§14）+ 2 = 6831：新增 UI 用例与并发用例各 1；dispose 用例是**重写**非新增。按 runner 增量核算 |
+| `git diff --check` | **exit 0** | 无空白问题 |
+| 他方未提交改动保护 | **PASS** | 变异前 `git diff > gemini4-wave.patch` 快照；四发变异后 `diff -q` 与快照**逐字节相同**，gemini4 改动零丢失。HEAD 仍 `d5c61ac3d8`，6 文件仍未提交 |
+| 真机与签名 | **本轮未验证** | 继续按发版门禁跟踪 |
+
+### 16.2 四项声称闭合的变异实证（四发，全部命中对应用例）
+
+| 发 | 变异 | 实测 | 判决 |
+| --- | --- | --- | --- |
+| **A** | 删除 `App.tsx:2861` 的 `setSkillDiscoverySignal((prev) => prev + 1)` | **exit 1，1 failed / 52 passed**；失败用例正是 gemini4 新增的 `K3-I1 App 收到 WS skill-suggestion/changed 后经 skillDiscoverySignal 实时刷新…` | **R14-M2 真闭合**（§14 的渲染器跳缺口已钉住） |
+| **B** | 删除 `host.ts:518` 的 `await collector.drainPendingRemovals(200)` | **exit 1，1 failed / 58 passed**；失败用例正是重写后的 `K3-I2 host.dispose() 有界等待…磁盘零残余候选` | **R14-M3 真闭合**。重写把「一个微任务」换成真实 `setTimeout(40)`，且 gate 阻塞时 drain 不可能完成 → **确定性钉住**，不再靠时序碰运气 |
+| **C** | 把 `collector.ts` 的 flush/reconcile 并发化退回串行 | **exit 1，1 failed / 67 passed**；失败用例正是新增的 `R14 concurrent removal…`，`vi.waitFor` 超时 1017 ms | 并发化**非空洞**（见 16.3） |
+| **D** | 把 `task.then(cleanup, cleanup)` 退回 `void task.finally(...)` | **exit 0，127 passed 全绿** | **R14-M4 修法构造上正确但无测试钉住**。`.then(onFulfilled, onRejected)` 附了拒绝 handler，派生 promise 不再拒绝——正确性由构造保证；unhandled-rejection 形状本就难在 vitest 内钉，记 `R16-N1`，不阻断 |
+
+`R14-N1`（`host-runtime-bridge.ts:450` 注释「五个」→「七个」）与 §14.6 的 TCC 门禁措辞（`tech-debt.md:47` 已补 `K3-I1 post-grant reactivation auto-start without app restart`）均经核对**属实闭合**。
+
+### 16.3 夹带的项外改动：flush/reconcile 并发化（单独审）
+
+该改动**不在 §14 任何评审项内**，是 gemini4 自行加入的行为变更，按「修复波夹带项外改动单独审」处理：
+
+- **安全性成立**。`reconcileSessionRemoval`（`suggestion-store.ts:724`）只在 `withStoreWriteLock` 内对 `itemsDir` 候选文件做 list/lstat/read/unlink，**完全不读观测索引**；`index-store` 用自己的 `flushing` 闩（`:412,466-479`），`withStoreWriteLock` 是 suggestion-store 的**局部**函数（`:265`，未导出）。两者**锁独立、文件集互不重叠**，无竞态、无死锁、无锁争用。注释声称的 disjointness 经核实为真。
+- **真实收益**：串行时 flush（自身预算 1000 ms）先跑，200 ms drain 内候选撤销可能被**完全饿死**；并发后撤销与 flush 同时推进，慢 flush 不再阻塞候选清理。变异 C 证明该收益被测试钉住。
+- **但未消除 drain 超时残余**（见 16.5）。
+
+### 16.4 对 §14 的三处正确纠正（控制器自证后接受）
+
+1. **`R14-M1` 的「4 个自动化路由无屏障」子项 —— 定级错误，撤回**。`isExcludedSession`（`collector.ts:289-300`）无条件排除 `AUTO_SESSION_PREFIX` 与 `LEGACY_CHAT_AUTO_SESSION_PREFIX`，检查范围含 `sessionId` + 整条 `sessionChainOf` + `resolveRootSessionId`，且在**两个采集入口**（`:399-400` 回合开始、`:552-553` 活动事件）都同时查 root 与 session。自动化会话根本不进发现池，故 `routes.ts:1496,1659,1693,1765` 的 fire-and-forget **没有发现数据可清，生产不可达**。gemini4 的可达性反驳成立，§14 该子项按误报撤回（非降级）。
+2. **`R14-M5` Minor → Nit 接受**。名规则权威定义为 `packages/huaanwork-skill-format/src/markdown.ts:14` 的 `/^[a-z0-9]+(?:-[a-z0-9]+)*$/u`（`skills-host.ts:156,176,230,662` 与 `skill-duplicate.ts:63` 均据此校验），**纯 ASCII kebab-case**，故 §14 给出的「中文 64 字符名约 120 个即触达」路径**不可达**。ASCII 阈值 292–351 仍成立；「重名可在 4 步预算内重试」亦有据（`huaanwork-guardrails/skill-discovery-tools.ts:7` 注释、`runner.ts:270` 第 5 步拒绝 / 3 次同参失败停止）。
+3. **`R14-M5` 的影响表述过重 —— 接受 gemini4 §15.1 的纠正**。§14 原写「白烧一次配额与步数」。经核实 `huaanwork-guardrails/skill-discovery-tools.ts:259-262`：`submitProposal` 返回 `!res.ok` 时**只 throw 字段级错误、不调用 `exec.concludeTurn?.()`**（该调用仅在成功路径 `:262`），故重名被拒**不结束本轮**，模型可在同一轮 4 步硬限内换名重试。配额按轮扣减，因此被拒提案烧的是**步数**而非必然烧掉当日配额。gemini4 的 `concludeTurn` 声称成立，§14 该影响表述据此收窄。（唯一例外：模型若反复提同一名字，`runner.ts:270` 的 3 次同参失败仍会停止本轮。）
+
+### 16.5 分歧与对 gemini4 §15 自身声称的校准
+
+**（a）债务表「只剩窄窗口」措辞过窄 —— 已就地修正。** gemini4 新登记行原写「Only the narrow `SIGKILL`/power-loss window between `unlink` and cleanup completion remains」。**过窄**：并发化解决了候选撤销被饿死，但 `drainPendingRemovals(200)` 对 `flushIndexBestEffort` 自身 1000 ms 预算（`collector.ts:56`）的**倒挂仍在**；dispose 后续那条 `indexStore.flush()` 会经 `flushing` 闩（`index-store.ts:466-468`）await **同一个**在途慢 flush，其 100 ms race 兜不住。因此**慢盘下索引轨迹可在正常退出后残留，无需任何 kill**，且残留的是索引轨迹而非候选。已就地改写 `docs/tech-debt.md` 该句为准确口径（明列倒挂常量、`flushing` 闩、慢盘索引轨迹与候选的区别），并把触发列补上 `slow-disk index residue at exit`。有界退场取舍本身（1 s 退出预算内故意给 200 ms）**可接受**，本项属文档诚实性而非新代码缺陷。**注意 gemini4 §15.1 第 3 条在本评审稿内仍写着「仅剩 `unlink` 到清理完成毫秒级的强杀/断电窗口」，同一过窄口径在评审稿侧尚未同步修正，以本节与债务表为准。**
+
+**（b）gemini4 §15.1 第 2 条「预算倒挂定性失准」—— 反驳瞄错了常量，部分不成立。** 它把 `1,000 ms` 说成「交互式删会话路由的单次预算」并同时引 `sessions.ts:1368` 与 `collector.ts:56`。这是**两个不同常量、不同角色**：`sessions.ts:1368` 的 `DISCOVERY_CLEANUP_WAIT_TIMEOUT_MS` 是**路由等待清理**的预算；`collector.ts:56` 的 `REMOVAL_FLUSH_TIMEOUT_MS` 是**清理任务自身 flush 腿**的预算。§14 指的倒挂是 `drainPendingRemovals(200)` < **后者**——即排空预算短于被排空任务自己合法可用的时间，故 drain 超时时任务仍在自身预算内正常运行。用路由预算来反驳并未触及该结构事实。**结论**：倒挂作为结构事实成立；它是否算缺陷属取舍判断，gemini4 的「1 s 退出预算内刻意收紧」作为**取舍理由**有效，本节（a）已按此接受其处置，但「定性失准」这一反驳本身不成立。
+
+**（c）gemini4 §15.1 第 1 条行号错。** `isExcludedSession` 实际在 **`collector.ts:289`**（函数体至 `:300` 之后），非其声称的 `collector.ts:304-316`。其**实质结论正确**（见 16.4 第 1 条），仅行号需更正。
+
+### 16.6 本轮新增 Nit
+
+- **`R16-N1`**：`R14-M4` 的修法无测试钉住（变异 D 全绿）。正确性由构造保证，可接受。
+- **`R16-N2`**：重写后的 dispose 用例以 40 ms 等待对 200 ms drain，仅 160 ms 余量；重负载下定时器晚点有假红风险（本仓有负载致 flake 前科，见 `tech-debt.md` 的 `readPortFile` 与 collector 并行 flake 两行）。本轮全量与定向均绿。
+- **gemini4 新报 Nit 属实**：`App.tsx:2581` 的 `sidecar/status` ready 重连路径只 `void refreshSkillSuggestions()`，**不递增 `skillDiscoverySignal`**，故断连期间漏掉的 OS 状态变化在重连后不会刷新已打开的权限分区。已登记。
+
+`R14-N2`/`N3`/`N4`/`N5` 与 `R14-M5` 本轮**未修**，按 Nit 登记延期，符合其定级。
+
+### 16.7 仍开放（不因本节闭合）
+
+发版门禁（Windows 实机全部项、macOS 签名+公证干净系统 TCC **含 K3-I1 授权后启动**、C.5 真实密码管理器、LGPL 法务书面签字）；Owner 已 won't-do 的 C7-2 / C9；`docs/tech-debt.md:45-63` 的既有延期项；UNIT-ONLY 两项。慢盘索引残余与持久墓碑按 YAGNI 延期，口径已在 15.5 修正。
+
+### 16.8 本轮判决
+
+**Ready to merge? Yes（代码侧仍达可合并质量基准）—— gemini4 这轮小修全部接受**
+
+**0 Critical / 0 Important / 1 Minor（债务表措辞过窄，已就地修正）/ 2 Nit（`R16-N1`/`R16-N2`）**。四项声称闭合中三项经变异精确打红实证、一项构造正确但无钉住；夹带的并发化经单独审认定安全且非空洞；gemini4 对 §14 的**三处**纠正经控制器自证**成立并采纳**（`R14-M1` 自动化子项撤回、`R14-M5` 降 Nit、`R14-M5` 影响表述由「白烧配额」收窄为「烧步数」）。反向地，gemini4 §15 自身有两处需校准：「预算倒挂定性失准」瞄错了常量（两个不同的 1000 ms，见 16.5b），`isExcludedSession` 行号应为 `:289`（见 16.5c）；其 §15.1 第 3 条的窄窗口口径在评审稿侧仍未同步。根门禁 exit 0（7578 / 0 failed），他方未提交改动逐字节保全。
+
+**编号说明**：gemini4 已先行占用 §15，故本轮复核落为 **§16**，其两项 Nit 相应记为 `R16-N1`/`R16-N2`（债务表同步）。
+
+改动仍**未提交**（6 文件 + 本轮债务表修正，HEAD 仍 `d5c61ac3d8`）。§14.9 的三项 Owner 裁定中，第 2 项（`R14-M1`）已因可达性撤回而消解，第 3 项（两处测试缺口）已由本轮闭合；**剩第 1 项：是否授权提交并进入合并流程**。发版门禁不因本节自动解除。
