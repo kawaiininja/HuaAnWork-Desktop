@@ -61,3 +61,18 @@ regexes = ['''https://api\.star-history\.com/chart\?''']
 description = "Throwaway fixtureVersion 3 market signing vectors."
 targetRules = ["private-key"]
 paths = ['''(?:^|/)market-server/tests/fixtures/signing-vectors\.json$''']
+
+# Fictional PEM bodies in the secret-masking unit tests.
+#
+# These blocks exist only to drive `maskSecrets`' private-key rule: the bodies
+# are invented strings, not key material, and the assertions check that the
+# whole block collapses to `[REDACTED_PRIVATE_KEY]`. The `private-key` rule
+# matches the `-----BEGIN ... PRIVATE KEY-----` header structurally, so lowering
+# the body's entropy does not clear it (measured with gitleaks 8.30.1) and the
+# header cannot be removed without deleting the coverage.
+# Scoped to this one file and this one rule, following the signing-vectors
+# precedent above: a real private key anywhere else still reports.
+[[allowlists]]
+description = "Fictional PEM bodies in the mask-secrets unit tests (private-key only)."
+targetRules = ["private-key"]
+paths = ['''(?:^|/)dsh-plugin-huaanwork/tests/mask-secrets\.spec\.ts$''']

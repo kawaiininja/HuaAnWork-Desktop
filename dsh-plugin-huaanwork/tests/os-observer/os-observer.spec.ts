@@ -265,7 +265,7 @@ describe('os-observer sanitizer: hard blacklists, title masking and truncation',
     const batches: OsActivityBatch[] = []
     const sanitizer = createOsSanitizer({ selfPid: 1, onBatch: batch => batches.push(batch) })
 
-    const jwt = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4ifQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c'
+    const jwt = 'eyJaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.eyJaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaa'
     const skKey = 'sk-ABCDEFGHIJKLMNOPQRSTUVWXYZ012345'
     const secretTitle = `Release ${skKey} and ${jwt} and api_key=liveSecretValue999`
     const cnTitle = '评审纪要 密钥=cnSecretToken7788 结论'

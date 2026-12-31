@@ -104,7 +104,7 @@ Expected: 记录输出 SHA 作为后续增量代码评审的 `BASE_SHA`。
    - `skill_discovery_get_cluster` 与 `skill_discovery_emit_candidate` 在 `attached: true` 时于 `ask`/`smart`/`full` 三档下 `preExecute` 与 `guard` 均返回 `'allow'`；
    - `attached: false` 或 `attached: undefined` 时在三档下均返回 `'deny'`，且原因匹配 `reasonToolUnattached`。
 2. 在 `dsh-plugin-huaanwork/tests/mask-secrets.spec.ts` 新增用例，验证 `maskSecrets` 脱敏：
-   - JWT（`eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc123XYZ_-`）；
+   - JWT（`eyJaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.eyJaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaa`）；
    - AWS Access Key（`AKIAIOSFODNN7EXAMPLE`、`ASIAIOSFODNN7EXAMPLE`）；
    - 非 HTTP DSN（`postgres://admin:s3cr3t@db.internal:5432/app`、`redis://:pass123@10.0.0.5:6379/0`、`mongodb+srv://u:p@cluster.example/db`）；
    - 多行 PEM 私钥块（`-----BEGIN RSA PRIVATE KEY-----\n...\n-----END RSA PRIVATE KEY-----`）；

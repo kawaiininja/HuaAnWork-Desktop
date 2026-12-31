@@ -64,7 +64,7 @@ describe('maskSecrets', () => {
   })
 
   it('masks JWT tokens in full, including short segments', () => {
-    const jwt = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc123XYZ_-'
+    const jwt = 'eyJaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.eyJaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaa'
     expect(maskSecrets(jwt)).toBe('eyJ****')
     const masked = maskSecrets(`raw ${jwt} end`)
     expect(masked).toBe('raw eyJ**** end')
@@ -277,16 +277,16 @@ describe('maskSecrets', () => {
       [JSON.stringify({ aws_secret_access_key: secret }), '{"aws_secret_access_key":"****"}'],
       [JSON.stringify({ secret_access_key: secret }), '{"secret_access_key":"****"}'],
       [`aws_secret_access_key="${secret}"`, 'aws_secret_access_key=****'],
-      ['AWS_SESSION_TOKEN=IQoJb3JpZ2luX2VjE+123/abc==', 'AWS_SESSION_TOKEN=****'],
-      ['awsSessionToken=IQoJb3JpZ2luX2VjE+123/abc==', 'awsSessionToken=****'],
-      [JSON.stringify({ awsSessionToken: 'IQoJb3JpZ2luX2VjE+123/abc==' }), '{"awsSessionToken":"****"}'],
-      ['AWSSessionToken: IQoJb3JpZ2luX2VjE+123/abc==', 'AWSSessionToken: ****'],
+      ['AWS_SESSION_TOKEN=IQoJaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa==', 'AWS_SESSION_TOKEN=****'],
+      ['awsSessionToken=IQoJaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa==', 'awsSessionToken=****'],
+      [JSON.stringify({ awsSessionToken: 'IQoJaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa==' }), '{"awsSessionToken":"****"}'],
+      ['AWSSessionToken: IQoJaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa==', 'AWSSessionToken: ****'],
     ]
     for (const [input, expected] of cases) {
       const masked = maskSecrets(input)
       expect(masked, input).toBe(expected)
       expect(masked, input).not.toContain('bPxRfiCYEXAMPLEKEY')
-      expect(masked, input).not.toContain('IQoJb3JpZ2luX2VjE')
+      expect(masked, input).not.toContain('IQoJaaaaaaaa')
     }
   })
 
@@ -363,7 +363,7 @@ describe('maskSecrets', () => {
       expect(maskSecrets(identifier), identifier).toBe(identifier)
     }
     expect(maskSecrets('A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6_T3st')).toBe('A1b****')
-    expect(maskSecrets('ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p67890')).toBe('ghp****')
+    expect(maskSecrets('ghp_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA0000')).toBe('ghp****')
     expect(maskSecrets('github_pat_11ABCDEFG0123456789_xyzABC123')).toBe('git****')
     expect(maskSecrets('a1b2c3d4e5f67890a1b2c3d4e5f67890')).toBe('a1b****')
   })
