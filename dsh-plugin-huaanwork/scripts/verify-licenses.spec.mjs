@@ -188,7 +188,7 @@ test('cross-OS CI simulation passes when notices match macOS and catches all inv
   writeFileSync(
     noticesPath,
     originalNotices.replace(
-      '> Notice-required licenses in use: LGPL-3.0-or-later. Their license texts ship inside node_modules; see the package LICENSE files for the full terms.\n',
+      '> Notice-required licenses in use: LGPL-3.0-or-later. Their license texts ship inside node_modules and licenses/; see the package LICENSE files and licenses/ for the full terms.\n',
       '',
     ),
   )
@@ -221,7 +221,7 @@ test('same-OS strictness catches missing or mutated host optional rows', (t) => 
     originalNotices
       .replace('| @img/sharp-darwin-arm64 | 0.35.5 | Apache-2.0 | installed |\n', '')
       .replace('| @img/sharp-libvips-darwin-arm64 | 1.3.4 | LGPL-3.0-or-later | installed |\n', '')
-      .replace('> Notice-required licenses in use: LGPL-3.0-or-later. Their license texts ship inside node_modules; see the package LICENSE files for the full terms.\n', ''),
+      .replace('> Notice-required licenses in use: LGPL-3.0-or-later. Their license texts ship inside node_modules and licenses/; see the package LICENSE files and licenses/ for the full terms.\n', ''),
   )
   assert.match(checkFixture(root, noticesPath).join('\n'), /missing platform optional packages for this host/)
 })
@@ -309,4 +309,87 @@ test('live repository verify-licenses passes and rejects PR #39 AA/dshmarket dri
   assert.equal(liveDrift.status, 1)
   assert.match(liveDrift.stderr, /@agents-anywhere\/dsh-bridge-next/)
   assert.match(liveDrift.stderr, /verify:notices/)
+})
+
+test('static native library compliance fails closed on missing artifacts, patch drift, or notices tampering', (t) => {
+  const outer = mkdtempSync(join(tmpdir(), 'huaanwork-static-native-'))
+  t.after(() => rmSync(outer, { recursive: true, force: true }))
+  const root = join(outer, 'desktop')
+  const patchDir = join(outer, 'patches')
+  mkdirSync(patchDir, { recursive: true })
+  const patchBody = 'diff --git a/binding.gyp b/binding.gyp\n'
+  writeFileSync(join(patchDir, 'uiohook-napi@1.5.5.patch'), patchBody)
+
+  writeJson(join(root, 'package.json'), {
+    name: 'static-fixture',
+    version: '1.0.0',
+    license: 'MIT',
+    dependencies: { 'uiohook-napi': '1.5.5' },
+  })
+  writePkg(root, 'uiohook-napi', { version: '1.5.5', license: 'MIT' }, {
+    LICENSE: 'MIT\n',
+    'binding.gyp': '{}\n',
+  })
+  writePkg(root, '@huaanwork/policy', { version: '0.1.0', license: 'MIT' })
+  const tarDir = join(root, 'node_modules', '@huaanwork', 'policy', 'node_modules', 'tar')
+  writeJson(join(tarDir, 'package.json'), { name: 'tar', version: '7.5.22', license: 'BlueOak-1.0.0' })
+  writeFileSync(join(tarDir, 'LICENSE'), 'Blue Oak Model License 1.0.0\n')
+
+  const licensesDir = join(root, 'licenses')
+  mkdirSync(licensesDir, { recursive: true })
+  const noticeBody = '# libUIOHook\nLGPL-3.0-or-later\n2026-12-29\nlicenses/LGPL-3.0.txt\nlicenses/GPL-3.0.txt\nlicenses/uiohook-napi-binding.gyp\n'
+  writeFileSync(join(licensesDir, 'libuiohook-NOTICE.md'), noticeBody)
+  writeFileSync(join(licensesDir, 'LGPL-3.0.txt'), 'GNU LESSER GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007\n')
+  writeFileSync(join(licensesDir, 'GPL-3.0.txt'), 'GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007\n')
+  writeFileSync(join(licensesDir, 'uiohook-napi@1.5.5.patch'), patchBody)
+  writeFileSync(join(licensesDir, 'uiohook-napi-binding.gyp'), '{}\n')
+
+  const graph = collectLicenseGraph(root, BUNDLED_OPTIONS)
+  assert.deepEqual(graph.failures, [])
+  const noticesPath = join(root, 'THIRD_PARTY_NOTICES.md')
+  const rendered = renderNotices(graph.manifests, graph.noticeOnly)
+  writeFileSync(noticesPath, rendered)
+  assert.match(rendered, /\| libuiohook \| vendored-in-uiohook-napi-1\.5\.5\+huaanwork\.20261229 \| LGPL-3\.0-or-later \| static-native \|/)
+  assert.match(rendered, /### libuiohook vendored-in-uiohook-napi-1\.5\.5\+huaanwork\.20261229 \(LGPL-3\.0-or-later\)/)
+  assert.deepEqual(verifyNoticesFreshness({
+    noticesPath,
+    manifests: graph.manifests,
+    declaredOptionalNames: graph.declaredOptionalNames,
+  }), [])
+
+  // Tampering the notices row or appendix text fails freshness check.
+  writeFileSync(noticesPath, rendered.replace('static-native |', 'installed |'))
+  assert.match(verifyNoticesFreshness({
+    noticesPath,
+    manifests: graph.manifests,
+    declaredOptionalNames: graph.declaredOptionalNames,
+  }).join('\n'), /libuiohook/)
+  writeFileSync(noticesPath, rendered.replace('2026-12-29', '2026-12-01'))
+  assert.match(verifyNoticesFreshness({
+    noticesPath,
+    manifests: graph.manifests,
+    declaredOptionalNames: graph.declaredOptionalNames,
+  }).join('\n'), /libuiohook: bundled license appendix text.*differs/)
+  writeFileSync(noticesPath, rendered)
+
+  // Missing LGPL text, GPL text, binding.gyp, or drifted patch each fail closed.
+  rmSync(join(licensesDir, 'LGPL-3.0.txt'))
+  assert.match(collectLicenseGraph(root, BUNDLED_OPTIONS).failures.join('\n'), /missing required compliance file licenses\/LGPL-3\.0\.txt/)
+  writeFileSync(join(licensesDir, 'LGPL-3.0.txt'), 'GNU LESSER GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007\n')
+
+  rmSync(join(licensesDir, 'GPL-3.0.txt'))
+  assert.match(collectLicenseGraph(root, BUNDLED_OPTIONS).failures.join('\n'), /missing required compliance file licenses\/GPL-3\.0\.txt/)
+  writeFileSync(join(licensesDir, 'GPL-3.0.txt'), 'GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007\n')
+
+  rmSync(join(root, 'node_modules', 'uiohook-napi', 'binding.gyp'))
+  assert.match(collectLicenseGraph(root, BUNDLED_OPTIONS).failures.join('\n'), /missing required host package file uiohook-napi\/binding\.gyp/)
+  writeFileSync(join(root, 'node_modules', 'uiohook-napi', 'binding.gyp'), '{}\n')
+
+  writeFileSync(join(licensesDir, 'uiohook-napi@1.5.5.patch'), 'drifted patch\n')
+  assert.match(collectLicenseGraph(root, BUNDLED_OPTIONS).failures.join('\n'), /differs from repository patch/)
+  writeFileSync(join(licensesDir, 'uiohook-napi@1.5.5.patch'), patchBody)
+
+  writeFileSync(join(licensesDir, 'uiohook-napi-binding.gyp'), '{"drifted": true}\n')
+  assert.match(collectLicenseGraph(root, BUNDLED_OPTIONS).failures.join('\n'), /differs from uiohook-napi\/binding\.gyp/)
+  writeFileSync(join(licensesDir, 'uiohook-napi-binding.gyp'), '{}\n')
 })

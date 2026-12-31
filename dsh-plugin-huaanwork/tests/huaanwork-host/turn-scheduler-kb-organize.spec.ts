@@ -8,6 +8,7 @@ import {
   sessionSend,
   setReevaluateDueAutomations,
   setReevaluateKbOrganize,
+  setReevaluateSkillDiscovery,
   type SessionRuntimeContext,
 } from '../../src/huaanwork-host/sessions.ts'
 import type { RouteContext } from '../../src/huaanwork-host/routes.ts'
@@ -169,6 +170,7 @@ function makeRouteCtx(root: string): RouteContext {
 afterEach(() => {
   setReevaluateDueAutomations(undefined)
   setReevaluateKbOrganize(undefined)
+  setReevaluateSkillDiscovery(undefined)
   if (tmpRoot) {
     rmSync(tmpRoot, { recursive: true, force: true })
     tmpRoot = undefined
@@ -206,6 +208,40 @@ test('drainUserQueue runs drainQueue, due-automation evaluation, then kb-organiz
   // 排空结果的返回值在异步启动继续之前就能断言。
   const drained = drainUserQueue(ctx, makeRouteCtx(root))
   expect(calls).toEqual(['drain', 'automation', 'kb-organize'])
+  expect(drained).toEqual(['q1'])
+  expect(base.activeTurnCount()).toBe(1)
+})
+
+test('drainUserQueue appends skill-discovery re-evaluation after kb-organize when injected', () => {
+  const root = freshTmp()
+  const queuedRoot = join(root, 'queued-root-discovery')
+  mkdirSync(queuedRoot, { recursive: true })
+  const calls: string[] = []
+  const base = scheduler(1)
+  expect(base.admitUserTurn({ sessionId: 'active-sd', tabId: 't1', text: 'run', modelId: 'm1', root: '/a' }).kind)
+    .toBe('start')
+  expect(base.admitUserTurn({
+    sessionId: 'queued-sd',
+    tabId: 't2',
+    text: 'wait',
+    modelId: 'm1',
+    root: queuedRoot,
+  })).toMatchObject({ kind: 'queued', queueItemId: 'q1' })
+  base.release('active-sd')
+  const wrapped: TurnScheduler = {
+    ...base,
+    drainQueue: () => {
+      calls.push('drain')
+      return base.drainQueue()
+    },
+  }
+  const ctx: SessionRuntimeContext = { huaanworkTurnScheduler: wrapped }
+  setReevaluateDueAutomations(() => calls.push('automation'))
+  setReevaluateKbOrganize(() => calls.push('kb-organize'))
+  setReevaluateSkillDiscovery(() => calls.push('skill-discovery'))
+
+  const drained = drainUserQueue(ctx, makeRouteCtx(root))
+  expect(calls).toEqual(['drain', 'automation', 'kb-organize', 'skill-discovery'])
   expect(drained).toEqual(['q1'])
   expect(base.activeTurnCount()).toBe(1)
 })

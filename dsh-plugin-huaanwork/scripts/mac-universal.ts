@@ -2,6 +2,8 @@
 
 import { chmodSync, existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { prepareFsExtForElectron } from './prepare-fs-ext.ts'
+import { prepareUiohookNative } from './prepare-uiohook-native.ts'
 
 export type MacUniversalArch = 'arm64' | 'x86_64'
 
@@ -88,6 +90,10 @@ export const MACOS_UNIVERSAL_NATIVE_ENTRIES = [
     path: 'node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper',
   },
   {
+    arch: 'arm64',
+    path: 'node_modules/uiohook-napi/prebuilds/darwin-arm64/uiohook-napi.node',
+  },
+  {
     arch: 'x86_64',
     path: 'node_modules/@img/sharp-darwin-x64/lib/sharp-darwin-x64-0.35.5.node',
   },
@@ -119,6 +125,10 @@ export const MACOS_UNIVERSAL_NATIVE_ENTRIES = [
     arch: 'x86_64',
     path: 'node_modules/node-pty/prebuilds/darwin-x64/spawn-helper',
   },
+  {
+    arch: 'x86_64',
+    path: 'node_modules/uiohook-napi/prebuilds/darwin-x64/uiohook-napi.node',
+  },
 ] as const satisfies readonly { readonly arch: MacUniversalArch; readonly path: string }[]
 
 /** Generated host-architecture files that must never shadow the prebuilt pair. */
@@ -126,7 +136,45 @@ export const FORBIDDEN_MACOS_UNIVERSAL_ENTRIES = [
   'node_modules/fs-ext/build/Release/fs_ext.node',
   'node_modules/node-pty/build/Release/pty.node',
   'node_modules/node-pty/build/Release/spawn-helper',
+  'node_modules/uiohook-napi/build/Release/uiohook_napi.node',
 ] as const
+
+/** One Darwin native target passed to the fs-ext / uiohook preparers. */
+export interface MacDarwinNativeTarget {
+  readonly platform: 'darwin'
+  readonly arch: 'arm64' | 'x64'
+  readonly desktopRoot: string
+}
+
+export interface MacUniversalNativePreparationDeps {
+  readonly prepareFsExt: (target: MacDarwinNativeTarget) => unknown
+  readonly prepareUiohook: (target: MacDarwinNativeTarget) => unknown
+  readonly prepareRuntimeInventory: (desktopRoot: string) => void
+}
+
+/**
+ * Default `prepareRuntime` shared by macOS DMG smoke and signed release packaging.
+ * Compiles patched fs-ext and uiohook binaries for BOTH arm64 and x64 before
+ * validating the universal native inventory, so stale npm prebuilds cannot ship.
+ */
+export function createMacUniversalPrepareRuntime(
+  desktopRoot: string,
+  overrides: Partial<MacUniversalNativePreparationDeps> = {},
+): () => void {
+  const prepareFsExt: (target: MacDarwinNativeTarget) => unknown =
+    overrides.prepareFsExt ?? (target => prepareFsExtForElectron(target))
+  const prepareUiohook: (target: MacDarwinNativeTarget) => unknown =
+    overrides.prepareUiohook ?? (target => prepareUiohookNative(target))
+  const prepareRuntimeInventory = overrides.prepareRuntimeInventory
+    ?? prepareInstalledMacUniversalRuntime
+  return () => {
+    prepareFsExt({ platform: 'darwin', arch: 'arm64', desktopRoot })
+    prepareFsExt({ platform: 'darwin', arch: 'x64', desktopRoot })
+    prepareUiohook({ platform: 'darwin', arch: 'arm64', desktopRoot })
+    prepareUiohook({ platform: 'darwin', arch: 'x64', desktopRoot })
+    prepareRuntimeInventory(desktopRoot)
+  }
+}
 
 /** Injectable filesystem seam for source-runtime preparation. */
 export interface MacUniversalPreparationOptions {

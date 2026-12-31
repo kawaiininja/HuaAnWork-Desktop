@@ -17,6 +17,7 @@ import type { ChildTurnKnowledge, FrozenTurnKnowledge } from './knowledge/freeze
 import type { SessionKnowledgeMount } from './knowledge/session-store.ts'
 import type { RouteContext } from './routes.ts'
 import type { SessionRuntimeContext } from './sessions.ts'
+import type { SkillDiscoveryTurnActivityListener } from './skill-discovery/activity.ts'
 import type { SubagentRunRegistry } from './subagent-runs.ts'
 import { createSystemSkillLeaseStore, type SystemSkillLeaseStore } from './system-skill-leases.ts'
 import { createTurnAnchorStore, type TurnAnchorStore } from './turn-anchors.ts'
@@ -116,6 +117,11 @@ declare module '@deepseek-ai/cordis' {
     huaanworkSystemSkillLeases: SystemSkillLeaseStore
     /** 租约失效清理的延迟注册入口;guardrails 注入,holders 创建 store 后调用。 */
     huaanworkRegisterSystemSkillLeaseInvalidation?: () => void
+    /**
+     * 自动技能发现采集器的回合活动回调(`bridge.ts` 在 childActivityOf 早退前转发)。
+     * 显式含 `| undefined`:Cordis accessor proxy 退场清理时必须能赋 `undefined`。
+     */
+    huaanworkOnTurnActivity?: SkillDiscoveryTurnActivityListener | undefined
   }
 }
 
@@ -154,6 +160,7 @@ export const HUAANWORK_CONTEXT_PROPS = [
   'huaanworkChildTurnKnowledge',
   'huaanworkSystemSkillLeases',
   'huaanworkRegisterSystemSkillLeaseInvalidation',
+  'huaanworkOnTurnActivity',
 ] as const
 
 let installed = false

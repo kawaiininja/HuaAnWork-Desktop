@@ -27,6 +27,7 @@ import type {
 } from '../huaanwork-host/expert-team/coordinator.ts'
 import type { ExpertTeamRunRegistry } from '../huaanwork-host/expert-team/runs.ts'
 import { isKbOrganizeSessionId } from '../huaanwork-host/knowledge/session-ids.ts'
+import { isSkillDiscoverySessionId } from '../huaanwork-host/skill-discovery/session-ids.ts'
 import { isTurnBoundaryMessage, type TurnAnchorStore } from '../huaanwork-host/turn-anchors.ts'
 import {
   attachAgentTools,
@@ -222,8 +223,8 @@ export function makeExpertTeamClaimed(ctx: ExpertTeamClaimedContext) {
     const sessionId = sessionIdOfAgentRef(agent)
     if (!sessionId) return
     try {
-      // 知识库整理槽不写回合锚点 LRU,也不挂载团队派工工具;若意外残留附件则同步摘除。
-      const organizer = isKbOrganizeSessionId(sessionId)
+      // 知识库整理槽与发现槽不写回合锚点 LRU,也不挂载团队派工工具;若意外残留附件则同步摘除。
+      const organizer = isKbOrganizeSessionId(sessionId) || isSkillDiscoverySessionId(sessionId)
       if (!organizer) {
         ctx.huaanworkTurnAnchors?.notePreStep(sessionId, [message], new Date().toISOString())
       }

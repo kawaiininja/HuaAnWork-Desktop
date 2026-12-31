@@ -35,6 +35,7 @@ import {
   setUserSkillToggle,
   writeSkillLocalEntry,
 } from './skill-local-state.ts'
+import { UUID_V4_RE } from './skill-discovery/types.ts'
 
 /**
  * 技能宿主读路径(Task 7 子集):skill-invoke 的 @skill 分发只依赖
@@ -365,12 +366,15 @@ export async function stageSkillDirectory(
   }
 }
 
-/** 对话创建幂等身份:两键必须成对写入,读者把单键状态判为损坏。 */
-type SkillCreationIdentity = { draftId: string; sessionId: string }
+/** 创建身份:对话草稿两键成对;技能发现建议以 suggestionId 单键幂等。两类身份写入时互斥。 */
+type SkillCreationIdentity =
+  | { kind: 'draft'; draftId: string; sessionId: string }
+  | { kind: 'suggestion'; suggestionId: string }
 
 /**
  * 创建主体:调用方必须已持有 `withSkillStorageLock`。锁非重入,这里绝不能再取锁。
- * 表单入口不传创建身份;对话草稿入口把两个幂等键作为一个整体随首条状态一并落盘。
+ * 表单入口不传创建身份;对话草稿与技能发现入口把身份幂等键随首条状态一并落盘,
+ * 并在锁内清除同名陈旧 `user-skill-toggles.json` 键确保默认未启用。
  */
 async function createSkillLocked(
   storageRoot: string,
@@ -415,9 +419,11 @@ async function createSkillLocked(
   const localEntry: SkillLocalEntry = {
     origin: { kind: 'created' },
     contentDigest,
-    ...(identity !== undefined
+    ...(identity?.kind === 'draft'
       ? { creationDraftId: identity.draftId, creationSessionId: identity.sessionId }
-      : {}),
+      : identity?.kind === 'suggestion'
+        ? { discoverySuggestionId: identity.suggestionId }
+        : {}),
   }
   writeSkillLocalEntry(storageRoot, input.name, localEntry)
   return {
@@ -483,6 +489,7 @@ export async function createSkillFromDraft(
       }
     }
     const result = await createSkillLocked(storageRoot, input, {
+      kind: 'draft',
       draftId: creationDraftId,
       sessionId: creationSessionId,
     })
@@ -510,6 +517,72 @@ export async function findSkillByCreationDraftId(
     ) return { name }
   }
   return undefined
+}
+
+export type SkillCreateFromSuggestionResult =
+  | { ok: true; name: string; alreadyCommitted: boolean }
+  | { ok: false; fieldErrors: SkillFieldError[] }
+
+/**
+ * 技能发现唯一正式写盘入口:同一 `discoverySuggestionId` 只落盘一次(单个 `SKILL.md`,
+ * `origin: { kind: 'created' }`, 默认未启用并清除陈旧 toggle)。
+ * 幂等命中要求状态条目与本地技能目录同时存在;目录被带外删除时返回字段错误,
+ * 绝不报告 phantom 成功或覆盖重建。
+ */
+export async function createSkillFromSuggestion(
+  storageRoot: string,
+  input: SkillInput,
+  suggestionId: string,
+): Promise<SkillCreateFromSuggestionResult> {
+  if (!UUID_V4_RE.test(suggestionId)) {
+    return {
+      ok: false,
+      fieldErrors: [{ field: 'suggestionId', message: 'suggestionId 必须是合法 UUIDv4' }],
+    }
+  }
+  return withSkillStorageLock(storageRoot, async () => {
+    const state = readSkillLocalState(storageRoot)
+    const liveNames = new Set((await listUserSkills(storageRoot)).map((skill) => skill.name))
+    for (const [name, entry] of Object.entries(state.skills)) {
+      if (entry.discoverySuggestionId === suggestionId) {
+        if (!liveNames.has(name)) {
+          return {
+            ok: false,
+            fieldErrors: [{ field: 'name', message: `技能 ${name} 的目录已不存在，建议幂等凭证失效` }],
+          }
+        }
+        return { ok: true, name, alreadyCommitted: true }
+      }
+    }
+    const result = await createSkillLocked(storageRoot, input, {
+      kind: 'suggestion',
+      suggestionId,
+    })
+    if (!result.ok) return result
+    return { ok: true, name: input.name, alreadyCommitted: false }
+  })
+}
+
+export type FindSkillBySuggestionResult =
+  | { kind: 'committed'; name: string }
+  | { kind: 'missing-dir'; name: string }
+  | { kind: 'none' }
+
+export async function findSkillBySuggestionId(
+  storageRoot: string,
+  suggestionId: string,
+): Promise<FindSkillBySuggestionResult> {
+  if (!UUID_V4_RE.test(suggestionId)) return { kind: 'none' }
+  const state = readSkillLocalState(storageRoot)
+  const names = new Set((await listUserSkills(storageRoot)).map((skill) => skill.name))
+  for (const [name, entry] of Object.entries(state.skills)) {
+    if (entry.discoverySuggestionId === suggestionId) {
+      return names.has(name)
+        ? { kind: 'committed', name }
+        : { kind: 'missing-dir', name }
+    }
+  }
+  return { kind: 'none' }
 }
 
 /** 合并式更新:读原文件,只覆盖表单管理字段,metadata 等未知键经 extraLines 原样保留。 */
@@ -561,6 +634,7 @@ export async function updateSkill(
       contentDigest,
       ...(previous?.creationDraftId !== undefined ? { creationDraftId: previous.creationDraftId } : {}),
       ...(previous?.creationSessionId !== undefined ? { creationSessionId: previous.creationSessionId } : {}),
+      ...(previous?.discoverySuggestionId ? { discoverySuggestionId: previous.discoverySuggestionId } : {}),
       ...(previous?.publishedRevision !== undefined ? { publishedRevision: previous.publishedRevision } : {}),
       ...(previous?.publishedDigest !== undefined ? { publishedDigest: previous.publishedDigest } : {}),
     }

@@ -1,6 +1,15 @@
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 // @ts-expect-error package-dir deliberately remains a directly executable ESM script.
 import { packageDirectory, UNSIGNED_DIRECTORY_BUILD_ARGS, unsignedDirectoryBuildEnvironment } from '../scripts/package-dir.mjs'
+
+function desktopManifest(): {
+  scripts?: Record<string, string>
+  build?: { files?: string[] }
+} {
+  return JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8'))
+}
 
 describe('unsigned directory packaging', () => {
   it('removes release secrets while preserving ordinary build inputs', () => {
@@ -62,6 +71,25 @@ describe('unsigned directory packaging', () => {
         stdio: 'inherit',
       },
     )
+  })
+
+  it('runs patched uiohook native preparation before dev, package:dir and electron-builder packaging', () => {
+    const manifest = desktopManifest()
+    const scripts = manifest.scripts ?? {}
+    expect(scripts['prepare:os-observer-native']).toBe('node scripts/prepare-uiohook-native.ts')
+
+    const devScript = scripts.dev ?? ''
+    const packageDirScript = scripts['package:dir'] ?? ''
+    for (const [label, script, entry] of [
+      ['dev', devScript, 'node lib/bin.js'],
+      ['package:dir', packageDirScript, 'node scripts/package-dir.mjs'],
+    ] as const) {
+      const prepIndex = script.indexOf('yarn run prepare:os-observer-native')
+      const entryIndex = script.indexOf(entry)
+      expect(prepIndex, `${label} must invoke prepare:os-observer-native`).toBeGreaterThan(-1)
+      expect(entryIndex).toBeGreaterThan(prepIndex)
+    }
+    expect(manifest.build?.files).toContain('!node_modules/uiohook-napi/build/**')
   })
 
   it('propagates spawn failures and non-zero exits', () => {

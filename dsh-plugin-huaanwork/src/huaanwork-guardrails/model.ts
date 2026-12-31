@@ -27,6 +27,7 @@ import {
 
 import { preferControlCalls } from "./route-tools.ts";
 import { parentSessionOf } from "../huaanwork-host/child-sessions.ts";
+import { isSkillDiscoverySessionId } from "../huaanwork-host/skill-discovery/session-ids.ts";
 import { readHuaanworkSettingsSync } from "../huaanwork-host/settings.ts";
 import { resolveSessionModel, type SessionModelTable } from "../huaanwork-host/session-models.ts";
 
@@ -46,6 +47,8 @@ function resolveSettingsPath(profileDir: string): string {
  * EMPTY_RESPONSE。16384 只是上限而非目标值，对本地 OpenAI 兼容端点同样安全。
  */
 const DEFAULT_MAX_TOKENS = 16_384;
+/** 发现槽单次归纳的完成预算硬上限(绕过普通会话 16,384 下限)。 */
+const SKILL_DISCOVERY_MAX_TOKENS = 8_192;
 
 /**
  * 运行时注册工具放行谓词：dsh-base 静态白名单之外，`call_host_tool`（@ 小工具）、
@@ -86,6 +89,8 @@ export function isRegisteredToolName(name: string): boolean {
     || name === "kb_search"
     || name === "kb_read_chunk"
     || name === "kb_read_wiki"
+    || name === "skill_discovery_get_cluster"
+    || name === "skill_discovery_emit_candidate"
     || name.startsWith("mcp__");
 }
 
@@ -556,14 +561,17 @@ function serializeRequest(options: GenerateOptions, settings: ModelSettings): Re
       parameters: tool.parameters,
     },
   }));
+  const maxTokens = isSkillDiscoverySessionId(options.sessionId)
+    ? Math.min(options.maxTokens ?? SKILL_DISCOVERY_MAX_TOKENS, SKILL_DISCOVERY_MAX_TOKENS)
+    : Math.max(options.maxTokens ?? 0, DEFAULT_MAX_TOKENS);
   return {
     model: settings.model || options.model,
     messages,
     stream: true,
     ...(tools !== undefined && tools.length > 0 ? { tools } : {}),
     ...(options.temperature !== undefined ? { temperature: options.temperature } : {}),
-    // 思考内容计入完成预算。调用方给的更小上限（如标题生成）会被推理吃光，正文为空。
-    max_tokens: Math.max(options.maxTokens ?? 0, DEFAULT_MAX_TOKENS),
+    // 思考内容计入完成预算。普通会话的下限防推理吃光;发现槽反向封顶 8,192 控成本。
+    max_tokens: maxTokens,
     ...(options.stop !== undefined ? { stop: options.stop } : {}),
   };
 }

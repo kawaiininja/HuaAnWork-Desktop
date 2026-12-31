@@ -7,6 +7,7 @@ import type {
   SkillLocalStateDocument,
   SkillOrigin,
 } from '../client-huaanwork/rpc-types.ts'
+import { UUID_V4_RE } from './skill-discovery/types.ts'
 
 /**
  * 本地技能状态的两个独立文档:
@@ -172,6 +173,19 @@ function validateEntry(name: string, value: unknown, path: string): SkillLocalEn
   }
   if ((value.creationDraftId === undefined) !== (value.creationSessionId === undefined)) {
     throw new CorruptSkillLocalStateError(`本地技能状态 creationDraftId 与 creationSessionId 必须同时存在:${path}`)
+  }
+  // 必须位于 creationDraftId / creationSessionId 解析与成对校验之后:
+  if (value.discoverySuggestionId !== undefined) {
+    const id = requireString(value.discoverySuggestionId, `${name}.discoverySuggestionId`, path)
+    if (!UUID_V4_RE.test(id)) {
+      throw new CorruptSkillLocalStateError(`本地技能状态 ${name}.discoverySuggestionId 必须是合法 UUIDv4:${path}`)
+    }
+    if (entry.creationDraftId !== undefined || entry.creationSessionId !== undefined) {
+      throw new CorruptSkillLocalStateError(
+        `本地技能状态 discoverySuggestionId 与 creationDraftId/creationSessionId 互斥:${path}`,
+      )
+    }
+    entry.discoverySuggestionId = id
   }
   return entry
 }

@@ -82,10 +82,44 @@ export const BUNDLED_THIRD_PARTY_PACKAGES = [
 ]
 
 /**
+ * Third-party libraries statically linked into native addons whose outer npm
+ * manifest declares a permissive wrapper license. Keeping them explicit here
+ * makes generated notices, callouts, full license texts, and patch provenance
+ * fail closed whenever a required artifact drifts or disappears.
+ */
+export const STATIC_NATIVE_LIBRARIES = [
+  {
+    name: 'libuiohook',
+    hostPackage: 'uiohook-napi',
+    version: 'vendored-in-uiohook-napi-1.5.5+huaanwork.20261229',
+    license: 'LGPL-3.0-or-later',
+    noticePath: 'licenses/libuiohook-NOTICE.md',
+    requiredFiles: [
+      'licenses/libuiohook-NOTICE.md',
+      'licenses/LGPL-3.0.txt',
+      'licenses/GPL-3.0.txt',
+      'licenses/uiohook-napi@1.5.5.patch',
+      'licenses/uiohook-napi-binding.gyp',
+    ],
+    requiredHostFiles: ['binding.gyp'],
+    hostFileMirrors: [
+      { hostRelPath: 'binding.gyp', shippedPath: 'licenses/uiohook-napi-binding.gyp' },
+    ],
+    repoPatchPath: '../patches/uiohook-napi@1.5.5.patch',
+    shippedPatchPath: 'licenses/uiohook-napi@1.5.5.patch',
+    licenseTextAssertions: [
+      { path: 'licenses/LGPL-3.0.txt', mustContain: ['GNU LESSER GENERAL PUBLIC LICENSE', 'Version 3, 29 June 2007'] },
+      { path: 'licenses/GPL-3.0.txt', mustContain: ['GNU GENERAL PUBLIC LICENSE', 'Version 3, 29 June 2007'] },
+      { path: 'licenses/libuiohook-NOTICE.md', mustContain: ['LGPL-3.0-or-later', '2026-12-29', 'LGPL-3.0.txt', 'GPL-3.0.txt', 'licenses/uiohook-napi-binding.gyp'] },
+    ],
+  },
+]
+
+/**
  * @typedef {{
  *   name: string,
  *   manifestPath: string,
- *   bundling: 'installed' | 'bundled',
+ *   bundling: 'installed' | 'bundled' | 'static-native',
  *   firstParty: boolean,
  *   optionalOnly: boolean,
  *   isRoot?: boolean,
@@ -95,17 +129,18 @@ export const BUNDLED_THIRD_PARTY_PACKAGES = [
  *   name: string,
  *   version: string | undefined,
  *   license: string,
- *   bundling: 'installed' | 'bundled',
+ *   bundling: 'installed' | 'bundled' | 'static-native',
  *   firstParty: boolean,
  *   optionalOnly: boolean,
  *   manifestPath: string,
+ *   noticePath?: string,
  * }} CollectedManifest
  *
  * @typedef {{
  *   name: string,
  *   version: string,
  *   license: string,
- *   bundling: 'installed' | 'bundled',
+ *   bundling: 'installed' | 'bundled' | 'static-native',
  * }} NoticeTableRow
  */
 
@@ -162,6 +197,9 @@ function licenseTextPath(packageDirectory) {
 }
 
 function bundledLicenseText(entry) {
+  if (entry.bundling === 'static-native' && entry.noticePath !== undefined) {
+    return readFileSync(entry.noticePath, 'utf8').trim()
+  }
   const textPath = licenseTextPath(dirname(entry.manifestPath))
   return textPath === undefined
     ? 'This package does not ship a license file; see the package repository for the full terms.'
@@ -186,11 +224,13 @@ export function isExcludedOptionalPackage(name) {
  * @param {{
  *   bundledFirstPartyPackages?: readonly string[],
  *   bundledThirdPartyPackages?: readonly { name: string, owner: string }[],
- * }} [options] - optional bundled closure overrides for isolated tests.
+ *   staticNativeLibraries?: typeof STATIC_NATIVE_LIBRARIES,
+ * }} [options] - optional bundled closure / static native library overrides for isolated tests.
  */
 export function collectLicenseGraph(packageRoot, options = {}) {
   const bundledFirstPartyPackages = options.bundledFirstPartyPackages ?? BUNDLED_FIRST_PARTY_PACKAGES
   const bundledThirdPartyPackages = options.bundledThirdPartyPackages ?? BUNDLED_THIRD_PARTY_PACKAGES
+  const staticNativeLibraries = options.staticNativeLibraries ?? STATIC_NATIVE_LIBRARIES
   const bundledPackages = [
     ...bundledFirstPartyPackages,
     ...bundledThirdPartyPackages.map(entry => entry.name),
@@ -356,6 +396,90 @@ export function collectLicenseGraph(packageRoot, options = {}) {
     if (!seen.has(name)) failures.push(`${name}: declared as bundled but was never verified`)
   }
 
+  // Pass 4: static native libraries embedded inside visited native addons.
+  for (const lib of staticNativeLibraries) {
+    if (!seen.has(lib.hostPackage)) continue
+    if (!ALLOWED_LICENSES.has(lib.license) && !NOTICE_LICENSES.has(lib.license)) {
+      failures.push(`${lib.name}: static-native license ${JSON.stringify(lib.license)} is not on the redistribution allowlist`)
+    }
+    const noticeAbsPath = resolve(packageRoot, lib.noticePath)
+    let libValid = true
+    for (const relPath of lib.requiredFiles) {
+      const absPath = resolve(packageRoot, relPath)
+      if (!existsSync(absPath)) {
+        failures.push(`${lib.name}: missing required compliance file ${relPath}`)
+        libValid = false
+      } else if (readFileSync(absPath, 'utf8').trim() === '') {
+        failures.push(`${lib.name}: required compliance file ${relPath} is empty`)
+        libValid = false
+      }
+    }
+    for (const assertion of lib.licenseTextAssertions ?? []) {
+      const absPath = resolve(packageRoot, assertion.path)
+      if (!existsSync(absPath)) continue
+      const content = readFileSync(absPath, 'utf8')
+      for (const snippet of assertion.mustContain) {
+        if (!content.includes(snippet)) {
+          failures.push(`${lib.name}: ${assertion.path} is missing expected text ${JSON.stringify(snippet)}`)
+          libValid = false
+        }
+      }
+    }
+    if (existsSync(noticeAbsPath)) {
+      const noticeContent = readFileSync(noticeAbsPath, 'utf8').replace(/\r\n/g, '\n')
+      if (noticeContent.split('\n').some(line => line === '```')) {
+        failures.push(`${lib.name}: ${lib.noticePath} must not contain a standalone triple-backtick fence line`)
+        libValid = false
+      }
+    }
+    const hostManifest = manifests.find(entry => entry.name === lib.hostPackage)
+    if (hostManifest !== undefined) {
+      const hostDir = dirname(hostManifest.manifestPath)
+      for (const hostRelPath of lib.requiredHostFiles ?? []) {
+        if (!existsSync(join(hostDir, hostRelPath))) {
+          failures.push(`${lib.name}: missing required host package file ${lib.hostPackage}/${hostRelPath}`)
+          libValid = false
+        }
+      }
+      for (const mirror of lib.hostFileMirrors ?? []) {
+        const hostAbs = join(hostDir, mirror.hostRelPath)
+        const shippedAbs = resolve(packageRoot, mirror.shippedPath)
+        if (existsSync(hostAbs) && existsSync(shippedAbs)) {
+          const hostBytes = readFileSync(hostAbs)
+          const shippedBytes = readFileSync(shippedAbs)
+          if (!hostBytes.equals(shippedBytes)) {
+            failures.push(`${lib.name}: shipped ${mirror.shippedPath} differs from ${lib.hostPackage}/${mirror.hostRelPath}`)
+            libValid = false
+          }
+        }
+      }
+    }
+    if (lib.repoPatchPath !== undefined && lib.shippedPatchPath !== undefined) {
+      const repoPatchAbs = resolve(packageRoot, lib.repoPatchPath)
+      const shippedPatchAbs = resolve(packageRoot, lib.shippedPatchPath)
+      if (existsSync(repoPatchAbs) && existsSync(shippedPatchAbs)) {
+        const repoBytes = readFileSync(repoPatchAbs)
+        const shippedBytes = readFileSync(shippedPatchAbs)
+        if (!repoBytes.equals(shippedBytes)) {
+          failures.push(`${lib.name}: shipped patch ${lib.shippedPatchPath} differs from repository patch ${lib.repoPatchPath}`)
+          libValid = false
+        }
+      }
+    }
+    if (libValid) {
+      manifests.push({
+        name: lib.name,
+        version: lib.version,
+        license: lib.license,
+        bundling: 'static-native',
+        firstParty: false,
+        optionalOnly: false,
+        manifestPath: noticeAbsPath,
+        noticePath: noticeAbsPath,
+      })
+    }
+  }
+
   const noticeOnly = manifests.filter(entry => NOTICE_LICENSES.has(entry.license))
   const total = seen.size - 1
   const bundledCount = manifests.filter(entry => entry.bundling === 'bundled').length
@@ -377,8 +501,8 @@ export function collectLicenseGraph(packageRoot, options = {}) {
  * @returns {string} rendered markdown content.
  */
 export function renderNotices(manifests, noticeOnly) {
-  const bundledThirdParty = manifests
-    .filter(entry => entry.bundling === 'bundled' && !entry.firstParty)
+  const appendixEntries = manifests
+    .filter(entry => (entry.bundling === 'bundled' && !entry.firstParty) || entry.bundling === 'static-native')
     .sort((a, b) => a.name.localeCompare(b.name))
   const overview = [
     '# Third-Party Notices',
@@ -388,6 +512,9 @@ export function renderNotices(manifests, noticeOnly) {
     'Packages marked "bundled" are compiled into the application\'s own JavaScript output by the bundler;',
     'their license texts are reproduced verbatim at the end of this file. Bundled @huaanwork/* modules are',
     'first-party code covered by the repository LICENSE.',
+    'Libraries marked "static-native" are statically linked into a native addon; their attribution,',
+    'modification, and relinking notices are reproduced verbatim at the end of this file, and full',
+    'license texts plus matching patches ship under licenses/.',
     'This list records package names, versions, licenses, and how each package ships.',
     '',
     '| Package | Version | License | Bundling |',
@@ -398,12 +525,12 @@ export function renderNotices(manifests, noticeOnly) {
     '',
     noticeOnly.length === 0
       ? ''
-      : `> Notice-required licenses in use: ${[...new Set(noticeOnly.map(entry => entry.license))].join(', ')}. Their license texts ship inside node_modules; see the package LICENSE files for the full terms.`,
+      : `> Notice-required licenses in use: ${[...new Set(noticeOnly.map(entry => entry.license))].join(', ')}. Their license texts ship inside node_modules and licenses/; see the package LICENSE files and licenses/ for the full terms.`,
   ].filter(line => line !== '')
 
   // Verbatim license texts keep their own blank lines, so they are appended
   // after the empty-line-free overview instead of being filtered with it.
-  const appendix = bundledThirdParty.flatMap((entry) => {
+  const appendix = appendixEntries.flatMap((entry) => {
     const text = bundledLicenseText(entry)
     // Fenced so the license text renders verbatim: its own headings must not
     // collide with the section headings above.
@@ -421,7 +548,7 @@ export function renderNotices(manifests, noticeOnly) {
     : `${[...overview, '', ...appendix].join('\n').replace(/\n+$/, '')}`
 }
 
-const CALLOUT_PATTERN = /^> Notice-required licenses in use: (.+)\. Their license texts ship inside node_modules; see the package LICENSE files for the full terms\.$/u
+const CALLOUT_PATTERN = /^> Notice-required licenses in use: (.+)\. Their license texts ship inside node_modules and licenses\/; see the package LICENSE files and licenses\/ for the full terms\.$/u
 const APPENDIX_HEADING_PATTERN = /^### (\S+) /u
 const TABLE_HEADER = '| Package | Version | License | Bundling |'
 const TABLE_SEPARATOR = '| --- | --- | --- | --- |'
@@ -478,7 +605,7 @@ export function parseNoticesDocument(markdown) {
       continue
     }
     const [name = '', version = '', license = '', bundling = ''] = parts
-    if (name === '' || license === '' || (bundling !== 'installed' && bundling !== 'bundled')) {
+    if (name === '' || license === '' || (bundling !== 'installed' && bundling !== 'bundled' && bundling !== 'static-native')) {
       failures.push(`invalid table cell values at line ${index + 1}: ${line}`)
       index += 1
       continue
@@ -678,10 +805,12 @@ export function verifyNoticesFreshness({ noticesPath, manifests, declaredOptiona
     )
   }
 
-  // Rule 5: bundled third-party verbatim license appendix must match shipped texts.
-  const expectedBundledThirdParty = manifests.filter(entry => entry.bundling === 'bundled' && !entry.firstParty)
-  const expectedAppendixNames = new Set(expectedBundledThirdParty.map(entry => entry.name))
-  for (const entry of expectedBundledThirdParty) {
+  // Rule 5: bundled third-party and static-native verbatim appendix entries must match shipped texts.
+  const expectedAppendixEntries = manifests.filter(
+    entry => (entry.bundling === 'bundled' && !entry.firstParty) || entry.bundling === 'static-native',
+  )
+  const expectedAppendixNames = new Set(expectedAppendixEntries.map(entry => entry.name))
+  for (const entry of expectedAppendixEntries) {
     const recorded = appendix.get(entry.name)
     const expectedHeading = `### ${entry.name} ${entry.version ?? ''} (${entry.license})`
     const expectedText = bundledLicenseText(entry).replace(/\r\n/g, '\n')

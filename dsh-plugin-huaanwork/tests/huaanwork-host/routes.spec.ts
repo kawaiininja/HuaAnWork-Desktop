@@ -4,7 +4,8 @@ import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, wr
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
-import { afterAll, beforeAll, describe, expect, test } from 'vitest'
+import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
+import { randomUUID } from 'node:crypto'
 import {
   ROUTE_TABLE,
   NATIVE_ROUTES,
@@ -12,6 +13,7 @@ import {
   handleHuaanworkRequest,
   errorRoute,
   beginProjectDeletion,
+  parseSkillOverride,
   RouteError,
   type RouteContext,
 } from '../../src/huaanwork-host/routes.ts'
@@ -30,6 +32,7 @@ import {
   SkillCatalogClientError,
   type SkillCatalogClient,
 } from '../../src/huaanwork-host/skill-catalog-client.ts'
+import { setSkillDiscoveryHost, type SkillDiscoveryHost } from '../../src/huaanwork-host/skill-discovery/host.ts'
 
 const ALL_METHODS = [
   'workspace.open', 'workspace.close',
@@ -39,6 +42,7 @@ const ALL_METHODS = [
   'auth.status', 'auth.register', 'auth.login', 'auth.logout', 'auth.changePassword',
   'plugin.add', 'plugin.remove', 'plugin.list',
   'skill.centerList', 'skill.mineList', 'skill.invocableList', 'skill.download', 'skill.upload', 'skill.duplicate', 'skill.get', 'skill.create', 'skill.update', 'skill.remove', 'skill.importPreview', 'skill.import', 'skill.setEnabled',
+  'skillSuggestion.list', 'skillSuggestion.accept', 'skillSuggestion.dismiss', 'skillSuggestion.suppress', 'skillSuggestion.clearPending', 'skillSuggestion.resetFilters', 'skillSuggestion.openOsPermissions', 'skillSuggestion.ackOsDisclosure',
   'agent.list', 'agent.get', 'agent.refresh', 'agent.setEnabled', 'agent.addEndpoint', 'agent.removeEndpoint',
   'agent.packageList', 'agent.packageDetail', 'agent.packageSetEnabled', 'agent.invocableList',
   'agent.packagePublish', 'agent.packagePublishStatus', 'agent.packageRequestDelist', 'agent.packageInstall', 'agent.packageUpdate', 'agent.packageRemove', 'agent.packageRefresh',
@@ -54,10 +58,10 @@ const ALL_METHODS = [
 ]
 
 describe('ROUTE_TABLE registry', () => {
-  test('110 个方法全部登记,无遗漏无重复', () => {
+  test('118 个方法全部登记,无遗漏无重复', () => {
     expect(ROUTE_TABLE.map((r) => r.method).sort()).toEqual([...ALL_METHODS].sort())
     expect(new Set(ROUTE_TABLE.map((r) => routeKey(r.http, r.path))).size).toBe(ROUTE_TABLE.length)
-    expect(ROUTE_TABLE).toHaveLength(110)
+    expect(ROUTE_TABLE).toHaveLength(118)
   })
 
   test('automation.stop 登记为 POST /huaanwork/automation/stop 并校验 params.id', async () => {
@@ -128,7 +132,7 @@ describe('ROUTE_TABLE registry', () => {
     }
   })
 
-  test('除已实现的 110 个方法外其余 0 个方法均返回 501', async () => {
+  test('除已实现的 118 个方法外其余 0 个方法均返回 501', async () => {
     const implemented = new Set([
       'status.get',
       'settings.get',
@@ -251,8 +255,17 @@ describe('ROUTE_TABLE registry', () => {
       'knowledge.testEmbedding',
       'session.knowledge.get',
       'session.knowledge.set',
+      // 自动技能发现候选暂存与 OS 观察门控 ×8
+      'skillSuggestion.list',
+      'skillSuggestion.accept',
+      'skillSuggestion.dismiss',
+      'skillSuggestion.suppress',
+      'skillSuggestion.clearPending',
+      'skillSuggestion.resetFilters',
+      'skillSuggestion.openOsPermissions',
+      'skillSuggestion.ackOsDisclosure',
     ])
-    expect(implemented).toHaveLength(110)
+    expect(implemented).toHaveLength(118)
     let notImplementedCount = 0
     for (const route of ROUTE_TABLE) {
       if (implemented.has(route.method)) continue
@@ -2226,6 +2239,100 @@ describe('删除 guard 与跨项目级联 (Task 7)', () => {
       expect(existsSync(sessionDir)).toBe(false)
     } finally {
       scheduler.release(sessionId)
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('D6: POST /accept override 运行时白名单 + 类型校验(I10-b)', () => {
+  const acceptRoute = ROUTE_TABLE.find((r) => r.method === 'skillSuggestion.accept')!
+  const invokeAccept = (body: unknown) =>
+    acceptRoute.handler({ params: {}, body, query: new URLSearchParams() } as any, {} as any)
+
+  test('parseSkillOverride 放行合法 override(含布尔开关 disableModelInvocation)与缺席', () => {
+    expect(parseSkillOverride(undefined)).toBeUndefined()
+    expect(parseSkillOverride(null)).toBeUndefined()
+    const full = {
+      name: 'weekly-summary',
+      description: '整理周报',
+      whenToUse: '当用户需要汇总时',
+      content: '## 步骤\n1. 读取',
+      disableModelInvocation: true,
+    }
+    expect(parseSkillOverride(full)).toEqual(full)
+    // whenToUse 可省略;布尔开关可省略。
+    const minimal = { name: 'ok-name', description: 'd', content: '正文' }
+    expect(parseSkillOverride(minimal)).toEqual(minimal)
+  })
+
+  test('parseSkillOverride 拒绝缺 name / 数字 content / 未知字段 / 非对象 / 布尔字段类型错误', () => {
+    const bad: unknown[] = [
+      { description: 'd', content: '正文' }, // 缺 name
+      { name: 'ok', description: 'd', content: 123 }, // 数字 content
+      { name: 'ok', description: 'd', content: '正文', evil: 'x' }, // 未知字段
+      { name: 'ok', description: 'd', content: '正文', disableModelInvocation: 'yes' }, // 布尔字段为字符串
+      { name: 42, description: 'd', content: '正文' }, // name 非字符串
+      'not-an-object',
+      ['array'],
+    ]
+    for (const raw of bad) {
+      expect(() => parseSkillOverride(raw), `should reject: ${JSON.stringify(raw)}`).toThrow(RouteError)
+      try {
+        parseSkillOverride(raw)
+      } catch (error) {
+        expect((error as RouteError).status).toBe(400)
+        expect((error as RouteError).code).toBe('bad-request')
+      }
+    }
+  })
+
+  test('accept 路由入口对非法 override 返回结构化 400(先于宿主取用,无未捕获 TypeError)', async () => {
+    const sid = randomUUID()
+    for (const override of [
+      { description: 'd', content: '正文' }, // 缺 name
+      { name: 'ok', description: 'd', content: 123 }, // 数字 content
+      { name: 'ok', description: 'd', content: '正文', bogus: true }, // 未知字段
+    ]) {
+      await expect(invokeAccept({ suggestionId: sid, override })).rejects.toMatchObject({
+        status: 400,
+        code: 'bad-request',
+      })
+    }
+  })
+})
+
+describe('D8: settings.set 热触发白名单覆盖兼容平铺 base_url/model(M2)', () => {
+  function makeSettingsCtx(home: string): RouteContext {
+    return {
+      dshHome: join(home, 'dsh'),
+      profileDir: home,
+      pluginInventoryScope: 'fixture-scope',
+      workspaceRoot: { current: join(home, 'workspace') },
+      emit: () => {},
+      logger: () => {},
+      requestRestart: async () => false,
+    } as RouteContext
+  }
+  const invokeSettings = (ctx: RouteContext, body: unknown) => {
+    const route = ROUTE_TABLE.find((r) => r.method === 'settings.set')!
+    return route.handler({ params: {}, body, query: new URLSearchParams() } as any, ctx)
+  }
+
+  test('平铺 base_url / model 写入触发 onSettingsChanged;无关键不触发', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'hw-d8-settings-'))
+    const onSettingsChanged = vi.fn(async () => {})
+    const dispose = setSkillDiscoveryHost({ onSettingsChanged } as unknown as SkillDiscoveryHost)
+    try {
+      const ctx = makeSettingsCtx(home)
+      await invokeSettings(ctx, { base_url: 'http://127.0.0.1:11434/v1' })
+      expect(onSettingsChanged).toHaveBeenCalledTimes(1)
+      await invokeSettings(ctx, { model: 'qwen2.5' })
+      expect(onSettingsChanged).toHaveBeenCalledTimes(2)
+      // 负向:与发现无关的合法键(theme)不得触发热联动,证明白名单是选择性的而非恒触发。
+      await invokeSettings(ctx, { theme: 'dark' })
+      expect(onSettingsChanged).toHaveBeenCalledTimes(2)
+    } finally {
+      dispose()
       rmSync(home, { recursive: true, force: true })
     }
   })

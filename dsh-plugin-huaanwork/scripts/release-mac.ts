@@ -9,8 +9,7 @@ import {
   assertMacReleaseReady,
   withoutMacReleaseSecrets,
 } from './release-preflight.ts'
-import { prepareInstalledMacUniversalRuntime } from './mac-universal.ts'
-import { prepareFsExtForElectron } from './prepare-fs-ext.ts'
+import { createMacUniversalPrepareRuntime } from './mac-universal.ts'
 import { electronBuilderEnvironment } from './electron-builder-environment.ts'
 
 /** Injectable release boundary used by focused tests. */
@@ -72,11 +71,7 @@ function defaultReleaseOptions(): MacReleaseOptions {
     listCodeSigningIdentities,
     run,
     log: message => console.log(message),
-    prepareRuntime: () => {
-      prepareFsExtForElectron({ platform: 'darwin', arch: 'arm64', desktopRoot })
-      prepareFsExtForElectron({ platform: 'darwin', arch: 'x64', desktopRoot })
-      prepareInstalledMacUniversalRuntime(desktopRoot)
-    },
+    prepareRuntime: createMacUniversalPrepareRuntime(desktopRoot),
   }
 }
 

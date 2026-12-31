@@ -390,6 +390,36 @@ test("kb_* query tools allow only when attached and never ask (M1-3)", () => {
   });
 });
 
+test("skill_discovery_* tools allow when attached and deny when unattached across all modes", () => {
+  for (const name of ["skill_discovery_get_cluster", "skill_discovery_emit_candidate"]) {
+    const attached: ToolCall = { name, args: {}, workspaceRoot: ws, attached: true };
+    for (const mode of ["ask", "smart", "full"] as const) {
+      assert.equal(preExecute(attached, mode), "allow", `${name} ${mode} preExecute attached`);
+      assert.equal(guard(attached, mode), "allow", `${name} ${mode} guard attached`);
+      assert.deepEqual(preExecuteExplained(attached, mode), { decision: "allow" }, `${name} ${mode} preExecuteExplained attached`);
+      assert.deepEqual(guardExplained(attached, mode), { decision: "allow" }, `${name} ${mode} guardExplained attached`);
+    }
+
+    for (const unattachedValue of [false, undefined]) {
+      const call: ToolCall = { name, args: {}, workspaceRoot: ws, attached: unattachedValue };
+      for (const mode of ["ask", "smart", "full"] as const) {
+        assert.equal(preExecute(call, mode), "deny", `${name} ${mode} preExecute attached=${String(unattachedValue)}`);
+        assert.equal(guard(call, mode), "deny", `${name} ${mode} guard attached=${String(unattachedValue)}`);
+        assert.deepEqual(
+          preExecuteExplained(call, mode),
+          { decision: "deny", reason: reasonToolUnattached(name) },
+          `${name} ${mode} preExecuteExplained reason attached=${String(unattachedValue)}`,
+        );
+        assert.deepEqual(
+          guardExplained(call, mode),
+          { decision: "deny", reason: reasonToolUnattached(name) },
+          `${name} ${mode} guardExplained reason attached=${String(unattachedValue)}`,
+        );
+      }
+    }
+  }
+});
+
 test("agent_propose/agent_commit keep asking so the consent UI is not bypassed", () => {
   for (const name of ["agent_propose", "agent_commit"]) {
     const attached = { name, args: {}, workspaceRoot: ws, attached: true };

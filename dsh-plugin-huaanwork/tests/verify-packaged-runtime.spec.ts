@@ -25,6 +25,7 @@ import {
   REQUIRED_AGENT_PRESET_RUNTIME_ENTRIES,
   REQUIRED_DSH_CLI_RUNTIME_ENTRIES,
   REQUIRED_PACKAGED_RUNTIME_ENTRIES,
+  REQUIRED_MACOS_SINGLE_ARCH_UIOHOOK_ENTRIES,
   REQUIRED_MACOS_UNPACKED_RUNTIME_ENTRIES,
   REQUIRED_MACOS_UNIVERSAL_ENTRIES,
   REQUIRED_NON_MACOS_UNPACKED_RUNTIME_ENTRIES,
@@ -161,6 +162,9 @@ function requiredPhysicalEntries(runtimeContext: PackagedRuntimeContext): string
     return [
       ...desktopAssets,
       REQUIRED_POSIX_FS_EXT_ENTRIES[runtimeContext.electronPlatformName][architecture],
+      ...(runtimeContext.electronPlatformName === 'darwin'
+        ? [REQUIRED_MACOS_SINGLE_ARCH_UIOHOOK_ENTRIES[architecture]]
+        : []),
     ]
   }
   return [...desktopAssets]
@@ -209,6 +213,12 @@ describe('packaged desktop runtime verification', () => {
   it('keeps stable root files explicit without hand-listing desktop lib output', () => {
     expect(REQUIRED_PACKAGED_RUNTIME_ENTRIES).toContain('package.json')
     expect(REQUIRED_PACKAGED_RUNTIME_ENTRIES).toContain('cordis.patch.yml')
+    expect(REQUIRED_PACKAGED_RUNTIME_ENTRIES).toContain('THIRD_PARTY_NOTICES.md')
+    expect(REQUIRED_PACKAGED_RUNTIME_ENTRIES).toContain('licenses/libuiohook-NOTICE.md')
+    expect(REQUIRED_PACKAGED_RUNTIME_ENTRIES).toContain('licenses/LGPL-3.0.txt')
+    expect(REQUIRED_PACKAGED_RUNTIME_ENTRIES).toContain('licenses/GPL-3.0.txt')
+    expect(REQUIRED_PACKAGED_RUNTIME_ENTRIES).toContain('licenses/uiohook-napi@1.5.5.patch')
+    expect(REQUIRED_PACKAGED_RUNTIME_ENTRIES).toContain('licenses/uiohook-napi-binding.gyp')
     expect(REQUIRED_PACKAGED_RUNTIME_ENTRIES.some(entry => entry.startsWith('lib/'))).toBe(false)
     expect(DESKTOP_RUNTIME_ENTRIES).toContain('lib/main.js')
     expect(DESKTOP_RUNTIME_ENTRIES).toContain('lib/native-ui/setup-wizard.html')
@@ -320,13 +330,14 @@ describe('packaged desktop runtime verification', () => {
     )).toThrow('Packaged AA entry differs')
   })
 
-  it('tracks ripgrep and the ConPTY native surface required on Windows', () => {
+  it('tracks ripgrep, the ConPTY native surface and the OS-observer hook required on Windows', () => {
     expect(REQUIRED_WINDOWS_X64_NODE_PTY_ENTRIES).toEqual([
       'node_modules/@vscode/ripgrep-win32-x64/bin/rg.exe',
       'node_modules/node-pty/prebuilds/win32-x64/conpty.node',
       'node_modules/node-pty/prebuilds/win32-x64/conpty_console_list.node',
       'node_modules/node-pty/prebuilds/win32-x64/conpty/OpenConsole.exe',
       'node_modules/node-pty/prebuilds/win32-x64/conpty/conpty.dll',
+      'node_modules/uiohook-napi/prebuilds/win32-x64/uiohook-napi.node',
     ])
   })
 
@@ -564,6 +575,7 @@ describe('packaged desktop runtime verification', () => {
     expect(requiredPhysicalEntries(mac)).toEqual([
       ...REQUIRED_MACOS_UNPACKED_RUNTIME_ENTRIES,
       REQUIRED_POSIX_FS_EXT_ENTRIES.darwin.arm64,
+      REQUIRED_MACOS_SINGLE_ARCH_UIOHOOK_ENTRIES.arm64,
     ])
     expect(requiredPhysicalEntries(windows)).toEqual([
       ...REQUIRED_NON_MACOS_UNPACKED_RUNTIME_ENTRIES,
@@ -613,6 +625,7 @@ describe('packaged desktop runtime verification', () => {
     expect(ALLOWED_SMART_UNPACK_PACKAGE_ROOTS).toContain('node_modules/pnpm')
     expect(ALLOWED_SMART_UNPACK_PACKAGE_PREFIXES).toContain('node_modules/@vscode/ripgrep-')
     expect(ALLOWED_SMART_UNPACK_PACKAGE_PREFIXES).toContain('node_modules/@img/sharp-')
+    expect(ALLOWED_SMART_UNPACK_PACKAGE_ROOTS).toContain('node_modules/uiohook-napi')
   })
 
   it('accepts pnpm as an indivisible smart-unpacked package with native helpers', () => {
@@ -677,6 +690,46 @@ describe('packaged desktop runtime verification', () => {
     expect(() => verifyPackagedRuntime(
       runtimeContext,
       headerReader([...completeArchiveEntries(), forbidden], fixture.paths),
+      fixture.exists,
+      () => fixture.files,
+    )).toThrow(`contains host-architecture build output: ${forbidden}`)
+  })
+
+  // universal 清单只在 arch === 4 生效;package:dir 与 PR CI 的 DSH_MAC_SMOKE_ARCH=arm64
+  // 走单架构分支,漏查会让缺 uiohook 产物的包一路通过到装机后 OS 观察通道才失效。
+  it.each([
+    ['x64', 1],
+    ['arm64', 3],
+  ] as const)('requires the uiohook-napi prebuild from a single-architecture %s macOS app', (_label, arch) => {
+    const runtimeContext = context('/build', 'darwin', arch)
+    const required = REQUIRED_MACOS_SINGLE_ARCH_UIOHOOK_ENTRIES[arch === 1 ? 'x64' : 'arm64']
+    expect(requiredPhysicalEntries(runtimeContext)).toContain(required)
+
+    const complete = physicalFixture(runtimeContext)
+    expect(() => verifyPackagedRuntime(
+      runtimeContext,
+      headerReader([...completeArchiveEntries(), ...complete.paths], complete.paths),
+      complete.exists,
+      () => complete.files,
+    )).not.toThrow()
+
+    const missing = physicalFixture(runtimeContext, { missing: required })
+    expect(() => verifyPackagedRuntime(
+      runtimeContext,
+      headerReader([...completeArchiveEntries(), ...missing.paths], missing.paths),
+      missing.exists,
+      () => missing.files,
+    )).toThrow(`missing required physical entries: ${required}`)
+  })
+
+  it.each([1, 3])('rejects a host-architecture build shadowing prebuilds in a single-architecture macOS app (arch %i)', arch => {
+    const runtimeContext = context('/build', 'darwin', arch)
+    const forbidden = FORBIDDEN_MACOS_UNIVERSAL_ENTRIES[0]
+    const fixture = physicalFixture(runtimeContext, { extra: [forbidden] })
+
+    expect(() => verifyPackagedRuntime(
+      runtimeContext,
+      headerReader([...completeArchiveEntries(), ...fixture.paths], fixture.paths),
       fixture.exists,
       () => fixture.files,
     )).toThrow(`contains host-architecture build output: ${forbidden}`)

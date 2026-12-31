@@ -3,7 +3,9 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 import {
+  FORBIDDEN_MACOS_UNIVERSAL_ENTRIES,
   MACOS_UNIVERSAL_NATIVE_ENTRIES,
+  createMacUniversalPrepareRuntime,
   prepareMacUniversalRuntime,
 } from '../scripts/mac-universal.ts'
 
@@ -29,6 +31,47 @@ describe('universal macOS native runtime preparation', () => {
         path: `node_modules/fs-ext/prebuilds/darwin-x64/electron.abi${abi}.node`,
       },
     ]))
+  })
+
+  it('tracks both prebuilt uiohook-napi Darwin slices', () => {
+    expect(MACOS_UNIVERSAL_NATIVE_ENTRIES).toEqual(expect.arrayContaining([
+      {
+        arch: 'arm64',
+        path: 'node_modules/uiohook-napi/prebuilds/darwin-arm64/uiohook-napi.node',
+      },
+      {
+        arch: 'x86_64',
+        path: 'node_modules/uiohook-napi/prebuilds/darwin-x64/uiohook-napi.node',
+      },
+    ]))
+  })
+
+  it('rejects any shadow uiohook build/Release binary inside a universal app', () => {
+    expect(FORBIDDEN_MACOS_UNIVERSAL_ENTRIES).toContain(
+      'node_modules/uiohook-napi/build/Release/uiohook_napi.node',
+    )
+  })
+
+  it('builds both uiohook patched Darwin slices alongside fs-ext before validating the universal runtime', () => {
+    const order: string[] = []
+    const prepare = createMacUniversalPrepareRuntime('/desktop', {
+      prepareFsExt: options => { order.push(`fs-ext:${options.arch}`) },
+      prepareUiohook: options => { order.push(`uiohook:${options.arch}`) },
+      prepareRuntimeInventory: root => { order.push(`inventory:${root}`) },
+    })
+    prepare()
+    expect(order).toEqual([
+      'fs-ext:arm64',
+      'fs-ext:x64',
+      'uiohook:arm64',
+      'uiohook:x64',
+      'inventory:/desktop',
+    ])
+
+    const smokeSource = readFileSync(fileURLToPath(new URL('../scripts/package-mac.ts', import.meta.url)), 'utf8')
+    const releaseSource = readFileSync(fileURLToPath(new URL('../scripts/release-mac.ts', import.meta.url)), 'utf8')
+    expect(smokeSource).toContain('createMacUniversalPrepareRuntime(desktopRoot)')
+    expect(releaseSource).toContain('createMacUniversalPrepareRuntime(desktopRoot)')
   })
 
   it('requires every CPU-specific file and repairs both uv binaries and node-pty helpers', () => {

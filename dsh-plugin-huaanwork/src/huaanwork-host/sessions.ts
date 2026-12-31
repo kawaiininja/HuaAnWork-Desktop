@@ -68,6 +68,7 @@ import { getKnowledgeHost } from './knowledge/host-ref.ts'
 import type { SessionKnowledgeMount } from './knowledge/session-store.ts'
 import { KB_QUERY_TOOLS } from './knowledge/tool-names.ts'
 import { isKbOrganizeSessionId } from './knowledge/session-ids.ts'
+import { isSkillDiscoverySessionId } from './skill-discovery/session-ids.ts'
 import { readHuaanworkSettings } from './settings.ts'
 import { resolveSessionModel } from './session-models.ts'
 import { listProjects, listTasks, setTaskModel } from './stores.ts'
@@ -243,6 +244,8 @@ export async function sendToAgent(
     skillName = undefined
   }
   let text = objectString(params, 'text') ?? ''
+  // 自动技能发现采集用的原始用户输入：任何技能模板/创建流程/@ 包装改写 text 之前固定留存。
+  const rawDiscoveryText = text
   const parsedAt = skillName ? undefined : parseAtInvoke(text)
   const atName = rawAtName ?? parsedAt?.name
   const atKind = objectAtKind(params)
@@ -589,6 +592,14 @@ export async function sendToAgent(
     // I-3：确定性默认会话被删后经空标签首条发送重建时，`dispatchAt` / `followup` 先于
     // `rememberSessionKnowledgeMount` 产生引用；在回合开始前同步退掉旧删除墓碑。
     sessionCitationTombstoneRetirer?.(routeCtx.profileDir, sessionId, routeCtx.logger)
+
+    // 自动技能发现：在进入 invokeSkillText / dispatchAt 包装之前通知原始输入、回合锚点与显式技能名。
+    notifySessionDiscoveryTurnStart({
+      sessionId,
+      rawText: rawDiscoveryText,
+      turnAnchorId: followupId,
+      ...(skillName !== undefined && skillName.length > 0 ? { explicitSkillName: skillName } : {}),
+    })
 
     if (atName && atKind === 'expert-team') {
       // typed 团队目标:只走专家团启动,typed token 永不回退成同名 `@<slug>` 智能体。
@@ -1061,6 +1072,7 @@ export function releaseSessionRuntime(ctx: SessionRuntimeContext | undefined, se
   }
   // 删盘异步投递;精简测试桩未注入 cleaner 时降级 no-op(规格 §9.1)。
   postSessionKnowledgeCleanup(sessionId)
+  postSessionDiscoveryCleanup(sessionId)
 }
 
 /**
@@ -1124,6 +1136,8 @@ async function removeSession(
       artifactCleanup = incompleteArtifactCleanup()
     }
   }
+  // 回收结果并等待已投递的发现数据物理级联清理（有界超时，清理失败不回滚已删除会话）。
+  await awaitSessionDiscoveryCleanups([sessionId])
   return { removed: true, ...(artifactCleanup === undefined ? {} : { artifactCleanup }) }
 }
 
@@ -1204,8 +1218,9 @@ function objectAtKind(params: unknown): 'expert-team' | undefined {
  */
 export { resolveFollowupClientMessageId }
 
-/** 会话来源:整理槽(`huaanwork-kb-org-`)为 `'knowledge'`,自动化运行会话(`huaanwork-auto-`)为 `'automation'`,其余为 `'advanced'`。 */
-export function turnOriginForSession(sessionId: string): 'automation' | 'knowledge' | 'advanced' {
+/** 会话来源:整理槽(`huaanwork-kb-org-`)为 `'knowledge'`,发现槽(`huaanwork-skill-discovery-`)防御性为 `'skill-discovery'`,自动化运行会话(`huaanwork-auto-`)为 `'automation'`,其余为 `'advanced'`。 */
+export function turnOriginForSession(sessionId: string): 'automation' | 'knowledge' | 'skill-discovery' | 'advanced' {
+  if (isSkillDiscoverySessionId(sessionId)) return 'skill-discovery'
   if (sessionId.startsWith(AUTO_SESSION_PREFIX)) return 'automation'
   return isKbOrganizeSessionId(sessionId) ? 'knowledge' : 'advanced'
 }
@@ -1323,6 +1338,126 @@ export function setReevaluateKbOrganize(fn: (() => void) | undefined): void {
   reevaluateKbOrganize = fn
 }
 
+/** 自动技能发现重评估函数(index.ts 注入);未注入时 drainUserQueue 保持原三段顺序。 */
+let reevaluateSkillDiscovery: (() => void) | undefined
+
+/** 注入自动技能发现重评估函数;传 undefined 复位。 */
+export function setReevaluateSkillDiscovery(fn: (() => void) | undefined): void {
+  reevaluateSkillDiscovery = fn
+}
+
+/**
+ * 会话自动技能发现的异步级联清理入口(`releaseSessionRuntime` 末尾投递,统一覆盖
+ * `session.remove`、`project.remove` 与 `task.remove` 三条删会话路径)。
+ */
+let sessionDiscoveryCleaner: ((sessionId: string) => void | Promise<void>) | undefined
+
+/** 注入自动技能发现清理器;返回按函数身份校验的 disposer,旧退场不得摘掉新 cleaner。 */
+export function setSessionDiscoveryCleaner(
+  cleaner: ((sessionId: string) => void | Promise<void>) | undefined,
+): () => void {
+  sessionDiscoveryCleaner = cleaner
+  let disposed = false
+  return () => {
+    if (disposed) return
+    disposed = true
+    if (sessionDiscoveryCleaner === cleaner) sessionDiscoveryCleaner = undefined
+  }
+}
+
+const DISCOVERY_CLEANUP_WAIT_TIMEOUT_MS = 1_000
+const pendingDiscoveryCleanups = new Map<string, Set<Promise<void>>>()
+
+/** 投递异步级联清理:同步抛错与异步 rejection 都不回滚也不中断删除会话。 */
+function postSessionDiscoveryCleanup(sessionId: string): void {
+  const cleaner = sessionDiscoveryCleaner
+  if (cleaner === undefined) return
+  try {
+    const pending = cleaner(sessionId)
+    if (pending !== undefined) {
+      const settled = Promise.resolve(pending).then(() => undefined, () => undefined)
+      let bucket = pendingDiscoveryCleanups.get(sessionId)
+      if (!bucket) {
+        bucket = new Set()
+        pendingDiscoveryCleanups.set(sessionId, bucket)
+      }
+      bucket.add(settled)
+      void settled.finally(() => {
+        const current = pendingDiscoveryCleanups.get(sessionId)
+        if (!current) return
+        current.delete(settled)
+        if (current.size === 0) pendingDiscoveryCleanups.delete(sessionId)
+      })
+    }
+  } catch {
+    // 清理器同步失败不阻断会话删除。
+  }
+}
+
+/**
+ * K3-I2:在删会话路由返回前有界等待对应会话的发现数据级联清理落盘;
+ * 保持 `releaseSessionRuntime` 同步非阻塞,同时消除路由已返回但磁盘未删的窗口。
+ */
+export async function awaitSessionDiscoveryCleanups(
+  sessionIds: Iterable<string>,
+  timeoutMs = DISCOVERY_CLEANUP_WAIT_TIMEOUT_MS,
+): Promise<void> {
+  const tasks: Promise<void>[] = []
+  for (const id of sessionIds) {
+    const bucket = pendingDiscoveryCleanups.get(id)
+    if (!bucket) continue
+    for (const task of bucket) tasks.push(task)
+  }
+  if (tasks.length === 0) return
+  const budget = Number.isFinite(timeoutMs) && timeoutMs >= 0 ? timeoutMs : DISCOVERY_CLEANUP_WAIT_TIMEOUT_MS
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      Promise.allSettled(tasks),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, budget)
+        timer.unref?.()
+      }),
+    ])
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
+/** `sendToAgent` 在 `invokeSkillText` 包装前透传给 `collector.onTurnStart` 的输入。 */
+export type SessionDiscoveryTurnStartInput = {
+  sessionId: string
+  rawText: string
+  turnAnchorId?: string
+  explicitSkillName?: string
+}
+
+let sessionDiscoveryTurnObserver: ((input: SessionDiscoveryTurnStartInput) => void) | undefined
+
+/** 注入回合开始观察器;返回按函数身份校验的 disposer。 */
+export function setSessionDiscoveryTurnObserver(
+  observer: ((input: SessionDiscoveryTurnStartInput) => void) | undefined,
+): () => void {
+  sessionDiscoveryTurnObserver = observer
+  let disposed = false
+  return () => {
+    if (disposed) return
+    disposed = true
+    if (sessionDiscoveryTurnObserver === observer) sessionDiscoveryTurnObserver = undefined
+  }
+}
+
+/** 同步通知回合开始观察器;观察器抛错绝不阻断 `sendToAgent` 主链路。 */
+function notifySessionDiscoveryTurnStart(input: SessionDiscoveryTurnStartInput): void {
+  const observer = sessionDiscoveryTurnObserver
+  if (observer === undefined) return
+  try {
+    observer(input)
+  } catch {
+    // 旁路观察异常不影响正常发送。
+  }
+}
+
 /**
  * 会话知识库的异步删盘入口(M1-3)。`releaseSessionRuntime` 保持同步 `void`,只投递
  * 宿主注入的串行清理队列;精简测试桩/第三方 Host 未注入时降级 no-op。
@@ -1361,7 +1496,7 @@ function postSessionKnowledgeCleanup(sessionId: string): void {
 }
 
 /**
- * 只消费一次用户队列,再评估一次到期自动化,最后重评估整理槽,不释放任何回合名额
+ * 只消费一次用户队列,再评估一次到期自动化,随后重评估整理槽与自动技能发现,不释放任何回合名额
  * (F1/GUI 3.4:settings.set 调大并发上限后的主动排空——等待项无需活动回合
  * release 即可出队;调度器按当前上限与根写者自检,名额已满时是 no-op)。
  * 返回本轮真正出队的 `queueItemId`;启动所有权已交给 `startQueuedItem`,既有调用方
@@ -1374,6 +1509,7 @@ export function drainUserQueue(ctx: SessionRuntimeContext, routeCtx: RouteContex
   for (const item of started) void startQueuedItem(ctx, routeCtx, item)
   reevaluateDueAutomations?.()
   reevaluateKbOrganize?.()
+  reevaluateSkillDiscovery?.()
   return started.map((item) => item.queueItemId)
 }
 
@@ -1668,6 +1804,18 @@ function resolveSendKnowledge(
 }
 
 /**
+ * I12-a 纵深防御:内部保留槽(知识整理 / 自动技能发现)不是用户会话,
+ * send/resume/open/remove/cancel/exitPlanMode 六个 RPC 入口一律拒绝伪造的保留 id,
+ * 防止经会话通道铸造全权活体 agent、中止后台归纳或删改内部槽日志。
+ */
+function assertNotReservedSlotSession(sessionId: string | undefined): void {
+  if (sessionId === undefined) return
+  if (isSkillDiscoverySessionId(sessionId) || isKbOrganizeSessionId(sessionId)) {
+    throw new Error(`reserved-session-id: ${sessionId}`)
+  }
+}
+
+/**
  * 用户发送:已登记根的会话沿用登记根,其余先载入项目/任务/header 推导可写根;
  * 按本次 `modelId` 过门禁与调度器准入,然后交给 `sendToAgent`。只占名额不等待回合:
  * 已开始返回 `started: true`,排队返回 `waiting: true`。
@@ -1682,6 +1830,7 @@ export async function sessionSend(ctx: SessionRuntimeContext, routeCtx: RouteCon
   if (!tabId) throw new Error('session.send 缺少标签')
 
   const sessionId = objectString(params, 'sessionId') ?? sessionIdFor(routeCtx.workspaceRoot.current)
+  assertNotReservedSlotSession(sessionId)
   // 专家团准入(设计 §11.2 / §17):空任务与「同父会话已有活跃/stopping 团队」在
   // `admitUserTurn` 之前拒绝,第二次团队调用绝不进入 turn-scheduler 静默排队。
   if (atKind === 'expert-team') {
@@ -1813,6 +1962,7 @@ export async function sessionSend(ctx: SessionRuntimeContext, routeCtx: RouteCon
 }
 
 export function sessionCancel(ctx: SessionRuntimeContext, routeCtx: RouteContext, params: unknown): unknown {
+  assertNotReservedSlotSession(objectString(params, 'sessionId'))
   const queueItemId = objectString(params, 'queueItemId')
   if (queueItemId !== undefined) {
     // 只移除等待项:活动写者仍在执行,不能顺手取消它的 agent 或释放名额。
@@ -1824,14 +1974,19 @@ export function sessionCancel(ctx: SessionRuntimeContext, routeCtx: RouteContext
 
 export async function sessionList(routeCtx: RouteContext, root: string | undefined): Promise<SessionSummary[]> {
   const sessions = await listSessions(join(routeCtx.dshHome, 'sessions'))
-  // 整理槽不是用户会话:侧栏列表永不展示(与子代理日志同一层级过滤)。
+  // 整理槽与发现槽都不是用户会话:侧栏列表永不展示(与子代理日志同一层级过滤)。
   const topLevel = sessions.filter(
-    (session) => session.origin !== 'subagent' && !session.parentSession && !isKbOrganizeSessionId(session.id),
+    (session) =>
+      session.origin !== 'subagent'
+      && !session.parentSession
+      && !isKbOrganizeSessionId(session.id)
+      && !isSkillDiscoverySessionId(session.id),
   )
   return root ? topLevel.filter((session) => sessionWithinRoot(session, root)) : topLevel
 }
 
 export async function sessionOpen(routeCtx: RouteContext, params: unknown): Promise<unknown> {
+  assertNotReservedSlotSession(objectString(params, 'sessionId'))
   return openSession(join(routeCtx.dshHome, 'sessions'), params)
 }
 
@@ -1840,6 +1995,7 @@ export async function sessionRemove(
   routeCtx: RouteContext,
   params: unknown,
 ): Promise<{ removed: true; artifactCleanup?: ArtifactCleanupReport }> {
+  assertNotReservedSlotSession(objectString(params, 'sessionId'))
   return removeSession(ctx, join(routeCtx.dshHome, 'sessions'), params, {
     profileDir: routeCtx.profileDir,
     logger: routeCtx.logger,
@@ -1871,6 +2027,7 @@ export async function sessionResume(
 ): Promise<{ sessionId: string; resumed: true }> {
   const sessionId = objectString(params, 'sessionId')
   if (!sessionId) throw new Error('session.resume requires params.sessionId')
+  assertNotReservedSlotSession(sessionId)
   const persisted = await findSessionHeader(join(routeCtx.dshHome, 'sessions'), sessionId)
   if (!persisted) throw new Error(`session ${sessionId} was not found`)
   await ensureChannelAgent(ctx, routeCtx, sessionId)
@@ -1890,6 +2047,7 @@ export function sessionExitPlanMode(
   params: unknown,
 ): { exited: boolean } {
   const sessionId = objectString(params, 'sessionId') ?? sessionIdFor(routeCtx.workspaceRoot.current)
+  assertNotReservedSlotSession(sessionId)
   // 目标会话没有 live agent 时不能借通道默认 agent 退出计划模式——那可能是兄弟会话。
   const agent = findAgentBySession(ctx, sessionId)
   const planMode = ctx.get?.('planMode') as { set?: (agent: unknown, active: boolean) => unknown } | undefined

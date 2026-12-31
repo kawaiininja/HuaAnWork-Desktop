@@ -95,7 +95,15 @@ export type RpcRequest = {
     | "expertTeam.remove"
     | "expertTeam.invocableList"
     | "expertTeam.runList"
-    | "expertTeam.cancel";
+    | "expertTeam.cancel"
+    | "skillSuggestion.list"
+    | "skillSuggestion.accept"
+    | "skillSuggestion.dismiss"
+    | "skillSuggestion.suppress"
+    | "skillSuggestion.clearPending"
+    | "skillSuggestion.resetFilters"
+    | "skillSuggestion.openOsPermissions"
+    | "skillSuggestion.ackOsDisclosure";
   params?: unknown;
 };
 
@@ -173,6 +181,7 @@ export type SkillLocalEntry = {
   contentDigest: string;
   creationDraftId?: string;
   creationSessionId?: string;
+  discoverySuggestionId?: string;
   publishedRevision?: number;
   publishedDigest?: string;
 };
@@ -207,6 +216,68 @@ export type SkillWriteResult = { ok: true; skill: LocalSkillInfo } | { ok: false
 export type SkillImportPreview =
   | { ok: true; preview: SkillDetail & { targetName: string; sourceName: string; nameMismatch: boolean; kind: "file" | "directory" } }
   | { ok: false; fieldErrors: SkillFieldError[] };
+
+export type OsObserverState =
+  | 'active'
+  | 'permission-required'
+  | 'disclosure-required'
+  | 'degraded'
+  | 'disabled'
+  | 'unsupported'
+
+export type OsObserverStatus = {
+  platform: string
+  state: OsObserverState
+  detail?: string
+}
+
+export type SkillSuggestionItem = {
+  suggestionId: string
+  sourceKind: 'main-session' | 'os-activity'
+  patternFingerprint: string
+  createdAt: string
+  expiresAt: string
+  sourceSessionId?: string
+  proposal: {
+    name: string
+    description: string
+    whenToUse: string
+    body: string
+  }
+  summarySteps: string[]
+  evidence: {
+    triggerKind: 'cross-session' | 'single-session'
+    hitCount: number
+    sessionCount: number
+    windowDays: number
+    hasChildSessions?: boolean
+    osAppIds?: string[]
+    sampleTitles: string[]
+  }
+}
+
+export type SkillSuggestionListResult = {
+  items: SkillSuggestionItem[]
+  enabled: boolean
+  suppressedCount: number
+  activeDraftSessionIds: string[]
+  osObserverStatus: OsObserverStatus
+  stateCorrupt?: string
+}
+
+export type SkillSuggestionAcceptResult = {
+  ok: boolean
+  name?: string
+  alreadyCommitted?: boolean
+  fieldErrors?: SkillFieldError[]
+}
+
+export type SkillSuggestionDismissResult = { ok: boolean; removed: boolean }
+export type SkillSuggestionSuppressResult = { ok: boolean; removed: boolean; suppressedCount: number }
+export type SkillSuggestionClearPendingResult = { ok: boolean; cleared: number }
+export type SkillSuggestionResetFiltersResult = { ok: boolean; recoveredFromCorrupt: boolean }
+export type SkillSuggestionOpenOsPermissionsResult = { opened: boolean; detail?: string }
+export type SkillSuggestionAckOsDisclosureResult = { ok: boolean; osObserverStatus: OsObserverStatus }
 
 export type AgentSource = "catalog" | "local";
 export type AgentKind = "tool" | "agent";
@@ -944,6 +1015,7 @@ export type RpcEvent =
   | { event: "skill/notice"; text: string; sessionId?: string; terminal?: "cancelled" }
   /** 本地技能新增/变化后触发,客户端据此刷新“我的技能”与补全数据。 */
   | { event: "skill/changed"; name: string; origin: { kind: "created" } }
+  | { event: "skill-suggestion/changed"; pendingCount: number; latestSuggestionId?: string; sourceSessionId?: string }
   | { event: "sidecar/status"; ready: boolean }
   | { event: "automation/run-start"; automationId: string; runId: string; projectId: string | null; sessionId?: string; trigger?: "manual" | "schedule" | "catchup" }
   /** 该次运行在本轮项目下创建了运行子任务（名称/项目取运行当时快照）；`task` 是完整登记项。 */

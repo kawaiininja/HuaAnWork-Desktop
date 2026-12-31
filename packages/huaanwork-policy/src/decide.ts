@@ -162,6 +162,11 @@ function decide(input: ToolCall, mode: GuardMode, seam: Seam): Internal {
     case "kb_read_chunk":
     case "kb_read_wiki":
       return input.attached ? ALLOW : deny(reasonToolUnattached(input.name));
+    // 自动技能发现后台单槽的两个宿主工具：无审批界面且不登记无人值守，
+    // 挂载即 allow，未挂载一律 deny，绝不落到 default 在 ask/smart 挂死。
+    case "skill_discovery_get_cluster":
+    case "skill_discovery_emit_candidate":
+      return input.attached ? ALLOW : deny(reasonToolUnattached(input.name));
     default:
       return input.attached ? (mode === "full" ? ALLOW : askOrDeny(seam)) : deny(reasonToolUnattached(input.name));
   }

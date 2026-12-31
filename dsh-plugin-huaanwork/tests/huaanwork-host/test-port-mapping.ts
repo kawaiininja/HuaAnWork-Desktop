@@ -119,7 +119,7 @@ export const testPortMapping: TestPortRow[] = [
     file: 'automations-host.test.ts',
     title: 'automation.runs filters by status and truncates by limit',
     label: '已覆盖',
-    evidence: 'tests/huaanwork-host/routes.spec.ts:894',
+    evidence: 'tests/huaanwork-host/routes.spec.ts:1054',
   },
   {
     file: 'automations-host.test.ts',

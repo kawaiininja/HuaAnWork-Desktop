@@ -3,6 +3,8 @@ import { classifyShell } from "@huaanwork/policy/shell";
 
 import { noteKnowledgeOrganizerError } from "../huaanwork-host/knowledge/organizer-activity.ts";
 import { isKbOrganizeSessionId } from "../huaanwork-host/knowledge/session-ids.ts";
+import { noteSkillDiscoveryError } from "../huaanwork-host/skill-discovery/activity.ts";
+import { isSkillDiscoverySessionId } from "../huaanwork-host/skill-discovery/session-ids.ts";
 import { skillKindOf } from "./skills.ts";
 
 export const name = "huaanwork-limits";
@@ -13,11 +15,14 @@ export const MAX_TEST_FIX_ROUNDS = 5;
 /** 目标自动续轮上限;客户端的 GOAL_ROUND_LIMIT 与 profile 的 defaultMaxGoalRounds 同值。 */
 export const MAX_GOAL_ROUNDS = 4;
 export const GOAL_ROUNDS_EXCEEDED = `目标最多自动续 ${MAX_GOAL_ROUNDS} 轮`;
+/** 发现槽单次归纳的硬工具步数上限(第 5 次 pre-execute 直接 deny + hook cancel)。 */
+const MAX_SKILL_DISCOVERY_STEPS = 4;
+const SKILL_DISCOVERY_STEP_LIMIT = "skill-discovery-step-limit";
 
 type Agent = {
   id?: string;
   session?: { id?: string };
-  cancel?: (reason: { kind: "parent" }) => void;
+  cancel?: (reason: { kind: "parent" } | { kind: "hook"; reason: string }) => void;
 };
 
 type Execution = { // 上游未导出;已逐字比对 0.1.6-alpha.2:core/tools/src/index.ts:376(ToolExecution)
@@ -51,6 +56,7 @@ type Context = {
 export function apply(ctx: Context): void {
   const sessions = new WeakMap<object, SessionState>();
   const anonymous = new Map<string, SessionState>();
+  const discoveryToolSteps = new WeakMap<object, number>();
 
   const stateOf = (agent: Agent | undefined): SessionState => {
     if (agent) {
@@ -75,6 +81,11 @@ export function apply(ctx: Context): void {
       noteKnowledgeOrganizerError(sessionId, reason);
       return;
     }
+    // 发现槽同样不向用户对话流广播 session/end,中止原因只交给当前批次观察器。
+    if (isSkillDiscoverySessionId(sessionId)) {
+      noteSkillDiscoveryError(sessionId, reason);
+      return;
+    }
     ctx.huaanworkEmit?.({
       event: "session/end",
       ok: false,
@@ -92,6 +103,20 @@ export function apply(ctx: Context): void {
   ctx.on(
     "tools/pre-execute",
     (async (execution: Execution, next: () => Promise<{ kind: string; reason?: string }>) => {
+      const sessionId = sessionIdOfAgentRef(execution.agent);
+      // 发现槽硬 4 步上限:每一次 tools/pre-execute 都 +1(含重复 get_cluster 与参数校验失败重试);
+      // 第 5 次起立即 deny + hook cancel + 观察器错误,绝不走广播 session/end 的 deny/stop 路径。
+      // sessionId 派生自 execution.agent(agent 缺席 ⇒ undefined ⇒ 不进此分支),按 agent 身份计数即可,
+      // 新 Agent 对象天然重置;不存在需要会话键兜底表的可达路径。
+      if (isSkillDiscoverySessionId(sessionId) && execution.agent !== undefined) {
+        const steps = (discoveryToolSteps.get(execution.agent) ?? 0) + 1;
+        discoveryToolSteps.set(execution.agent, steps);
+        if (steps > MAX_SKILL_DISCOVERY_STEPS) {
+          noteSkillDiscoveryError(sessionId, SKILL_DISCOVERY_STEP_LIMIT);
+          execution.agent?.cancel?.({ kind: "hook", reason: SKILL_DISCOVERY_STEP_LIMIT });
+          return { kind: "deny", reason: SKILL_DISCOVERY_STEP_LIMIT };
+        }
+      }
       const state = stateOf(execution.agent);
       if (state.stopped) {
         return deny(execution.agent, stopReason(state));

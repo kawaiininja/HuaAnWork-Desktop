@@ -702,7 +702,7 @@ test("getBundledSkill reads bundled content and rejects bad names", () => {
   assert.match(explore?.content ?? "", /subagent/);
 });
 
-test("scanBundledSkillEntries covers flat and directory forms, exactly 29 names", () => {
+test("scanBundledSkillEntries covers flat and directory forms, exactly 30 names", () => {
   const entries = scanBundledSkillEntries();
   const byName = new Map(
     entries.map((entry) => [parseSkillMarkdown(readFileSync(entry.path, "utf8")).name, entry.kind]),
@@ -715,7 +715,7 @@ test("scanBundledSkillEntries covers flat and directory forms, exactly 29 names"
       "frontend-design", "frontend-dev", "fund-compliance-spec", "fund-disclosure-precheck",
       "fund-recon-triage-playbook", "graph", "grill-me", "humanizer", "investigate",
       "markitdown-skill", "nuwa-skill", "pdf", "pptx", "skill-creator",
-      "skill-vetter", "subagent-driven-development", "systematic-debugging",
+      "skill-discovery", "skill-vetter", "subagent-driven-development", "systematic-debugging",
       "test-fix", "using-superpowers", "xlsx",
     ],
   );
@@ -725,14 +725,16 @@ test("scanBundledSkillEntries covers flat and directory forms, exactly 29 names"
   assert.equal(byName.get("code-review"), "bundle");
   assert.equal(byName.get("create-agent"), "bundle");
   assert.equal(byName.get("create-skill"), "bundle");
+  assert.equal(byName.get("skill-discovery"), "bundle");
 });
 
 test("listBundledSkills covers directory-form skills", () => {
   const names = listBundledSkills().map((skill) => skill.name);
-  assert.equal(names.length, 29);
+  assert.equal(names.length, 30);
   assert.ok(names.includes("pdf") && names.includes("graph"));
   assert.ok(names.includes("create-agent"));
   assert.ok(names.includes("create-skill"));
+  assert.ok(names.includes("skill-discovery"));
   // 每个条目都有非空 description
   for (const skill of listBundledSkills()) assert.ok(skill.description.length > 0, skill.name);
 });

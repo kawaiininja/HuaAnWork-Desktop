@@ -5,7 +5,7 @@ import { ROUTE_TABLE, type RouteTableEntry } from '../../src/huaanwork-host/rout
 /**
  * 路由契约跨端交叉测试 (M3 评审 D6):
  * 验证客户端 ROUTES (src/client-huaanwork/api.ts) 与
- * 宿主侧 ROUTE_TABLE (src/huaanwork-host/routes.ts) 之间的 110 个方法在
+ * 宿主侧 ROUTE_TABLE (src/huaanwork-host/routes.ts) 之间的 118 个方法在
  * HTTP Method、Path 与返回载荷键集上的严格双向一致性。
  */
 
@@ -60,6 +60,9 @@ export const OPTIONAL_KEYS_WHITELIST: Record<string, string[]> = {
     'currentSha256',
     'currentExtractConfigHash',
   ],
+  'skillSuggestion.list': ['stateCorrupt'],
+  'skillSuggestion.accept': ['name', 'alreadyCommitted', 'fieldErrors'],
+  'skillSuggestion.openOsPermissions': ['detail'],
 }
 
 /**
@@ -97,10 +100,10 @@ export const TARGET_BUSINESS_REQUIRED_KEYS: Record<string, string[]> = {
   'automation.pruneSessions': ['removed', 'tasksRemoved', 'failed'],
 }
 
-/** 110 个方法中仍处于 501 notImplemented 的方法。Task 6 之后为零。 */
+/** 118 个方法中仍处于 501 notImplemented 的方法。Task 6 之后为零。 */
 export const METHODS_501 = new Set<string>([])
 
-/** 客户端 110 个方法调用期望的真实必选字段集合 (包含 16 个 501 路由的真实业务期望键)。 */
+/** 客户端 118 个方法调用期望的真实必选字段集合 (包含 16 个 501 路由的真实业务期望键)。 */
 export const CLIENT_REQUIRED_KEYS: Record<string, string[]> = {
   // workspace
   'workspace.open': ['workspaceRoot'],
@@ -141,6 +144,8 @@ export const CLIENT_REQUIRED_KEYS: Record<string, string[]> = {
     'active_model_id',
     'knowledge_vision_model_id',
     'knowledge_embedding',
+    'skill_discovery_enabled',
+    'os_observer_disclosure_acked',
   ],
   'settings.set': [
     'theme',
@@ -159,6 +164,8 @@ export const CLIENT_REQUIRED_KEYS: Record<string, string[]> = {
     'active_model_id',
     'knowledge_vision_model_id',
     'knowledge_embedding',
+    'skill_discovery_enabled',
+    'os_observer_disclosure_acked',
   ],
 
   // auth
@@ -187,6 +194,16 @@ export const CLIENT_REQUIRED_KEYS: Record<string, string[]> = {
   'skill.importPreview': ['targetName', 'nameMismatch', 'kind'], // 501
   'skill.import': ['skill'], // 501
   'skill.setEnabled': ['ok'], // 501
+
+  // skillSuggestion（自动技能发现，第 111–118 条）
+  'skillSuggestion.list': ['items', 'enabled', 'suppressedCount', 'activeDraftSessionIds', 'osObserverStatus'],
+  'skillSuggestion.accept': ['ok'],
+  'skillSuggestion.dismiss': ['ok', 'removed'],
+  'skillSuggestion.suppress': ['ok', 'removed', 'suppressedCount'],
+  'skillSuggestion.clearPending': ['ok', 'cleared'],
+  'skillSuggestion.resetFilters': ['ok', 'recoveredFromCorrupt'],
+  'skillSuggestion.openOsPermissions': ['opened'],
+  'skillSuggestion.ackOsDisclosure': ['ok', 'osObserverStatus'],
 
   // agent
   'agent.list': ['items'],
@@ -325,6 +342,8 @@ export const SERVER_EXPECTED_KEYS: Record<string, string[]> = {
     'active_model_id',
     'knowledge_vision_model_id',
     'knowledge_embedding',
+    'skill_discovery_enabled',
+    'os_observer_disclosure_acked',
   ],
   'settings.set': [
     'theme',
@@ -343,6 +362,8 @@ export const SERVER_EXPECTED_KEYS: Record<string, string[]> = {
     'active_model_id',
     'knowledge_vision_model_id',
     'knowledge_embedding',
+    'skill_discovery_enabled',
+    'os_observer_disclosure_acked',
   ],
 
   // auth
@@ -371,6 +392,16 @@ export const SERVER_EXPECTED_KEYS: Record<string, string[]> = {
   'skill.importPreview': ['targetName', 'nameMismatch', 'kind'],
   'skill.import': ['skill'],
   'skill.setEnabled': ['ok'],
+
+  // skillSuggestion（可选键见 OPTIONAL_KEYS_WHITELIST）
+  'skillSuggestion.list': ['items', 'enabled', 'suppressedCount', 'activeDraftSessionIds', 'osObserverStatus', 'stateCorrupt'],
+  'skillSuggestion.accept': ['ok', 'name', 'alreadyCommitted', 'fieldErrors'],
+  'skillSuggestion.dismiss': ['ok', 'removed'],
+  'skillSuggestion.suppress': ['ok', 'removed', 'suppressedCount'],
+  'skillSuggestion.clearPending': ['ok', 'cleared'],
+  'skillSuggestion.resetFilters': ['ok', 'recoveredFromCorrupt'],
+  'skillSuggestion.openOsPermissions': ['opened', 'detail'],
+  'skillSuggestion.ackOsDisclosure': ['ok', 'osObserverStatus'],
 
   // agent
   'agent.list': ['items', 'catalogError'],
@@ -523,16 +554,16 @@ export function verifyMethodContract(
 }
 
 describe('Route Contract Cross-Test (D6)', () => {
-  test('双端方法总数恰好 110 且集合完全一致', () => {
+  test('双端方法总数恰好 118 且集合完全一致', () => {
     const clientMethods = Object.keys(ROUTES).sort()
     const serverMethods = ROUTE_TABLE.map((r) => r.method).sort()
 
-    expect(clientMethods.length).toBe(110)
-    expect(serverMethods.length).toBe(110)
+    expect(clientMethods.length).toBe(118)
+    expect(serverMethods.length).toBe(118)
     expect(clientMethods).toEqual(serverMethods)
   })
 
-  test('110 条已实现路由逐方法比对: HTTP 动词、Path 与必含键集合严格双向相等 (Set 严格相等 + 可选键白名单)', () => {
+  test('118 条已实现路由逐方法比对: HTTP 动词、Path 与必含键集合严格双向相等 (Set 严格相等 + 可选键白名单)', () => {
     const serverRouteMap = new Map(ROUTE_TABLE.map((r) => [r.method, r]))
 
     for (const [method, clientRoute] of Object.entries(ROUTES)) {
@@ -643,6 +674,117 @@ describe('Route Contract Cross-Test (D6)', () => {
     const serverRequired = SERVER_EXPECTED_KEYS['knowledge.testEmbedding']!
       .filter((key) => !OPTIONAL_KEYS_WHITELIST['knowledge.testEmbedding']!.includes(key))
     expect(serverRequired).toEqual(['ok'])
+  })
+
+  test('skillSuggestion.* 第 111–118 条与 settings 新键: 三张契约表真实含条目、键集合非空洞且无 ?? [] 静默跳过', () => {
+    const expected = [
+      {
+        method: 'skillSuggestion.list',
+        http: 'GET',
+        path: '/huaanwork/skill-suggestion/list',
+        client: ['items', 'enabled', 'suppressedCount', 'activeDraftSessionIds', 'osObserverStatus'],
+        server: ['items', 'enabled', 'suppressedCount', 'activeDraftSessionIds', 'osObserverStatus', 'stateCorrupt'],
+        optional: ['stateCorrupt'],
+      },
+      {
+        method: 'skillSuggestion.accept',
+        http: 'POST',
+        path: '/huaanwork/skill-suggestion/accept',
+        client: ['ok'],
+        server: ['ok', 'name', 'alreadyCommitted', 'fieldErrors'],
+        optional: ['name', 'alreadyCommitted', 'fieldErrors'],
+      },
+      {
+        method: 'skillSuggestion.dismiss',
+        http: 'POST',
+        path: '/huaanwork/skill-suggestion/dismiss',
+        client: ['ok', 'removed'],
+        server: ['ok', 'removed'],
+        optional: [],
+      },
+      {
+        method: 'skillSuggestion.suppress',
+        http: 'POST',
+        path: '/huaanwork/skill-suggestion/suppress',
+        client: ['ok', 'removed', 'suppressedCount'],
+        server: ['ok', 'removed', 'suppressedCount'],
+        optional: [],
+      },
+      {
+        method: 'skillSuggestion.clearPending',
+        http: 'POST',
+        path: '/huaanwork/skill-suggestion/clear-pending',
+        client: ['ok', 'cleared'],
+        server: ['ok', 'cleared'],
+        optional: [],
+      },
+      {
+        method: 'skillSuggestion.resetFilters',
+        http: 'POST',
+        path: '/huaanwork/skill-suggestion/reset-filters',
+        client: ['ok', 'recoveredFromCorrupt'],
+        server: ['ok', 'recoveredFromCorrupt'],
+        optional: [],
+      },
+      {
+        method: 'skillSuggestion.openOsPermissions',
+        http: 'POST',
+        path: '/huaanwork/skill-suggestion/open-os-permissions',
+        client: ['opened'],
+        server: ['opened', 'detail'],
+        optional: ['detail'],
+      },
+      {
+        method: 'skillSuggestion.ackOsDisclosure',
+        http: 'POST',
+        path: '/huaanwork/skill-suggestion/ack-os-disclosure',
+        client: ['ok', 'osObserverStatus'],
+        server: ['ok', 'osObserverStatus'],
+        optional: [],
+      },
+    ] as const
+
+    expect(expected).toHaveLength(8)
+    const serverRouteMap = new Map(ROUTE_TABLE.map((r) => [r.method, r]))
+
+    for (const entry of expected) {
+      // 必须真实存在于 CLIENT_REQUIRED_KEYS 与 SERVER_EXPECTED_KEYS（不能靠 ?? [] 兜底通过）。
+      expect(Object.prototype.hasOwnProperty.call(CLIENT_REQUIRED_KEYS, entry.method)).toBe(true)
+      expect(Object.prototype.hasOwnProperty.call(SERVER_EXPECTED_KEYS, entry.method)).toBe(true)
+      expect(Array.isArray(CLIENT_REQUIRED_KEYS[entry.method])).toBe(true)
+      expect(Array.isArray(SERVER_EXPECTED_KEYS[entry.method])).toBe(true)
+      expect(CLIENT_REQUIRED_KEYS[entry.method]!.length).toBeGreaterThan(0)
+      expect(SERVER_EXPECTED_KEYS[entry.method]!.length).toBeGreaterThan(0)
+      expect(CLIENT_REQUIRED_KEYS[entry.method]).toEqual(entry.client)
+      expect(SERVER_EXPECTED_KEYS[entry.method]).toEqual(entry.server)
+      expect(OPTIONAL_KEYS_WHITELIST[entry.method] ?? []).toEqual(entry.optional)
+      if (entry.optional.length > 0) {
+        expect(Object.prototype.hasOwnProperty.call(OPTIONAL_KEYS_WHITELIST, entry.method)).toBe(true)
+      }
+
+      const clientRoute = ROUTES[entry.method]
+      const serverRoute = serverRouteMap.get(entry.method)
+      expect(clientRoute).toMatchObject({ http: entry.http, path: entry.path })
+      expect(serverRoute).toMatchObject({ http: entry.http, path: entry.path })
+      if (!clientRoute || !serverRoute) continue
+      verifyMethodContract(
+        entry.method,
+        clientRoute,
+        serverRoute,
+        CLIENT_REQUIRED_KEYS[entry.method]!,
+        SERVER_EXPECTED_KEYS[entry.method]!,
+        OPTIONAL_KEYS_WHITELIST[entry.method] ?? [],
+      )
+    }
+
+    // settings.get / settings.set 双端键表均已补入两个新键。
+    for (const method of ['settings.get', 'settings.set']) {
+      for (const key of ['skill_discovery_enabled', 'os_observer_disclosure_acked']) {
+        expect(CLIENT_REQUIRED_KEYS[method]).toContain(key)
+        expect(SERVER_EXPECTED_KEYS[method]).toContain(key)
+        expect(OPTIONAL_KEYS_WHITELIST[method] ?? []).not.toContain(key)
+      }
+    }
   })
 
   test('零 501: plugin.add/remove 必含键为 bundles, restarting 不在必含集合', () => {

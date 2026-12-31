@@ -12,6 +12,7 @@ import {
   powerSaveBlocker,
   session,
   shell,
+  utilityProcess,
 } from 'electron'
 import type { WebContents } from 'electron'
 import { spawn } from 'node:child_process'
@@ -70,7 +71,18 @@ import {
 } from './knowledge-offscreen.ts'
 import type { ArtifactRef } from './client-huaanwork/rpc-types.ts'
 import type { RendererBootReport } from './renderer-boot-contract.ts'
-import type { SystemResumeRuntime } from './host-runtime-bridge.ts'
+import type { OsObserverRuntime, SystemResumeRuntime } from './host-runtime-bridge.ts'
+import type { OsActivityBatch, OsObserverStatus } from './huaanwork-host/skill-discovery/types.ts'
+import {
+  createOsObserverSupervisor,
+  type OsObserverSupervisor,
+  type OsWorkerProcess,
+} from './os-observer/supervisor.ts'
+import { resolveOsObserverWorkerPath } from './os-observer/worker-paths.ts'
+import {
+  openOsPermissionSettings as openSystemPermissionSettings,
+  probeOsPermissions,
+} from './os-observer/permissions.ts'
 import {
   DesktopRendererHealthGate,
   type DesktopRendererHealthGateOptions,
@@ -264,6 +276,7 @@ const PRODUCT_VERSION = desktopProductVersion()
 
 /** Main-process deadline for one Renderer generation to settle its client Loader. */
 export const RENDERER_BOOT_TIMEOUT_MS = 30_000
+const OS_PERMISSION_RECHECK_DEBOUNCE_MS = 250
 
 /** HTTP statuses whose Response must be constructed without a body stream. */
 const NULL_BODY_STATUSES = new Set([204, 205, 304])
@@ -345,7 +358,7 @@ export function requestDesktopArtifact(url: string, init: RequestInit): Promise<
 }
 
 /** Native adapter used by the DSH Desktop launcher and owned by its Cordis shell plugin. */
-export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCapability, KnowledgeNativeCapability, SystemResumeRuntime {
+export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCapability, KnowledgeNativeCapability, SystemResumeRuntime, OsObserverRuntime {
   setupOnboarding?: import('./setup-onboarding-bridge.ts').DesktopOnboardingBridge
   readonly platform: DesktopPlatform
   private readonly platformStrategy: ElectronPlatformStrategy
@@ -389,6 +402,14 @@ export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCap
   private knowledgeOffscreenAssets: readonly KnowledgeOffscreenAssetPayload[] | undefined
   /** 页内渲染器 IIFE 源码缓存(进程级静态构建产物,与用户文档数据无关)。 */
   private knowledgeOffscreenRendererSource: string | undefined
+  private readonly osActivityListeners = new Set<(batch: OsActivityBatch) => void>()
+  private readonly osStatusListeners = new Set<(status: OsObserverStatus) => void>()
+  private osPermissionRecheckTimer: ReturnType<typeof setTimeout> | undefined
+  private osPermissionRecheckArmed = false
+  private readonly onOsPermissionReactivation = (): void => {
+    this.scheduleOsPermissionRecheck()
+  }
+  private readonly osObserverSupervisor: OsObserverSupervisor
 
   constructor(
     private readonly restart: (target?: 'recovery' | 'safe-mode') => Promise<void>,
@@ -425,6 +446,67 @@ export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCap
       downloadAndOpen: (version, signal, channel, installerSha256) => this.downloadAndOpenUpdate(version, signal, channel, installerSha256),
       notify: notification => { this.showNotification(notification) },
     }
+    this.osObserverSupervisor = createOsObserverSupervisor({
+      platform: process.platform,
+      selfPid: process.pid,
+      probePermissions: probeOsPermissions,
+      fork: () =>
+        utilityProcess.fork(resolveOsObserverWorkerPath(), [], {
+          serviceName: 'huaanwork-os-observer',
+        }) as unknown as OsWorkerProcess,
+      onBatch: (batch) => {
+        for (const fn of [...this.osActivityListeners]) fn(batch)
+      },
+      onDiagnostic: message => { this.logError(message) },
+      onStatusChanged: (status) => {
+        this.syncOsPermissionRecheckArming(status)
+        for (const fn of [...this.osStatusListeners]) fn(status)
+      },
+    })
+  }
+
+  private armOsPermissionRecheck(): void {
+    if (this.osPermissionRecheckArmed || this.quitting) return
+    this.osPermissionRecheckArmed = true
+    app.on('did-become-active', this.onOsPermissionReactivation)
+    app.on('browser-window-focus', this.onOsPermissionReactivation)
+  }
+
+  private disarmOsPermissionRecheck(): void {
+    if (this.osPermissionRecheckTimer !== undefined) {
+      clearTimeout(this.osPermissionRecheckTimer)
+      this.osPermissionRecheckTimer = undefined
+    }
+    if (!this.osPermissionRecheckArmed) return
+    this.osPermissionRecheckArmed = false
+    app.off('did-become-active', this.onOsPermissionReactivation)
+    app.off('browser-window-focus', this.onOsPermissionReactivation)
+  }
+
+  private syncOsPermissionRecheckArming(status: OsObserverStatus): void {
+    if (!this.quitting && status.platform === 'darwin' && status.state === 'permission-required') {
+      this.armOsPermissionRecheck()
+    } else {
+      this.disarmOsPermissionRecheck()
+    }
+  }
+
+  private scheduleOsPermissionRecheck(): void {
+    if (this.quitting) return
+    const current = this.osObserverSupervisor.getStatus()
+    if (current.platform !== 'darwin' || current.state !== 'permission-required') {
+      this.disarmOsPermissionRecheck()
+      return
+    }
+    if (this.osPermissionRecheckTimer !== undefined) clearTimeout(this.osPermissionRecheckTimer)
+    this.osPermissionRecheckTimer = setTimeout(() => {
+      this.osPermissionRecheckTimer = undefined
+      if (this.quitting) return
+      void this.osObserverSupervisor.recheckPermissions()
+        .then((next) => { this.syncOsPermissionRecheckArming(next) })
+        .catch(() => { /* 被动复查异常绝不外溢成未处理拒绝 */ })
+    }, OS_PERMISSION_RECHECK_DEBOUNCE_MS)
+    this.osPermissionRecheckTimer.unref?.()
   }
 
   /** Log an Electron-scope error to the sink, falling back to stderr without a logger. */
@@ -532,6 +614,8 @@ export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCap
       if (disposed || this.activeShellDisposer !== dispose) return
       disposed = true
       this.cancelKnowledgeVisionTasks()
+      this.disarmOsPermissionRecheck()
+      try { await this.osObserverSupervisor.stop(150) } catch { /* 有界停机绝不阻塞窗口清理 */ }
       try {
         await this.mountTask
       } finally {
@@ -976,6 +1060,57 @@ export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCap
       active = false
       powerMonitor.off('resume', handler)
     }
+  }
+
+  /**
+   * OS 活动订阅（窄接口 OsObserverRuntime）：每次订阅独立包装函数与 active 闩，
+   * 幂等卸载只移除自身，不会误伤复用同一 listener 的其他订阅。
+   */
+  subscribeOsActivity(listener: (batch: OsActivityBatch) => void): () => void {
+    let active = true
+    const handler = (batch: OsActivityBatch): void => {
+      if (!active) return
+      listener(batch)
+    }
+    this.osActivityListeners.add(handler)
+    return () => {
+      if (!active) return
+      active = false
+      this.osActivityListeners.delete(handler)
+    }
+  }
+
+  subscribeOsStatus(listener: (status: OsObserverStatus) => void): () => void {
+    let active = true
+    const handler = (status: OsObserverStatus): void => {
+      if (!active) return
+      listener(status)
+    }
+    this.osStatusListeners.add(handler)
+    return () => {
+      if (!active) return
+      active = false
+      this.osStatusListeners.delete(handler)
+    }
+  }
+
+  getOsObserverStatus(): Promise<OsObserverStatus> {
+    return Promise.resolve(this.osObserverSupervisor.getStatus())
+  }
+
+  async syncOsObserverState(input: { enabled: boolean; disclosureAcked: boolean }): Promise<OsObserverStatus> {
+    // 防御性 quitting 守卫：prepareToQuit 时 Host 已 dispose 且同 tick app.exit，生产场景不可达；
+    // 廉价兜底避免退出窗口内再驱动 supervisor 启停（非修复可达缺陷）。
+    if (this.quitting) return this.osObserverSupervisor.getStatus()
+    try {
+      return await this.osObserverSupervisor.syncState(input)
+    } finally {
+      this.syncOsPermissionRecheckArming(this.osObserverSupervisor.getStatus())
+    }
+  }
+
+  openOsPermissionSettings(): Promise<{ opened: boolean; detail?: string }> {
+    return openSystemPermissionSettings(process.platform)
   }
 
   /** 弹原生重启确认框,只回传用户裁决;是否/何时 restart 由调用方决定。 */
@@ -1458,8 +1593,14 @@ export class ElectronDesktopRuntime implements DesktopRuntime, ArtifactNativeCap
   /** @inheritdoc */
   prepareToQuit(): void {
     this.quitting = true
+    this.disarmOsPermissionRecheck()
     this.releaseArtifactWindow()
     this.cancelKnowledgeVisionTasks()
+    // 同步 void：立即非阻塞发出停机信号，回收完成由 createShellDisposer 兜底 await。
+    // stop() 在预算硬超时时会 reject（非成功）：这里必须捕获并记有界诊断，绝不制造 unhandled rejection。
+    void this.osObserverSupervisor.stop(150).catch(() => {
+      this.logError('系统操作观察进程停机未在预算内完成，未退出进程由后台继续回收。')
+    })
     this.generation?.stopRendererRecovery()
     this.generation?.closePlatformLogin()
     this.stopRendererBootMonitoring()

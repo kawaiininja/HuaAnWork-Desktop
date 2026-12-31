@@ -101,6 +101,11 @@ export function neutralKnowledgeWikiRootPath(profileDir: string, kbId: string): 
   return join(neutralKnowledgeRootPath(profileDir, kbId), 'wiki')
 }
 
+/** 自动技能发现后台单槽独立中立根：<profileDir>/workspace-skill-discovery（纯路径，不创建目录）。 */
+export function neutralSkillDiscoveryRootPath(profileDir: string): string {
+  return join(profileDir, 'workspace-skill-discovery')
+}
+
 /** 存量未绑定自动化根目录父容器：<profileDir>/workspace-automations */
 export function neutralAutomationsBaseDir(profileDir: string): string {
   return join(profileDir, 'workspace-automations')

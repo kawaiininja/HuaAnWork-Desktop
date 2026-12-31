@@ -18,6 +18,7 @@ import { sessionIdOfAgentRef } from '@huaanwork/policy/channels'
 import { sessionChainOf } from '../huaanwork-host/child-sessions.ts'
 import type { ChildTurnKnowledge, FrozenTurnKnowledge } from '../huaanwork-host/knowledge/freeze.ts'
 import { isKbOrganizeSessionId } from '../huaanwork-host/knowledge/session-ids.ts'
+import { isSkillDiscoverySessionId } from '../huaanwork-host/skill-discovery/session-ids.ts'
 
 /** 注册到上游 systemPrompt 的上下文名(与 `huaanwork:thinking-language` 同命名空间)。 */
 export const KNOWLEDGE_PROMPT_NAME = 'huaanwork:knowledge-context'
@@ -88,7 +89,7 @@ export function knowledgePromptText(
   sessionId: string | undefined,
 ): string {
   if (sessionId === undefined || sessionId.length === 0) return ''
-  if (isKbOrganizeSessionId(sessionId)) return ''
+  if (isKbOrganizeSessionId(sessionId) || isSkillDiscoverySessionId(sessionId)) return ''
   const knowledge = resolveFrozenKnowledgeForSession(holders, sessionId)
   if (knowledge === undefined || knowledge.kbIds.length === 0) return ''
 

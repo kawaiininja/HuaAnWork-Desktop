@@ -33,6 +33,7 @@ import { turnBoundaryOf } from '../turn-anchors.ts'
 import type { ChildTurnKnowledge, FrozenKbRef, FrozenTurnKnowledge } from './freeze.ts'
 import { getKnowledgeHost } from './host-ref.ts'
 import { isKbOrganizeSessionId } from './session-ids.ts'
+import { isSkillDiscoverySessionId } from '../skill-discovery/session-ids.ts'
 import type { SessionKnowledgeMount } from './session-store.ts'
 import { KB_QUERY_TOOLS } from './tool-names.ts'
 
@@ -193,8 +194,8 @@ export function makeKnowledgeAttachmentClaimed(ctx: KnowledgeClaimedContext) {
     const sessionId = sessionIdOfAgentRef(agent)
     if (sessionId === undefined) return
     try {
-      // ① 整理槽:不写 pending/frozen;残留的 KB_QUERY_TOOLS 摘掉,`kb_org_*` 不动。
-      if (isKbOrganizeSessionId(sessionId)) {
+      // ① 整理槽与发现槽:不写 pending/frozen;残留的 KB_QUERY_TOOLS 摘掉,`kb_org_*` / 发现白名单不动。
+      if (isKbOrganizeSessionId(sessionId) || isSkillDiscoverySessionId(sessionId)) {
         syncKnowledgeAttachments(ctx, sessionId, false)
         return
       }

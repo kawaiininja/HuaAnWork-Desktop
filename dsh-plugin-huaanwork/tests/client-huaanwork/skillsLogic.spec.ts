@@ -152,3 +152,7 @@ test('builtin-name conflicts and upload disabling match the host rules', () => {
 test('reserves create-skill for the internal creation flow', () => {
   assert.ok(RESERVED_SKILL_NAMES.includes('create-skill'))
 })
+
+test('reserves skill-discovery for the internal discovery flow', () => {
+  assert.ok(RESERVED_SKILL_NAMES.includes('skill-discovery'))
+})

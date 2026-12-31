@@ -91,6 +91,7 @@ export async function uploadLocalSkill(
         contentDigest: uploadDigest,
         ...(fresh.creationDraftId !== undefined ? { creationDraftId: fresh.creationDraftId } : {}),
         ...(fresh.creationSessionId !== undefined ? { creationSessionId: fresh.creationSessionId } : {}),
+        ...(fresh.discoverySuggestionId !== undefined ? { discoverySuggestionId: fresh.discoverySuggestionId } : {}),
         ...(fresh.publishedRevision !== undefined ? { publishedRevision: fresh.publishedRevision } : {}),
         ...(fresh.publishedDigest !== undefined ? { publishedDigest: fresh.publishedDigest } : {}),
       })
@@ -142,6 +143,7 @@ export async function uploadLocalSkill(
         contentDigest,
         ...(previous?.creationDraftId !== undefined ? { creationDraftId: previous.creationDraftId } : {}),
         ...(previous?.creationSessionId !== undefined ? { creationSessionId: previous.creationSessionId } : {}),
+        ...(previous?.discoverySuggestionId !== undefined ? { discoverySuggestionId: previous.discoverySuggestionId } : {}),
         publishedRevision: published.skill.revision,
         publishedDigest: uploadDigest,
       })

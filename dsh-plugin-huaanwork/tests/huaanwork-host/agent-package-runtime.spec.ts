@@ -177,7 +177,12 @@ async function readPortFile(workspaceRoot: string, name: string): Promise<number
   const target = join(workspaceRoot, name)
   const deadline = Date.now() + 3_000
   while (Date.now() < deadline) {
-    if (existsSync(target)) return Number(readFileSync(target, 'utf8'))
+    // 文件「已创建」不等于「已写完」:负载下 existsSync 命中空/半截内容时 Number('') === 0,
+    // 会让端口断言拿到 0 而假红。必须等到解析出有限正端口才算可读。
+    if (existsSync(target)) {
+      const port = Number(readFileSync(target, 'utf8').trim())
+      if (Number.isFinite(port) && port > 0) return port
+    }
     await delay(25)
   }
   throw new Error(`${name} was not written into ${workspaceRoot}`)

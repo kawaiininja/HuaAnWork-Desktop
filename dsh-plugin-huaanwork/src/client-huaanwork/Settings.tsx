@@ -1,10 +1,18 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useModalLayer } from "@deepseek-ai/dsh-client-ui-primitives";
 import type { ThemePref } from "./logic/accountStatus.ts";
 import { looksLikeLanUrl } from "./logic/agentsLogic.ts";
+import { formatOsObserverStatusText, isOsObserverStatus } from "./logic/osObserverStatus.ts";
 import type { PluginMarketController, PluginMarketSnapshot } from "./logic/pluginMarketController.ts";
 import MarketSourcePanel from "./MarketSourcePanel.tsx";
-import type { TestEmbeddingResult } from "./rpc-types.ts";
+import type {
+  OsObserverStatus,
+  SkillSuggestionAckOsDisclosureResult,
+  SkillSuggestionListResult,
+  SkillSuggestionOpenOsPermissionsResult,
+  SkillSuggestionResetFiltersResult,
+  TestEmbeddingResult,
+} from "./rpc-types.ts";
 import { rpcCall } from "./api.ts";
 import QualitySection from "./QualitySection.tsx";
 
@@ -46,6 +54,10 @@ export type ModelSettingsPayload = {
   knowledge_vision_model_id?: string;
   /** 知识库 Embedding 配置：缺省停用；保存必须整对象提交（宿主按整对象替换）。 */
   knowledge_embedding?: KnowledgeEmbeddingPayload;
+  /** 自动发现可复用技能：缺省 true（按 !== false 解析，关闭须显式 false）。 */
+  skill_discovery_enabled?: boolean;
+  /** 系统级操作监测首次披露已确认：缺省 false（按 === true 解析，Windows 全局钩子门控）。 */
+  os_observer_disclosure_acked?: boolean;
 };
 
 const DEFAULT_BASE_URL = "http://127.0.0.1:11434/v1";
@@ -242,6 +254,10 @@ type Props = {
     controller: PluginMarketController;
   };
   onOpenPluginMarket: () => void;
+  /** 自动发现开关或 OS 披露确认变更后通知 App 刷新权威候选列表（含 enabled 与 osObserverStatus）。 */
+  onSkillDiscoveryChange?: () => void;
+  /** 宿主推送 `skill-suggestion/changed`（含 macOS 授权后 OS 状态异步翻转）时递增，触发权限页静默重拉。 */
+  skillDiscoverySignal?: number;
 };
 
 export function ModelChip({
@@ -478,6 +494,8 @@ export default function Settings({
   onAgentsConfigSaved,
   pluginMarket,
   onOpenPluginMarket,
+  onSkillDiscoveryChange,
+  skillDiscoverySignal,
 }: Props) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const [sourceConfirming, setSourceConfirming] = useState(false);
@@ -507,6 +525,18 @@ export default function Settings({
   const [currentPassword, setCurrentPassword] = useState("");
   const [nextPassword, setNextPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [skillDiscoveryEnabled, setSkillDiscoveryEnabled] = useState(true);
+  const [osDisclosureAcked, setOsDisclosureAcked] = useState(false);
+  const [skillSuppressedCount, setSkillSuppressedCount] = useState(0);
+  const [skillPendingCount, setSkillPendingCount] = useState(0);
+  const [skillStateCorrupt, setSkillStateCorrupt] = useState("");
+  const skillDiscoveryInfoSeqRef = useRef(0);
+  const prevSkillDiscoverySignalRef = useRef(skillDiscoverySignal);
+  const [osObserverStatus, setOsObserverStatus] = useState<OsObserverStatus | null>(null);
+  const [discoveryToggleBusy, setDiscoveryToggleBusy] = useState(false);
+  const [discoveryActionBusy, setDiscoveryActionBusy] = useState(false);
+  const [settingsDisclosureCollapsed, setSettingsDisclosureCollapsed] = useState(false);
+  const [discoveryError, setDiscoveryError] = useState("");
 
   function applyPayload(payload: ModelSettingsPayload) {
     const next = applySettingsModels(payload);
@@ -515,6 +545,10 @@ export default function Settings({
     if (typeof payload.max_concurrent_turns === "number") {
       setMaxConcurrentTurns(payload.max_concurrent_turns);
     }
+    const discoveryEnabled = payload.skill_discovery_enabled !== false;
+    const disclosureAcked = payload.os_observer_disclosure_acked === true;
+    setSkillDiscoveryEnabled(discoveryEnabled);
+    setOsDisclosureAcked(disclosureAcked);
     onModelsChange?.(payload);
   }
 
@@ -528,6 +562,8 @@ export default function Settings({
         setWorkAllowNetwork(payload.allow_network === true);
         setKeepAwakeSetting(payload.keep_awake !== false);
         setMaxConcurrentTurns(payload.max_concurrent_turns ?? DEFAULT_MAX_CONCURRENT_TURNS);
+        setSkillDiscoveryEnabled(payload.skill_discovery_enabled !== false);
+        setOsDisclosureAcked(payload.os_observer_disclosure_acked === true);
         const visionId =
           typeof payload.knowledge_vision_model_id === "string" ? payload.knowledge_vision_model_id : "";
         setVisionSavedId(visionId);
@@ -580,6 +616,130 @@ export default function Settings({
       setStatus(next ? "已开启保持系统唤醒" : "已关闭保持系统唤醒");
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  /** 对 skillSuggestion.list 返回值做缺省字段防御：兼容测试桩或旧端点回落 `{}`（items/suppressedCount 缺省）。 */
+  const loadSkillDiscoveryInfo = useCallback(async () => {
+    const seq = ++skillDiscoveryInfoSeqRef.current;
+    try {
+      const res = await rpcCall<Partial<SkillSuggestionListResult> | undefined>("skillSuggestion.list");
+      // 单调序号：过期应答不覆盖更新的一次；离开「权限」分区或卸载时 cleanup 递增序号即取消。
+      if (seq !== skillDiscoveryInfoSeqRef.current) return;
+      const items = Array.isArray(res?.items) ? res.items : [];
+      setSkillPendingCount(items.length);
+      setSkillSuppressedCount(typeof res?.suppressedCount === "number" ? res.suppressedCount : 0);
+      setSkillStateCorrupt(typeof res?.stateCorrupt === "string" ? res.stateCorrupt : "");
+      if (isOsObserverStatus(res?.osObserverStatus)) setOsObserverStatus(res.osObserverStatus);
+    } catch {
+      // 状态读取失败保留上一次已知的 OS 状态，不清空已展示的入口。
+    }
+  }, []);
+
+  useEffect(() => {
+    if (section !== "permissions") return;
+    void loadSkillDiscoveryInfo();
+    let cancelled = false;
+    void (async () => {
+      try {
+        const payload = await rpcCall<ModelSettingsPayload>("settings.get");
+        if (cancelled) return;
+        setSkillDiscoveryEnabled(payload.skill_discovery_enabled !== false);
+        setOsDisclosureAcked(payload.os_observer_disclosure_acked === true);
+      } catch {
+        // 读取失败保留挂载时的 settings.get 值。
+      }
+    })();
+    return () => {
+      cancelled = true;
+      skillDiscoveryInfoSeqRef.current += 1;
+    };
+  }, [section, loadSkillDiscoveryInfo]);
+
+  useEffect(() => {
+    const prev = prevSkillDiscoverySignalRef.current;
+    prevSkillDiscoverySignalRef.current = skillDiscoverySignal;
+    if (skillDiscoverySignal === prev || section !== "permissions") return;
+    void loadSkillDiscoveryInfo();
+  }, [skillDiscoverySignal, section, loadSkillDiscoveryInfo]);
+
+  /** 自动发现可复用技能开关：与默认开启语义（!== false）一致，持久化后同步 App 候选权威状态与 OS 观察状态。 */
+  async function toggleSkillDiscovery(next: boolean) {
+    if (discoveryToggleBusy) return;
+    setDiscoveryToggleBusy(true);
+    setDiscoveryError("");
+    try {
+      const payload = await rpcCall<ModelSettingsPayload>("settings.set", { skill_discovery_enabled: next });
+      const applied =
+        payload && typeof payload.skill_discovery_enabled === "boolean" ? payload.skill_discovery_enabled : next;
+      setSkillDiscoveryEnabled(applied);
+      // 防御 `{}` 桩：只有含 models 数组的完整设置载荷才交给 App hydrateModels，避免清空模型列表。
+      if (payload && Array.isArray(payload.models)) onModelsChange?.(payload);
+      onSkillDiscoveryChange?.();
+      await loadSkillDiscoveryInfo();
+      setStatus(applied ? "已开启自动发现可复用技能" : "已关闭自动发现可复用技能（已保存技能与已有候选不受影响）");
+    } catch (error) {
+      setDiscoveryError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setDiscoveryToggleBusy(false);
+    }
+  }
+
+  async function ackOsDisclosureInSettings() {
+    if (discoveryActionBusy) return;
+    setDiscoveryActionBusy(true);
+    setDiscoveryError("");
+    try {
+      const result = await rpcCall<SkillSuggestionAckOsDisclosureResult>("skillSuggestion.ackOsDisclosure", {});
+      if (result?.ok) {
+        setOsDisclosureAcked(true);
+        if (isOsObserverStatus(result.osObserverStatus)) {
+          // ack 返回的已是宿主 syncOs 后的最新权威状态，不再用可能滞后的 list 覆盖它。
+          setOsObserverStatus(result.osObserverStatus);
+        }
+        setSettingsDisclosureCollapsed(false);
+        onSkillDiscoveryChange?.();
+      } else {
+        setDiscoveryError("开启系统级监测未完成，请稍后重试");
+      }
+    } catch (error) {
+      setDiscoveryError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setDiscoveryActionBusy(false);
+    }
+  }
+
+  async function openOsPermissionsInSettings() {
+    if (discoveryActionBusy) return;
+    setDiscoveryActionBusy(true);
+    setDiscoveryError("");
+    try {
+      const result = await rpcCall<SkillSuggestionOpenOsPermissionsResult>("skillSuggestion.openOsPermissions", {});
+      if (result && result.opened === false && result.detail) setStatus(result.detail);
+      await loadSkillDiscoveryInfo();
+    } catch (error) {
+      setDiscoveryError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setDiscoveryActionBusy(false);
+    }
+  }
+
+  async function resetDiscoveryFiltersInSettings() {
+    if (discoveryActionBusy) return;
+    setDiscoveryActionBusy(true);
+    setDiscoveryError("");
+    try {
+      const result = await rpcCall<SkillSuggestionResetFiltersResult>("skillSuggestion.resetFilters", {});
+      if (result?.ok !== false) {
+        setSkillSuppressedCount(0);
+        setSkillStateCorrupt("");
+        onSkillDiscoveryChange?.();
+        setStatus("已重置已忽略模式（冷却期与永久抑制已清空）");
+      }
+    } catch (error) {
+      setDiscoveryError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setDiscoveryActionBusy(false);
     }
   }
 
@@ -1079,29 +1239,133 @@ export default function Settings({
             ) : null}
             {section === "quality" ? <QualitySection onSaved={onAgentsConfigSaved} /> : null}
             {section === "permissions" ? (
-              <div className="perm-pane">
-                <h3>网络权限</h3>
-                <p className="hint">
-                  默认允许连接本机与局域网模型端点（localhost、10/8、172.16/12、192.168/16 等），禁止接入公网。
-                </p>
-                <label className="perm-row">
-                  <input
-                    type="checkbox"
-                    checked={workAllowNetwork}
-                    onChange={(event) => void toggleWorkNetwork(event.target.checked)}
-                  />
-                  <span className="perm-check" aria-hidden="true" />
-                  <span className="perm-text">
-                    <span className="perm-title">允许接入公网</span>
-                    <span className="perm-desc">
-                      开启后，可使用公网 OpenAI 兼容端点。开启前请确认会话内容允许发往该端点。
+              <>
+                <div className="perm-pane">
+                  <h3>网络权限</h3>
+                  <p className="hint">
+                    默认允许连接本机与局域网模型端点（localhost、10/8、172.16/12、192.168/16 等），禁止接入公网。
+                  </p>
+                  <label className="perm-row">
+                    <input
+                      type="checkbox"
+                      checked={workAllowNetwork}
+                      onChange={(event) => void toggleWorkNetwork(event.target.checked)}
+                    />
+                    <span className="perm-check" aria-hidden="true" />
+                    <span className="perm-text">
+                      <span className="perm-title">允许接入公网</span>
+                      <span className="perm-desc">
+                        开启后，可使用公网 OpenAI 兼容端点。开启前请确认会话内容允许发往该端点。
+                      </span>
                     </span>
-                  </span>
-                </label>
-                <p className="hint">
-                  当前状态：{workAllowNetwork ? "可接入公网" : "仅局域网（禁止公网）"}
-                </p>
-              </div>
+                  </label>
+                  <p className="hint">
+                    当前状态：{workAllowNetwork ? "可接入公网" : "仅局域网（禁止公网）"}
+                  </p>
+                </div>
+                <div className="perm-pane skill-discovery-settings" style={{ marginTop: 20 }}>
+                  <h3>自动技能发现</h3>
+                  {skillStateCorrupt ? (
+                    <div className="banner warn skill-discovery-corrupt" role="alert">
+                      <span>技能发现过滤状态异常：{skillStateCorrupt}</span>
+                      <button
+                        type="button"
+                        className="filter-tab"
+                        disabled={discoveryActionBusy}
+                        onClick={() => void resetDiscoveryFiltersInSettings()}
+                      >
+                        重置过滤状态
+                      </button>
+                    </div>
+                  ) : null}
+                  <label className="perm-row">
+                    <input
+                      type="checkbox"
+                      aria-label="自动发现可复用技能"
+                      checked={skillDiscoveryEnabled}
+                      disabled={discoveryToggleBusy}
+                      onChange={(event) => void toggleSkillDiscovery(event.target.checked)}
+                    />
+                    <span className="perm-check" aria-hidden="true" />
+                    <span className="perm-text">
+                      <span className="perm-title">自动发现可复用技能</span>
+                      <span className="perm-desc">
+                        默认开启：监测应用内主会话与子会话中的高频重复操作，整理为待确认技能建议；关闭后立即停止新采集并取消在途归纳，已保存技能与已有候选不受影响。
+                      </span>
+                    </span>
+                  </label>
+                  <div className="page-tools" style={{ marginTop: 8 }}>
+                    <button
+                      type="button"
+                      className="filter-tab"
+                      disabled={discoveryActionBusy}
+                      onClick={() => void resetDiscoveryFiltersInSettings()}
+                    >
+                      {`重置已忽略模式（当前已忽略 ${skillSuppressedCount} 项）`}
+                    </button>
+                    <span className="hint">待确认候选 {skillPendingCount} 项</span>
+                  </div>
+                  <p className="hint" style={{ marginTop: 10 }}>
+                    常驻说明：轨迹与候选仅存本机，确认前不写入技能库；应用内本地/局域网模型会话绝不外发公网；系统操作模式已字符脱盲并脱敏，在无可用局域网模型且公网开启时可能经当前允许的公网模型端点归纳。
+                  </p>
+                  <p className="hint">
+                    敏感应用硬黑名单（不可关闭）：自动跳过密码管理器（1Password、Bitwarden、KeePass 等）、系统锁屏/登录/UAC 认证窗口、浏览器无痕/隐私窗口以及 HuaAnWork 自身窗口；绝不记录明文击键或剪贴板正文。
+                  </p>
+
+                  <div className="skill-discovery-os-box" data-os-observer-state={osObserverStatus?.state ?? "unknown"}>
+                    <p className="hint" style={{ marginBottom: 6 }}>
+                      OS 采集状态：{formatOsObserverStatusText(osObserverStatus, "settings")}
+                    </p>
+                    {osObserverStatus?.state === "permission-required" ? (
+                      <div className="page-tools" style={{ marginBottom: 8 }}>
+                        <button
+                          type="button"
+                          className="filter-tab"
+                          disabled={discoveryActionBusy}
+                          onClick={() => void openOsPermissionsInSettings()}
+                        >
+                          前往系统设置授权
+                        </button>
+                        <span className="hint">macOS 需开启“输入监控”与“辅助功能”；未授权不影响应用内监测。</span>
+                      </div>
+                    ) : null}
+                    {osObserverStatus?.state === "disclosure-required" ? (
+                      <div className="skill-discovery-settings-disclosure" style={{ marginBottom: 8 }}>
+                        {!settingsDisclosureCollapsed ? (
+                          <p className="hint">
+                            Windows 首次启动全局监测前需确认：仅采集前景应用/窗口切换、快捷键与字符脱盲输入突发，绝不记录明文击键或剪贴板正文，自动跳过密码管理器、锁屏/UAC、无痕浏览窗口与 HuaAnWork 自身窗口；管理员提权窗口受 UIPI 限制自动跳过；点击「暂不开启」不影响应用内主会话与子会话的默认监测。
+                          </p>
+                        ) : null}
+                        <div className="page-tools">
+                          <button
+                            type="button"
+                            className="btn-dark"
+                            disabled={discoveryActionBusy}
+                            onClick={() => void ackOsDisclosureInSettings()}
+                          >
+                            开启系统级监测
+                          </button>
+                          {!settingsDisclosureCollapsed ? (
+                            <button
+                              type="button"
+                              className="filter-tab"
+                              disabled={discoveryActionBusy}
+                              onClick={() => setSettingsDisclosureCollapsed(true)}
+                            >
+                              暂不开启
+                            </button>
+                          ) : null}
+                        </div>
+                      </div>
+                    ) : null}
+                    {(osDisclosureAcked || osObserverStatus?.state === "active") &&
+                    osObserverStatus?.platform === "win32" ? (
+                      <p className="hint">管理员提权窗口受 UIPI 限制自动跳过（普通权限即可运行，不弹 UAC）。</p>
+                    ) : null}
+                    {discoveryError ? <p className="banner error">{discoveryError}</p> : null}
+                  </div>
+                </div>
+              </>
             ) : null}
             {section === "account" ? (
               <>

@@ -418,6 +418,57 @@ describe('settings logic ported from sidecar', () => {
     expect(cleared.agents_host).toBe('')
     expect(cleared.agents_catalog_token).toBe('')
   })
+
+  test('skill_discovery_enabled defaults to true and os_observer_disclosure_acked defaults to false', () => {
+    expect(defaultSettings.skill_discovery_enabled).toBe(true)
+    expect(defaultSettings.os_observer_disclosure_acked).toBe(false)
+    expect(emptySettings().skill_discovery_enabled).toBe(true)
+    expect(emptySettings().os_observer_disclosure_acked).toBe(false)
+
+    const legacy = parseSettings({})
+    expect(legacy.skill_discovery_enabled).toBe(true)
+    expect(legacy.os_observer_disclosure_acked).toBe(false)
+  })
+
+  test('parseSettings handles skill_discovery_enabled and strict os_observer_disclosure_acked', () => {
+    const mixed = parseSettings({ skill_discovery_enabled: false, os_observer_disclosure_acked: 'yes' })
+    expect(mixed.skill_discovery_enabled).toBe(false)
+    expect(mixed.os_observer_disclosure_acked).toBe(false)
+
+    const acked = parseSettings({ os_observer_disclosure_acked: true })
+    expect(acked.os_observer_disclosure_acked).toBe(true)
+    expect(acked.skill_discovery_enabled).toBe(true)
+
+    expect(parseSettings({ skill_discovery_enabled: true }).skill_discovery_enabled).toBe(true)
+    expect(parseSettings({ os_observer_disclosure_acked: false }).os_observer_disclosure_acked).toBe(false)
+    expect(parseSettings({ os_observer_disclosure_acked: 1 }).os_observer_disclosure_acked).toBe(false)
+  })
+
+  test('mergeSettings only overrides skill discovery fields for boolean inputs', () => {
+    const current = parseSettings({
+      skill_discovery_enabled: true,
+      os_observer_disclosure_acked: false,
+    })
+    const updated = mergeSettings(current, {
+      skill_discovery_enabled: false,
+      os_observer_disclosure_acked: true,
+    })
+    expect(updated.skill_discovery_enabled).toBe(false)
+    expect(updated.os_observer_disclosure_acked).toBe(true)
+
+    for (const nonBoolean of ['yes', 'false', 1, 0, null, undefined, {}]) {
+      const kept = mergeSettings(updated, {
+        skill_discovery_enabled: nonBoolean,
+        os_observer_disclosure_acked: nonBoolean,
+      })
+      expect(kept.skill_discovery_enabled).toBe(false)
+      expect(kept.os_observer_disclosure_acked).toBe(true)
+    }
+
+    const keptByOmission = mergeSettings(updated, { theme: 'dark' })
+    expect(keptByOmission.skill_discovery_enabled).toBe(false)
+    expect(keptByOmission.os_observer_disclosure_acked).toBe(true)
+  })
 })
 
 describe('settings disk storage in profileDir', () => {

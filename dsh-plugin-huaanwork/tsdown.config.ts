@@ -59,6 +59,8 @@ export default defineConfig([
       // M5 Task 3:占位 entry(Task 4 落 wrapper 消费面本体);
       // exports map 的 ./huaanwork-market 指向本产物,占位保证 build/closure 不空转。
       'huaanwork-host/market/index': 'src/huaanwork-host/market/index.ts',
+      // 自动技能发现 OS 级观察独立 utilityProcess 入口：由 Electron Main 经 resolveOsObserverWorkerPath() 返回的路径字符串拉起。
+      'os-observer/os-observer-worker': 'src/os-observer/os-observer-worker.ts',
     },
     outDir: 'lib',
     format: 'esm',
@@ -68,6 +70,7 @@ export default defineConfig([
     dts: false,
     clean: false,
     sourcemap: true,
+    external: ['uiohook-napi'],
     deps: {
       // 这些包导出原始 TypeScript,只能随构建内联,不能留作运行期外部依赖。
       // 显式声明后,即使它们日后移入 dependencies 也不会被静默外置;

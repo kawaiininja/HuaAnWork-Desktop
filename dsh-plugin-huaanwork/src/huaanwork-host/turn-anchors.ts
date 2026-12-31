@@ -1,6 +1,7 @@
 import { sessionIdOfAgentRef } from '@huaanwork/policy/channels'
 
 import { isKbOrganizeSessionId } from './knowledge/session-ids.ts'
+import { isSkillDiscoverySessionId } from './skill-discovery/session-ids.ts'
 
 /**
  * 共享回合锚点(设计 §「回合归属」)。
@@ -15,7 +16,11 @@ import { isKbOrganizeSessionId } from './knowledge/session-ids.ts'
  */
 
 /** 一个会话当前回合的持久锚点。`clientMessageId` 只来自 Host 生成的 UUID / 自动化 runId。 */
-export type TurnAnchor = { clientMessageId: string; startedAt: string; origin: 'advanced' | 'automation' | 'knowledge' | 'unknown' }
+export type TurnAnchor = {
+  clientMessageId: string
+  startedAt: string
+  origin: 'advanced' | 'automation' | 'knowledge' | 'skill-discovery' | 'unknown'
+}
 
 export type TurnAnchorStore = {
   /**
@@ -200,7 +205,7 @@ export function installTurnAnchorHooks(ctx: {
     'agent/pre-step',
     ((payload: { agent?: unknown; messages?: unknown }, next: () => unknown) => {
       const sessionId = sessionIdOfAgentRef(payload?.agent as { id?: string; session?: { id?: string } } | undefined)
-      if (sessionId !== undefined && !isKbOrganizeSessionId(sessionId)) {
+      if (sessionId !== undefined && !isKbOrganizeSessionId(sessionId) && !isSkillDiscoverySessionId(sessionId)) {
         const messages = Array.isArray(payload?.messages) ? (payload.messages as readonly unknown[]) : []
         ctx.huaanworkTurnAnchors?.notePreStep(sessionId, messages, new Date().toISOString())
       }
@@ -212,7 +217,12 @@ export function installTurnAnchorHooks(ctx: {
     'session/disposed',
     ((session: { id?: string }) => {
       const sessionId = session?.id
-      if (typeof sessionId === 'string' && sessionId.length > 0 && !isKbOrganizeSessionId(sessionId)) {
+      if (
+        typeof sessionId === 'string'
+        && sessionId.length > 0
+        && !isKbOrganizeSessionId(sessionId)
+        && !isSkillDiscoverySessionId(sessionId)
+      ) {
         ctx.huaanworkTurnAnchors?.clearSession(sessionId)
       }
     }) as never,
