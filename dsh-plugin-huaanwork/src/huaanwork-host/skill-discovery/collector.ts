@@ -78,11 +78,16 @@ export type DiscoveryCollector = {
   handleTurnActivity(event: SkillDiscoveryTurnActivityEvent): void
   onOsActivityBatch(batch: OsActivityBatch): void
   onSessionRemoved(sessionId: string): Promise<void>
+  drainPendingRemovals(timeoutMs?: number): Promise<void>
   triggerReevaluation(reason: string): Promise<void>
   /** I13-1:热关时清掉已装填的 osIdleTimer 与 OS 缓冲,防止关开关后仍结算落盘。 */
   onDisabled(): void
   dispose(): void
 }
+
+type SourcedToolEvent = { sourceSessionId: string; input: ToolBackboneInput }
+type SourcedPromptHint = { sourceSessionId: string; text: string }
+type SourcedMcpRef = { sourceSessionId: string; ref: string }
 
 type ActiveTurnState = {
   rawText: string
@@ -91,9 +96,9 @@ type ActiveTurnState = {
   hadAgentError: boolean
   hasChildSessions: boolean
   contributingChildSessionIds: Set<string>
-  toolEvents: ToolBackboneInput[]
-  promptHints: string[]
-  mcpRefItems: string[]
+  toolEvents: SourcedToolEvent[]
+  promptHints: SourcedPromptHint[]
+  mcpRefItems: SourcedMcpRef[]
   endpointTier: 'local-lan' | 'remote'
   lastActiveAt: number
 }
@@ -235,6 +240,8 @@ export function createDiscoveryCollector(deps: DiscoveryCollectorDeps): Discover
   const childRootCache = new Map<string, string>()
   // 已删除会话墓碑：阻断删除后晚到的 tool/start + turn/end: completed 重新产出轨迹；有界 LRU。
   const removedSessionIds = new Map<string, true>()
+  // K3-I2:跟踪在途删会话级联任务供 host.dispose() 有界排空。
+  const pendingRemovals = new Set<Promise<void>>()
 
   let osEvents: OsActivityEvent[] = []
   let osFoldedSteps: string[] = []
@@ -465,18 +472,21 @@ export function createDiscoveryCollector(deps: DiscoveryCollectorDeps): Discover
       const maskedRaw = maskSecrets(turn.rawText)
       // 在 buildIntentSummary 折叠换行之前做结构化约束判定，保留多行列表/表格事实。
       const hasStructuredConstraints = detectStructuredConstraints(maskedRaw)
+      const toolInputs = turn.toolEvents.map((e) => e.input)
+      const promptHintTexts = [...new Set(turn.promptHints.map((h) => h.text))]
+      const mcpRefs = turn.mcpRefItems.map((m) => m.ref)
       const summarySource =
         turn.rawText.trim().length > 0
           ? turn.rawText
-          : turn.promptHints.length > 0
-            ? turn.promptHints.join(' ')
-            : turn.toolEvents.map((t) => t.name).join(' ')
+          : promptHintTexts.length > 0
+            ? promptHintTexts.join(' ')
+            : toolInputs.map((t) => t.name).join(' ')
       const intentSummary = buildIntentSummary(summarySource)
-      const toolBackbone = buildToolBackbone(turn.toolEvents)
+      const toolBackbone = buildToolBackbone(toolInputs)
 
       // 低信号去噪：无工具、无子会话、去噪文本 < 20 字符且无结构化约束（四项同时成立才丢）。
       if (
-        turn.toolEvents.length === 0 &&
+        toolInputs.length === 0 &&
         !turn.hasChildSessions &&
         [...intentSummary].length < 20 &&
         !hasStructuredConstraints
@@ -498,9 +508,9 @@ export function createDiscoveryCollector(deps: DiscoveryCollectorDeps): Discover
         turn.endpointTier === 'local-lan' || safeEndpointTier(rootId) === 'local-lan' ? 'local-lan' : 'remote'
       const fileExtSources = [
         maskedRaw,
-        ...turn.toolEvents.flatMap((t) => (t.path !== undefined ? [t.path] : [])),
+        ...toolInputs.flatMap((t) => (t.path !== undefined ? [t.path] : [])),
       ]
-      const refTexts = [maskedRaw, ...turn.promptHints, ...turn.mcpRefItems]
+      const refTexts = [maskedRaw, ...promptHintTexts, ...mcpRefs]
       const draftUnit: Omit<ObservedTaskUnit, 'id' | 'clusterId'> = {
         sourceKind: 'main-session',
         sessionId: rootId,
@@ -565,7 +575,12 @@ export function createDiscoveryCollector(deps: DiscoveryCollectorDeps): Discover
         }
         if (turn.promptHints.length < MAX_PROMPT_HINTS) {
           const hint = extractChildPromptHint(event.arguments)
-          if (hint !== undefined && !turn.promptHints.includes(hint)) turn.promptHints.push(hint)
+          if (
+            hint !== undefined &&
+            !turn.promptHints.some((entry) => entry.sourceSessionId === event.sessionId && entry.text === hint)
+          ) {
+            turn.promptHints.push({ sourceSessionId: event.sessionId, text: hint })
+          }
         }
       }
       if (safeEndpointTier(event.sessionId) === 'local-lan') {
@@ -575,10 +590,15 @@ export function createDiscoveryCollector(deps: DiscoveryCollectorDeps): Discover
         turn.hitEnabledSkill = true
       }
       if (turn.toolEvents.length < MAX_TOOL_EVENTS_PER_TURN) {
-        turn.toolEvents.push(extractToolBackboneInput(event.toolName, event.arguments, isChildEvent))
+        turn.toolEvents.push({
+          sourceSessionId: event.sessionId,
+          input: extractToolBackboneInput(event.toolName, event.arguments, isChildEvent),
+        })
         if (event.toolName.startsWith('mcp__')) {
           const server = event.toolName.slice(5).split('__')[0] ?? ''
-          if (server.length > 0) turn.mcpRefItems.push(`mcp:${server.toLowerCase()}`)
+          if (server.length > 0) {
+            turn.mcpRefItems.push({ sourceSessionId: event.sessionId, ref: `mcp:${server.toLowerCase()}` })
+          }
         }
       }
       return
@@ -749,7 +769,7 @@ export function createDiscoveryCollector(deps: DiscoveryCollectorDeps): Discover
     }
   }
 
-  const onSessionRemoved = async (sessionId: string): Promise<void> => {
+  const runSessionRemoved = async (sessionId: string): Promise<void> => {
     if (typeof sessionId !== 'string' || sessionId.length === 0) return
     // C8-4:先取消引用该会话的在途批次并撤下相关排队簇,再做轨迹/候选清理;
     // 墓碑只拦采集,拦不住已在途的写盘,取消闩锁 + 写后回滚兜底。
@@ -770,7 +790,26 @@ export function createDiscoveryCollector(deps: DiscoveryCollectorDeps): Discover
       }
     }
     for (const turn of activeTurns.values()) {
-      turn.contributingChildSessionIds.delete(sessionId)
+      const deletedChildId = turn.contributingChildSessionIds.delete(sessionId)
+      const prevTools = turn.toolEvents.length
+      const prevHints = turn.promptHints.length
+      const prevRefs = turn.mcpRefItems.length
+      // K3-I3:删除进行中子会话时同步剥离其已上卷的工具事件、提示词与 mcp 引用，
+      // 防止根回合完成后这些数据以 rootId 落盘而失去按 childId 清理的能力；endpointTier 保守不降级。
+      turn.toolEvents = turn.toolEvents.filter((entry) => entry.sourceSessionId !== sessionId)
+      turn.promptHints = turn.promptHints.filter((entry) => entry.sourceSessionId !== sessionId)
+      turn.mcpRefItems = turn.mcpRefItems.filter((entry) => entry.sourceSessionId !== sessionId)
+      if (
+        deletedChildId ||
+        turn.toolEvents.length !== prevTools ||
+        turn.promptHints.length !== prevHints ||
+        turn.mcpRefItems.length !== prevRefs
+      ) {
+        turn.hasChildSessions =
+          turn.contributingChildSessionIds.size > 0 ||
+          turn.toolEvents.some((entry) => entry.input.isChild === true) ||
+          turn.promptHints.length > 0
+      }
     }
 
     let removedUnits = 0
@@ -795,11 +834,38 @@ export function createDiscoveryCollector(deps: DiscoveryCollectorDeps): Discover
     }
   }
 
+  const onSessionRemoved = (sessionId: string): Promise<void> => {
+    const task = runSessionRemoved(sessionId)
+    pendingRemovals.add(task)
+    void task.finally(() => {
+      pendingRemovals.delete(task)
+    })
+    return task
+  }
+
+  const drainPendingRemovals = async (timeoutMs = 200): Promise<void> => {
+    if (pendingRemovals.size === 0) return
+    const budget = Number.isFinite(timeoutMs) && timeoutMs >= 0 ? timeoutMs : 200
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      await Promise.race([
+        Promise.allSettled([...pendingRemovals]),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, budget)
+          timer.unref?.()
+        }),
+      ])
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+    }
+  }
+
   return {
     onTurnStart,
     handleTurnActivity,
     onOsActivityBatch,
     onSessionRemoved,
+    drainPendingRemovals,
     triggerReevaluation,
     onDisabled() {
       clearOsTimer()

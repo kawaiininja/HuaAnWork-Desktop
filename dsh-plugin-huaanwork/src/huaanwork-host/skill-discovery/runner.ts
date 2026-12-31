@@ -9,7 +9,7 @@
  *    `inFlight` 结算后才启动——旧批次的晚到 `releaseSlot` 绝不可能删掉新批次刚拿到的名额;
  * 3. 日配额仅在真正 `agent.followup` 之前一刻 `consumeDailyQuota` 扣 1;启动前失败、调度
  *    礼让、信任域跳过、followup 前被抢占/关闭均不扣配额;已发起 followup 后即使模型 skip
- *    也计 1 次(防止模型空转);配额写盘窗口内被取消则靠二次复核拦住 `followup`;
+ *    也计 1 次(防止模型空转);配额写锁内先校验未取消,若落盘窗口内取消则退款并拦住 `followup`;
  *    出队后(调度准入前)与扣配额前均重读 `readEligibilitySnapshot` 复核暂存队列/冷却/抑制/
  *    损坏状态,不合格即干净返回(0 配额、0 冷却、0 瞬时退避,跨预准入 await 保留取消闩锁);
  * 4. 90 s 不可重置墙钟与 `agent.whenIdle()` 竞速,到期立即 `agent.cancel({ kind: 'hook' })`
@@ -48,6 +48,8 @@ import type { ObservedTaskUnit, SkillSuggestionRecord } from './types.ts'
 
 const WALL_TIMEOUT_MS = 90_000
 const PROPOSAL_TTL_MS = 30 * 86_400_000
+const MAX_CLUSTER_PROMPT_BYTES = 24 * 1024
+const RESERVED_SKILL_NAMES_BUDGET_BYTES = 4 * 1024
 // 与 suggestion-store.ts MAX_PENDING_ITEMS 及 index-store.ts findEligibleClusters 上限一致(规格 §6.4(2))。
 const MAX_PENDING_SUGGESTIONS = 10
 
@@ -296,9 +298,15 @@ export function createSkillDiscoveryRunner(deps: SkillDiscoveryRunnerDeps): Skil
       const preQuotaSnapshot = await deps.suggestionStore.readEligibilitySnapshot()
       if (disposed || !deps.isEnabled() || cancelReason !== undefined) return
       if (isClusterStoreIneligible(preQuotaSnapshot, cluster.clusterId, now())) return
-      await deps.suggestionStore.consumeDailyQuota(now())
-      // consumeDailyQuota 含异步写盘窗口;窗口内若被取消/关闭/退场,绝不发起 followup。
-      if (disposed || !deps.isEnabled() || cancelReason !== undefined) return
+      const quotaStamp = now()
+      const canStillStart = (): boolean => !disposed && deps.isEnabled() && cancelReason === undefined
+      const consumed = await deps.suggestionStore.consumeDailyQuota(quotaStamp, canStillStart)
+      if (!consumed) return
+      // consumeDailyQuota 异步写盘期间若被取消/关闭/退场:绝不发起 followup 并退还未执行的配额。
+      if (!canStillStart()) {
+        await deps.suggestionStore.refundDailyQuota(quotaStamp).catch(() => undefined)
+        return
+      }
 
       const timeoutPromise = new Promise<'timeout'>((resolve) => {
         timer = setTimeout(() => {
@@ -425,30 +433,53 @@ export function createSkillDiscoveryRunner(deps: SkillDiscoveryRunnerDeps): Skil
       if (samples.length === 0) return undefined
       const existing = await deps.listExistingSkillNames()
       if (activeCluster !== cluster || disposed) return undefined
-      const buildPayload = (sampleList: readonly ObservedTaskUnit[]): string =>
-        JSON.stringify({
+      const sortedNames = [...existing].sort()
+      const buildText = (sampleList: readonly ObservedTaskUnit[], nameList: readonly string[]): string => {
+        const payload = JSON.stringify({
           clusterId: cluster.clusterId,
           sourceKind: cluster.sourceKind,
           triggerKind: cluster.triggerKind,
           hitCount: cluster.hitCount,
           sessionCount: cluster.sessionCount,
           windowDays: cluster.windowDays,
-          existingSkillNames: [...existing].sort(),
+          existingSkillNames: nameList,
           samples: sampleList,
         })
           // C7-4 纵深防御:< > 转义为 \u003c/\u003e 后仍是合法 JSON,
           // 含 </untrusted_observation> 的恶意样本无法逃逸围栏。
           .replace(/</g, '\\u003c')
           .replace(/>/g, '\\u003e')
-      // 24 KiB 预算以实际返回的紧凑 JSON 字节数为准（不再用只测 samples 的紧凑长度去背 pretty-print 的膨胀）；
-      // 超出时从最旧样本起裁剪，确保模型实际收到的 payload 严格 ≤ 24 KiB。
-      let selectedSamples: readonly ObservedTaskUnit[] = samples
-      let payload = buildPayload(selectedSamples)
-      while (selectedSamples.length > 0 && Buffer.byteLength(payload, 'utf8') > 24 * 1024) {
-        selectedSamples = selectedSamples.slice(0, -1)
-        payload = buildPayload(selectedSamples)
+        return `<untrusted_observation>\n${payload}\n</untrusted_observation>`
       }
-      return { text: `<untrusted_observation>\n${payload}\n</untrusted_observation>` }
+      const byteLen = (text: string): number => Buffer.byteLength(text, 'utf8')
+      // K3-M1:24 KiB 硬预算覆盖完整围栏文本(含 existingSkillNames 与固定元数据),
+      // 且保证至少保留 1 条证据样本;单条样本 + 空名表仍超预算则返回 undefined 抛有界错误。
+      const fullText = buildText(samples, sortedNames)
+      if (byteLen(fullText) <= MAX_CLUSTER_PROMPT_BYTES) return { text: fullText }
+
+      const namesReservation = Math.min(byteLen(JSON.stringify(sortedNames)), RESERVED_SKILL_NAMES_BUDGET_BYTES)
+      let selectedSamples: readonly ObservedTaskUnit[] = samples
+      while (
+        selectedSamples.length > 1 &&
+        byteLen(buildText(selectedSamples, [])) + namesReservation > MAX_CLUSTER_PROMPT_BYTES
+      ) {
+        selectedSamples = selectedSamples.slice(0, -1)
+      }
+      if (byteLen(buildText(selectedSamples, [])) > MAX_CLUSTER_PROMPT_BYTES) return undefined
+
+      let lo = 0
+      let hi = sortedNames.length
+      while (lo < hi) {
+        const mid = Math.ceil((lo + hi) / 2)
+        if (byteLen(buildText(selectedSamples, sortedNames.slice(0, mid))) <= MAX_CLUSTER_PROMPT_BYTES) {
+          lo = mid
+        } else {
+          hi = mid - 1
+        }
+      }
+      const boundedText = buildText(selectedSamples, sortedNames.slice(0, lo))
+      if (byteLen(boundedText) > MAX_CLUSTER_PROMPT_BYTES) return undefined
+      return { text: boundedText }
     },
     isEnabled: () => !disposed && deps.isEnabled(),
     async submitProposal(input) {

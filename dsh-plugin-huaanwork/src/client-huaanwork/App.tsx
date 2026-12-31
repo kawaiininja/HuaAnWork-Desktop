@@ -1834,6 +1834,7 @@ export default function App() {
   /** 本次会话内已成功 accept/dismiss/suppress/clear 的候选：防读旧 list 竞态把已结算候选加回队列。 */
   const settledSuggestionIdsRef = useRef<Set<string>>(new Set());
   const suggestionListSeqRef = useRef(0);
+  const [skillDiscoverySignal, setSkillDiscoverySignal] = useState(0);
 
   const refreshSkillSuggestions = useCallback(async () => {
     const seq = ++suggestionListSeqRef.current;
@@ -2855,8 +2856,9 @@ export default function App() {
       }
       if (event.event === "skill-suggestion/changed") {
         // 候选变更无会话归属（与 skill/changed 解耦）：在自动化/会话闸门之前同步权威候选列表，
-        // 只驱动停靠卡、侧栏角标与「我的技能」队列刷新，绝不写入任何对话条目。
+        // 只驱动停靠卡、侧栏角标、「我的技能」队列与权限设置页 OS 状态刷新，绝不写入任何对话条目。
         void refreshSkillSuggestions();
+        setSkillDiscoverySignal((prev) => prev + 1);
         return;
       }
       if (event.event === "knowledge/changed") {
@@ -6228,6 +6230,7 @@ export default function App() {
           pluginMarket={pluginMarket}
           onOpenPluginMarket={openPluginMarketFromSettings}
           onSkillDiscoveryChange={() => { void refreshSkillSuggestions(); }}
+          skillDiscoverySignal={skillDiscoverySignal}
         />
       ) : null}
     </div>

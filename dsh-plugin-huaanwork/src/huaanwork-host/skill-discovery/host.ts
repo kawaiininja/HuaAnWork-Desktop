@@ -120,6 +120,8 @@ export function resolveSessionEndpointTier(
 
 let activeHost: SkillDiscoveryHost | undefined
 
+const EXPIRED_PURGE_INTERVAL_MS = 24 * 60 * 60 * 1000
+
 export function setSkillDiscoveryHost(host: SkillDiscoveryHost | undefined): () => void {
   activeHost = host
   let disposed = false
@@ -231,8 +233,40 @@ export function createSkillDiscoveryHost(deps: {
   })
 
   let unsubscribeOsActivity: (() => void) | undefined
+  let unsubscribeOsStatus: (() => void) | undefined
+  let purgeTimer: ReturnType<typeof setInterval> | undefined
+  let purgeInFlight = false
+  let purgeQueued = false
   let disposed = false
   let disposePromise: Promise<void> | undefined
+  const clearPurgeTimer = (): void => {
+    if (purgeTimer === undefined) return
+    clearInterval(purgeTimer)
+    purgeTimer = undefined
+  }
+  const runPeriodicPurge = (): void => {
+    if (disposed) return
+    if (purgeInFlight) {
+      purgeQueued = true
+      return
+    }
+    purgeInFlight = true
+    void suggestionStore
+      .purgeExpiredItems()
+      .catch(() => undefined)
+      .finally(() => {
+        purgeInFlight = false
+        if (!disposed && purgeQueued) {
+          purgeQueued = false
+          runPeriodicPurge()
+        }
+      })
+  }
+  const startPurgeTimer = (): void => {
+    if (disposed || purgeTimer !== undefined) return
+    purgeTimer = setInterval(runPeriodicPurge, EXPIRED_PURGE_INTERVAL_MS)
+    purgeTimer.unref?.()
+  }
   const defaultOsStatus = (): OsObserverStatus => ({ platform: process.platform, state: 'unsupported' })
   const readOsStatus = async (): Promise<OsObserverStatus> => {
     try {
@@ -292,8 +326,26 @@ export function createSkillDiscoveryHost(deps: {
         }
       }
       if (disposed) return
+      if (typeof deps.osObserverRuntime?.subscribeOsStatus === 'function') {
+        const unsubscribe = deps.osObserverRuntime.subscribeOsStatus(() => {
+          if (!disposed) void emitChanged()
+        })
+        unsubscribeOsStatus = unsubscribe
+        if (disposed) {
+          try {
+            unsubscribe()
+          } catch {
+            // 退订异常不阻断退场。
+          }
+          if (unsubscribeOsStatus === unsubscribe) unsubscribeOsStatus = undefined
+          return
+        }
+      }
+      if (disposed) return
       await syncOs().catch(() => undefined)
       if (disposed) return
+      // K3-M3:长期运行不重启时每 24 小时物理回收已过期候选;store 写/读路径仍严守「不顺手删盘」契约。
+      startPurgeTimer()
       void collector.triggerReevaluation('startup')
     },
     async list(profileDir) {
@@ -440,6 +492,8 @@ export function createSkillDiscoveryHost(deps: {
       if (disposePromise) return disposePromise
       // 同步入口第一时间置位 disposed，阻止在途 start() 在退场后继续订阅 OS 或调用 syncOs。
       disposed = true
+      purgeQueued = false
+      clearPurgeTimer()
       disposePromise = (async () => {
         try {
           unsubscribeOsActivity?.()
@@ -447,11 +501,23 @@ export function createSkillDiscoveryHost(deps: {
           // OS 订阅退订异常不阻断采集/执行槽清理。
         }
         unsubscribeOsActivity = undefined
+        try {
+          unsubscribeOsStatus?.()
+        } catch {
+          // OS 状态订阅退订异常不阻断采集/执行槽清理。
+        }
+        unsubscribeOsStatus = undefined
         collector.dispose()
         try {
           await runner.dispose()
         } catch {
           // 执行器退场异常不阻断索引 flush 与释放。
+        }
+        // K3-I2:在 flush/dispose 前有界等待在途删会话级联清理,避免强杀窗口留下残余轨迹/候选。
+        try {
+          await collector.drainPendingRemovals(200)
+        } catch {
+          // 级联清理排空异常不阻断索引 flush 与释放。
         }
         // Task 4 复审裁定：flush 腿先 `.catch(() => undefined)` 防拒绝逃逸中止清理，并限制在 100 ms 内完成。
         let timer: ReturnType<typeof setTimeout> | undefined

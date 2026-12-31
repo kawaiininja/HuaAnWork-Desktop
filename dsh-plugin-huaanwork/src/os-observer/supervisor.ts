@@ -35,10 +35,12 @@ export type OsObserverSupervisorOptions = {
   onBatch: (batch: OsActivityBatch) => void
   now?: () => number
   onDiagnostic?: (message: string) => void
+  onStatusChanged?: (status: OsObserverStatus) => void
 }
 
 export type OsObserverSupervisor = {
   syncState(input: { enabled: boolean; disclosureAcked: boolean }): Promise<OsObserverStatus>
+  recheckPermissions(): Promise<OsObserverStatus>
   getStatus(): OsObserverStatus
   stop(timeoutMs?: number): Promise<void>
 }
@@ -95,12 +97,17 @@ function reasonFromError(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+function sameStatus(a: OsObserverStatus, b: OsObserverStatus): boolean {
+  return a.platform === b.platform && a.state === b.state && a.detail === b.detail
+}
+
 export function createOsObserverSupervisor(options: OsObserverSupervisorOptions): OsObserverSupervisor {
   const platform = options.platform ?? process.platform
   const selfPid = options.selfPid ?? process.pid
   const now = options.now ?? (() => Date.now())
   let current: OsWorkerProcess | undefined
   let status: OsObserverStatus = { platform, state: 'disabled' }
+  let lastNotifiedStatus: OsObserverStatus = { ...status }
   let crashTimestamps: number[] = []
   let probeDegraded = false
   let desiredEnabled = false
@@ -176,6 +183,16 @@ export function createOsObserverSupervisor(options: OsObserverSupervisorOptions)
       : { platform, state: block.state }
   }
 
+  const syncLastNotifiedStatus = (): void => {
+    lastNotifiedStatus = { ...status }
+  }
+
+  const notifyStatusChanged = (): void => {
+    if (sameStatus(lastNotifiedStatus, status)) return
+    lastNotifiedStatus = { ...status }
+    try { options.onStatusChanged?.({ ...status }) } catch { /* 监听异常不外溢到托管器 */ }
+  }
+
   const scheduleRetry = (): void => {
     if (retryTimer || !desiredEnabled) return
     retryTimer = setTimeout(() => {
@@ -185,6 +202,7 @@ export function createOsObserverSupervisor(options: OsObserverSupervisorOptions)
       const block = probeGateBlock()
       if (block) {
         applyGateBlock(block)
+        notifyStatusChanged()
         return
       }
       if (records.size > 0) {
@@ -192,7 +210,12 @@ export function createOsObserverSupervisor(options: OsObserverSupervisorOptions)
         scheduleRetry()
         return
       }
-      startWorker()
+      const attempt = startWorker()
+      if (attempt.ready) {
+        void attempt.ready.then(() => { notifyStatusChanged() }, () => { notifyStatusChanged() })
+      } else {
+        notifyStatusChanged()
+      }
     }, FORK_RETRY_DELAY_MS)
     retryTimer.unref?.()
   }
@@ -246,8 +269,19 @@ export function createOsObserverSupervisor(options: OsObserverSupervisorOptions)
     // 已确认 active 后的运行期退出：不谎报 active，预算内重启（若有未回收旧进程则推迟到回收后）。
     if (recordCrash()) {
       status = { platform, state: 'degraded', detail: '系统操作观察进程意外退出，正在重新启动。' }
-      if (records.size === 0) startWorker()
-      else scheduleRetry()
+      if (records.size === 0) {
+        const attempt = startWorker()
+        if (attempt.ready) {
+          void attempt.ready.then(() => { notifyStatusChanged() }, () => { notifyStatusChanged() })
+        } else {
+          notifyStatusChanged()
+        }
+      } else {
+        notifyStatusChanged()
+        scheduleRetry()
+      }
+    } else {
+      notifyStatusChanged()
     }
   }
 
@@ -288,10 +322,12 @@ export function createOsObserverSupervisor(options: OsObserverSupervisorOptions)
         if (probeDegraded) {
           probeDegraded = false
           status = { platform, state: 'active' }
+          notifyStatusChanged()
         }
       } else {
         probeDegraded = true
         status = { platform, state: 'degraded', detail: boundDetail(PROBE_UNAVAILABLE_DETAIL) }
+        notifyStatusChanged()
       }
       return
     }
@@ -498,6 +534,23 @@ export function createOsObserverSupervisor(options: OsObserverSupervisorOptions)
 
       // 在串行启停队列之外等待原生 ready，避免启动等待阻塞并发 stop() 的总停机预算。
       if (attempt.ready) await attempt.ready
+      syncLastNotifiedStatus()
+      return { ...status }
+    },
+    async recheckPermissions() {
+      const attempt = await enqueue(async (): Promise<StartAttempt> => {
+        if (!desiredEnabled || status.state !== 'permission-required' || current) {
+          return { status }
+        }
+        const block = probeGateBlock()
+        if (block) {
+          applyGateBlock(block)
+          return { status }
+        }
+        return startWorker()
+      })
+      if (attempt.ready) await attempt.ready
+      notifyStatusChanged()
       return { ...status }
     },
     getStatus: () => ({ ...status }),
@@ -514,6 +567,7 @@ export function createOsObserverSupervisor(options: OsObserverSupervisorOptions)
         crashTimestamps = []
         status = { platform, state: 'disabled' }
       })
+      syncLastNotifiedStatus()
     },
   }
 }

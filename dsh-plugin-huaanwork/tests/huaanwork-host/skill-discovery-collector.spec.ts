@@ -2338,3 +2338,156 @@ describe('校准修复回归(E7/E12/E24)', () => {
     expect(new Set(h.units()[0]!.osAppIds)).toEqual(new Set(['Enpassant', 'KeeperRL']))
   })
 })
+
+describe('K3-I2 & K3-I3 session removal physical barrier and active child stripping', () => {
+  test('K3-I2: session.remove, task.remove and project.remove wait for discovery cleanup so disk is clean on return', async () => {
+    for (const method of ['session.remove', 'task.remove', 'project.remove'] as const) {
+      const h = makeHarness()
+      const baseDir = freshDir('huaanwork-k3-i2-')
+      const dshHome = join(baseDir, 'dsh')
+      const profileDir = h.profileDir
+      const workspace = join(baseDir, 'workspace')
+      mkdirSync(workspace, { recursive: true })
+      const project = await createProject(profileDir, { name: `P-${method}`, root: workspace })
+      const task = await createTask(profileDir, { projectId: project.id, name: `T-${method}` })
+      const sid = `k3-i2-sess-${method.replace('.', '-')}`
+      await bindTaskSession(profileDir, { taskId: task.id, sessionId: sid })
+      const logDir = join(dshHome, 'sessions', 'repo', sid)
+      mkdirSync(logDir, { recursive: true })
+      writeFileSync(
+        join(logDir, 'session.jsonl'),
+        `${JSON.stringify({ type: 'session', version: 0, id: sid, createdAt: 1_000, cwd: workspace, delegationDepth: 0 })}\n`,
+        'utf8',
+      )
+
+      runSimpleTurn(h, sid)
+      await h.indexStore.flush()
+      expect(readUnitsOnDisk(profileDir)).toHaveLength(1)
+      await h.suggestionStore.putProposal(makeSuggestionRecord(CLEANUP_UUID_1, sid, [sid], `fp-${sid}`))
+
+      let releaseGate!: () => void
+      let markEntered!: () => void
+      const entered = new Promise<void>((resolve) => { markEntered = resolve })
+      const gate = new Promise<void>((resolve) => { releaseGate = resolve })
+      const dispose = setSessionDiscoveryCleaner(async (id) => {
+        markEntered()
+        await gate
+        await h.collector.onSessionRemoved(id)
+      })
+      const routeCtx: RouteContext = {
+        dshHome,
+        profileDir,
+        pluginInventoryScope: 'fixture-scope',
+        workspaceRoot: { current: workspace },
+        emit: () => undefined,
+        logger: () => undefined,
+        requestRestart: async () => true,
+        runtimeCtx: { agents: { get: () => undefined, list: () => [] } },
+      }
+      const route = ROUTE_TABLE.find((r) => r.method === method)!
+      const body = method === 'session.remove' ? { sessionId: sid } : method === 'task.remove' ? { id: task.id } : { projectId: project.id }
+      try {
+        let returned = false
+        const callPromise = route
+          .handler({ params: {}, body, query: new URLSearchParams() }, routeCtx)
+          .then((res) => {
+            returned = true
+            return res
+          })
+        await entered
+        // 清理尚未完成前，删除路由不得提前返回。
+        await Promise.resolve()
+        expect(returned).toBe(false)
+        releaseGate()
+        await callPromise
+        // 返回当下即同步断言磁盘状态（不用 vi.waitFor 掩盖竞态）。
+        expect(readUnitsOnDisk(profileDir)).toEqual([])
+        expect(await h.suggestionStore.readSuggestion(CLEANUP_UUID_1)).toBeUndefined()
+        // 模拟立即重启：新 store 实例读盘零复活。
+        const restartedIndex = createDiscoveryIndexStore({ profileDir, now: () => h.clock.now })
+        await restartedIndex.load()
+        expect(restartedIndex.removeSession(sid)).toBe(0)
+        restartedIndex.dispose()
+      } finally {
+        releaseGate()
+        dispose()
+      }
+    }
+  })
+
+  test('K3-I3: removing an active contributing child strips its tool events, promptHints, mcp refs, and child ID before root settles', async () => {
+    const h = makeHarness()
+    const root = 'k3-i3-root'
+    const childA = 'k3-i3-child-a'
+    const childB = 'k3-i3-child-b'
+    registerChildSession(root, childA)
+    registerChildSession(root, childB)
+    try {
+      h.collector.onTurnStart({
+        sessionId: root,
+        rawText: '请整合多个部门的季度数据并生成一份标准化的 Markdown 汇总文档',
+      })
+      emitTool(h.collector, root, 'read', { file_path: 'root-brief.md' }, h.clock.now, false)
+      emitTool(
+        h.collector,
+        childA,
+        'mcp__secret_srv__fetch',
+        { file_path: 'deleted-child.secret', prompt: 'SECRET_CHILD_A_PROMPT' },
+        h.clock.now + 10,
+        true,
+      )
+      emitTool(
+        h.collector,
+        childB,
+        'mcp__public_srv__list',
+        { file_path: 'kept-child.csv', prompt: 'KEPT_CHILD_B_PROMPT' },
+        h.clock.now + 20,
+        true,
+      )
+
+      await h.collector.onSessionRemoved(childA)
+      emitEnd(h.collector, root, 'completed', h.clock.now + 30, false)
+      await h.indexStore.flush()
+
+      const diskUnits = readUnitsOnDisk(h.profileDir)
+      expect(diskUnits).toHaveLength(1)
+      const unit = diskUnits[0]!
+      expect(unit.contributingChildSessionIds).toEqual([childB])
+      expect(unit.hasChildSessions).toBe(true)
+      expect(unit.toolBackbone).not.toContain('child:mcp__secret_srv__fetch')
+      expect(unit.toolBackbone).not.toContain('child:mcp:secret_srv')
+      expect(unit.explicitRefs).not.toContain('mcp:secret_srv')
+      expect(unit.explicitRefs).toContain('mcp:public_srv')
+      expect(unit.fileExtensions).not.toContain('.secret')
+      expect(unit.fileExtensions).toContain('.csv')
+      expect(unit.intentSummary).not.toContain('SECRET_CHILD_A_PROMPT')
+    } finally {
+      forgetChildSession(childA)
+      forgetChildSession(childB)
+    }
+
+    // 仅含被删子会话贡献、无根工具且根文本 <20 字符：删除 childOnly 后按低信号丢弃，零落盘。
+    const h2 = makeHarness()
+    const root2 = 'k3-i3-root-only'
+    const childOnly = 'k3-i3-child-only'
+    registerChildSession(root2, childOnly)
+    try {
+      h2.collector.onTurnStart({ sessionId: root2, rawText: '整理一下' })
+      emitTool(
+        h2.collector,
+        childOnly,
+        'read',
+        { file_path: 'only-child.txt', prompt: 'ONLY_CHILD_SECRET' },
+        h2.clock.now,
+        true,
+      )
+      await h2.collector.onSessionRemoved(childOnly)
+      emitEnd(h2.collector, root2, 'completed', h2.clock.now + 10, false)
+      await h2.indexStore.flush()
+      expect(h2.recordMock).not.toHaveBeenCalled()
+      expect(readUnitsOnDisk(h2.profileDir)).toEqual([])
+    } finally {
+      forgetChildSession(childOnly)
+    }
+  })
+})

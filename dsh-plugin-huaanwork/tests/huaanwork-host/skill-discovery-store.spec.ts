@@ -757,6 +757,36 @@ describe('5. 配额与冷却持久化 / clearPending 隔离 / removeSession 级�
     expect(persisted.dailyRunsUsed).toBe(5)
   })
 
+  test('K3-M2 consumeDailyQuota 锁内门控与 refundDailyQuota 幂等边界', async () => {
+    const home = makeHome()
+    const store = makeStore(home)
+
+    // 锁内 shouldCommit 返回 false：不写盘、返回 false。
+    expect(await store.consumeDailyQuota(clockNow, () => false)).toBe(false)
+    expect(existsSync(storePaths(home).statePath)).toBe(false)
+
+    // 0 配额时退款返回 false，不产生负数。
+    expect(await store.refundDailyQuota(clockNow)).toBe(false)
+
+    // 正常扣减后同日退款减 1。
+    expect(await store.consumeDailyQuota(clockNow, () => true)).toBe(true)
+    expect(
+      (JSON.parse(readFileSync(storePaths(home).statePath, 'utf8')) as { dailyRunsUsed: number }).dailyRunsUsed,
+    ).toBe(1)
+    expect(await store.refundDailyQuota(clockNow)).toBe(true)
+    expect(
+      (JSON.parse(readFileSync(storePaths(home).statePath, 'utf8')) as { dailyRunsUsed: number }).dailyRunsUsed,
+    ).toBe(0)
+    expect(await store.refundDailyQuota(clockNow)).toBe(false)
+
+    // 跨日退款绝不误减前一天的计数。
+    expect(await store.consumeDailyQuota(clockNow)).toBe(true)
+    expect(await store.refundDailyQuota(clockNow + DAY_MS)).toBe(false)
+    expect(
+      (JSON.parse(readFileSync(storePaths(home).statePath, 'utf8')) as { dailyRunsUsed: number }).dailyRunsUsed,
+    ).toBe(1)
+  })
+
   test('dismiss 14 天冷却、模型 skip 7 天冷却、suppress 永久抑制均持久化且按 patternFingerprint 键控', async () => {
     const home = makeHome()
     const store = makeStore(home)

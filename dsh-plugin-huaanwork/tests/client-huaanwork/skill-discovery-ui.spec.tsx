@@ -459,10 +459,12 @@ function SettingsTestHarness({
   controller,
   section,
   onSkillDiscoveryChange,
+  skillDiscoverySignal,
 }: {
   controller: PluginMarketController;
   section: SettingsSection;
   onSkillDiscoveryChange?: () => void;
+  skillDiscoverySignal?: number;
 }) {
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   return (
@@ -478,6 +480,7 @@ function SettingsTestHarness({
       pluginMarket={{ snapshot, controller }}
       onOpenPluginMarket={() => undefined}
       {...(onSkillDiscoveryChange ? { onSkillDiscoveryChange } : {})}
+      {...(skillDiscoverySignal !== undefined ? { skillDiscoverySignal } : {})}
     />
   );
 }
@@ -1825,6 +1828,25 @@ describe("B8 UI 细节：状态 detail、Settings 损坏告警、侧栏角标可
     backend.suggestions.items = [];
     const empty = await mountApp();
     expect(sidebarSkillsButton(empty).getAttribute("aria-label")).toBe("技能中心");
+  });
+
+  it("K3-I1 Settings 权限分区收到 skillDiscoverySignal 递增后自动刷新 OS 状态（permission-required -> active）", async () => {
+    backend.suggestions.osObserverStatus = { platform: "darwin", state: "permission-required", detail: "need TCC" };
+    const controller = createMarketController();
+    const { rerender, container } = await renderElement(
+      <SettingsTestHarness controller={controller} section="permissions" skillDiscoverySignal={0} />,
+    );
+    await flush(6);
+    expect(container.querySelector(".skill-discovery-os-box")?.getAttribute("data-os-observer-state")).toBe("permission-required");
+    expect(findButtonWithText(container, "前往系统设置授权")).toBeDefined();
+
+    backend.suggestions.osObserverStatus = { platform: "darwin", state: "active" };
+    await rerender(
+      <SettingsTestHarness controller={controller} section="permissions" skillDiscoverySignal={1} />,
+    );
+    await flush(6);
+    expect(container.querySelector(".skill-discovery-os-box")?.getAttribute("data-os-observer-state")).toBe("active");
+    expect(findButtonWithText(container, "前往系统设置授权")).toBeUndefined();
   });
 });
 

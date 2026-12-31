@@ -351,7 +351,7 @@ type RunnerHarness = {
   releaseCalls: string[]
   onSuggestionsChanged: BasicSpy
   consumeSpy: BasicSpy
-  realConsume: (nowMs?: number) => Promise<void>
+  realConsume: (nowMs?: number, shouldCommit?: () => boolean) => Promise<boolean>
   skipSpy: BasicSpy
   realSkip: (clusterId: string, nowMs?: number, shouldCommit?: () => boolean) => Promise<void>
   putProposalSpy: BasicSpy
@@ -1484,8 +1484,26 @@ test('cancel during in-flight consumeDailyQuota still prevents followup (post-qu
   await waitFor(() => !h.runner.isActive(), 'race run cleaned')
   expect(h.runs[0]!.followupMessages).toHaveLength(0)
   expect(h.skipSpy.mock.calls).toHaveLength(0)
+  expect(readPersistedQuota(h.profileDir).dailyRunsUsed).toBe(0)
   assertMapsAndToolsClean(h)
   expect(h.releaseCalls).toEqual([DISC])
+})
+
+test('K3-M2 cancel before consumeDailyQuota acquires lock skips quota write entirely', async () => {
+  const h = createRunnerHarness()
+  let shouldCommitSeen: boolean | undefined
+  h.consumeSpy.mockImplementation(async (nowMs?: number, shouldCommit?: () => boolean) => {
+    h.runner.cancelActive('disabled')
+    shouldCommitSeen = shouldCommit?.()
+    return h.realConsume(nowMs, shouldCommit)
+  })
+  h.runner.enqueueCluster(makeCluster({ clusterId: 'c-quota-lock-gate' }))
+  await waitFor(() => h.consumeSpy.mock.calls.length === 1 && !h.runner.isActive(), 'lock-gate run cleaned')
+  expect(shouldCommitSeen).toBe(false)
+  expect(h.runs[0]!.followupMessages).toHaveLength(0)
+  // state.json 从未被创建，证明写锁内门控直接跳过了落盘。
+  expect(existsSync(join(h.profileDir, 'skill-suggestions', 'state.json'))).toBe(false)
+  assertMapsAndToolsClean(h)
 })
 
 test('daily quota caps at 5 per local day, persists across store/runner restart and resets next local day', async () => {
@@ -3382,4 +3400,62 @@ test('R8a: queue-full propose sets completedProposal so trailing skip writes no 
   expect(h2.skipSpy.mock.calls).toHaveLength(0)
   expect((await h2.suggestionStore.readEligibilitySnapshot()).cooldowns).toEqual({})
   assertMapsAndToolsClean(h2)
+})
+
+test('K3-M1 getCurrentClusterPrompt enforces 24 KiB hard budget across existingSkillNames and rejects oversized single sample', async () => {
+  const hugeNames = Array.from({ length: 500 }, (_, i) => `skill-${String(i).padStart(4, '0')}-${'a'.repeat(53)}`)
+  const h = createRunnerHarness({ existingSkillNames: hugeNames })
+  const units = Array.from({ length: 3 }, (_, i) =>
+    h.indexStore.record({
+      sourceKind: 'main-session',
+      sessionId: `k3-m1-s${i}`,
+      turnAnchorId: `k3-m1-t${i}`,
+      completedAt: h.clockRef.clock - i * 60_000,
+      endpointTier: 'remote',
+      intentSummary: `正常大小的测试样本 ${i}`,
+      intentTokens: ['预算', '算测', '测试'],
+      toolBackbone: ['read:.md', 'edit:.md'],
+      fileExtensions: ['.md'],
+      explicitRefs: [],
+      hasStructuredConstraints: false,
+    }),
+  )
+  const cid = units[0]!.clusterId
+  h.runner.enqueueCluster(makeCluster({ clusterId: cid }))
+  await waitFor(() => h.runs.length === 1 && h.runs[0]!.followupMessages.length === 1, 'k3-m1 normal active')
+  const prompt = await h.runner.toolHost.getCurrentClusterPrompt()
+  expect(prompt).toBeDefined()
+  expect(Buffer.byteLength(prompt!.text, 'utf8')).toBeLessThanOrEqual(24 * 1024)
+  const payload = parseFencedJson(prompt!.text)
+  const samples = payload['samples'] as ObservedTaskUnit[]
+  const names = payload['existingSkillNames'] as string[]
+  expect(samples.length).toBeGreaterThanOrEqual(1)
+  expect(names.length).toBeLessThan(hugeNames.length)
+  expect(names).toEqual([...names].sort())
+  await h.runner.toolHost.submitSkip('k3-m1-done')
+  h.runs[0]!.idle.resolve()
+  await waitFor(() => !h.runner.isActive(), 'k3-m1 normal settled')
+
+  // 单条样本自身已超 24 KiB：必须返回 undefined（工具抛有界错误），绝不返回空样本或超限文本。
+  const h2 = createRunnerHarness({ existingSkillNames: [] })
+  const oversized = h2.indexStore.record({
+    sourceKind: 'main-session',
+    sessionId: 'k3-m1-huge-single',
+    turnAnchorId: 'k3-m1-huge-turn',
+    completedAt: h2.clockRef.clock,
+    endpointTier: 'remote',
+    intentSummary: 'z'.repeat(26 * 1024),
+    intentTokens: ['超大', '大样', '样本'],
+    toolBackbone: ['read:.txt', 'edit:.txt'],
+    fileExtensions: ['.txt'],
+    explicitRefs: [],
+    hasStructuredConstraints: false,
+  })
+  h2.runner.enqueueCluster(makeCluster({ clusterId: oversized.clusterId }))
+  await waitFor(() => h2.runs.length === 1 && h2.runs[0]!.followupMessages.length === 1, 'k3-m1 huge active')
+  expect(await h2.runner.toolHost.getCurrentClusterPrompt()).toBeUndefined()
+  await expect(h2.getRegisteredTool(SKILL_DISCOVERY_GET_CLUSTER_TOOL).execute({}, execWith())).rejects.toThrow()
+  await h2.runner.toolHost.submitSkip('k3-m1-huge-done')
+  h2.runs[0]!.idle.resolve()
+  await waitFor(() => !h2.runner.isActive(), 'k3-m1 huge settled')
 })

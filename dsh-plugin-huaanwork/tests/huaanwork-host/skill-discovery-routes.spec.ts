@@ -117,19 +117,25 @@ type FakeOsBridge = {
   openSpy: ReturnType<typeof vi.fn>
   subscribeSpy: ReturnType<typeof vi.fn>
   unsubscribeSpy: ReturnType<typeof vi.fn>
+  subscribeStatusSpy: ReturnType<typeof vi.fn>
+  unsubscribeStatusSpy: ReturnType<typeof vi.fn>
   openResult: { opened: boolean; detail?: string }
   pushBatch: (batch: OsActivityBatch) => void
+  pushStatus: (status: OsObserverStatus) => void
   activeListenerCount: () => number
+  activeStatusListenerCount: () => number
 }
 
 function makeFakeOsBridge(initialStatus?: OsObserverStatus): FakeOsBridge {
   const listeners = new Set<(batch: OsActivityBatch) => void>()
+  const statusListeners = new Set<(status: OsObserverStatus) => void>()
   const state: Pick<FakeOsBridge, 'status' | 'syncCalls' | 'openResult'> = {
     status: initialStatus ?? { platform: 'darwin', state: 'permission-required', detail: '需要辅助功能权限' },
     syncCalls: [],
     openResult: { opened: true },
   }
   const unsubscribeSpy = vi.fn()
+  const unsubscribeStatusSpy = vi.fn()
   const getStatusSpy = vi.fn(async (): Promise<OsObserverStatus> => state.status)
   const syncSpy = vi.fn(async (input: { enabled: boolean; disclosureAcked: boolean }): Promise<OsObserverStatus> => {
     state.syncCalls.push({ ...input })
@@ -151,8 +157,19 @@ function makeFakeOsBridge(initialStatus?: OsObserverStatus): FakeOsBridge {
       unsubscribeSpy()
     }
   })
+  const subscribeStatusSpy = vi.fn((listener: (status: OsObserverStatus) => void) => {
+    statusListeners.add(listener)
+    let active = true
+    return () => {
+      if (!active) return
+      active = false
+      statusListeners.delete(listener)
+      unsubscribeStatusSpy()
+    }
+  })
   const runtime = {
     subscribeOsActivity: subscribeSpy,
+    subscribeOsStatus: subscribeStatusSpy,
     getOsObserverStatus: getStatusSpy,
     syncOsObserverState: syncSpy,
     openOsPermissionSettings: openSpy,
@@ -171,6 +188,8 @@ function makeFakeOsBridge(initialStatus?: OsObserverStatus): FakeOsBridge {
     openSpy,
     subscribeSpy,
     unsubscribeSpy,
+    subscribeStatusSpy,
+    unsubscribeStatusSpy,
     get openResult() {
       return state.openResult
     },
@@ -180,7 +199,12 @@ function makeFakeOsBridge(initialStatus?: OsObserverStatus): FakeOsBridge {
     pushBatch(batch) {
       for (const listener of [...listeners]) listener(batch)
     },
+    pushStatus(next) {
+      state.status = next
+      for (const listener of [...statusListeners]) listener(next)
+    },
     activeListenerCount: () => listeners.size,
+    activeStatusListenerCount: () => statusListeners.size,
   }
 }
 
@@ -2486,5 +2510,126 @@ describe('校准修复回归(E3/E9/E10/E15)', () => {
     const skillMd = readFileSync(join(h.profileDir, 'skills', 'renamed-only', 'SKILL.md'), 'utf8')
     expect(skillMd).toContain(record.proposal.description)
     expect(skillMd).toContain(record.proposal.body.trim())
+  })
+
+  test('K3-I1 host.start() 订阅 subscribeOsStatus：异步翻转触发 skill-suggestion/changed，dispose（含同步重入）干净退订', async () => {
+    const h = await makeHarness({ settingsPatch: { skill_discovery_enabled: true } })
+    await h.host.start()
+    expect(h.os.subscribeStatusSpy).toHaveBeenCalledTimes(1)
+    expect(h.os.activeStatusListenerCount()).toBe(1)
+    expect(eventsOfType(h.defaultEmit, 'skill-suggestion/changed')).toHaveLength(0)
+
+    h.os.pushStatus({ platform: 'darwin', state: 'active' })
+    await vi.waitFor(() => {
+      expect(eventsOfType(h.defaultEmit, 'skill-suggestion/changed')).toHaveLength(1)
+    })
+
+    await h.host.dispose()
+    expect(h.os.unsubscribeStatusSpy).toHaveBeenCalledTimes(1)
+    expect(h.os.activeStatusListenerCount()).toBe(0)
+
+    // 订阅期同步重入 dispose() 守卫。
+    const h2 = await makeHarness({ settingsPatch: { skill_discovery_enabled: true } })
+    const origSubscribeStatus = h2.os.subscribeStatusSpy.getMockImplementation() as (
+      listener: (status: OsObserverStatus) => void,
+    ) => () => void
+    h2.os.subscribeStatusSpy.mockImplementation((listener: (status: OsObserverStatus) => void) => {
+      const unsubscribe = origSubscribeStatus(listener)
+      void h2.host.dispose()
+      return unsubscribe
+    })
+    await expect(h2.host.start()).resolves.toBeUndefined()
+    await h2.host.dispose()
+    expect(h2.os.unsubscribeStatusSpy).toHaveBeenCalledTimes(1)
+    expect(h2.os.activeStatusListenerCount()).toBe(0)
+    expect(h2.os.syncSpy).not.toHaveBeenCalled()
+  })
+
+  test('K3-I2 host.dispose() 有界等待在途 onSessionRemoved 完成后再退场，磁盘零残余候选', async () => {
+    const h = await makeHarness({ settingsPatch: { skill_discovery_enabled: true } })
+    const sid = 'sess-dispose-drain'
+    const itemId = randomUUID()
+    await h.store.putProposal({
+      ...makeRecord(itemId),
+      sourceSessionId: sid,
+      contributingSessionIds: [sid],
+    })
+    const realReconcile = suggestionStoreModule.createSkillSuggestionStore
+    const entered = deferredVoid()
+    const gate = deferredVoid()
+    const spy = vi.spyOn(suggestionStoreModule, 'createSkillSuggestionStore').mockImplementation((opts) => {
+      const store = realReconcile(opts)
+      return {
+        ...store,
+        async reconcileSessionRemoval(target: string) {
+          entered.resolve()
+          await gate.promise
+          return store.reconcileSessionRemoval(target)
+        },
+      }
+    })
+    try {
+      const h2 = await makeHarness({ settingsPatch: { skill_discovery_enabled: true } })
+      await h2.store.putProposal({
+        ...makeRecord(itemId),
+        sourceSessionId: sid,
+        contributingSessionIds: [sid],
+      })
+      const removePromise = h2.host.collector.onSessionRemoved(sid)
+      await entered.promise
+      let disposedDone = false
+      const disposePromise = h2.host.dispose().then(() => { disposedDone = true })
+      await Promise.resolve()
+      expect(disposedDone).toBe(false)
+      gate.resolve()
+      await Promise.all([removePromise, disposePromise])
+      expect(existsSync(itemPath(h2.profileDir, itemId))).toBe(false)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  test('K3-M3 不重启场景推进时钟超过 30 天，Host 每日维护任务物理删除过期候选并保留未过期候选，dispose 后停止触发', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'))
+    try {
+      const h = await makeHarness({ settingsPatch: { skill_discovery_enabled: true } })
+      await h.host.start()
+
+      const expiredId = randomUUID()
+      const freshId = randomUUID()
+      const day0 = Date.now()
+      await h.store.putProposal({
+        ...makeRecord(expiredId),
+        createdAt: new Date(day0).toISOString(),
+        expiresAt: new Date(day0 + 30 * DAY_MS).toISOString(),
+      })
+
+      await vi.advanceTimersByTimeAsync(25 * DAY_MS)
+      await new Promise<void>((resolve) => { setTimeout(resolve, 20) })
+      expect(existsSync(itemPath(h.profileDir, expiredId))).toBe(true)
+
+      const day25 = Date.now()
+      await h.store.putProposal({
+        ...makeRecord(freshId),
+        createdAt: new Date(day25).toISOString(),
+        expiresAt: new Date(day25 + 30 * DAY_MS).toISOString(),
+      })
+
+      // 推进至 Day 31（不重启，仅依赖每日维护定时器）。
+      await vi.advanceTimersByTimeAsync(6 * DAY_MS)
+      await vi.waitFor(() => {
+        expect(existsSync(itemPath(h.profileDir, expiredId))).toBe(false)
+      })
+      expect(existsSync(itemPath(h.profileDir, freshId))).toBe(true)
+
+      // dispose 后停止每日维护清理，再推进 30 天仍保留文件。
+      await h.host.dispose()
+      await vi.advanceTimersByTimeAsync(30 * DAY_MS)
+      await new Promise<void>((resolve) => { setTimeout(resolve, 20) })
+      expect(existsSync(itemPath(h.profileDir, freshId))).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

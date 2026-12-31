@@ -105,6 +105,7 @@ import {
   authStatus,
 } from './auth.ts'
 import {
+  awaitSessionDiscoveryCleanups,
   discardSessionCreationDrafts,
   sessionAnswerApproval,
   sessionAnswerInput,
@@ -1510,6 +1511,8 @@ export const ROUTE_TABLE: readonly RouteTableEntry[] = [
             artifactCleanup = incompleteArtifactCleanup()
           }
         }
+        // K3-I2:在返回前有界等待级联会话的发现数据物理清理完成。
+        await awaitSessionDiscoveryCleanups(cascadedSessionIds)
         // 项目锚点最后删:上面的子级联都可重试,重试时项目仍在。
         const removed = await removeProject(ctx.profileDir, projectId)
         return { removed: true, project: removed, ...(artifactCleanup.complete ? {} : { artifactCleanup }) }
@@ -1821,6 +1824,7 @@ export const ROUTE_TABLE: readonly RouteTableEntry[] = [
           )
           artifactCleanup = incompleteArtifactCleanup()
         }
+        await awaitSessionDiscoveryCleanups([removedTask.sessionId])
       }
       return { removed: true, ...(artifactCleanup === undefined ? {} : { artifactCleanup }) }
     }),

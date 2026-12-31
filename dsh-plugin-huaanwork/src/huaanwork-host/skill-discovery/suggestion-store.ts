@@ -78,7 +78,8 @@ export type SkillSuggestionStore = {
   clearPending(): Promise<number>
   resetFilters(): Promise<boolean>
   hasDailyQuota(nowMs?: number): boolean
-  consumeDailyQuota(nowMs?: number): Promise<void>
+  consumeDailyQuota(nowMs?: number, shouldCommit?: () => boolean): Promise<boolean>
+  refundDailyQuota(nowMs?: number): Promise<boolean>
   purgeExpiredItems(): Promise<number>
   reconcileSessionRemoval(sessionId: string): Promise<number>
   readEligibilitySnapshot(): Promise<SkillSuggestionEligibilitySnapshot>
@@ -656,8 +657,9 @@ export function createSkillSuggestionStore(options: {
       return result.state.dailyRunsUsed < DAILY_RUN_LIMIT
     },
 
-    async consumeDailyQuota(nowMs?: number): Promise<void> {
-      await withStoreWriteLock(profileDir, async () => {
+    async consumeDailyQuota(nowMs?: number, shouldCommit?: () => boolean): Promise<boolean> {
+      return withStoreWriteLock(profileDir, async () => {
+        if (shouldCommit !== undefined && !shouldCommit()) return false
         const state = await readStateForWrite()
         const stamp = nowMs ?? now()
         const key = localDateKey(stamp)
@@ -669,6 +671,17 @@ export function createSkillSuggestionStore(options: {
           )
         }
         await writeStateFile({ ...state, dailyQuotaDate: key, dailyRunsUsed: used + 1 })
+        return true
+      })
+    },
+
+    async refundDailyQuota(nowMs?: number): Promise<boolean> {
+      return withStoreWriteLock(profileDir, async () => {
+        const state = await readStateForWrite()
+        const key = localDateKey(nowMs ?? now())
+        if (state.dailyQuotaDate !== key || state.dailyRunsUsed <= 0) return false
+        await writeStateFile({ ...state, dailyQuotaDate: key, dailyRunsUsed: state.dailyRunsUsed - 1 })
+        return true
       })
     },
 

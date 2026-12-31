@@ -256,6 +256,8 @@ type Props = {
   onOpenPluginMarket: () => void;
   /** 自动发现开关或 OS 披露确认变更后通知 App 刷新权威候选列表（含 enabled 与 osObserverStatus）。 */
   onSkillDiscoveryChange?: () => void;
+  /** 宿主推送 `skill-suggestion/changed`（含 macOS 授权后 OS 状态异步翻转）时递增，触发权限页静默重拉。 */
+  skillDiscoverySignal?: number;
 };
 
 export function ModelChip({
@@ -493,6 +495,7 @@ export default function Settings({
   pluginMarket,
   onOpenPluginMarket,
   onSkillDiscoveryChange,
+  skillDiscoverySignal,
 }: Props) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const [sourceConfirming, setSourceConfirming] = useState(false);
@@ -528,6 +531,7 @@ export default function Settings({
   const [skillPendingCount, setSkillPendingCount] = useState(0);
   const [skillStateCorrupt, setSkillStateCorrupt] = useState("");
   const skillDiscoveryInfoSeqRef = useRef(0);
+  const prevSkillDiscoverySignalRef = useRef(skillDiscoverySignal);
   const [osObserverStatus, setOsObserverStatus] = useState<OsObserverStatus | null>(null);
   const [discoveryToggleBusy, setDiscoveryToggleBusy] = useState(false);
   const [discoveryActionBusy, setDiscoveryActionBusy] = useState(false);
@@ -651,6 +655,13 @@ export default function Settings({
       skillDiscoveryInfoSeqRef.current += 1;
     };
   }, [section, loadSkillDiscoveryInfo]);
+
+  useEffect(() => {
+    const prev = prevSkillDiscoverySignalRef.current;
+    prevSkillDiscoverySignalRef.current = skillDiscoverySignal;
+    if (skillDiscoverySignal === prev || section !== "permissions") return;
+    void loadSkillDiscoveryInfo();
+  }, [skillDiscoverySignal, section, loadSkillDiscoveryInfo]);
 
   /** 自动发现可复用技能开关：与默认开启语义（!== false）一致，持久化后同步 App 候选权威状态与 OS 观察状态。 */
   async function toggleSkillDiscovery(next: boolean) {

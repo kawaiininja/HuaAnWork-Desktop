@@ -1811,6 +1811,52 @@ describe('os-observer supervisor: platform gates, crash isolation and <=150 ms s
     await supervisor.stop()
   })
 
+  it('K3-I1 supervisor recheckPermissions re-probes only from permission-required and notifies only settled status transitions', async () => {
+    let granted = false
+    const onStatusChanged = vi.fn()
+    const fork = vi.fn(() => new FakeWorker())
+    const probePermissions = vi.fn(() => ({
+      supported: true,
+      tccGranted: granted,
+      ...(!granted ? { detail: 'need TCC' } : {}),
+    }))
+    const supervisor = createOsObserverSupervisor({
+      platform: 'darwin',
+      selfPid: 808,
+      probePermissions,
+      fork,
+      onBatch: () => undefined,
+      onStatusChanged,
+    })
+
+    // disabled 态下 recheckPermissions 必须是 no-op。
+    expect(await supervisor.recheckPermissions()).toEqual({ platform: 'darwin', state: 'disabled' })
+    expect(probePermissions).not.toHaveBeenCalled()
+
+    const initial = await supervisor.syncState({ enabled: true, disclosureAcked: true })
+    expect(initial).toEqual({ platform: 'darwin', state: 'permission-required', detail: 'need TCC' })
+    expect(onStatusChanged).not.toHaveBeenCalled()
+
+    // 未授权时复查不 fork，且不发多余变更通知。
+    expect(await supervisor.recheckPermissions()).toEqual({ platform: 'darwin', state: 'permission-required', detail: 'need TCC' })
+    expect(fork).not.toHaveBeenCalled()
+    expect(onStatusChanged).not.toHaveBeenCalled()
+
+    // 授权后复查自动 fork 并等待 ready 后一次性通知 active（不闪烁 degraded）。
+    granted = true
+    expect(await supervisor.recheckPermissions()).toEqual({ platform: 'darwin', state: 'active' })
+    expect(fork).toHaveBeenCalledTimes(1)
+    expect(onStatusChanged).toHaveBeenCalledTimes(1)
+    expect(onStatusChanged).toHaveBeenCalledWith({ platform: 'darwin', state: 'active' })
+
+    // 已 active 时 recheckPermissions 是 no-op。
+    probePermissions.mockClear()
+    expect(await supervisor.recheckPermissions()).toEqual({ platform: 'darwin', state: 'active' })
+    expect(probePermissions).not.toHaveBeenCalled()
+    expect(fork).toHaveBeenCalledTimes(1)
+    await supervisor.stop()
+  })
+
   it('win32 never forks while os_observer_disclosure_acked is false, forks once acknowledged, and stops on disclosure revoke or enabled=false', async () => {
     vi.useFakeTimers()
     const workers: FakeWorker[] = []
@@ -2818,6 +2864,13 @@ describe('host-runtime-bridge OsObserverRuntime seam', () => {
       getOsObserverStatus: async () => ({ platform: 'darwin', state: 'active' }),
       syncOsObserverState: async (input: { enabled: boolean; disclosureAcked: boolean }) => ({ platform: 'darwin', state: input.enabled && input.disclosureAcked ? 'active' : 'disabled' }),
       openOsPermissionSettings: async () => ({ opened: true }),
+      subscribeOsStatus: (listener: (status: { platform: string; state: string }) => void) => {
+        const key = `status:${++idSeq}`
+        nativeListeners.set(key, listener as unknown as (batch: OsActivityBatch) => void)
+        const dispose = vi.fn(() => { nativeListeners.delete(key) })
+        disposers.push(dispose)
+        return dispose
+      },
     } as unknown as DesktopRuntime & OsObserverRuntime
 
     const binding = bindNativeRuntime(parent, native)
@@ -2825,6 +2878,8 @@ describe('host-runtime-bridge OsObserverRuntime seam', () => {
       for (const method of [
         'native:subscribeOsActivity',
         'native:unsubscribeOsActivity',
+        'native:subscribeOsStatus',
+        'native:unsubscribeOsStatus',
         'native:getOsObserverStatus',
         'native:syncOsObserverState',
         'native:openOsPermissionSettings',
@@ -2833,6 +2888,8 @@ describe('host-runtime-bridge OsObserverRuntime seam', () => {
       }
       expect(() => mainHandlers.get('native:subscribeOsActivity')!([''], signal)).toThrow()
       expect(() => mainHandlers.get('native:unsubscribeOsActivity')!([42], signal)).toThrow()
+      expect(() => mainHandlers.get('native:subscribeOsStatus')!([''], signal)).toThrow()
+      expect(() => mainHandlers.get('native:unsubscribeOsStatus')!([42], signal)).toThrow()
 
       await mainHandlers.get('native:subscribeOsActivity')!(['cbA'], signal)
       expect(nativeListeners.size).toBe(1)
@@ -2852,6 +2909,16 @@ describe('host-runtime-bridge OsObserverRuntime seam', () => {
       await mainHandlers.get('native:unsubscribeOsActivity')!(['cbA'], signal)
       expect(disposers[1]).toHaveBeenCalledTimes(1)
 
+      await mainHandlers.get('native:subscribeOsStatus')!(['stA'], signal)
+      const statusEvent = { platform: 'darwin', state: 'active' }
+      ;(nativeListeners.get('status:3') as unknown as (s: typeof statusEvent) => void)(statusEvent)
+      await Promise.resolve()
+      expect(parentCalls).toContainEqual(['stA:status', [statusEvent]])
+      await mainHandlers.get('native:subscribeOsStatus')!(['stA'], signal)
+      expect(disposers[2]).toHaveBeenCalledTimes(1)
+      await mainHandlers.get('native:unsubscribeOsStatus')!(['stA'], signal)
+      expect(disposers[3]).toHaveBeenCalledTimes(1)
+
       expect(await mainHandlers.get('native:getOsObserverStatus')!([], signal)).toEqual({ platform: 'darwin', state: 'active' })
       expect(await mainHandlers.get('native:syncOsObserverState')!([{ enabled: true, disclosureAcked: true }], signal)).toEqual({
         platform: 'darwin', state: 'active',
@@ -2861,11 +2928,13 @@ describe('host-runtime-bridge OsObserverRuntime seam', () => {
       // Multiple live subscriptions all released on binding.release() (detachHostResources).
       await mainHandlers.get('native:subscribeOsActivity')!(['cb1'], signal)
       await mainHandlers.get('native:subscribeOsActivity')!(['cb2'], signal)
-      expect(nativeListeners.size).toBe(2)
+      await mainHandlers.get('native:subscribeOsStatus')!(['st1'], signal)
+      expect(nativeListeners.size).toBe(3)
       await binding.release()
       expect(nativeListeners.size).toBe(0)
-      expect(disposers[2]).toHaveBeenCalledTimes(1)
-      expect(disposers[3]).toHaveBeenCalledTimes(1)
+      expect(disposers[4]).toHaveBeenCalledTimes(1)
+      expect(disposers[5]).toHaveBeenCalledTimes(1)
+      expect(disposers[6]).toHaveBeenCalledTimes(1)
       expect(mainHandlers.size).toBe(0)
     } finally {
       await binding.release()
@@ -2900,6 +2969,10 @@ describe('host-runtime-bridge OsObserverRuntime seam', () => {
       expect(dispose).toBeTypeOf('function')
       dispose()
       dispose()
+      const statusDispose = runtime.subscribeOsStatus!(vi.fn())
+      expect(statusDispose).toBeTypeOf('function')
+      statusDispose()
+      statusDispose()
       await new Promise(resolve => setTimeout(resolve, 20))
       expect(listener).not.toHaveBeenCalled()
     } finally {
@@ -3125,6 +3198,124 @@ describe('ElectronDesktopRuntime OsObserverRuntime integration (mocked electron 
       process.off('unhandledRejection', onUnhandled)
       // Reap child so nothing leaks past test end.
       child.emitExit(0)
+    }
+  })
+
+  it('K3-I1 darwin reactivation debounces permission recheck, forks worker automatically, notifies status subscribers, and disarms cleanly', async () => {
+    const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform')
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
+    vi.resetModules()
+    vi.useFakeTimers()
+    const appListeners = new Map<string, Set<() => void>>()
+    const appOn = vi.fn((event: string, listener: () => void) => {
+      const set = appListeners.get(event) ?? new Set<() => void>()
+      appListeners.set(event, set)
+      set.add(listener)
+    })
+    const appOff = vi.fn((event: string, listener: () => void) => {
+      appListeners.get(event)?.delete(listener)
+    })
+    const emitApp = (event: string): void => {
+      for (const listener of [...(appListeners.get(event) ?? [])]) listener()
+    }
+    let granted = false
+    const children: FakeWorker[] = []
+    const forkSpy = vi.fn(() => {
+      const child = new FakeWorker()
+      children.push(child)
+      return child
+    })
+    const probePermissions = vi.fn(() => ({
+      supported: true,
+      tccGranted: granted,
+      ...(!granted ? { detail: 'need TCC' } : {}),
+    }))
+
+    try {
+      vi.doMock('electron', () => ({
+        app: {
+          getPath: () => '/tmp/huaanwork-os-observer-test',
+          getName: () => 'HuaAnWork',
+          isPackaged: false,
+          on: appOn,
+          off: appOff,
+          once: () => {},
+          removeListener: () => {},
+        },
+        BrowserWindow: class {}, WebContentsView: class {}, Tray: class {},
+        Menu: { buildFromTemplate: vi.fn(() => ({})), setApplicationMenu: vi.fn() },
+        dialog: { showOpenDialog: vi.fn(), showMessageBox: vi.fn(), showSaveDialog: vi.fn() },
+        nativeImage: { createFromPath: vi.fn(() => ({ isEmpty: () => true })), createFromNamedImage: vi.fn() },
+        nativeTheme: { themeSource: 'system' },
+        net: { fetch: vi.fn(), request: vi.fn() },
+        Notification: class { static isSupported(): boolean { return false } },
+        powerMonitor: { on: vi.fn(), off: vi.fn() },
+        powerSaveBlocker: { start: vi.fn(() => 1), stop: vi.fn(), isStarted: vi.fn(() => false) },
+        screen: { getAllDisplays: () => [], on: vi.fn(), off: vi.fn() },
+        session: { defaultSession: { webRequest: { onBeforeSendHeaders: () => {} } }, fromPartition: () => ({ webRequest: { onBeforeSendHeaders: () => {} } }) },
+        shell: { openExternal: vi.fn(async () => undefined) },
+        systemPreferences: { isTrustedAccessibilityClient: () => granted },
+        utilityProcess: { fork: forkSpy },
+      }))
+      vi.doMock('../../src/os-observer/permissions.ts', () => ({
+        probeOsPermissions: probePermissions,
+        openOsPermissionSettings: vi.fn(async () => ({ opened: true })),
+        WINDOWS_UIPI_NOTE: 'UIPI note',
+      }))
+
+      const { ElectronDesktopRuntime } = await import('../../src/electron-runtime.ts')
+      const runtime = new ElectronDesktopRuntime(async () => {})
+      const statusListener = vi.fn()
+      const offStatus = runtime.subscribeOsStatus(statusListener)
+
+      // 初始未授权进入 permission-required，懒挂载两个重新激活监听。
+      expect(await runtime.syncOsObserverState({ enabled: true, disclosureAcked: true })).toEqual({
+        platform: 'darwin',
+        state: 'permission-required',
+        detail: 'need TCC',
+      })
+      expect(forkSpy).not.toHaveBeenCalled()
+      expect(appListeners.get('did-become-active')?.size).toBe(1)
+      expect(appListeners.get('browser-window-focus')?.size).toBe(1)
+      expect(probePermissions).toHaveBeenCalledTimes(1)
+
+      // 模拟用户在系统设置完成授权并切回应用：did-become-active 与 browser-window-focus 合并去抖。
+      granted = true
+      emitApp('did-become-active')
+      emitApp('browser-window-focus')
+      await vi.advanceTimersByTimeAsync(249)
+      expect(forkSpy).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      await Promise.resolve()
+
+      expect(probePermissions).toHaveBeenCalledTimes(3)
+      expect(forkSpy).toHaveBeenCalledTimes(1)
+      expect(await runtime.getOsObserverStatus()).toEqual({ platform: 'darwin', state: 'active' })
+      expect(statusListener).toHaveBeenCalledTimes(1)
+      expect(statusListener).toHaveBeenCalledWith({ platform: 'darwin', state: 'active' })
+      // 翻转为 active 后已摘除监听，后续激活不再复查。
+      expect(appListeners.get('did-become-active')?.size ?? 0).toBe(0)
+      expect(appListeners.get('browser-window-focus')?.size ?? 0).toBe(0)
+      emitApp('did-become-active')
+      await vi.advanceTimersByTimeAsync(300)
+      expect(probePermissions).toHaveBeenCalledTimes(3)
+      offStatus()
+
+      // prepareToQuit 必须取消在途去抖定时器且绝不 fork。
+      const runtime2 = new ElectronDesktopRuntime(async () => {})
+      granted = false
+      expect((await runtime2.syncOsObserverState({ enabled: true, disclosureAcked: true })).state).toBe('permission-required')
+      granted = true
+      emitApp('did-become-active')
+      runtime2.prepareToQuit()
+      await vi.advanceTimersByTimeAsync(500)
+      expect(forkSpy).toHaveBeenCalledTimes(1)
+      expect(appListeners.get('did-become-active')?.size ?? 0).toBe(0)
+      expect(appListeners.get('browser-window-focus')?.size ?? 0).toBe(0)
+      for (const child of children) child.emitExit(0)
+    } finally {
+      if (originalPlatform) Object.defineProperty(process, 'platform', originalPlatform)
+      vi.useRealTimers()
     }
   })
 })

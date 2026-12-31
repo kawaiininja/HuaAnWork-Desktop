@@ -1136,6 +1136,8 @@ async function removeSession(
       artifactCleanup = incompleteArtifactCleanup()
     }
   }
+  // 回收结果并等待已投递的发现数据物理级联清理（有界超时，清理失败不回滚已删除会话）。
+  await awaitSessionDiscoveryCleanups([sessionId])
   return { removed: true, ...(artifactCleanup === undefined ? {} : { artifactCleanup }) }
 }
 
@@ -1363,6 +1365,9 @@ export function setSessionDiscoveryCleaner(
   }
 }
 
+const DISCOVERY_CLEANUP_WAIT_TIMEOUT_MS = 1_000
+const pendingDiscoveryCleanups = new Map<string, Set<Promise<void>>>()
+
 /** 投递异步级联清理:同步抛错与异步 rejection 都不回滚也不中断删除会话。 */
 function postSessionDiscoveryCleanup(sessionId: string): void {
   const cleaner = sessionDiscoveryCleaner
@@ -1370,10 +1375,52 @@ function postSessionDiscoveryCleanup(sessionId: string): void {
   try {
     const pending = cleaner(sessionId)
     if (pending !== undefined) {
-      void pending.catch(() => undefined)
+      const settled = Promise.resolve(pending).then(() => undefined, () => undefined)
+      let bucket = pendingDiscoveryCleanups.get(sessionId)
+      if (!bucket) {
+        bucket = new Set()
+        pendingDiscoveryCleanups.set(sessionId, bucket)
+      }
+      bucket.add(settled)
+      void settled.finally(() => {
+        const current = pendingDiscoveryCleanups.get(sessionId)
+        if (!current) return
+        current.delete(settled)
+        if (current.size === 0) pendingDiscoveryCleanups.delete(sessionId)
+      })
     }
   } catch {
     // 清理器同步失败不阻断会话删除。
+  }
+}
+
+/**
+ * K3-I2:在删会话路由返回前有界等待对应会话的发现数据级联清理落盘;
+ * 保持 `releaseSessionRuntime` 同步非阻塞,同时消除路由已返回但磁盘未删的窗口。
+ */
+export async function awaitSessionDiscoveryCleanups(
+  sessionIds: Iterable<string>,
+  timeoutMs = DISCOVERY_CLEANUP_WAIT_TIMEOUT_MS,
+): Promise<void> {
+  const tasks: Promise<void>[] = []
+  for (const id of sessionIds) {
+    const bucket = pendingDiscoveryCleanups.get(id)
+    if (!bucket) continue
+    for (const task of bucket) tasks.push(task)
+  }
+  if (tasks.length === 0) return
+  const budget = Number.isFinite(timeoutMs) && timeoutMs >= 0 ? timeoutMs : DISCOVERY_CLEANUP_WAIT_TIMEOUT_MS
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      Promise.allSettled(tasks),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, budget)
+        timer.unref?.()
+      }),
+    ])
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
   }
 }
 

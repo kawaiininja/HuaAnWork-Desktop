@@ -60,6 +60,7 @@ export interface SystemResumeRuntime extends DesktopRuntime {
  */
 export interface OsObserverRuntime extends DesktopRuntime {
   subscribeOsActivity?(listener: (batch: OsActivityBatch) => void): () => void
+  subscribeOsStatus?(listener: (status: OsObserverStatus) => void): () => void
   getOsObserverStatus?(): Promise<OsObserverStatus>
   syncOsObserverState?(input: { enabled: boolean; disclosureAcked: boolean }): Promise<OsObserverStatus>
   openOsPermissionSettings?(): Promise<{ opened: boolean; detail?: string }>
@@ -261,6 +262,25 @@ export function createHostRuntime(
         void send('native:unsubscribeOsActivity', [callback.id])
       }
     },
+    subscribeOsStatus(listener: (status: OsObserverStatus) => void): () => void {
+      let active = true
+      const callback = callbacks({
+        status: (status: OsObserverStatus) => {
+          if (active) listener(status)
+        },
+      })
+      void send('native:subscribeOsStatus', [callback.id]).catch(() => {
+        if (!active) return
+        active = false
+        callback.release()
+      })
+      return () => {
+        if (!active) return
+        active = false
+        callback.release()
+        void send('native:unsubscribeOsStatus', [callback.id])
+      }
+    },
     getOsObserverStatus: () => send<OsObserverStatus>('native:getOsObserverStatus'),
     syncOsObserverState: input => send<OsObserverStatus>('native:syncOsObserverState', [input]),
     openOsPermissionSettings: () => send<{ opened: boolean; detail?: string }>('native:openOsPermissionSettings'),
@@ -371,6 +391,7 @@ export function bindNativeRuntime(rpc: HostRpc, runtime: DesktopRuntime): HostNa
   const resumeSubscriptions = new Map<string, () => void>()
   /** 已挂载的 OS 活动订阅：回调 ID → 卸载函数，detachHostResources 统一释放。 */
   const osActivitySubscriptions = new Map<string, () => void>()
+  const osStatusSubscriptions = new Map<string, () => void>()
   const releases: (() => void)[] = []
   let retainingShell = false
   let detached = false
@@ -449,6 +470,30 @@ export function bindNativeRuntime(rpc: HostRpc, runtime: DesktopRuntime): HostNa
     }
     const release = osActivitySubscriptions.get(id)
     osActivitySubscriptions.delete(id)
+    release?.()
+    return undefined
+  })
+  handle('native:subscribeOsStatus', ([id]) => {
+    if (typeof id !== 'string' || id === '') {
+      throw new Error('native:subscribeOsStatus requires a callback id')
+    }
+    const previous = osStatusSubscriptions.get(id)
+    osStatusSubscriptions.delete(id)
+    previous?.()
+    const subscribe = (runtime as OsObserverRuntime).subscribeOsStatus
+    if (typeof subscribe !== 'function') return undefined
+    const release = subscribe.call(runtime, (status) => {
+      report(callback(`${id}:status`, [status]))
+    })
+    osStatusSubscriptions.set(id, typeof release === 'function' ? release : () => {})
+    return undefined
+  })
+  handle('native:unsubscribeOsStatus', ([id]) => {
+    if (typeof id !== 'string' || id === '') {
+      throw new Error('native:unsubscribeOsStatus requires a callback id')
+    }
+    const release = osStatusSubscriptions.get(id)
+    osStatusSubscriptions.delete(id)
     release?.()
     return undefined
   })
@@ -566,6 +611,8 @@ export function bindNativeRuntime(rpc: HostRpc, runtime: DesktopRuntime): HostNa
     resumeSubscriptions.clear()
     osActivitySubscriptions.forEach(release => { try { release() } catch { /* ignore */ } })
     osActivitySubscriptions.clear()
+    osStatusSubscriptions.forEach(release => { try { release() } catch { /* ignore */ } })
+    osStatusSubscriptions.clear()
     trays.forEach(tray => { tray.dispose() })
     trays.clear()
     releases.forEach(release => { release() })
