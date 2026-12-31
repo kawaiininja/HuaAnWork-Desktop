@@ -6,7 +6,8 @@
 - **评审 `HEAD`**：`8dc14524fd6a2911619c378d8bc358df2c215b3f`（产品与测试代码 `HEAD`：`709dea629f`）
 - **变更规模**：110 个文件（`+34,504 / -309`）；`deepseek-harness/` 子模块零修改
 - **合并结论**：**No — 需修复关键缺陷后再合并（With fixes required）**
-- **当前结论（§16.8，2026-12-31，Qoder 控制器独立复核 gemini4 小修波，HEAD `d5c61ac3d8` + 6 文件未提交）**：**Yes（代码侧仍达可合并质量基准）—— gemini4 这轮小修全部接受**；**0 Critical / 0 Important / 1 Minor（债务表「只剩窄窗口」措辞过窄，已就地修正）/ 2 Nit（`R16-N1`/`R16-N2`）**。四发变异实证：`R14-M2`（App 渲染跳）与 `R14-M3`（dispose 用例）删触发点**精确打红**＝真闭合；夹带的 flush/reconcile 并发化经单独审认定**锁独立、文件集不重叠、安全且非空洞**（退回串行即打红）；`R14-M4` 修法构造正确但无测试钉住。gemini4 对 §14 的**三处纠正成立并采纳**（自动化路由因 `isExcludedSession` 生产不可达故撤回、`R14-M5` 降 Nit、其影响由「白烧配额」收窄为「烧步数」）；反向校准 gemini4 §15 两处：「预算倒挂定性失准」**瞄错常量**（`sessions.ts:1368` 路由预算与 `collector.ts:56` flush 自身预算是两个不同的 1000 ms），`isExcludedSession` 行号应为 `:289`。根门禁 **exit 0**（桌面 6831 / 14 skipped / 0 failed，401 文件；5 套件 7578 / 0 failed；licenses 707 包已验），他方未提交改动经 patch 快照 `diff -q` **逐字节保全**。**剩一项 Owner 裁定：是否授权提交并进入合并流程**
+- **当前结论（§17.7，2026-12-31，PR #53 CI 红定因修复后，HEAD `e6bfa25db9`）**：**Yes（代码侧达可合并质量基准）— 合并仍需 owner 另行授权（R5：盯 CI 到全绿再报，不合并）**。CI 红两项均已定因并修复：`check` 的 18 个 `waitFor timed out` 真因是**把 `setImmediate` 轮数当墙钟代理**（Docker Linux 复现 4 failed/55 passed，放大预算后 59 全过 ⇒ 证明 run 本会结算、非产品挂起），改为真实截止时间收敛；`gitleaks` 11 处虚构夹具按 R4 处置（8 处降熵 + 3 处 PEM 单文件单规则 allowlist，用 CI 同版本 8.30.1 实测），**提交态 `no leaks found`**。非 root Linux 全套件复验 **runner.spec ✓ 59、超时归零**，其余失败逐项归因为容器产物（root 绕 chmod、`git archive` 无 `.git`）。根门禁 **GATE_EXIT=0**（桌面 6831 / 14 skipped / 0 failed，401 文件；5 套件 7578 / 0 failed；licenses 707 包已验）。发版门禁与 market/AA 上游漂移仍开放
+- **历史结论（§16.8，2026-12-31，Qoder 控制器独立复核 gemini4 小修波，HEAD `d5c61ac3d8` + 6 文件未提交）**：**Yes（代码侧仍达可合并质量基准）—— gemini4 这轮小修全部接受**；**0 Critical / 0 Important / 1 Minor（债务表「只剩窄窗口」措辞过窄，已就地修正）/ 2 Nit（`R16-N1`/`R16-N2`）**。四发变异实证：`R14-M2`（App 渲染跳）与 `R14-M3`（dispose 用例）删触发点**精确打红**＝真闭合；夹带的 flush/reconcile 并发化经单独审认定**锁独立、文件集不重叠、安全且非空洞**（退回串行即打红）；`R14-M4` 修法构造正确但无测试钉住。gemini4 对 §14 的**三处纠正成立并采纳**（自动化路由因 `isExcludedSession` 生产不可达故撤回、`R14-M5` 降 Nit、其影响由「白烧配额」收窄为「烧步数」）；反向校准 gemini4 §15 两处：「预算倒挂定性失准」**瞄错常量**（`sessions.ts:1368` 路由预算与 `collector.ts:56` flush 自身预算是两个不同的 1000 ms），`isExcludedSession` 行号应为 `:289`。根门禁 **exit 0**（桌面 6831 / 14 skipped / 0 failed，401 文件；5 套件 7578 / 0 failed；licenses 707 包已验），他方未提交改动经 patch 快照 `diff -q` **逐字节保全**。**剩一项 Owner 裁定：是否授权提交并进入合并流程**
 - **历史结论（§15，2026-12-31，gemini4 `/receiving-code-review` 校准 + 极小收口修补，基于 HEAD `d5c61ac3d8` 工作树）**：**Yes（代码与文档收口均已就绪，可提交后合并）** — **0 Critical / 0 Important / 0 待修 Minor / 6 延期 Nit**。经 `/receiving-code-review` 独立复核校准后，`R14-M1` 的前两条子指控被驳回/校正（4 个自动化路由会话被 `AUTO_SESSION_PREFIX` 无条件排除采集；200 ms 退场排空预算相对 1000 ms 交互式路由预算属刻意收紧而非倒挂），`R14-M5` 降级为 Nit（`SKILL_NAME_RE` 仅允许 ASCII kebab-case，且重名校验不调 `concludeTurn()`）。已落实用户批准的极小修补（`collector.ts` 并发清理 + `R14-M4`、`host-runtime-bridge.ts` `R14-N1`、`R14-M2`/`R14-M3` 及并发清理回归测试）与 `docs/tech-debt.md` 收口（含 TCC 门禁「授权后自动启动」措辞与校准残余登记）。定向 4 套件 **239/239 passed**、两次变异反证均打红并已干净还原、全量 `NO_COLOR=1 corepack yarn check` **exit 0**（桌面 **6831 passed / 14 skipped / 0 failed**，401 文件；5 个 vitest 套件 **7578 passed / 0 failed**；`verify-licenses` **707 包** notices 已验）
 - **历史结论（§14.9，2026-12-31，Qoder 控制器 + 4 只读席独立复核 K3 修复波，HEAD `d5c61ac3d8`）**：**Yes（代码侧达到可合并质量基准）— 建议合并前补一个 docs-only 收口提交**；**0 Critical / 0 Important / 5 Minor / 5 Nit**，全部非阻断。§13 的唯一合并硬阻断 `K3-I1` 已**真实闭环**（真实触发链逐跳核实 + 变异打红对应用例），`K3-I3`/`M1`/`M2`/`M3` 亦真闭合，**`K3-I2` 原判 PARTIAL**（其中 4 个自动化路由与预算倒挂子项已由 §15 校准修正）。控制器实跑全量根门禁 **exit 0**（桌面 6829 passed / 14 skipped / 0 failed，401 文件）；其结论已由 §15 的校准与收口修补承接
 - **历史结论（§13.5，2026-12-31，kimi-k3.1 独立评审，HEAD `aecd33d8bf`）**：**No — Request changes**；三模型对抗终审为 0 Critical / 1 Important / 4 Minor / 1 Nit，`K3-I1`（macOS 授权后无自动复查与启动触发点）是唯一合并阻断项；该轮未复跑测试，其结论已由 §14 在修复波 `d5c61ac3d8` 上取代
@@ -1318,3 +1319,62 @@ Owner 裁定：`1、路线 A`；`2. 立即启动 C.3`；`3. C.5 继续维持 BLO
 **编号说明**：gemini4 已先行占用 §15，故本轮复核落为 **§16**，其两项 Nit 相应记为 `R16-N1`/`R16-N2`（债务表同步）。
 
 改动仍**未提交**（6 文件 + 本轮债务表修正，HEAD 仍 `d5c61ac3d8`）。§14.9 的三项 Owner 裁定中，第 2 项（`R14-M1`）已因可达性撤回而消解，第 3 项（两处测试缺口）已由本轮闭合；**剩第 1 项：是否授权提交并进入合并流程**。发版门禁不因本节自动解除。
+
+---
+
+## 十七、PR #53 CI 红的定因、修复与 Linux 复现（2026-12-31，HEAD `e6bfa25db9`）
+
+**背景**：§16 收口后按 owner 裁定推送并建 **PR #53**（run `52939720216`，`headSha dae9e71d53`，与当时门禁 SHA 一致）。CI **红**，逐 job 结论：`changes` success、**`gitleaks` failure**、**`check` failure**、`upstream-command-windows` success、`desktop-windows` success、`desktop-macos` success。产品 job 确实运行，非 docs-only 的 hollow green。
+
+### 17.1 两个失败的性质
+
+- **`gitleaks`：11 处命中，全部是虚构夹具与文档**——`mask-secrets.spec.ts` 9 处、`os-observer.spec.ts:268` 1 处、计划文档 `2026-12-27-auto-skill-discovery-meta-skill.md:107` 1 处。均为分支早先提交带入，非 §16 收口新增。
+- **`check`：18 个失败全部集中在 `skill-discovery-runner.spec.ts` 一个文件**（396 passed / 1 failed / 4 skipped），错误一律是 `waitFor timed out`（`:162`）。其余全部 skill-discovery 套件（routes / collector / ui / isolation / store / index / tools）在 CI 上**全绿**。本地 macOS 该文件 59 全绿。
+
+### 17.2 定因过程（逐条排除，含一次自我撤回）
+
+| 假设 | 处置 |
+| --- | --- |
+| Linux bwrap 遮 `/tmp`（本仓已登记陷阱） | **排除**：runner 与其夹具均不涉及沙箱 |
+| run 管线含真实 `setTimeout` 延迟 | **排除**：除 90 s 墙钟兜底外无真实定时延迟；调度器用假时钟 |
+| `writeFileAtomic` 的 fsync 在慢盘上超预算 | **提出后证伪并撤回**：上游 `@deepseek-ai/dsh-atomic-write` 明确写「Crash durability (fsync) is out of scope」，无 fsync |
+| libuv 线程池饱和 / 跨文件 fs 竞争 | **排除**：本地 `UV_THREADPOOL_SIZE=1` 下单文件与全套件均仍全绿（6831 / 0 failed） |
+
+**决定性实验（Docker Linux 复现，owner 裁定 R3）**：`git archive HEAD` 导出纯净树 + 子模块，`node:22.23.2` / `linux/arm64` 容器内 `yarn install --immutable` + 构建 market/desktop 后跑该文件 → **4 failed / 55 passed**，同为 `:162` 超时（CI 为 18 个，数量随负载浮动）。随后把 `waitFor` 的 `maxTurns` 由 2000 放大到 400000（**仅改导出副本**）→ **59 全过**。
+
+**结论**：那些 run 在 Linux 上**本来就会结算**，不存在产品挂起。真因是 `waitFor` 把「2000 个 `setImmediate` 轮数」当作墙钟代理——同样轮数在 Linux/CI 上覆盖的真实时间远小于 macOS，于是把已会结算的 run 误判为超时。**属测试计时脆弱，修等待不是掩盖缺陷**（放大预算即证「本会结算」，这是先决条件）。
+
+### 17.3 修复与验证
+
+- **`c04ea084f6`**：`waitFor` 改为按**真实截止时间**（`timeoutMs = 5_000`）收敛，仍用 `setImmediate` 让出事件循环以推进真实 fs/libuv 回调。改前核实：无任何用例反向依赖「waitFor 快速失败」（那些 `rejects.toThrow` 是工具断言）、96 处调用无一传第三参、假定时器只 `toFake: ['setTimeout','clearTimeout']` 故 `Date.now()` 仍真实。
+- **`e6bfa25db9`**：gitleaks 处置。用**与 CI 同版本 gitleaks 8.30.1**（darwin-arm64，sha256 校验通过）在**无 node_modules 的纯净导出树**上迭代（与 CI 扫描条件一致）：
+  - 8 处改**低熵虚构 token**（JWT ×3 含文档、AWS session token ×4、`ghp_` ×1），脱敏断言**未改且仍全绿**（mask-secrets 30 / os-observer 59）。
+  - 3 处 PEM **降熵实测无效**——`private-key` 规则结构匹配 `-----BEGIN ... PRIVATE KEY-----` 头，低熵体仍报（已用探针实测）。按 **owner 裁定 R4** 加**单文件 + 单规则** allowlist（`targetRules = ["private-key"]`，仅 `mask-secrets.spec.ts`），沿用 `.gitleaks.toml` 既有 `signing-vectors.json` 先例并附实测理由注释；其他文件的真私钥仍报。
+  - **提交态复扫：`no leaks found`，exit 0。**
+- **Linux 复验（真实修法，非诊断版）**：非 root（`uid=1000`）容器内跑**整个桌面套件** → **runner.spec ✓ 59、`waitFor timed out` 归零**。
+
+### 17.4 复现环境产物（逐项归因，非产品缺陷）
+
+容器全套件另有失败，已逐项归因，**均非产品缺陷**，且 CI 上对应文件本来就通过：
+
+- **root 绕过权限检查**：默认容器 `uid=0`，实测 `chmod 000` 后仍可读，故 6 个文件里基于 EACCES/EPERM 的负向用例必然失效（失败信息全是「本应被拒绝的操作却成功了」）。改非 root 后这 6 个文件的失败全部消失。
+- **`git archive` 导出不含 `.git`**：`routes.spec.ts` 的 `hasGit 识别有效 git 仓库与非 git 目录` 与 `原生 git 路由分发` 2 个用例因此失败。CI 用真实 checkout（`fetch-depth: 0`）故通过。
+- 非 root 下最终仅剩上述 2 个 git 导出产物（1 文件 / 2 用例），其余 **395 文件全绿**。
+
+### 17.5 自纠与诚实性
+
+- 曾误认 `mask-secrets.spec.ts:366` 为 `github_pat_` 行并改了它；读 gitleaks `Finding` 原文后发现实为 **`ghp_` 行**，已**回退**那处无关改动，只改真正命中值。
+- fsync 假设被上游源码证伪后**即刻撤回**，未降级保留。
+- 首次声称「正在盯 CI」时 watcher **实际未运行**（脚本在 master 工作树的 `.qoder/`，feature worktree 无此路径，`WATCHER_EXIT=1`，而后台通知的 exit 0 来自复合命令末命令 `echo`）。已明说纠正并用绝对路径重启真正 watcher。
+
+### 17.6 Owner 裁定（本轮新增）
+
+- **R3（2026-12-31）**：`check` 失败机制未定因时，**先用 Docker Linux 复现定因**，不盲目加大等待预算（避免掩盖真实挂起）。已执行并得出结论。
+- **R4（2026-12-31）**：gitleaks 命中**改低熵虚构 token、不放宽规则**；对降熵实测无效的 3 处 PEM，采用**单文件 + 单规则 allowlist**（沿用 signing-vectors 先例）。已执行。
+- **R5（2026-12-31）**：门禁绿即推送，**盯 CI 到全绿再报，不合并**。合并仍需另行授权。
+
+### 17.7 门禁回执（锚定 `e6bfa25db9`）
+
+`env -u ELECTRON_RUN_AS_NODE NO_COLOR=1 corepack yarn check` → **GATE_EXIT=0**（取真实 `$?`）。桌面 **6831 passed / 14 skipped / 0 failed**（397 passed、4 skipped，共 401 文件）；5 个 vitest 套件合计 **7578 passed / 0 failed**；`verify-licenses` **707 包**（10 bundled、3 LGPL）notices 已验；13 腿 `&&` 链含 `verify:aa`（CI 剥掉该腿）。`git diff --check 0ba062054c..HEAD` exit 0；提交态 gitleaks exit 0。
+
+**仍开放**：发版门禁（Windows 实机、macOS 签名+公证干净系统 TCC 含授权后启动、C.5、LGPL 法务签字）；`market:check` / `aa:check` 因上游漂移失败（dshmarket **1.89.3**、AA main **75808ff55d**），两者不在根 `check` 链内、属发版时强制项，未擅自刷新依赖。
