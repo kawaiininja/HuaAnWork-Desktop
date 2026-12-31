@@ -2490,4 +2490,42 @@ describe('K3-I2 & K3-I3 session removal physical barrier and active child stripp
       forgetChildSession(childOnly)
     }
   })
+
+  test('R14 concurrent removal: blocked index flush does not stall reconcileSessionRemoval and pendingRemovals cleans up', async () => {
+    const h = makeHarness()
+    const sid = 'k3-concurrent-removal-sess'
+    runSimpleTurn(h, sid)
+    await h.indexStore.flush()
+    expect(readUnitsOnDisk(h.profileDir)).toHaveLength(1)
+    await h.suggestionStore.putProposal(makeSuggestionRecord(CLEANUP_UUID_1, sid, [sid], `fp-${sid}`))
+
+    let markFlushEntered!: () => void
+    let releaseFlush!: () => void
+    const flushEntered = new Promise<void>((resolve) => { markFlushEntered = resolve })
+    const flushGate = new Promise<void>((resolve) => { releaseFlush = resolve })
+    const realFlush = h.indexStore.flush.bind(h.indexStore)
+    const flushSpy = vi.spyOn(h.indexStore, 'flush').mockImplementation(async () => {
+      markFlushEntered()
+      await flushGate
+      await realFlush()
+    })
+    let removePromise: Promise<void> | undefined
+    try {
+      removePromise = h.collector.onSessionRemoved(sid)
+      await flushEntered
+      await vi.waitFor(async () => {
+        expect(await h.suggestionStore.readSuggestion(CLEANUP_UUID_1)).toBeUndefined()
+      })
+      releaseFlush()
+      await removePromise
+      const start = Date.now()
+      await h.collector.drainPendingRemovals(50)
+      expect(Date.now() - start).toBeLessThan(40)
+      expect(readUnitsOnDisk(h.profileDir)).toEqual([])
+    } finally {
+      releaseFlush()
+      await removePromise?.catch(() => undefined)
+      flushSpy.mockRestore()
+    }
+  })
 })

@@ -813,18 +813,22 @@ export function createDiscoveryCollector(deps: DiscoveryCollectorDeps): Discover
     }
 
     let removedUnits = 0
-    let removedSuggestions = 0
     try {
       removedUnits = deps.indexStore.removeSession(sessionId)
-      if (removedUnits > 0) await flushIndexBestEffort()
     } catch {
       // 索引清理失败不阻断暂存候选撤销
     }
-    try {
-      removedSuggestions = await deps.suggestionStore.reconcileSessionRemoval(sessionId)
-    } catch {
-      // 暂存清理失败不抛出给 releaseSessionRuntime 删除链路
-    }
+    // 索引写盘与暂存候选撤销落在互不重叠的两组文件上，并发执行避免慢盘下前者单独耗尽 200 ms 退场排空预算。
+    const flushTask: Promise<void> = removedUnits > 0 ? flushIndexBestEffort() : Promise.resolve()
+    const reconcileTask: Promise<number> = (async () => {
+      try {
+        return await deps.suggestionStore.reconcileSessionRemoval(sessionId)
+      } catch {
+        // 暂存清理失败不抛出给 releaseSessionRuntime 删除链路
+        return 0
+      }
+    })()
+    const [, removedSuggestions] = await Promise.all([flushTask, reconcileTask])
     if (removedUnits > 0 || removedSuggestions > 0) {
       try {
         deps.onSuggestionsChanged()
@@ -837,9 +841,10 @@ export function createDiscoveryCollector(deps: DiscoveryCollectorDeps): Discover
   const onSessionRemoved = (sessionId: string): Promise<void> => {
     const task = runSessionRemoved(sessionId)
     pendingRemovals.add(task)
-    void task.finally(() => {
+    const cleanup = (): void => {
       pendingRemovals.delete(task)
-    })
+    }
+    void task.then(cleanup, cleanup)
     return task
   }
 

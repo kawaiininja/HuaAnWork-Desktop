@@ -1848,6 +1848,21 @@ describe("B8 UI 细节：状态 detail、Settings 损坏告警、侧栏角标可
     expect(container.querySelector(".skill-discovery-os-box")?.getAttribute("data-os-observer-state")).toBe("active");
     expect(findButtonWithText(container, "前往系统设置授权")).toBeUndefined();
   });
+
+  it("K3-I1 App 收到 WS skill-suggestion/changed 后经 skillDiscoverySignal 实时刷新已打开的 Settings 权限分区 OS 状态", async () => {
+    backend.suggestions.osObserverStatus = { platform: "darwin", state: "permission-required", detail: "need TCC" };
+    const view = await mountApp();
+    await clickExactText(view, "仅局域网");
+    await flush(6);
+    expect(view.querySelector(".skill-discovery-os-box")?.getAttribute("data-os-observer-state")).toBe("permission-required");
+    expect(findButtonWithText(view, "前往系统设置授权")).toBeDefined();
+
+    backend.suggestions.osObserverStatus = { platform: "darwin", state: "active" };
+    await emitWs({ event: "skill-suggestion/changed", pendingCount: 0 });
+    await flush(6);
+    expect(view.querySelector(".skill-discovery-os-box")?.getAttribute("data-os-observer-state")).toBe("active");
+    expect(findButtonWithText(view, "前往系统设置授权")).toBeUndefined();
+  });
 });
 
 describe("B1/B8 styles.css 禁用态与长文本换行/成功语义色契约", () => {

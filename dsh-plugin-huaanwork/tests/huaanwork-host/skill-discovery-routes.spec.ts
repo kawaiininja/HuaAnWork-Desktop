@@ -2546,14 +2546,8 @@ describe('校准修复回归(E3/E9/E10/E15)', () => {
   })
 
   test('K3-I2 host.dispose() 有界等待在途 onSessionRemoved 完成后再退场，磁盘零残余候选', async () => {
-    const h = await makeHarness({ settingsPatch: { skill_discovery_enabled: true } })
     const sid = 'sess-dispose-drain'
     const itemId = randomUUID()
-    await h.store.putProposal({
-      ...makeRecord(itemId),
-      sourceSessionId: sid,
-      contributingSessionIds: [sid],
-    })
     const realReconcile = suggestionStoreModule.createSkillSuggestionStore
     const entered = deferredVoid()
     const gate = deferredVoid()
@@ -2568,6 +2562,7 @@ describe('校准修复回归(E3/E9/E10/E15)', () => {
         },
       }
     })
+    let removePromise: Promise<void> | undefined
     try {
       const h2 = await makeHarness({ settingsPatch: { skill_discovery_enabled: true } })
       await h2.store.putProposal({
@@ -2575,16 +2570,19 @@ describe('校准修复回归(E3/E9/E10/E15)', () => {
         sourceSessionId: sid,
         contributingSessionIds: [sid],
       })
-      const removePromise = h2.host.collector.onSessionRemoved(sid)
+      removePromise = h2.host.collector.onSessionRemoved(sid)
       await entered.promise
       let disposedDone = false
       const disposePromise = h2.host.dispose().then(() => { disposedDone = true })
-      await Promise.resolve()
+      await new Promise<void>((resolve) => { setTimeout(resolve, 40) })
       expect(disposedDone).toBe(false)
       gate.resolve()
-      await Promise.all([removePromise, disposePromise])
+      await disposePromise
+      expect(disposedDone).toBe(true)
       expect(existsSync(itemPath(h2.profileDir, itemId))).toBe(false)
     } finally {
+      gate.resolve()
+      await removePromise?.catch(() => undefined)
       spy.mockRestore()
     }
   })

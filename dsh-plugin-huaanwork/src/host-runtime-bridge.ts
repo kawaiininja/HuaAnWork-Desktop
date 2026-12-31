@@ -447,7 +447,7 @@ export function bindNativeRuntime(rpc: HostRpc, runtime: DesktopRuntime): HostNa
     release?.()
     return undefined
   })
-  // OS 级操作观察：五个 handler 全部无条件注册；测试桩缺方法时返回 unsupported / no-op，
+  // OS 级操作观察：七个 handler 全部无条件注册；测试桩缺方法时返回 unsupported / no-op，
   // 绝不抛 Unknown Host operation。订阅卸载在 detachHostResources 统一执行。
   handle('native:subscribeOsActivity', ([id]) => {
     if (typeof id !== 'string' || id === '') {
