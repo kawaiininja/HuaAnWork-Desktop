@@ -12,6 +12,7 @@
   - 实施计划：[2027-01-01-settings-ui-optimization.md](./2027-01-01-settings-ui-optimization.md)
 - **方法**：按 `requesting-code-review` 派发只读评审席，对照规格与计划审核 `c26bee2e43..8c8024e35c`。控制器随后独立复核承重源码、定向测试、typecheck，以及 `/tmp/huaanwork-settings-ui-acceptance/` 中的 CDP facts 与 5 张截图。本轮未重跑 Electron CDP driver，未跑全量 `dsh-plugin-huaanwork test`，未跑根目录 `corepack yarn check`。未修改产品代码。
 - **结论**：**No — 当前不能合并。** 产品实现与方案 A、文件边界和定向测试对齐，未发现 Critical 级功能缺陷。规格 §9 要求自动化与真实浏览器验收都有完整结果；截图人工审查仍待登记，全量 workspace test 与根 `yarn check` 也没有本分支回执。
+- **当前结论（§七，2027-01-02，修复波复审，HEAD `5b4fde1d3a`）**：**With fixes**。上次 3 项 Important 的证据缺口已关闭；`SUI-M5` 撤回。产品交互路径无回退，本轮重跑 `corepack yarn check` exit 0。合并前应去掉 CDP lost-capture 的脚本代释放回退，并改掉规格／计划中的实施前残留句。§一至 §六为对 HEAD `8c8024e35c` 的初评原文，后续复核不覆盖历史。
 
 ---
 
@@ -182,3 +183,116 @@ jsdom 只证明状态、mock capture 和合成几何。真实层叠、命中、�
 **规格 §9 完成定义：未满足。** §4–§6 的必需行为已落地，§7 边界未被突破。§8 的真实浏览器自动事实存在，视觉审查、全量自动化门禁和规格状态更新都还没闭环。
 
 本文件只记录评审结论，不授予提交、合并或发布。
+
+---
+
+## 七、修复波独立复审（2027-01-02，HEAD `5b4fde1d3a`）
+
+> 本节记录对 §一至 §六初评的修复波复审。§一至 §六原文冻结，不改写。当前合并判定以本节为准。
+
+### 7.1 评审对象与方法
+
+| 项 | 值 |
+| --- | --- |
+| 分支 | `feat/settings-ui-optimization`（复审时 `git status` 干净） |
+| 初评 HEAD | `8c8024e35cfe46437c9eeb2211cd56fb1abef0ff` |
+| 复审 HEAD | `5b4fde1d3ab8dcb9afb04c924be4ee974f9dd6ea` |
+| 修复提交 | `37a11f4652`（`fix(huaanwork): close settings UI review gaps in CDP acceptance and geometry tests`）→ `5b4fde1d3a`（`docs(huaanwork): record settings UI code review, acceptance evidence, and close spec`） |
+| 修复波规模 | 7 个文件，`+602 / −39` |
+| 相对 `master` 总规模 | 15 个文件，`+5792 / −22` |
+| 方法 | 按 `requesting-code-review` 派发只读评审席，对照初评 `SUI-I1`–`SUI-M5`、规格与计划复审 `8c8024e35c..5b4fde1d3a`。控制器随后独立复核承重源码、定向测试、typecheck、根目录 `corepack yarn check`、`/tmp/huaanwork-settings-ui-acceptance/` 中的 CDP facts 与 5 张截图，以及 `SUI-M5` 的 IEEE-754 反例。本轮未重跑 Electron CDP driver。未修改产品代码。 |
+| 验收记录 | [docs/evidence/settings-ui-optimization/acceptance.md](../../evidence/settings-ui-optimization/acceptance.md) |
+
+修复波没有改 `Settings.tsx`、`App.tsx`、`styles.css`。产品收尾仍走 `Settings.tsx:1154-1156` 的 `pointerup` / `pointercancel` / `lostpointercapture`。`deepseek-harness/` 仍为零修改。
+
+### 7.2 独立核验回执
+
+| 核验项 | 结果 | 备注 |
+| --- | --- | --- |
+| `git status`（复审结束时） | **PASS** | 工作树干净，HEAD `5b4fde1d3a` |
+| 定向 4 文件测试 | **PASS** | `settingsPanelGeometry` / `appSettings` / `settings` / `styles-generated`：**73 passed**（比初评多 1 条几何回归） |
+| `corepack yarn workspace dsh-plugin-huaanwork typecheck` | **PASS** | exit 0 |
+| `corepack yarn check` | **PASS** | exit 0；桌面 `399 passed \| 4 skipped (403)` 文件，`6868 passed \| 14 skipped (6882)` 用例；其余 workspace 计数与验收记录一致。跑完后工作树仍干净 |
+| CDP driver 本轮重跑 | **未跑** | 沿用 `/tmp/huaanwork-settings-ui-acceptance/facts.json`（`startedAt` `2027-01-02T09:14:17.639Z`，`outcome: PASS`） |
+| 5 张 PNG 哈希 | **PASS** | 字节数与 SHA-256 和 `acceptance.md`、`facts.json` 一致 |
+| 截图目视 | **PASS** | 分隔条未透出；滚动条间距可见；右侧焦点环完整；面板右移后确认框仍在视口居中 |
+| `SUI-M5` IEEE-754 反例 | **复现成立** | `freeX = 0.19999999999998863`，`lo - hi = 1.1657341758564144e-15` |
+| Windows 失焦／指针释放事件顺序 | **未测** | 规格 §10.4 非阻断后续项 |
+
+CDP 产物时间线：facts 记录 `libMainMtime` `2027-01-02T09:13:28.792Z`、`newestSourceMtime` `2027-01-02T09:12:32.662Z`，与该次正式 `PASS` 回执一致。lost-capture 走了原生路径 `trigger: "cdp-buttons0-mouseMoved"`。内容区触摸滚动走了 `Input.dispatchTouchEvent`，`scrollTop` `0 → 167.5`。
+
+独立评审席曾把 `yarn check` 记为 unverified，并把合并判定维持为 No。控制器随后亲跑 `corepack yarn check` 通过，因此 `SUI-I2` 按本轮实证关闭；合并判定校准为 **With fixes**。
+
+### 7.3 初评项逐条闭合
+
+| 编号 | 复审结论 | 承重证据 |
+| --- | --- | --- |
+| `SUI-I1` | **关闭** | 人工审查已登记到 `docs/evidence/settings-ui-optimization/acceptance.md:87-97`。脚本仍保持 `visualReview.status = PENDING_MANUAL_REVIEW`（`facts.json`；`huaanwork-accept-settings-ui.mjs:12`、`:2331-2333`），没有自称看图通过。本轮独立看过这 5 张图，观察与登记一致。 |
+| `SUI-I2` | **关闭** | 本轮重跑 `corepack yarn check` exit 0。桌面用例计数与 `acceptance.md` §2.2 一致。 |
+| `SUI-I3` | **基本关闭** | Scene 3 已补真实 lost-capture（`huaanwork-accept-settings-ui.mjs:1348-1507`）。当前 facts：`trustedEventCount: 1`，`clearedAfterLostCapture: true`，`movedAfterLostCapture: false`。CDP `Input.dispatchMouseEvent` 没有 `mouseCancel`，修复方对鼠标 `pointercancel` 的校准成立；同一 `onPointerCancel={endPanelDrag}` 已由 Scene 4 `touchCancel` 覆盖，鼠标 `pointercancel` 仍由 jsdom（`settings.spec.ts:1296-1304`）覆盖。残留见 `SUI-R1`。 |
+| `SUI-M1` | **部分关闭** | 规格第 4 行、计划第 13 行和全部复选框已改成完成态。残留见 `SUI-R3`。 |
+| `SUI-M2` | **关闭** | 仍先探测 `Browser.getWindowForTarget` / `setWindowBounds`，`-32601` 后回退 `window.resizeTo`（`huaanwork-accept-settings-ui.mjs:678-686`、`:717-718`）。facts 记录了 adaptation，并单独读取 CSS `innerHeight` 640 / 840 / 480。 |
+| `SUI-M3` | **关闭** | 自动断言仍只检查 `ringFitsRight`。`acceptance.md:94` 与 facts `knownPreexistingLeftFocusRingObservation` 已登记左缘裁切。本轮看 `04-settings-focus-ring.png` 与该观察一致。本特性按规格 §5.2 只加 `padding-right: 10px`，左缘问题另立项。 |
+| `SUI-M4` | **关闭** | Scene 4 现断言 pane 必须纵向溢出，并要求触摸后 `scrollTop > 0`（`huaanwork-accept-settings-ui.mjs:1600-1648`）。本次 facts 走了主路径。回退见 `SUI-R2`。 |
+| `SUI-M5` | **撤回** | 原建议加严格 `lo <= hi` 运行时断言。亚像素 `DOMRect` 可使 `free >= 0` 且 `lo > hi`。实现保留 min/max（`settingsPanelGeometry.ts:48-51`），测试固定该反例和常规 `free >= 24` 的 `lo < hi`（`settingsPanelGeometry.spec.ts:318-361`）。把原建议判为误报成立。 |
+
+`SUI-M5` 反例测试：
+
+```336:338:dsh-plugin-huaanwork/tests/client-huaanwork/settingsPanelGeometry.spec.ts
+    expect(freeX).toBeGreaterThanOrEqual(0);
+    expect(loX).toBeGreaterThan(hiX);
+```
+
+### 7.4 修复波新发现
+
+本轮未发现新的 Critical 产品缺陷。
+
+#### SUI-R1. CDP lost-capture 场景可被脚本自行释放 capture 后继续通过（Important）
+
+- **位置**：`dsh-plugin-huaanwork/scripts/huaanwork-accept-settings-ui.mjs:1414-1436`，记录逻辑 `:2324-2328`
+- **问题**：`buttons: 0` 的 `mouseMoved` 若没有丢掉 capture，driver 会在页面里直接 `handle.releasePointerCapture(pid)`，然后仍断言 `isTrusted` 的 `lostpointercapture`。
+- **影响**：这证明的是产品处理器会响应 capture 释放，证明不了计划要求的真实 lost-capture 触发。这次正式回执走的是原生路径，当前证据有效；脚本仍允许以后在平台未丢 capture 时继续 `PASS`。
+- **修复**：原生路径失败时让场景失败或记 `BLOCKED`。不要用 `Runtime.evaluate` 代为释放 capture。若必须保留诊断回退，不得计入 Task 4 通过条件。
+
+```1414:1423:dsh-plugin-huaanwork/scripts/huaanwork-accept-settings-ui.mjs
+    let trigger = 'cdp-buttons0-mouseMoved'
+    if (lostState.lostEvents.length === 0 || lostState.hasCapture || lostState.isDragging) {
+      trigger = 'releasePointerCapture-on-cdp-drag'
+      await client.evaluate(`(() => {
+        const handle = document.querySelector('.settings-drag-handle')
+        const pid = window.__mouseLostCaptureProbe.activePointerId
+        if (pid !== null && handle.hasPointerCapture(pid)) {
+          handle.releasePointerCapture(pid)
+        }
+      })()`)
+```
+
+#### SUI-R2. 内容区触摸滚动保留 `Input.synthesizeScrollGesture` 回退（Minor）
+
+- **位置**：`dsh-plugin-huaanwork/scripts/huaanwork-accept-settings-ui.mjs:1628-1647`
+- **问题**：计划 Task 4 Step 2.4 要求用 `Input.dispatchTouchEvent` 做真实 touch。当前 facts 这次走了主路径，但主路径失败时回退仍可使 `scrollTop > 0` 通过。
+- **修复**：主路径失败即失败。若保留回退，facts 必须标明，且不得当作计划规定的 touch 验收。
+
+#### SUI-R3. 规格／计划残留实施前口径（Minor）
+
+- **位置**：
+  - `docs/superpowers/specs/2027-01-01-settings-ui-optimization-design.md:7`（仍写“本阶段只形成规格文档；不修改产品代码……”）
+  - `docs/superpowers/plans/2027-01-01-settings-ui-optimization.md:20`（仍写“当前规格与评审文档为未跟踪文件”）
+- **问题**：与“已实施 / 已完成”状态行冲突，后续读者无法判断当前交付边界。
+- **修复**：改成与当前仓库事实一致的完成态说明，或明确这些句子只保留历史口径。
+
+#### SUI-R4. `window.__mouseLostCaptureProbe` 注入验收页（Minor）
+
+- **位置**：`dsh-plugin-huaanwork/scripts/huaanwork-accept-settings-ui.mjs:1349-1360`、`:1497-1506`
+- **问题**：探针只存在于隔离验收页，并在 `finally` 删除，没有进入生产组件。它仍把验收状态挂到 `window` 上。
+- **修复**：可保留为 CDP 诊断，但 lost-capture 通过条件应只依赖产品 DOM 状态（`.is-dragging`、`hasPointerCapture`、后续移动不改位置）。
+
+### 7.5 合并判定
+
+**Ready to merge? With fixes**
+
+**Reasoning:** 产品实现、全量门禁和这次 CDP 主路径证据已经对齐。上次 3 项 Important 的证据缺口已关闭。合并前应先去掉 lost-capture 的脚本代释放回退，并改掉规格／计划里的实施前残留句。
+
+**规格 §9：** 本轮复核到的自动化与真实浏览器结果已经具备，规格第 4 行的关闭表述在这些证据下可以成立。第 7 行残留口径应改掉。`SUI-R1` 不否定这次正式 CDP 回执，但会削弱后续重跑的证据强度。
+
+Windows 失焦／指针释放顺序仍按规格 §10.4 作为非阻断后续项。本节只记录复审结论，不授予提交、合并或发布。

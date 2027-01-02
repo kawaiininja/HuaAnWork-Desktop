@@ -96,6 +96,24 @@
 
 - **Owner 人工视觉签收状态**：`OWNER_VISUAL_APPROVED`（2027-01-02；Owner 已确认上述 5 张新鲜截图，并确认 `04-settings-focus-ring.png` 的既有左缘焦点环裁切 `SUI-M3` 维持本分支范围外）。
 
-## 5. 非阻断跨平台备注
+## 5. §七复审修复波（fail-closed CDP 重跑）
+
+| 项 | 处置 |
+| --- | --- |
+| `SUI-R1` | 删除 `runScene3` 中 `handle.releasePointerCapture(pid)` 代释放回退及 `cdpAdaptations` 对应分支；`mouseMoved(buttons: 0)` 未丢弃捕获即 fail-closed。 |
+| `SUI-R2` | 删除 `runScene4` 中 `Input.synthesizeScrollGesture` 回退；`Input.dispatchTouchEvent` 未滚动 `.settings-pane` 即 fail-closed。 |
+| `SUI-R3` | 更新规格第 7 行与计划第 20 行的实施前残留句，明确为历史口径。 |
+| `SUI-R4` | 保留 `window.__mouseLostCaptureProbe`（仅隔离验收页挂载并在 `finally` 删除，与 `window.__firstFrameProbe`、`window.__settingsPaneRef` 同模式，无生产代码侵入）。 |
+
+重跑回执：`env -u ELECTRON_RUN_AS_NODE node dsh-plugin-huaanwork/scripts/huaanwork-accept-settings-ui.mjs --out /tmp/huaanwork-settings-ui-acceptance` → `outcome=PASS`、`exitCode=0`（`startedAt=2027-01-02T10:42:20.673Z`、`finishedAt=2027-01-02T10:42:30.162Z`、`isolatedCleanup="removed"`、`processTermination={ exited: true, forcedKill: false }`、无残留 Electron 进程）。关键断言：`mouseLostCapture.trigger="cdp-buttons0-mouseMoved"`（`trustedEventCount=1`、`clearedAfterLostCapture=true`、`movedAfterLostCapture=false`），`paneTouchScroll={ method: "Input.dispatchTouchEvent", scrollTopBefore: 0, scrollTopAfter: 165 }`，`mouseWheel` `0 → 180`。本次仅删除脚本回退并更新文档口径，未修改 `dsh-plugin-huaanwork/src/`。
+
+新鲜重跑产物字节数与 SHA-256（§4 所列为 Owner 签收前次运行哈希，视觉内容未变；`03` / `05` 字节一致）：
+- `01-settings-open-dividers.png`: `259865` bytes, `sha256=637998236f3508db76f9919dfa74e7ba17cff48af6c7cc326f1d842cf30480a1`
+- `02-settings-scrollbar-model.png`: `258551` bytes, `sha256=b9aa388d797ec743d29b9c011298b2eb4c065f649c2ac8ed2f36fbdd1e229d2a`
+- `03-settings-scrollbar-permissions.png`: `360899` bytes, `sha256=4a7bdb7c8df41ce1cca484e3b4536ee7368297f88f820a7016ad53bafc4a7fd8`
+- `04-settings-focus-ring.png`: `215215` bytes, `sha256=76745dcceb01e4c77283fafc786d06ec46c50026d24221804d1f8e3c433732fa`
+- `05-settings-confirm-dialog-dragged.png`: `199316` bytes, `sha256=deed6ca654f66c557f532a13cd289e258f0cf2f6876b4e4a47fd5da343af232a`
+
+## 6. 非阻断跨平台备注
 
 - **Windows 失焦／指针释放事件顺序**：按规格 §10.4 保持未测（不得以本次 macOS 结果代表 Windows 已实测）；Owner 已于 2027-01-02 确认为非阻断后续项。
