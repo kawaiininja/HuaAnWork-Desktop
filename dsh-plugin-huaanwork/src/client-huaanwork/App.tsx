@@ -649,7 +649,6 @@ function hostLivenessBridge(): HostLivenessBridge | undefined {
 function IconRightPane() {
   return (
     <svg viewBox="0 0 16 16" width={18} height={18} fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" aria-hidden>
-      <title>收起面板</title>
       <rect x="2" y="2.5" width="12" height="11" rx="2" />
       <path d="M10 2.5v11" />
     </svg>
@@ -661,7 +660,8 @@ export default function App() {
   /** 专家团编辑器是否有未保存草稿；侧边栏导航与新建任务离开前据此确认。 */
   const [expertTeamDraftDirty, setExpertTeamDraftDirty] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
-  const [rightCollapsed, setRightCollapsed] = useState(false);
+  /** 右侧面板每次启动默认收纳、不写 localStorage（仅本次会话有效）。 */
+  const [rightCollapsed, setRightCollapsed] = useState(true);
   /** 三栏拖拽宽度仅本次会话有效(用户裁定 2026-11-10):不写 localStorage,重启回 240/360。 */
   const [leftWidth, setLeftWidth] = useState(240);
   const [rightWidth, setRightWidth] = useState(360);

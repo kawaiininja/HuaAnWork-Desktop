@@ -413,6 +413,52 @@ async function mountApp(): Promise<HTMLDivElement> {
   return container;
 }
 
+describe("App 右侧边栏默认收纳与展开切换", () => {
+  it("应用打开时右侧边栏默认收纳，点击切换按钮可展开与再次收起", async () => {
+    const container = await mountApp();
+    const shell = requireElement<HTMLDivElement>(container, ".shell");
+    const toggle = requireElement<HTMLButtonElement>(container, ".right-toggle");
+
+    expect(shell.classList.contains("right-collapsed")).toBe(true);
+    expect(dividerClasses(container)).toEqual(["col-divider-left"]);
+    expect(shell.style.getPropertyValue("--right-w")).toBe("360px");
+    expect(toggle.getAttribute("aria-label")).toBe("展开面板");
+    expect(toggle.getAttribute("title")).toBe("展开面板");
+    expect(toggle.querySelector("svg title")).toBeNull();
+
+    await click(toggle);
+    expect(shell.classList.contains("right-collapsed")).toBe(false);
+    expect(dividerClasses(container)).toEqual(["col-divider-left", "col-divider-right"]);
+    expect(shell.style.getPropertyValue("--right-w")).toBe("360px");
+    expect(toggle.getAttribute("aria-label")).toBe("收起面板");
+    expect(toggle.getAttribute("title")).toBe("收起面板");
+
+    await click(toggle);
+    expect(shell.classList.contains("right-collapsed")).toBe(true);
+    expect(dividerClasses(container)).toEqual(["col-divider-left"]);
+    expect(toggle.getAttribute("aria-label")).toBe("展开面板");
+    expect(toggle.getAttribute("title")).toBe("展开面板");
+  });
+
+  it("右栏展开状态仅本次会话有效，不持久化，重新挂载后回到默认收纳", async () => {
+    const first = await mountApp();
+    const firstShell = requireElement<HTMLDivElement>(first, ".shell");
+    await click(requireElement(first, ".right-toggle"));
+    expect(firstShell.classList.contains("right-collapsed")).toBe(false);
+
+    const entry = mounted.pop()!;
+    await act(async () => {
+      entry.root.unmount();
+    });
+    entry.container.remove();
+
+    const second = await mountApp();
+    const secondShell = requireElement<HTMLDivElement>(second, ".shell");
+    expect(secondShell.classList.contains("right-collapsed")).toBe(true);
+    expect(dividerClasses(second)).toEqual(["col-divider-left"]);
+  });
+});
+
 describe("App 主设置弹窗层级与分隔条隔离", () => {
   it.each([
     {
@@ -446,7 +492,7 @@ describe("App 主设置弹窗层级与分隔条隔离", () => {
   }) => {
     const container = await mountApp();
     if (collapseLeft) await click(requireElement(container, ".nav-toggle"));
-    if (collapseRight) await click(requireElement(container, ".right-toggle"));
+    if (!collapseRight) await click(requireElement(container, ".right-toggle"));
 
     const shell = requireElement<HTMLDivElement>(container, ".shell");
     expect(dividerClasses(container)).toEqual(expectedDividers);
@@ -518,6 +564,7 @@ describe("App 主设置弹窗层级与分隔条隔离", () => {
 
   it("右栏拖拽被 Ctrl+, 打断时释放指针捕获、清理拖拽态并保留已调宽度", async () => {
     const container = await mountApp();
+    await click(requireElement(container, ".right-toggle"));
     const shell = requireElement<HTMLDivElement>(container, ".shell");
     const rightDivider = requireElement<HTMLDivElement>(container, ".col-divider-right");
     const pointerId = 12;
@@ -670,6 +717,7 @@ describe("App 主设置弹窗层级与分隔条隔离", () => {
     collapse,
   }) => {
     const container = await mountApp();
+    if (side === "right") await click(requireElement(container, ".right-toggle"));
     const shell = requireElement<HTMLDivElement>(container, ".shell");
     const divider = requireElement<HTMLDivElement>(container, side === "left" ? ".col-divider-left" : ".col-divider-right");
 
@@ -715,6 +763,7 @@ describe("App 主设置弹窗层级与分隔条隔离", () => {
 
   it("第二个指针接管拖拽前先结束并释放上一个指针会话", async () => {
     const container = await mountApp();
+    await click(requireElement(container, ".right-toggle"));
     const shell = requireElement<HTMLDivElement>(container, ".shell");
     const leftDivider = requireElement<HTMLDivElement>(container, ".col-divider-left");
     const rightDivider = requireElement<HTMLDivElement>(container, ".col-divider-right");

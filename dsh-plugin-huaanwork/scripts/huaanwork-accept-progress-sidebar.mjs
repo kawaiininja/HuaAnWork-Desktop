@@ -1604,20 +1604,22 @@ async function screenshot(client, name) {
   log(`screenshot ${name} (${String(bytes.byteLength)} bytes)`)
 }
 
+const RIGHT_PANE_OPEN_EXPR = "document.querySelector('.right-pane') !== null && !document.querySelector('.shell')?.classList.contains('right-collapsed')"
+
 async function ensureRightPane(client) {
-  const present = await client.evaluate(`document.querySelector('.right-pane') !== null`)
-  if (!present) {
+  const open = await client.evaluate(RIGHT_PANE_OPEN_EXPR)
+  if (open !== true) {
     const expanded = await client.evaluate(`(() => {
       const toggle = document.querySelector('.right-toggle')
       if (!toggle) return false
       toggle.click()
       return true
     })()`)
-    if (!expanded) throw new Error('the right pane is not mounted and the expand toggle is missing')
+    if (!expanded) throw new Error('the right pane is not open and the expand toggle is missing')
   }
   await waitFor('right pane', async () => {
-    const ok = await client.evaluate(`document.querySelector('.right-pane') !== null`)
-    return { ok, value: ok }
+    const ok = await client.evaluate(RIGHT_PANE_OPEN_EXPR)
+    return { ok: ok === true, value: ok }
   }, 15_000, 200)
 }
 
@@ -1654,9 +1656,9 @@ async function selectProgressTab(client) {
  * reads as unmounted and the rail looks empty.
  */
 async function ensureRailTab(client) {
+  if ((await client.evaluate(RIGHT_PANE_OPEN_EXPR)) !== true) await ensureRightPane(client)
   const mounted = await client.evaluate(`document.querySelector('.right-pane .progress-panel') !== null`)
   if (mounted === true) return
-  if ((await client.evaluate(`document.querySelector('.right-pane') !== null`)) !== true) await ensureRightPane(client)
   await selectProgressTab(client)
   await delay(200)
 }

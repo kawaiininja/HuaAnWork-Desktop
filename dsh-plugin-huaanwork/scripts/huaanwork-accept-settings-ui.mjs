@@ -977,6 +977,54 @@ async function connectAppPage(cdpPort, timeoutMs, launchState, logBuffer) {
 }
 
 async function runScene1(client, outDir, screenshots) {
+  const initial = await client.evaluate(`(() => {
+    const appShell = document.querySelector('.app-shell')
+    const shell = document.querySelector('.shell')
+    const toggle = document.querySelector('.right-toggle')
+    return {
+      shellTop: appShell ? appShell.getBoundingClientRect().top : null,
+      rightCollapsed: shell ? shell.classList.contains('right-collapsed') : false,
+      hasLeftDivider: document.querySelector('.col-divider-left') !== null,
+      hasRightDivider: document.querySelector('.col-divider-right') !== null,
+      toggleAriaLabel: toggle?.getAttribute('aria-label') ?? null,
+      toggleTitle: toggle?.getAttribute('title') ?? null,
+      svgHasTitle: toggle?.querySelector('svg title') !== null,
+    }
+  })()`)
+
+  assert(initial.shellTop === SHELL_TOP_EXPECTED, `expected .app-shell top === ${SHELL_TOP_EXPECTED}, got ${String(initial.shellTop)}`, initial)
+  assert(initial.rightCollapsed === true, 'expected right sidebar to start collapsed on launch', initial)
+  assert(initial.hasLeftDivider === true && initial.hasRightDivider === false, 'expected only .col-divider-left on launch when right sidebar is collapsed', initial)
+  assert(initial.toggleAriaLabel === '展开面板' && initial.toggleTitle === '展开面板' && initial.svgHasTitle === false, 'expected right sidebar toggle to expose 展开面板 without hardcoded SVG title on launch', initial)
+
+  const expanded = await client.evaluate(`(() => {
+    const toggle = document.querySelector('.right-toggle')
+    if (!toggle) return false
+    toggle.click()
+    return true
+  })()`)
+  assert(expanded === true, 'expected .right-toggle button to exist so right sidebar can be expanded', initial)
+
+  let prevPaneWidth = null
+  await waitFor('right sidebar expand transition', async () => {
+    const state = await client.evaluate(`(() => {
+      const shell = document.querySelector('.shell')
+      const pane = document.querySelector('.right-pane')
+      return {
+        rightCollapsed: shell ? shell.classList.contains('right-collapsed') : true,
+        hasRightDivider: document.querySelector('.col-divider-right') !== null,
+        width: pane ? pane.getBoundingClientRect().width : 0,
+      }
+    })()`)
+    const settled = prevPaneWidth !== null && state.width >= 280 && Math.abs(state.width - prevPaneWidth) <= 0.5
+    prevPaneWidth = state.width
+    return {
+      ok: state.rightCollapsed === false && state.hasRightDivider === true && settled,
+      value: state,
+    }
+  }, 5_000, 120)
+  await waitRafs(client, 3)
+
   const pre = await client.evaluate(`(() => {
     const shell = document.querySelector('.app-shell')
     const left = document.querySelector('.col-divider-left')
@@ -994,7 +1042,7 @@ async function runScene1(client, outDir, screenshots) {
   })()`)
 
   assert(pre.shellTop === SHELL_TOP_EXPECTED, `expected .app-shell top === ${SHELL_TOP_EXPECTED}, got ${String(pre.shellTop)}`, pre)
-  assert(pre.left !== null && pre.right !== null, 'both .col-divider-left and .col-divider-right must exist in default main view', pre)
+  assert(pre.left !== null && pre.right !== null, 'both .col-divider-left and .col-divider-right must exist after expanding right sidebar in main view', pre)
 
   await openSettingsViaButton(client)
 
@@ -1061,7 +1109,7 @@ async function runScene1(client, outDir, screenshots) {
   assert(closedCheck.leftHit.isOrInsideDivider === true, 'elementFromPoint at left divider center must hit .col-divider after closing Settings', closedCheck)
   assert(closedCheck.rightHit.isOrInsideDivider === true, 'elementFromPoint at right divider center must hit .col-divider after closing Settings', closedCheck)
 
-  return { ok: true, shellTop: pre.shellTop, preDividers: pre, openCheck, closedCheck }
+  return { ok: true, initial, shellTop: pre.shellTop, preDividers: pre, openCheck, closedCheck }
 }
 
 async function runScene2(client) {
