@@ -1411,30 +1411,7 @@ async function runScene3(client) {
       }
     })()`)
 
-    let trigger = 'cdp-buttons0-mouseMoved'
-    if (lostState.lostEvents.length === 0 || lostState.hasCapture || lostState.isDragging) {
-      trigger = 'releasePointerCapture-on-cdp-drag'
-      await client.evaluate(`(() => {
-        const handle = document.querySelector('.settings-drag-handle')
-        const pid = window.__mouseLostCaptureProbe.activePointerId
-        if (pid !== null && handle.hasPointerCapture(pid)) {
-          handle.releasePointerCapture(pid)
-        }
-      })()`)
-      await waitRafs(client, 2)
-      lostState = await client.evaluate(`(() => {
-        const handle = document.querySelector('.settings-drag-handle')
-        const panel = document.querySelector('.settings-main-panel')
-        const state = window.__mouseLostCaptureProbe
-        const pid = state.activePointerId
-        return {
-          isDragging: panel.classList.contains('is-dragging'),
-          hasCapture: pid !== null ? handle.hasPointerCapture(pid) : false,
-          lostEvents: state.lostEvents,
-        }
-      })()`)
-    }
-
+    const trigger = 'cdp-buttons0-mouseMoved'
     const trustedEvents = lostState.lostEvents.filter(
       (ev) => ev.isTrusted === true && ev.pointerId === midLost.pointerId,
     )
@@ -1623,28 +1600,8 @@ async function runScene4(client) {
     Math.abs(afterPaneTouch.panel.rect.top - prePaneTouch.panel.rect.top) <= 0.5,
     'touch gesture inside .settings-pane moved panel',
   )
-  let paneTouchScrollMethod = 'Input.dispatchTouchEvent'
-  let paneScrollTopAfter = afterPaneTouch.pane.scrollTop
-  if (paneScrollTopAfter <= 0) {
-    paneTouchScrollMethod = 'Input.synthesizeScrollGesture(touch)'
-    await client.call('Input.synthesizeScrollGesture', {
-      x: Math.round(px),
-      y: Math.round(py),
-      xDistance: 0,
-      yDistance: -180,
-      gestureSourceType: 'touch',
-      repeatCount: 1,
-    })
-    await waitRafs(client, 4)
-    const afterSynthTouch = await getSettingsGeometry(client)
-    assert(afterSynthTouch.panel.isDragging === false, 'synthesized touch scroll inside .settings-pane must not set .is-dragging')
-    assert(
-      Math.abs(afterSynthTouch.panel.rect.left - prePaneTouch.panel.rect.left) <= 0.5 &&
-      Math.abs(afterSynthTouch.panel.rect.top - prePaneTouch.panel.rect.top) <= 0.5,
-      'synthesized touch scroll inside .settings-pane moved panel',
-    )
-    paneScrollTopAfter = afterSynthTouch.pane.scrollTop
-  }
+  const paneTouchScrollMethod = 'Input.dispatchTouchEvent'
+  const paneScrollTopAfter = afterPaneTouch.pane.scrollTop
   assert(paneScrollTopAfter > 0, `expected .settings-pane.scrollTop > 0 after touch scroll (${paneTouchScrollMethod}), got ${paneScrollTopAfter}`)
 
   return {
@@ -2321,11 +2278,8 @@ async function main() {
     }
 
     facts.cdpAdaptations.windowResize = resizeState.adaptationNote
-    const lostTrigger = facts.checks['titlebar-mouse-drag-and-cleanup']?.mouseLostCapture?.trigger
-    if (lostTrigger === 'cdp-buttons0-mouseMoved') {
+    if (facts.checks['titlebar-mouse-drag-and-cleanup']?.mouseLostCapture?.trigger === 'cdp-buttons0-mouseMoved') {
       facts.cdpAdaptations.mouseLostCapture = 'native CDP buttons:0 mouseMoved'
-    } else if (lostTrigger === 'releasePointerCapture-on-cdp-drag') {
-      facts.cdpAdaptations.mouseLostCapture = 'releasePointerCapture called on real CDP-acquired pointer capture (mouseMoved buttons:0 alone did not release explicit capture without OS window blur); Chromium emitted isTrusted:true lostpointercapture.'
     }
     facts.finishedAt = new Date().toISOString()
     facts.visualReview = {
