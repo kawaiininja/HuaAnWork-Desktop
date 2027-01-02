@@ -30,6 +30,7 @@ import type {
 } from "./rpc-types.ts";
 import { rpcCall } from "./api.ts";
 import QualitySection from "./QualitySection.tsx";
+import { DESKTOP_AUTHOR_SIGNATURE } from "../product-identity.ts";
 
 export type SettingsSection = "model" | "appearance" | "account" | "plugins" | "permissions" | "quality";
 
@@ -1176,6 +1177,7 @@ export default function Settings({
                 {item.label}
               </button>
             ))}
+            <p className="settings-nav-credit">{DESKTOP_AUTHOR_SIGNATURE}</p>
           </nav>
           <div className="settings-pane">
             {section === "model" ? (

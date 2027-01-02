@@ -847,6 +847,7 @@ it("orders the six settings sections with 插件 and removes legacy model-pane c
     "质检",
     "权限",
   ]);
+  expect(view.querySelector(".settings-nav .settings-nav-credit")?.textContent).toBe("made by Amon Miao");
   const modelPaneText = view.querySelector(".settings-pane")?.textContent ?? "";
   expect(modelPaneText).not.toContain("本地安装");
 

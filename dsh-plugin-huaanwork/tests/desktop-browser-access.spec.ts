@@ -251,6 +251,7 @@ const electron = vi.hoisted(() => {
   return {
     app: {
       dock: { setIcon: vi.fn() },
+      setAboutPanelOptions: vi.fn(),
       getLocale: vi.fn(() => 'en-US'),
       getPreferredSystemLanguages: vi.fn(() => ['en-US']),
       getPath: vi.fn(() => '/tmp/dsh-desktop-user-data'),

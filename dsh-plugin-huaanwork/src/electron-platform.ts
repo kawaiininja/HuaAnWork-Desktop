@@ -1,6 +1,7 @@
 import { app, Menu } from 'electron'
 import type { BrowserWindow, MenuItemConstructorOptions, NativeImage } from 'electron'
 import { macApplicationMenuTemplate, nativeMenuLocale } from './native-menu.ts'
+import { DESKTOP_AUTHOR_SIGNATURE } from './product-identity.ts'
 import type { DesktopPlatform } from './runtime.ts'
 import type { DesktopDownloadPlatform } from './update-download.ts'
 
@@ -64,6 +65,10 @@ class MacPlatformStrategy implements ElectronPlatformStrategy {
   ): void {
     // Packaged macOS apps use their compiled Icon Composer catalog.
     if (!app.isPackaged) app.dock?.setIcon(icon)
+    app.setAboutPanelOptions({
+      applicationName: productName,
+      credits: DESKTOP_AUTHOR_SIGNATURE,
+    })
     this.applicationName = productName
     this.refreshApplicationMenu(applicationMenuItems)
   }

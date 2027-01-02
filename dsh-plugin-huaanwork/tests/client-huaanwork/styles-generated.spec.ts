@@ -326,6 +326,14 @@ describe('共享 .settings-pane 滚动条间距与切换稳定性', () => {
     const body = extractBlock(css, /(?:^|\n)\.settings-body\s*\{([^}]*)\}/)
     expect(body).toMatch(/grid-template-columns:\s*140px minmax\(0, 1fr\);/)
   })
+
+  test('.settings-nav-credit 固定贴底、使用最弱文字色且禁止选中', () => {
+    const css = readStyles()
+    const credit = extractBlock(css, /(?:^|\n)\.settings-nav-credit\s*\{([^}]*)\}/)
+    expect(credit).toMatch(/margin:\s*auto 0 0;/)
+    expect(credit).toMatch(/color:\s*var\(--text-faint\);/)
+    expect(credit).toMatch(/user-select:\s*none;/)
+  })
 })
 
 describe('主设置弹窗拖拽样式与包含块隔离', () => {

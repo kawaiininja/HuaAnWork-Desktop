@@ -4,6 +4,7 @@ import { electronPlatformStrategy } from '../src/electron-platform.ts'
 const electron = vi.hoisted(() => ({
   app: {
     isPackaged: false,
+    setAboutPanelOptions: vi.fn(),
     dock: {
       setIcon: vi.fn(),
     },
@@ -33,6 +34,7 @@ function createWindow(): {
 describe('electronPlatformStrategy', () => {
   beforeEach(() => {
     electron.app.isPackaged = false
+    electron.app.setAboutPanelOptions.mockClear()
     electron.app.dock.setIcon.mockClear()
     electron.Menu.buildFromTemplate.mockClear()
     electron.Menu.setApplicationMenu.mockClear()
@@ -52,6 +54,7 @@ describe('electronPlatformStrategy', () => {
     strategy.configureApplication(icon, 'DSH Desktop')
     strategy.configureWindow(window as never)
 
+    expect(electron.app.setAboutPanelOptions).not.toHaveBeenCalled()
     expect(electron.app.dock.setIcon).not.toHaveBeenCalled()
     expect(electron.Menu.setApplicationMenu).not.toHaveBeenCalled()
     expect(window.removeMenu).toHaveBeenCalledTimes(1)
@@ -73,6 +76,10 @@ describe('electronPlatformStrategy', () => {
     strategy.configureApplication(icon, 'DSH Desktop')
     strategy.configureWindow(window as never)
 
+    expect(electron.app.setAboutPanelOptions).toHaveBeenCalledWith({
+      applicationName: 'DSH Desktop',
+      credits: 'made by Amon Miao',
+    })
     expect(electron.app.dock.setIcon).toHaveBeenCalledWith(icon)
     expect(electron.Menu.buildFromTemplate).toHaveBeenCalledTimes(1)
     expect(electron.Menu.setApplicationMenu).toHaveBeenCalledTimes(1)
@@ -84,6 +91,10 @@ describe('electronPlatformStrategy', () => {
     electron.app.isPackaged = true
     const strategy = electronPlatformStrategy('darwin')
     strategy.configureApplication({} as never, 'DSH Desktop')
+    expect(electron.app.setAboutPanelOptions).toHaveBeenCalledWith({
+      applicationName: 'DSH Desktop',
+      credits: 'made by Amon Miao',
+    })
     expect(electron.app.dock.setIcon).not.toHaveBeenCalled()
     expect(electron.Menu.setApplicationMenu).toHaveBeenCalledOnce()
   })
@@ -103,6 +114,7 @@ describe('electronPlatformStrategy', () => {
     strategy.configureApplication({} as never, 'DSH Desktop')
     strategy.configureWindow(window as never)
 
+    expect(electron.app.setAboutPanelOptions).not.toHaveBeenCalled()
     expect(electron.app.dock.setIcon).not.toHaveBeenCalled()
     expect(electron.Menu.setApplicationMenu).not.toHaveBeenCalled()
     expect(window.removeMenu).not.toHaveBeenCalled()
