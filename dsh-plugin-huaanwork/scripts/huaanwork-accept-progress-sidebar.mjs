@@ -1617,10 +1617,20 @@ async function ensureRightPane(client) {
     })()`)
     if (!expanded) throw new Error('the right pane is not open and the expand toggle is missing')
   }
+  let prevWidth = null
   await waitFor('right pane', async () => {
-    const ok = await client.evaluate(RIGHT_PANE_OPEN_EXPR)
-    return { ok: ok === true, value: ok }
-  }, 15_000, 200)
+    const state = await client.evaluate(`(() => {
+      const shell = document.querySelector('.shell')
+      const pane = document.querySelector('.right-pane')
+      return {
+        open: pane !== null && !shell?.classList.contains('right-collapsed'),
+        width: pane ? pane.getBoundingClientRect().width : 0,
+      }
+    })()`)
+    const settled = prevWidth !== null && state.width >= 280 && Math.abs(state.width - prevWidth) <= 0.5
+    prevWidth = state.width
+    return { ok: state.open === true && settled, value: state }
+  }, 15_000, 120)
 }
 
 async function ensureProgressTab(client) {
