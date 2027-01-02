@@ -2,6 +2,7 @@ import {
   Fragment,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -666,7 +667,7 @@ export default function App() {
   const [rightWidth, setRightWidth] = useState(360);
   const [columnDragging, setColumnDragging] = useState<"left" | "right" | null>(null);
   const shellRef = useRef<HTMLDivElement>(null);
-  const dragSideRef = useRef<"left" | "right" | null>(null);
+  const columnDragRef = useRef<{ side: "left" | "right"; element: HTMLDivElement; pointerId: number } | null>(null);
   const columnWidthsRef = useRef({ left: 240, right: 360 });
   useEffect(() => {
     columnWidthsRef.current = { left: leftWidth, right: rightWidth };
@@ -5130,21 +5131,49 @@ export default function App() {
     return () => window.removeEventListener("resize", reclamp);
   }, [rightActive, authPhase]);
 
-  // 拖拽中若经快捷键收起左栏/右栏,分隔条随之卸载,这里同步结束拖拽态。
-  useEffect(() => {
-    dragSideRef.current = null;
+  const finishColumnDrag = useCallback((expectedSide?: "left" | "right") => {
+    const active = columnDragRef.current;
+    if (!active) {
+      setColumnDragging(null);
+      return;
+    }
+    if (expectedSide !== undefined && active.side !== expectedSide) return;
+    // Invalidate session before releasing capture so lostpointercapture cannot re-enter.
+    columnDragRef.current = null;
     setColumnDragging(null);
-  }, [collapsed, rightActive]);
+    try {
+      if (active.element.hasPointerCapture(active.pointerId)) {
+        active.element.releasePointerCapture(active.pointerId);
+      }
+    } catch {
+      // Element may already be detached or capture already released by the platform.
+    }
+  }, []);
+
+  // 拖拽中若打开设置、鉴权失效或经快捷键收起左栏/右栏，立即释放指针捕获并结束拖拽态。
+  useLayoutEffect(() => {
+    finishColumnDrag();
+  }, [settingsOpen, collapsed, rightActive, authPhase, finishColumnDrag]);
+
+  useEffect(() => () => finishColumnDrag(), [finishColumnDrag]);
 
   function startColumnDrag(event: ReactPointerEvent<HTMLDivElement>, side: "left" | "right") {
+    if (settingsOpen) return;
+    if (columnDragRef.current) finishColumnDrag();
     event.preventDefault();
-    dragSideRef.current = side;
+    columnDragRef.current = { side, element: event.currentTarget, pointerId: event.pointerId };
     setColumnDragging(side);
-    event.currentTarget.setPointerCapture(event.pointerId);
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      finishColumnDrag(side);
+      return;
+    }
   }
 
   function moveColumnDrag(event: ReactPointerEvent<HTMLDivElement>, side: "left" | "right") {
-    if (dragSideRef.current !== side) return;
+    const active = columnDragRef.current;
+    if (!active || active.side !== side || active.pointerId !== event.pointerId) return;
     const shell = shellRef.current;
     if (!shell) return;
     const rect = shell.getBoundingClientRect();
@@ -5156,12 +5185,9 @@ export default function App() {
   }
 
   function endColumnDrag(event: ReactPointerEvent<HTMLDivElement>, side: "left" | "right") {
-    if (dragSideRef.current !== side) return;
-    dragSideRef.current = null;
-    setColumnDragging(null);
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
+    const active = columnDragRef.current;
+    if (!active || active.side !== side || active.pointerId !== event.pointerId) return;
+    finishColumnDrag(side);
   }
 
   const pluginMarket = usePluginMarket({
@@ -5250,7 +5276,7 @@ export default function App() {
 
       <div
         ref={shellRef}
-        className={`shell${collapsed ? " collapsed" : ""}${showRightPane ? "" : " no-right"}${rightCollapsed ? " right-collapsed" : ""}${columnDragging ? " dragging" : ""}`}
+        className={`shell${collapsed ? " collapsed" : ""}${showRightPane ? "" : " no-right"}${rightCollapsed ? " right-collapsed" : ""}${columnDragging ? " dragging" : ""}${settingsOpen ? " settings-open" : ""}`}
         style={{ "--left-w": `${leftWidth}px`, "--right-w": `${rightWidth}px` } as CSSProperties}
       >
         <aside className="sidebar" aria-label="导航">
@@ -5999,6 +6025,7 @@ export default function App() {
             onPointerMove={(event) => moveColumnDrag(event, "left")}
             onPointerUp={(event) => endColumnDrag(event, "left")}
             onPointerCancel={(event) => endColumnDrag(event, "left")}
+            onLostPointerCapture={(event) => endColumnDrag(event, "left")}
           />
         ) : null}
         {rightActive ? (
@@ -6012,6 +6039,7 @@ export default function App() {
             onPointerMove={(event) => moveColumnDrag(event, "right")}
             onPointerUp={(event) => endColumnDrag(event, "right")}
             onPointerCancel={(event) => endColumnDrag(event, "right")}
+            onLostPointerCapture={(event) => endColumnDrag(event, "right")}
           />
         ) : null}
       </div>

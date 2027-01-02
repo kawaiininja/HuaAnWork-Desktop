@@ -1,9 +1,24 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
 import { useModalLayer } from "@deepseek-ai/dsh-client-ui-primitives";
 import type { ThemePref } from "./logic/accountStatus.ts";
 import { looksLikeLanUrl } from "./logic/agentsLogic.ts";
 import { formatOsObserverStatusText, isOsObserverStatus } from "./logic/osObserverStatus.ts";
 import type { PluginMarketController, PluginMarketSnapshot } from "./logic/pluginMarketController.ts";
+import {
+  clampSettingsPanelOffset,
+  panelRectAtZero,
+  type PanelOffset,
+  type PanelRect,
+} from "./logic/settingsPanelGeometry.ts";
 import MarketSourcePanel from "./MarketSourcePanel.tsx";
 import type {
   OsObserverStatus,
@@ -481,6 +496,42 @@ function emptyDraft(baseUrl: string): Draft {
   };
 }
 
+const PANEL_GEOMETRY_EPSILON = 1e-6;
+
+function nearlyEqual(a: number, b: number): boolean {
+  return Math.abs(a - b) <= PANEL_GEOMETRY_EPSILON;
+}
+
+function toPanelRect(rect: DOMRectReadOnly): PanelRect {
+  return {
+    left: rect.left,
+    top: rect.top,
+    right: rect.right,
+    bottom: rect.bottom,
+  };
+}
+
+type MeasuredPanelGeometry = {
+  boundsRect: PanelRect;
+  panelRect: PanelRect;
+};
+
+type ActivePanelDrag = {
+  pointerId: number;
+  element: HTMLDivElement;
+  startX: number;
+  startY: number;
+  originOffset: PanelOffset;
+  bounds: PanelRect;
+  panelAtZero: PanelRect;
+};
+
+type PanelGeometrySnapshot = {
+  bounds: PanelRect;
+  panelWidth: number;
+  panelHeight: number;
+};
+
 export default function Settings({
   onClose,
   section,
@@ -498,6 +549,176 @@ export default function Settings({
   skillDiscoverySignal,
 }: Props) {
   const dialogRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const dragHandleRef = useRef<HTMLDivElement>(null);
+  const panelOffsetRef = useRef<PanelOffset>({ x: 0, y: 0 });
+  const committedPanelOffsetRef = useRef<PanelOffset>({ x: 0, y: 0 });
+  const panelGeometrySnapshotRef = useRef<PanelGeometrySnapshot | null>(null);
+  const panelDragRef = useRef<ActivePanelDrag | null>(null);
+  const [panelOffset, setPanelOffset] = useState<PanelOffset>({ x: 0, y: 0 });
+  const [panelDragging, setPanelDragging] = useState(false);
+
+  useLayoutEffect(() => {
+    committedPanelOffsetRef.current = panelOffset;
+  }, [panelOffset]);
+
+  const resolveBoundsElement = useCallback(
+    () => dialogRef.current?.closest<HTMLElement>(".app-shell") ?? dialogRef.current,
+    [],
+  );
+
+  const applyPanelOffset = useCallback((next: PanelOffset) => {
+    const current = panelOffsetRef.current;
+    if (Object.is(current.x, next.x) && Object.is(current.y, next.y)) return;
+    panelOffsetRef.current = next;
+    setPanelOffset(next);
+  }, []);
+
+  const endActivePanelDrag = useCallback((expectedPointerId?: number) => {
+    const active = panelDragRef.current;
+    if (!active) {
+      setPanelDragging(false);
+      return;
+    }
+    if (expectedPointerId !== undefined && active.pointerId !== expectedPointerId) return;
+    panelDragRef.current = null;
+    setPanelDragging(false);
+    try {
+      if (active.element.hasPointerCapture(active.pointerId)) {
+        active.element.releasePointerCapture(active.pointerId);
+      }
+    } catch {
+      // Capture may already have been released by the platform.
+    }
+  }, []);
+
+  const measurePanelGeometry = useCallback((): MeasuredPanelGeometry | null => {
+    const panel = panelRef.current;
+    const boundsEl = resolveBoundsElement();
+    if (!panel || !boundsEl) return null;
+    return {
+      boundsRect: toPanelRect(boundsEl.getBoundingClientRect()),
+      panelRect: toPanelRect(panel.getBoundingClientRect()),
+    };
+  }, [resolveBoundsElement]);
+
+  const commitGeometryAndClamp = useCallback(
+    (measured: MeasuredPanelGeometry) => {
+      panelGeometrySnapshotRef.current = {
+        bounds: measured.boundsRect,
+        panelWidth: measured.panelRect.right - measured.panelRect.left,
+        panelHeight: measured.panelRect.bottom - measured.panelRect.top,
+      };
+      const panelAtZero = panelRectAtZero(measured.panelRect, committedPanelOffsetRef.current);
+      applyPanelOffset(
+        clampSettingsPanelOffset({
+          bounds: measured.boundsRect,
+          panelAtZero,
+          requested: panelOffsetRef.current,
+        }),
+      );
+    },
+    [applyPanelOffset],
+  );
+
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    const boundsEl = resolveBoundsElement();
+    if (!panel || !boundsEl) return;
+
+    const initialMeasured = measurePanelGeometry();
+    if (initialMeasured) {
+      commitGeometryAndClamp(initialMeasured);
+    }
+
+    const onGeometryChange = () => {
+      const measured = measurePanelGeometry();
+      if (!measured) return;
+      const prev = panelGeometrySnapshotRef.current;
+      const panelWidth = measured.panelRect.right - measured.panelRect.left;
+      const panelHeight = measured.panelRect.bottom - measured.panelRect.top;
+      if (
+        prev &&
+        nearlyEqual(prev.bounds.left, measured.boundsRect.left) &&
+        nearlyEqual(prev.bounds.top, measured.boundsRect.top) &&
+        nearlyEqual(prev.bounds.right, measured.boundsRect.right) &&
+        nearlyEqual(prev.bounds.bottom, measured.boundsRect.bottom) &&
+        nearlyEqual(prev.panelWidth, panelWidth) &&
+        nearlyEqual(prev.panelHeight, panelHeight)
+      ) {
+        return;
+      }
+      endActivePanelDrag();
+      commitGeometryAndClamp(measured);
+    };
+
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(onGeometryChange) : null;
+    observer?.observe(panel);
+    if (boundsEl !== panel) {
+      observer?.observe(boundsEl);
+    }
+    window.addEventListener("resize", onGeometryChange);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", onGeometryChange);
+      endActivePanelDrag();
+    };
+  }, [commitGeometryAndClamp, endActivePanelDrag, measurePanelGeometry, resolveBoundsElement]);
+
+  const startPanelDrag = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (event.isPrimary === false || event.button !== 0) return;
+      const handle = dragHandleRef.current;
+      const panel = panelRef.current;
+      const boundsEl = resolveBoundsElement();
+      if (!handle || !panel || !boundsEl) return;
+      event.preventDefault();
+      const boundsRect = toPanelRect(boundsEl.getBoundingClientRect());
+      const panelRect = toPanelRect(panel.getBoundingClientRect());
+      endActivePanelDrag();
+      panelDragRef.current = {
+        pointerId: event.pointerId,
+        element: handle,
+        startX: event.clientX,
+        startY: event.clientY,
+        originOffset: panelOffsetRef.current,
+        bounds: boundsRect,
+        panelAtZero: panelRectAtZero(panelRect, committedPanelOffsetRef.current),
+      };
+      setPanelDragging(true);
+      try {
+        handle.setPointerCapture(event.pointerId);
+      } catch {
+        endActivePanelDrag(event.pointerId);
+      }
+    },
+    [endActivePanelDrag, resolveBoundsElement],
+  );
+
+  const movePanelDrag = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      const active = panelDragRef.current;
+      if (!active || active.pointerId !== event.pointerId) return;
+      applyPanelOffset(
+        clampSettingsPanelOffset({
+          bounds: active.bounds,
+          panelAtZero: active.panelAtZero,
+          requested: {
+            x: active.originOffset.x + (event.clientX - active.startX),
+            y: active.originOffset.y + (event.clientY - active.startY),
+          },
+        }),
+      );
+    },
+    [applyPanelOffset],
+  );
+
+  const endPanelDrag = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      endActivePanelDrag(event.pointerId);
+    },
+    [endActivePanelDrag],
+  );
   const [sourceConfirming, setSourceConfirming] = useState(false);
   const sourceLocked =
     sourceConfirming ||
@@ -912,15 +1133,30 @@ export default function Settings({
   return (
     <div
       ref={dialogRef}
-      className="settings-overlay"
+      className="settings-overlay settings-main-overlay"
       role="dialog"
       aria-modal="true"
       aria-label="设置"
       tabIndex={-1}
     >
-      <div className="settings-panel settings-wide">
-        <header className="pane-header">
-          <h2>设置</h2>
+      <div
+        ref={panelRef}
+        className={`settings-panel settings-wide settings-main-panel${panelDragging ? " is-dragging" : ""}`}
+        style={{ left: panelOffset.x, top: panelOffset.y }}
+      >
+        <header className="pane-header settings-drag-header">
+          <div
+            ref={dragHandleRef}
+            className="settings-drag-handle"
+            title="拖动以移动设置窗口"
+            onPointerDown={startPanelDrag}
+            onPointerMove={movePanelDrag}
+            onPointerUp={endPanelDrag}
+            onPointerCancel={endPanelDrag}
+            onLostPointerCapture={endPanelDrag}
+          >
+            <h2>设置</h2>
+          </div>
           <button type="button" disabled={sourceLocked} onClick={closeSettings}>
             关闭
           </button>

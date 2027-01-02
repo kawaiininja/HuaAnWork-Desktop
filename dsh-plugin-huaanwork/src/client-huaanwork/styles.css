@@ -278,6 +278,11 @@ button {
   background: color-mix(in srgb, var(--accent) 25%, transparent);
 }
 
+.shell.settings-open .col-divider {
+  visibility: hidden;
+  pointer-events: none;
+}
+
 /* ---- 左侧导航 ---- */
 
 .sidebar {
@@ -2121,6 +2126,10 @@ button {
   z-index: 10;
 }
 
+.settings-main-overlay {
+  z-index: 30;
+}
+
 .settings-panel,
 .confirm-modal {
   width: min(480px, 92vw);
@@ -2137,6 +2146,33 @@ button {
 .settings-panel.settings-wide {
   width: min(640px, 92vw);
   flex-direction: column;
+}
+
+.settings-main-panel {
+  position: relative;
+}
+
+.settings-main-panel.is-dragging {
+  user-select: none;
+  box-shadow: 0 0 0 1px var(--border-strong), var(--shadow-hover), var(--shadow-pop);
+}
+
+.settings-drag-header {
+  gap: 10px;
+}
+
+.settings-drag-handle {
+  flex: 1;
+  min-width: 0;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  cursor: grab;
+  touch-action: none;
+}
+
+.settings-main-panel.is-dragging .settings-drag-handle {
+  cursor: grabbing;
 }
 
 .settings-body {
@@ -2181,6 +2217,8 @@ button {
   height: 560px;
   max-height: 70vh;
   overflow: auto;
+  padding-right: 10px;
+  scrollbar-gutter: stable;
 }
 
 .settings-pane form {

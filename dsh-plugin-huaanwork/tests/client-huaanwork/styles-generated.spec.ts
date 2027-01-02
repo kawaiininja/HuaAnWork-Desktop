@@ -288,3 +288,101 @@ describe('冷中性配色色板与实心控件护栏', () => {
     expect(segButtonFocus).toMatch(/outline:\s*2px solid var\(--accent\);/)
   })
 })
+
+describe('主设置弹窗层级与分隔条隔离', () => {
+  test('主设置遮罩高于分隔条且不改共享 .settings-overlay 层级，打开时隐藏分隔条并禁用命中', () => {
+    const css = readStyles()
+
+    expect(extractBlock(css, /(?:^|\n)\.settings-overlay\s*\{([^}]*)\}/)).toMatch(/z-index:\s*10;/)
+    expect(extractBlock(css, /(?:^|\n)\.settings-main-overlay\s*\{([^}]*)\}/)).toMatch(/z-index:\s*30;/)
+    const baseOverlayAt = css.indexOf('\n.settings-overlay {')
+    const mainOverlayAt = css.indexOf('\n.settings-main-overlay {')
+    expect(baseOverlayAt).toBeGreaterThan(-1)
+    expect(mainOverlayAt).toBeGreaterThan(baseOverlayAt)
+    expect(extractBlock(css, /(?:^|\n)\.col-divider\s*\{([^}]*)\}/)).toMatch(/z-index:\s*20;/)
+
+    const isolatedDivider = extractBlock(css, /(?:^|\n)\.shell\.settings-open \.col-divider\s*\{([^}]*)\}/)
+    expect(isolatedDivider).toMatch(/visibility:\s*hidden;/)
+    expect(isolatedDivider).toMatch(/pointer-events:\s*none;/)
+  })
+})
+
+describe('共享 .settings-pane 滚动条间距与切换稳定性', () => {
+  test('.settings-pane 预留滚动条槽位与右侧间距，不覆盖上游滚动条皮肤且保持 .settings-body 列布局', () => {
+    const css = readStyles()
+
+    const pane = extractBlock(css, /(?:^|\n)\.settings-pane\s*\{([^}]*)\}/)
+    expect(pane).toMatch(/min-width:\s*0;/)
+    expect(pane).toMatch(/height:\s*560px;/)
+    expect(pane).toMatch(/max-height:\s*70vh;/)
+    expect(pane).toMatch(/overflow:\s*auto;/)
+    expect(pane).toMatch(/padding-right:\s*10px;/)
+    expect(pane).toMatch(/scrollbar-gutter:\s*stable;/)
+    expect(pane).not.toMatch(/scrollbar-width\s*:/)
+    expect(pane).not.toMatch(/scrollbar-color\s*:/)
+
+    expect(css).not.toContain('::-webkit-scrollbar')
+
+    const body = extractBlock(css, /(?:^|\n)\.settings-body\s*\{([^}]*)\}/)
+    expect(body).toMatch(/grid-template-columns:\s*140px minmax\(0, 1fr\);/)
+  })
+})
+
+describe('主设置弹窗拖拽样式与包含块隔离', () => {
+  test('panel 与容器不建立包含块，拖拽态只用阴影不改边框宽度，拖动手柄局部禁用触摸手势', () => {
+    const css = readStyles()
+
+    const forbiddenContainingBlock = [
+      /transform\s*:/,
+      /will-change\s*:/,
+      /filter\s*:/,
+      /backdrop-filter\s*:/,
+      /perspective\s*:/,
+      /contain\s*:/,
+      /content-visibility\s*:/,
+      /container-type\s*:/,
+    ]
+
+    const mainPanel = extractBlock(css, /(?:^|\n)\.settings-main-panel\s*\{([^}]*)\}/)
+    expect(mainPanel).toMatch(/position:\s*relative;/)
+    for (const forbidden of [...forbiddenContainingBlock, /transition\s*:/]) {
+      expect(mainPanel).not.toMatch(forbidden)
+    }
+
+    const panelBlocks = [
+      extractBlock(css, /(?:^|\n)\.settings-panel,\s*\n\.confirm-modal\s*\{([^}]*)\}/),
+      extractBlock(css, /(?:^|\n)\.settings-panel\.settings-wide\s*\{([^}]*)\}/),
+      extractBlock(css, /(?:^|\n)\.settings-body\s*\{([^}]*)\}/),
+      extractBlock(css, /(?:^|\n)\.settings-pane\s*\{([^}]*)\}/),
+    ]
+    for (const block of panelBlocks) {
+      for (const forbidden of [...forbiddenContainingBlock, /touch-action\s*:\s*none/]) {
+        expect(block).not.toMatch(forbidden)
+      }
+    }
+
+    const dragHeader = extractBlock(css, /(?:^|\n)\.settings-drag-header\s*\{([^}]*)\}/)
+    expect(dragHeader).toMatch(/gap:\s*10px;/)
+
+    const dragHandle = extractBlock(css, /(?:^|\n)\.settings-drag-handle\s*\{([^}]*)\}/)
+    expect(dragHandle).toMatch(/flex:\s*1;/)
+    expect(dragHandle).toMatch(/align-self:\s*stretch;/)
+    expect(dragHandle).toMatch(/cursor:\s*grab;/)
+    expect(dragHandle).toMatch(/touch-action:\s*none;/)
+
+    const draggingPanel = extractBlock(css, /(?:^|\n)\.settings-main-panel\.is-dragging\s*\{([^}]*)\}/)
+    expect(draggingPanel).toMatch(/user-select:\s*none;/)
+    expect(draggingPanel).toMatch(/box-shadow:\s*[^;]*var\(--border-strong\)[^;]*var\(--shadow-hover\)[^;]*var\(--shadow-pop\);/)
+    expect(draggingPanel).not.toMatch(/border(?:-width)?\s*:/)
+    for (const forbidden of [...forbiddenContainingBlock, /transition\s*:/]) {
+      expect(draggingPanel).not.toMatch(forbidden)
+    }
+
+    const draggingHandle = extractBlock(css, /(?:^|\n)\.settings-main-panel\.is-dragging \.settings-drag-handle\s*\{([^}]*)\}/)
+    expect(draggingHandle).toMatch(/cursor:\s*grabbing;/)
+
+    const sharedHeader = extractBlock(css, /(?:^|\n)\.pane-header\s*\{([^}]*)\}/)
+    expect(sharedHeader).not.toMatch(/cursor:\s*grab/)
+    expect(sharedHeader).not.toMatch(/touch-action:\s*none/)
+  })
+})
