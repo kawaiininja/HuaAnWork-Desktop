@@ -8,7 +8,7 @@ import type { DesktopShellSpec } from '../src/runtime.ts'
 import { COMPATIBILITY_CHROME_CHANNEL } from '../src/compatibility-chrome-contract.ts'
 import { desktopTrayLabel } from '../src/tray-locale.ts'
 import { DESKTOP_FRAME_HEIGHT } from '../src/window-chrome.ts'
-import { DESKTOP_PRODUCT_NAME } from '../src/product-identity.ts'
+import { DESKTOP_AUTHOR_SIGNATURE, DESKTOP_PRODUCT_NAME } from '../src/product-identity.ts'
 import { artifactWindowTargetFromSearch } from '../src/artifact-window.ts'
 
 const terminal = vi.hoisted(() => ({ open: vi.fn() }))
@@ -691,7 +691,7 @@ describe('Electron desktop runtime', () => {
   it('uses the independent macOS compatibility frame, Dock icon, and template tray image', async () => {
     vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin')
     electron.app.getPreferredSystemLanguages.mockReturnValue(['zh-Hans-CN', 'en-US'])
-    const { ElectronDesktopRuntime } = await import('../src/electron-runtime.ts')
+    const { ElectronDesktopRuntime, desktopProductVersion } = await import('../src/electron-runtime.ts')
     const runtime = new ElectronDesktopRuntime(async () => {})
     const release = runtime.schedule(spec)
 
@@ -735,6 +735,11 @@ describe('Electron desktop runtime', () => {
     expect(electron.nativeTheme.themeSource).toBe('system')
     expect(electron.browserWindows[0]?.removeMenu).not.toHaveBeenCalled()
     expect(electron.app.dock.setIcon).toHaveBeenCalledWith(electron.appIcon)
+    expect(electron.app.setAboutPanelOptions).toHaveBeenCalledWith({
+      applicationName: 'DSH Desktop',
+      applicationVersion: desktopProductVersion(),
+      credits: DESKTOP_AUTHOR_SIGNATURE,
+    })
     expect(electron.applicationMenuTemplates[0]?.map(item => (item as { label?: string }).label)).toEqual([
       'DSH Desktop', '文件', '编辑', '显示', '窗口',
     ])
@@ -1218,6 +1223,7 @@ describe('Electron desktop runtime', () => {
     expect(electron.browserWindows[0]?.accessibleTitle).toBe('DeepSeek Harness Desktop')
     expect(electron.browserWindows[0]?.removeMenu).toHaveBeenCalledOnce()
     expect(electron.app.dock.setIcon).not.toHaveBeenCalled()
+    expect(electron.app.setAboutPanelOptions).not.toHaveBeenCalled()
     expect(electron.Menu.setApplicationMenu).not.toHaveBeenCalled()
     expect(electron.trays[0]?.image).toBe(electron.blueIcon)
     expect(electron.templateIcon.setTemplateImage).not.toHaveBeenCalled()
@@ -1240,6 +1246,7 @@ describe('Electron desktop runtime', () => {
     expect(runtime.updates.canDownload).toBe(false)
     await expect(runtime.pickDirectory()).rejects.toThrow('native workspace picker is unavailable on linux')
     expect(electron.app.dock.setIcon).not.toHaveBeenCalled()
+    expect(electron.app.setAboutPanelOptions).not.toHaveBeenCalled()
     expect(electron.Menu.setApplicationMenu).not.toHaveBeenCalled()
     expect(electron.browserWindows[0]?.removeMenu).not.toHaveBeenCalled()
     expect(electron.menuTemplates[0]).toEqual(expect.arrayContaining([

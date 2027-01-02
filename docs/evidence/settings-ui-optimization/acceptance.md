@@ -114,6 +114,43 @@
 - `04-settings-focus-ring.png`: `215215` bytes, `sha256=76745dcceb01e4c77283fafc786d06ec46c50026d24221804d1f8e3c433732fa`
 - `05-settings-confirm-dialog-dragged.png`: `199316` bytes, `sha256=deed6ca654f66c557f532a13cd289e258f0cf2f6876b4e4a47fd5da343af232a`
 
-## 6. 非阻断跨平台备注
+## 6. 后续同分支并入变更与最终合并闭环
+
+Owner 于 2027-01-02 裁定不拆分分支，所有后续提交与闭环修复均留在 `feat/settings-ui-optimization` 分支统一验收（历史 §0–§5 原文与旧哈希保持不变）。
+
+### 6.1 `§5` 之后并入的提交与工作区闭环修复
+
+| 来源 | 内容 | 备注 |
+| --- | --- | --- |
+| `9cfd42757f` + `ba6c6c4fe9` | 右侧面板启动默认收纳（`rightCollapsed` 初始值 `true`）、移除 `IconRightPane` 硬编码 `<title>收起面板</title>`，并同步更新 `appSettings.spec.tsx`、`huaanwork-accept-settings-ui.mjs`、`huaanwork-accept-progress-sidebar.mjs`（含展开过渡宽度稳定等待） | `huaanwork-accept-progress-sidebar.mjs` 依赖生产模型配置与凭据，本次离线闭环未重跑 |
+| `8545ef5495` | `product-identity.ts` 新增 `DESKTOP_AUTHOR_SIGNATURE = 'made by Amon Miao'`；设置左侧导航底部渲染 `.settings-nav-credit`；macOS `MacPlatformStrategy.configureApplication` 设置关于面板 `credits` | 仅在 `MacPlatformStrategy` 配置关于面板，符合 Windows/Linux 无原生应用菜单策略 |
+| 闭环修复（基于 `8545ef5495`，已获 Owner 授权提交至当前分支、不合并／不推送） | 1. `electron-platform.ts` / `electron-shell-generation.ts`：向 `configureApplication` 与 macOS `app.setAboutPanelOptions` 透传 `applicationVersion`（`chromeActions.version` / `PRODUCT_VERSION`），避免开发态关于面板回退显示 Electron `44.0.0`，并在 `electron-platform.spec.ts` / `electron-runtime.spec.ts` 补断言。<br>2. `App.tsx`：移除 `IconSidebar` 内会覆盖 `.nav-toggle` 动态 `title` 的硬编码 `<title>收起导航</title>`，在 `appSettings.spec.tsx` 补断言。<br>3. `App.tsx`：`startColumnDrag` 补 `event.isPrimary === false || event.button !== 0` 主指针／左键守卫，在 `appSettings.spec.tsx` 补回归测试。 | 未修改 `Settings.tsx`、`styles.css`、`styles.generated.ts` 或 `deepseek-harness/` |
+
+### 6.2 最终自动化与无头门禁回执（`8545ef5495` + 闭环修复）
+
+| 命令 | 退出码 | 结果摘要 |
+| --- | --- | --- |
+| `corepack yarn workspace dsh-plugin-huaanwork test tests/electron-platform.spec.ts tests/electron-runtime.spec.ts tests/desktop-browser-access.spec.ts tests/client-huaanwork/appSettings.spec.tsx tests/client-huaanwork/settings.spec.ts tests/client-huaanwork/settingsPanelGeometry.spec.ts tests/client-huaanwork/styles-generated.spec.ts` | `0` | 7 files / **268 passed**（含 `appSettings.spec.tsx` 19、`electron-runtime.spec.ts` 172、`electron-platform.spec.ts` 5） |
+| `corepack yarn workspace dsh-plugin-huaanwork typecheck` | `0` | 6 个 tsconfig 全部通过 |
+| `env -u ELECTRON_RUN_AS_NODE corepack yarn workspace dsh-plugin-huaanwork build` | `0` | `lib/main.js`（`2027-01-02T13:01:52.896Z`）、`lib/client.js`（`2027-01-02T13:01:54.144Z`），均晚于 `newestSourceMtime`（`2027-01-02T13:00:58.846Z`） |
+| `corepack yarn check`（Electron 退出后串行执行，耗时 `3m35s`，完成于 `2027-01-02T13:06:07Z`） | `0` | `dsh-plugin-huaanwork`: `399 passed \| 4 skipped (403)` files，`6872 passed \| 14 skipped (6886)` tests；其余 workspace Vitest: `13/13 (303)`、`14/14 (244)`、`5/5 (88)`、`7/7 (112)`；`verify-bilingual-docs`（51/102）、`sync-vendored-runtime`（341 包）、`verify-layout`、`verify-readme-versions`（4/4）、`verify-licenses`（707 包 / 10 bundled）、`agent-catalog-admin`（15/15）均通过 |
+
+### 6.3 最终 macOS Electron CDP 真实验收（含右栏默认收纳与作者署名）
+
+- 命令：`env -u ELECTRON_RUN_AS_NODE node dsh-plugin-huaanwork/scripts/huaanwork-accept-settings-ui.mjs --out /tmp/huaanwork-settings-ui-acceptance`
+- 结果：`outcome=PASS`、`exitCode=0`（`startedAt=2027-01-02T13:02:05.984Z`、`finishedAt=2027-01-02T13:02:16.118Z`）
+- 清理：`isolatedCleanup="removed"`、`processTermination={ exited: true, forcedKill: false }`；退出后 `pgrep -fl 'Electron.*huaanwork|HuaAnWork'` 返回 `NO_RESIDUAL_ELECTRON`
+- 关键断言：8/8 场景 `ok: true`；`initial` 实测 `shellTop=32`、`rightCollapsed=true`、`hasLeftDivider=true`、`hasRightDivider=false`、`toggleAriaLabel="展开面板"`、`toggleTitle="展开面板"`、`svgHasTitle=false`；`mouseLostCapture.trigger="cdp-buttons0-mouseMoved"`（`trustedEventCount=1`、`clearedAfterLostCapture=true`、`movedAfterLostCapture=false`）；`paneTouchScroll={ method: "Input.dispatchTouchEvent", scrollTopBefore: 0, scrollTopAfter: 171 }`；`mouseWheel` `0 → 180`；`480px` 首帧 `styleLeft="0px"`、`styleTop="8.75px"`、`topGap=12`、`bottomGap=26.5`、`jumpTop=0`、`jumpLeft=0`；`scrollbar-geometry-and-tab-switch` `sameNode=true`、`paneWidth=452`、`clientWidth=447`、`scrollbarWidth=5`、`paddingRight="10px"`、`scrollbarGutter="stable"`、`navWidth=140`、`contentRightGap=10`；市场来源确认框 `centerDelta=(0, 0)`、四角命中、Escape 仅关子框且恢复焦点到 `.market-switch`。
+
+新鲜重跑产物字节数与 SHA-256（Agent 已逐张查看 5 张截图，确认无分隔条透出、10px 滚动间距稳定、右侧 3px 焦点环完整、确认框全视口居中、`made by Amon Miao` 在 `.settings-nav` 底部单行显示无溢出／错位，`SUI-M3` 既有左缘裁切维持范围外）：
+- `01-settings-open-dividers.png`: `265754` bytes, `sha256=e60d7212fed199abfa6b2327f6e5cccc2c65b3ec5102537c2654688731c0e391`
+- `02-settings-scrollbar-model.png`: `264394` bytes, `sha256=f3d01ac30f859ee150bb091754368519eafe6d9dd0920c1e990848bac2d67680`
+- `03-settings-scrollbar-permissions.png`: `364910` bytes, `sha256=19df0ab18b4336f5a42d2f7a8ee89b23530e00bcf18e3bd59f98501cc664c4e0`
+- `04-settings-focus-ring.png`: `219568` bytes, `sha256=db5d8c7f7d08d012b5755ed782302332cc8a8b13c506a163a486b54ceffaee80`
+- `05-settings-confirm-dialog-dragged.png`: `203208` bytes, `sha256=28fa82da9a0b6ca259a784f18a56b552800386b7411c4209e2634798b871bd99`
+
+- **新版截图 Owner 视觉签收状态**：`PENDING_MANUAL_REVIEW`（历史 §4 `OWNER_VISUAL_APPROVED` 仅覆盖不含 `made by Amon Miao` 的旧截图；上述 5 张新版截图待 Owner 最终目视确认后另行决定合并。Owner 已授权将本轮闭环修复提交至 `feat/settings-ui-optimization`，不合并、不推送）。
+
+## 7. 非阻断跨平台备注
 
 - **Windows 失焦／指针释放事件顺序**：按规格 §10.4 保持未测（不得以本次 macOS 结果代表 Windows 已实测）；Owner 已于 2027-01-02 确认为非阻断后续项。

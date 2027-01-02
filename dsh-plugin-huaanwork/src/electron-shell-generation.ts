@@ -300,7 +300,12 @@ export class ElectronShellGeneration {
     if (icon.isEmpty()) {
       throw new Error(`dsh-plugin-desktop: failed to load application icon ${spec.iconPath}`)
     }
-    platform.configureApplication(icon, spec.productName, this.options.buildApplicationMenuItems())
+    platform.configureApplication(
+      icon,
+      spec.productName,
+      this.options.buildApplicationMenuItems(),
+      this.options.chromeActions.version,
+    )
     const origin = new URL(spec.url).origin
     if (platform.platform !== 'linux') nativeTheme.themeSource = spec.readThemeSource()
     let persistedBounds: MainWindowBounds | undefined

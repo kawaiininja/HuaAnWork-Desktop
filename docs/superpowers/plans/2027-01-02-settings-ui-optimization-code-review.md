@@ -13,6 +13,7 @@
 - **方法**：按 `requesting-code-review` 派发只读评审席，对照规格与计划审核 `c26bee2e43..8c8024e35c`。控制器随后独立复核承重源码、定向测试、typecheck，以及 `/tmp/huaanwork-settings-ui-acceptance/` 中的 CDP facts 与 5 张截图。本轮未重跑 Electron CDP driver，未跑全量 `dsh-plugin-huaanwork test`，未跑根目录 `corepack yarn check`。未修改产品代码。
 - **结论**：**No — 当前不能合并。** 产品实现与方案 A、文件边界和定向测试对齐，未发现 Critical 级功能缺陷。规格 §9 要求自动化与真实浏览器验收都有完整结果；截图人工审查仍待登记，全量 workspace test 与根 `yarn check` 也没有本分支回执。
 - **当前结论（§七，2027-01-02，修复波复审，HEAD `5b4fde1d3a`）**：**With fixes**。上次 3 项 Important 的证据缺口已关闭；`SUI-M5` 撤回。产品交互路径无回退，本轮重跑 `corepack yarn check` exit 0。合并前应去掉 CDP lost-capture 的脚本代释放回退，并改掉规格／计划中的实施前残留句。§一至 §六为对 HEAD `8c8024e35c` 的初评原文，后续复核不覆盖历史。
+- **最新状态（§八，2027-01-02，全分支复核与闭环）**：`SUI-R1`–`SUI-R3` 已闭环，且 `§七` 之后的 3 个提交与闭环修复均已留在当前分支完成验证；代码与自动化／CDP 门禁已达到合并质量基准，已获 Owner 授权提交至 `feat/settings-ui-optimization`（不合并、不推送），仅待 Owner 目视确认新版含署名截图后决定合并。
 
 ---
 
@@ -296,3 +297,33 @@ CDP 产物时间线：facts 记录 `libMainMtime` `2027-01-02T09:13:28.792Z`、`
 **规格 §9：** 本轮复核到的自动化与真实浏览器结果已经具备，规格第 4 行的关闭表述在这些证据下可以成立。第 7 行残留口径应改掉。`SUI-R1` 不否定这次正式 CDP 回执，但会削弱后续重跑的证据强度。
 
 Windows 失焦／指针释放顺序仍按规格 §10.4 作为非阻断后续项。本节只记录复审结论，不授予提交、合并或发布。
+
+---
+
+## 八、合并前全分支复核与闭环（2027-01-02，基线 `8545ef5495` + 闭环修复）
+
+> §一至 §七原文冻结，不改写。Owner 已裁定不拆分支、留在 `feat/settings-ui-optimization` 分支统一闭环。
+
+### 8.1 前期复审残留与后续提交审计
+
+- **`§七` 残留闭环**：提交 `c28b5fdf42` 已删除 CDP `lostpointercapture` 脚本代释放回退与 `Input.synthesizeScrollGesture` 回退（关闭 `SUI-R1`、`SUI-R2`）；提交 `d749ef160b` 已将规格第 7 行与计划第 20 行更新为历史口径说明（关闭 `SUI-R3`）。
+- **后续并入提交**：`9cfd42757f` + `ba6c6c4fe9`（右栏默认收纳及 `huaanwork-accept-progress-sidebar.mjs` 展开过渡等待）、`8545ef5495`（`made by Amon Miao` 署名与 macOS 关于面板 `credits`）。
+
+### 8.2 本轮闭环修复
+
+1. **macOS 关于面板版本号（Important）**：`electron-platform.ts` 的 `ElectronPlatformStrategy.configureApplication` 与 `MacPlatformStrategy` 新增可选参数 `applicationVersion?: string`，由 `electron-shell-generation.ts` 传入 `this.options.chromeActions.version`（即 `PRODUCT_VERSION = desktopProductVersion()`），并在 `app.setAboutPanelOptions` 中按条件展开写入，防止开发态关于面板回退显示 Electron `44.0.0`。同步在 `electron-platform.spec.ts` 与 `electron-runtime.spec.ts` 补断言。
+2. **文档与证据对齐（Important）**：在 [acceptance.md](../../evidence/settings-ui-optimization/acceptance.md) 新增 §6 记录同分支并入范围、最新门禁／CDP 回执与 5 张新版 PNG 哈希；`huaanwork-accept-progress-sidebar.mjs` 因依赖生产模型凭据本次离线未重跑，已在 §6.1 如实注明。
+3. **`IconSidebar` 硬编码 `<title>` 清理（Minor）**：删除 `App.tsx` 中 `IconSidebar` 内会覆盖 `.nav-toggle` 动态 `title` 的 `<title>收起导航</title>`，与 `IconRightPane` 保持一致，并在 `appSettings.spec.tsx` 补断言。
+4. **`startColumnDrag` 主指针／左键守卫（Minor）**：在 `App.tsx` 的 `startColumnDrag` 入口补充 `event.isPrimary === false || event.button !== 0`，并在 `appSettings.spec.tsx` 补回归测试。
+
+### 8.3 最新实测回执
+
+- 定向测试（7 files / **268 passed**）与 `corepack yarn workspace dsh-plugin-huaanwork typecheck`（6 tsconfig）exit `0`。
+- `env -u ELECTRON_RUN_AS_NODE corepack yarn workspace dsh-plugin-huaanwork build` exit `0`（`lib/main.js` `2027-01-02T13:01:52.896Z`、`lib/client.js` `2027-01-02T13:01:54.144Z`、`newestSourceMtime` `2027-01-02T13:00:58.846Z`）。
+- `huaanwork-accept-settings-ui.mjs --out /tmp/huaanwork-settings-ui-acceptance`：`outcome=PASS`、`exitCode=0`（`2027-01-02T13:02:05.984Z..13:02:16.118Z`），8/8 场景 `ok: true`、`NO_RESIDUAL_ELECTRON`、Agent 已复核 5 张新版截图（哈希见 [acceptance.md](../../evidence/settings-ui-optimization/acceptance.md) §6.3）。
+- `corepack yarn check`：exit `0`（`3m35s`，完成于 `2027-01-02T13:06:07Z`），`dsh-plugin-huaanwork` `399 passed | 4 skipped (403)` 文件、`6872 passed | 14 skipped (6886)` 用例。
+
+### 8.4 合并判定
+
+- **Ready to merge?** **代码与自动化／CDP 门禁已达标；Owner 已授权提交至 `feat/settings-ui-optimization`（不合并、不推送），待 Owner 目视确认新版含署名截图后决定合并。**
+- **剩余人工步骤**：目视确认 `/tmp/huaanwork-settings-ui-acceptance/` 5 张新版 PNG（`made by Amon Miao` 渲染位置与效果），确认后决定是否合并至 `master`。Windows 失焦／指针释放事件顺序按规格 §10.4 维持非阻断后续项。

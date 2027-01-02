@@ -628,7 +628,6 @@ function IconKnowledge() {
 function IconSidebar() {
   return (
     <svg viewBox="0 0 16 16" width={18} height={18} fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" aria-hidden>
-      <title>收起导航</title>
       <rect x="2" y="2.5" width="12" height="11" rx="2" />
       <path d="M6 2.5v11" />
     </svg>
@@ -5158,7 +5157,7 @@ export default function App() {
   useEffect(() => () => finishColumnDrag(), [finishColumnDrag]);
 
   function startColumnDrag(event: ReactPointerEvent<HTMLDivElement>, side: "left" | "right") {
-    if (settingsOpen) return;
+    if (settingsOpen || event.isPrimary === false || event.button !== 0) return;
     if (columnDragRef.current) finishColumnDrag();
     event.preventDefault();
     columnDragRef.current = { side, element: event.currentTarget, pointerId: event.pointerId };

@@ -51,7 +51,7 @@ describe('electronPlatformStrategy', () => {
     expect(strategy.canToggleShellMode).toBe(true)
     expect(strategy.hidesWindowOnClose).toBe(true)
 
-    strategy.configureApplication(icon, 'DSH Desktop')
+    strategy.configureApplication(icon, 'DSH Desktop', [], '2.1.1')
     strategy.configureWindow(window as never)
 
     expect(electron.app.setAboutPanelOptions).not.toHaveBeenCalled()
@@ -73,11 +73,12 @@ describe('electronPlatformStrategy', () => {
     expect(strategy.canToggleShellMode).toBe(true)
     expect(strategy.hidesWindowOnClose).toBe(true)
 
-    strategy.configureApplication(icon, 'DSH Desktop')
+    strategy.configureApplication(icon, 'DSH Desktop', [], '2.1.1')
     strategy.configureWindow(window as never)
 
     expect(electron.app.setAboutPanelOptions).toHaveBeenCalledWith({
       applicationName: 'DSH Desktop',
+      applicationVersion: '2.1.1',
       credits: 'made by Amon Miao',
     })
     expect(electron.app.dock.setIcon).toHaveBeenCalledWith(icon)
@@ -111,7 +112,7 @@ describe('electronPlatformStrategy', () => {
     // no way back. Linux generations minimize on close instead.
     expect(strategy.hidesWindowOnClose).toBe(false)
 
-    strategy.configureApplication({} as never, 'DSH Desktop')
+    strategy.configureApplication({} as never, 'DSH Desktop', [], '2.1.1')
     strategy.configureWindow(window as never)
 
     expect(electron.app.setAboutPanelOptions).not.toHaveBeenCalled()

@@ -130,7 +130,7 @@ function makeRpcMock(): (method: string) => Promise<unknown> {
 
 function createPointerEvent(
   type: string,
-  init: { pointerId: number; clientX?: number; clientY?: number; isPrimary?: boolean; pointerType?: string },
+  init: { pointerId: number; clientX?: number; clientY?: number; isPrimary?: boolean; pointerType?: string; button?: number },
 ): Event {
   if (typeof PointerEvent === "function") {
     return new PointerEvent(type, {
@@ -141,6 +141,7 @@ function createPointerEvent(
       clientY: init.clientY ?? 0,
       isPrimary: init.isPrimary ?? true,
       pointerType: init.pointerType ?? "mouse",
+      button: init.button ?? 0,
     });
   }
   const event = new MouseEvent(type, {
@@ -148,6 +149,7 @@ function createPointerEvent(
     cancelable: true,
     clientX: init.clientX ?? 0,
     clientY: init.clientY ?? 0,
+    button: init.button ?? 0,
   });
   Object.defineProperties(event, {
     pointerId: { value: init.pointerId, configurable: true },
@@ -417,8 +419,12 @@ describe("App 右侧边栏默认收纳与展开切换", () => {
   it("应用打开时右侧边栏默认收纳，点击切换按钮可展开与再次收起", async () => {
     const container = await mountApp();
     const shell = requireElement<HTMLDivElement>(container, ".shell");
+    const navToggle = requireElement<HTMLButtonElement>(container, ".nav-toggle");
     const toggle = requireElement<HTMLButtonElement>(container, ".right-toggle");
 
+    expect(navToggle.getAttribute("aria-label")).toBe("收起导航");
+    expect(navToggle.getAttribute("title")).toBe("收起导航 ⌘B");
+    expect(navToggle.querySelector("svg title")).toBeNull();
     expect(shell.classList.contains("right-collapsed")).toBe(true);
     expect(dividerClasses(container)).toEqual(["col-divider-left"]);
     expect(shell.style.getPropertyValue("--right-w")).toBe("360px");
@@ -438,6 +444,13 @@ describe("App 右侧边栏默认收纳与展开切换", () => {
     expect(dividerClasses(container)).toEqual(["col-divider-left"]);
     expect(toggle.getAttribute("aria-label")).toBe("展开面板");
     expect(toggle.getAttribute("title")).toBe("展开面板");
+    await click(navToggle);
+    expect(navToggle.getAttribute("aria-label")).toBe("展开导航");
+    expect(navToggle.getAttribute("title")).toBe("展开导航 ⌘B");
+    expect(navToggle.querySelector("svg title")).toBeNull();
+    await click(navToggle);
+    expect(navToggle.getAttribute("aria-label")).toBe("收起导航");
+    expect(navToggle.getAttribute("title")).toBe("收起导航 ⌘B");
   });
 
   it("右栏展开状态仅本次会话有效，不持久化，重新挂载后回到默认收纳", async () => {
@@ -810,6 +823,25 @@ describe("App 主设置弹窗层级与分隔条隔离", () => {
 
     expect(releaseCallsFor(pointerCapture!)).toEqual([{ element: leftDivider, pointerId: 31 }]);
     expect(leftDivider.hasPointerCapture(31)).toBe(false);
+  });
+
+  it("startColumnDrag 忽略次要按键与非主指针，不建立捕获也不改变列宽", async () => {
+    const container = await mountApp();
+    const shell = requireElement<HTMLDivElement>(container, ".shell");
+    const leftDivider = requireElement<HTMLDivElement>(container, ".col-divider-left");
+
+    await act(async () => {
+      leftDivider.dispatchEvent(createPointerEvent("pointerdown", { pointerId: 51, clientX: 240, button: 2 }));
+      leftDivider.dispatchEvent(createPointerEvent("pointermove", { pointerId: 51, clientX: 360 }));
+      leftDivider.dispatchEvent(createPointerEvent("pointerdown", { pointerId: 52, clientX: 240, isPrimary: false }));
+      leftDivider.dispatchEvent(createPointerEvent("pointermove", { pointerId: 52, clientX: 360 }));
+    });
+
+    expect(pointerCapture?.setSpy).not.toHaveBeenCalled();
+    expect(pointerCapture?.releaseSpy).not.toHaveBeenCalled();
+    expect(shell.classList.contains("dragging")).toBe(false);
+    expect(leftDivider.classList.contains("on")).toBe(false);
+    expect(shell.style.getPropertyValue("--left-w")).toBe("240px");
   });
 
   it("setPointerCapture 抛错时回滚拖拽状态且不残留捕获", async () => {

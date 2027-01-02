@@ -24,6 +24,7 @@ export interface ElectronPlatformStrategy {
     icon: NativeImage,
     productName: string,
     applicationMenuItems?: readonly MenuItemConstructorOptions[],
+    applicationVersion?: string,
   ): void
   refreshApplicationMenu(applicationMenuItems: readonly MenuItemConstructorOptions[]): void
   configureWindow(window: BrowserWindow): void
@@ -40,6 +41,7 @@ class WindowsPlatformStrategy implements ElectronPlatformStrategy {
     _icon: NativeImage,
     _productName: string,
     _applicationMenuItems: readonly MenuItemConstructorOptions[] = [],
+    _applicationVersion?: string,
   ): void {}
 
   refreshApplicationMenu(_applicationMenuItems: readonly MenuItemConstructorOptions[]): void {}
@@ -62,11 +64,13 @@ class MacPlatformStrategy implements ElectronPlatformStrategy {
     icon: NativeImage,
     productName: string,
     applicationMenuItems: readonly MenuItemConstructorOptions[] = [],
+    applicationVersion?: string,
   ): void {
     // Packaged macOS apps use their compiled Icon Composer catalog.
     if (!app.isPackaged) app.dock?.setIcon(icon)
     app.setAboutPanelOptions({
       applicationName: productName,
+      ...(applicationVersion === undefined ? {} : { applicationVersion }),
       credits: DESKTOP_AUTHOR_SIGNATURE,
     })
     this.applicationName = productName
@@ -98,6 +102,7 @@ class LinuxPlatformStrategy implements ElectronPlatformStrategy {
     _icon: NativeImage,
     _productName: string,
     _applicationMenuItems: readonly MenuItemConstructorOptions[] = [],
+    _applicationVersion?: string,
   ): void {}
 
   refreshApplicationMenu(_applicationMenuItems: readonly MenuItemConstructorOptions[]): void {}
