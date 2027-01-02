@@ -15,6 +15,7 @@ import {
   type PluginMarketController,
 } from "../../src/client-huaanwork/logic/pluginMarketController.ts";
 import type { TestEmbeddingResult } from "../../src/client-huaanwork/rpc-types.ts";
+import { clampSettingsPanelOffset, type PanelRect } from "../../src/client-huaanwork/logic/settingsPanelGeometry.ts";
 import Settings, {
   clampConcurrentTurns,
   resolveSendModelId,
@@ -51,6 +52,7 @@ type MountOverrides = {
   onOpenPluginMarket?: () => void;
   marketApi?: Partial<PluginMarketApi>;
   controller?: PluginMarketController;
+  wrapInAppShell?: boolean;
 };
 
 function stubDesktopSettings(): DesktopSettingsView {
@@ -124,6 +126,9 @@ function SettingsHarness({
 async function mountSettings(overrides: MountOverrides = {}): Promise<HTMLDivElement> {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   container = document.createElement("div");
+  if (overrides.wrapInAppShell) {
+    container.className = "app-shell";
+  }
   document.body.append(container);
   root = createRoot(container);
   const controller = overrides.controller ?? createTestMarketController(overrides.marketApi);
@@ -250,7 +255,7 @@ function embeddingSwitch(view: ParentNode): HTMLInputElement {
   return input;
 }
 
-afterEach(async () => {
+async function unmountSettings(): Promise<void> {
   await act(async () => {
     root?.unmount();
   });
@@ -259,6 +264,15 @@ afterEach(async () => {
   root = undefined;
   container?.remove();
   container = undefined;
+}
+
+const cleanupFns: Array<() => void> = [];
+
+afterEach(async () => {
+  await unmountSettings();
+  while (cleanupFns.length > 0) {
+    cleanupFns.pop()!();
+  }
   vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
@@ -833,6 +847,7 @@ it("orders the six settings sections with 插件 and removes legacy model-pane c
     "质检",
     "权限",
   ]);
+  expect(view.querySelector(".settings-nav .settings-nav-credit")?.textContent).toBe("made by Amon Miao");
   const modelPaneText = view.querySelector(".settings-pane")?.textContent ?? "";
   expect(modelPaneText).not.toContain("本地安装");
 
@@ -922,11 +937,693 @@ it("keeps the settings content pane at one viewport-bounded height when sections
     expect(getComputedStyle(pane!).height).toBe("560px");
     expect(getComputedStyle(pane!).maxHeight).toBe("70vh");
     expect(getComputedStyle(pane!).overflow).toBe("auto");
+    expect(getComputedStyle(pane!).paddingRight).toBe("10px");
+    expect(getComputedStyle(pane!).getPropertyValue("scrollbar-gutter")).toBe("stable");
 
     await rerenderSettings({ section: "permissions" });
     expect(view.querySelector(".settings-pane")).toBe(pane);
     expect(getComputedStyle(pane!).height).toBe("560px");
+    expect(getComputedStyle(pane!).paddingRight).toBe("10px");
   } finally {
     style.remove();
   }
+});
+
+// ---------------------------------------------------------------------------
+// Settings panel drag & ResizeObserver geometry clamping
+// ---------------------------------------------------------------------------
+
+type PointerInit = {
+  pointerId?: number;
+  pointerType?: string;
+  isPrimary?: boolean;
+  button?: number;
+  buttons?: number;
+  clientX?: number;
+  clientY?: number;
+  bubbles?: boolean;
+  cancelable?: boolean;
+};
+
+function createPointerEvent(type: string, init: PointerInit = {}): Event {
+  const event = new Event(type, {
+    bubbles: init.bubbles ?? true,
+    cancelable: init.cancelable ?? true,
+  });
+  Object.defineProperties(event, {
+    pointerId: { value: init.pointerId ?? 1 },
+    pointerType: { value: init.pointerType ?? "mouse" },
+    isPrimary: { value: init.isPrimary ?? true },
+    button: { value: init.button ?? 0 },
+    buttons: { value: init.buttons ?? (type === "pointerup" || type === "pointercancel" ? 0 : 1) },
+    clientX: { value: init.clientX ?? 0 },
+    clientY: { value: init.clientY ?? 0 },
+  });
+  return event;
+}
+
+function toDomRect(rect: PanelRect): DOMRect {
+  return {
+    left: rect.left,
+    top: rect.top,
+    right: rect.right,
+    bottom: rect.bottom,
+    width: rect.right - rect.left,
+    height: rect.bottom - rect.top,
+    x: rect.left,
+    y: rect.top,
+    toJSON: () => rect,
+  } as DOMRect;
+}
+
+function installPointerCaptureMock() {
+  const captures = new WeakMap<Element, Set<number>>();
+  const proto = HTMLElement.prototype as unknown as Record<string, unknown>;
+  const origSet = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "setPointerCapture");
+  const origHas = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "hasPointerCapture");
+  const origRelease = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "releasePointerCapture");
+
+  const getSet = (el: Element): Set<number> => {
+    let set = captures.get(el);
+    if (!set) {
+      set = new Set<number>();
+      captures.set(el, set);
+    }
+    return set;
+  };
+
+  let throwOnSet: Error | null = null;
+  const setPointerCapture = vi.fn(function (this: HTMLElement, pointerId: number) {
+    if (throwOnSet) {
+      const error = throwOnSet;
+      throwOnSet = null;
+      throw error;
+    }
+    getSet(this).add(pointerId);
+  });
+  const hasPointerCapture = vi.fn(function (this: HTMLElement, pointerId: number) {
+    return getSet(this).has(pointerId);
+  });
+  const releasePointerCapture = vi.fn(function (this: HTMLElement, pointerId: number) {
+    const set = getSet(this);
+    if (!set.delete(pointerId)) return;
+    this.dispatchEvent(createPointerEvent("lostpointercapture", { pointerId, buttons: 0 }));
+  });
+
+  Object.defineProperty(HTMLElement.prototype, "setPointerCapture", {
+    configurable: true,
+    writable: true,
+    value: setPointerCapture,
+  });
+  Object.defineProperty(HTMLElement.prototype, "hasPointerCapture", {
+    configurable: true,
+    writable: true,
+    value: hasPointerCapture,
+  });
+  Object.defineProperty(HTMLElement.prototype, "releasePointerCapture", {
+    configurable: true,
+    writable: true,
+    value: releasePointerCapture,
+  });
+
+  const restore = () => {
+    for (const [key, descriptor] of [
+      ["setPointerCapture", origSet],
+      ["hasPointerCapture", origHas],
+      ["releasePointerCapture", origRelease],
+    ] as const) {
+      if (descriptor) {
+        Object.defineProperty(HTMLElement.prototype, key, descriptor);
+      } else {
+        delete proto[key];
+      }
+    }
+  };
+  cleanupFns.push(restore);
+
+  return {
+    setPointerCapture,
+    hasPointerCapture,
+    releasePointerCapture,
+    failNextSetPointerCapture(error: Error) {
+      throwOnSet = error;
+    },
+    dropCaptureAndDispatchLost(element: HTMLElement, pointerId: number) {
+      getSet(element).delete(pointerId);
+      element.dispatchEvent(createPointerEvent("lostpointercapture", { pointerId, buttons: 0 }));
+    },
+  };
+}
+
+function installGeometryMock(initialBounds: PanelRect, initialPanelAtZero: PanelRect) {
+  let boundsRect = initialBounds;
+  let panelBaseRect = initialPanelAtZero;
+  const origGetRect = HTMLElement.prototype.getBoundingClientRect;
+
+  HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement): DOMRect {
+    if (this.classList.contains("app-shell")) {
+      return toDomRect(boundsRect);
+    }
+    if (this.classList.contains("settings-main-overlay")) {
+      return toDomRect(boundsRect);
+    }
+    if (this.classList.contains("settings-main-panel")) {
+      const dx = Number.parseFloat(this.style.left || "0") || 0;
+      const dy = Number.parseFloat(this.style.top || "0") || 0;
+      return toDomRect({
+        left: panelBaseRect.left + dx,
+        top: panelBaseRect.top + dy,
+        right: panelBaseRect.right + dx,
+        bottom: panelBaseRect.bottom + dy,
+      });
+    }
+    return origGetRect.call(this);
+  };
+
+  cleanupFns.push(() => {
+    HTMLElement.prototype.getBoundingClientRect = origGetRect;
+  });
+
+  return {
+    setBounds(next: PanelRect) {
+      boundsRect = next;
+    },
+    setPanelAtZero(next: PanelRect) {
+      panelBaseRect = next;
+    },
+    getBounds: () => boundsRect,
+    getPanelAtZero: () => panelBaseRect,
+  };
+}
+
+function installResizeObserverMock() {
+  type MockObserverRecord = {
+    callback: ResizeObserverCallback;
+    observed: Element[];
+    disconnected: boolean;
+    disconnect: ReturnType<typeof vi.fn<() => void>>;
+    trigger: (entries?: ResizeObserverEntry[]) => void;
+  };
+  const instances: MockObserverRecord[] = [];
+  const origRO = globalThis.ResizeObserver;
+
+  class MockResizeObserver implements ResizeObserver {
+    private readonly record: MockObserverRecord;
+
+    constructor(callback: ResizeObserverCallback) {
+      const disconnect = vi.fn(() => {
+        this.record.disconnected = true;
+      });
+      this.record = {
+        callback,
+        observed: [],
+        disconnected: false,
+        disconnect,
+        trigger: (entries: ResizeObserverEntry[] = []) => {
+          if (this.record.disconnected) return;
+          callback(entries, this);
+        },
+      };
+      instances.push(this.record);
+    }
+
+    observe(target: Element): void {
+      this.record.observed.push(target);
+    }
+
+    unobserve(target: Element): void {
+      const idx = this.record.observed.indexOf(target);
+      if (idx >= 0) this.record.observed.splice(idx, 1);
+    }
+
+    disconnect(): void {
+      this.record.disconnect();
+    }
+  }
+
+  vi.stubGlobal("ResizeObserver", MockResizeObserver);
+  cleanupFns.push(() => {
+    if (origRO === undefined) {
+      delete (globalThis as { ResizeObserver?: unknown }).ResizeObserver;
+    } else {
+      globalThis.ResizeObserver = origRO;
+    }
+  });
+
+  return {
+    instances,
+    triggerAll(entries: ResizeObserverEntry[] = []) {
+      for (const instance of instances) {
+        instance.trigger(entries);
+      }
+    },
+  };
+}
+
+function readPanelOffset(panel: HTMLElement): { x: number; y: number } {
+  return {
+    x: Number.parseFloat(panel.style.left || "0") || 0,
+    y: Number.parseFloat(panel.style.top || "0") || 0,
+  };
+}
+
+it("starts drag only from .settings-drag-handle (including its h2) and scopes the drag tooltip there", async () => {
+  rpc.mockImplementation(async (method) => (method === "settings.get" ? { ...BASE_SETTINGS } : {}));
+  const capture = installPointerCaptureMock();
+  installGeometryMock(
+    { left: 0, top: 32, right: 1200, bottom: 800 },
+    { left: 280, top: 100, right: 920, bottom: 700 },
+  );
+  installResizeObserverMock();
+
+  const view = await mountSettings({ wrapInAppShell: true });
+  const panel = view.querySelector<HTMLElement>(".settings-main-panel")!;
+  const header = view.querySelector<HTMLElement>("header.pane-header")!;
+  const handle = view.querySelector<HTMLElement>(".settings-drag-handle")!;
+  const heading = handle.querySelector<HTMLElement>("h2")!;
+  const closeButton = buttonByText(view, "关闭");
+  const navButton = view.querySelector<HTMLButtonElement>(".settings-nav button")!;
+  const pane = view.querySelector<HTMLElement>(".settings-pane")!;
+  const input = concurrencyInput(view);
+
+  expect(panel).not.toBeNull();
+  expect(handle.getAttribute("title")).toBe("拖动以移动设置窗口");
+  expect(header.getAttribute("title")).toBeNull();
+  expect(closeButton.getAttribute("title")).toBeNull();
+
+  // Non-handle targets and non-primary / secondary button presses must not start drag.
+  for (const target of [closeButton, navButton, pane, input, header]) {
+    await act(async () => {
+      target.dispatchEvent(createPointerEvent("pointerdown", { pointerId: 10, clientX: 200, clientY: 120 }));
+    });
+    expect(panel.classList.contains("is-dragging")).toBe(false);
+    expect(capture.setPointerCapture).not.toHaveBeenCalled();
+  }
+
+  for (const ignored of [
+    { button: 2, isPrimary: true, pointerId: 11 },
+    { button: 0, isPrimary: false, pointerId: 12 },
+  ]) {
+    await act(async () => {
+      handle.dispatchEvent(createPointerEvent("pointerdown", { ...ignored, clientX: 200, clientY: 120 }));
+    });
+    expect(panel.classList.contains("is-dragging")).toBe(false);
+    expect(capture.setPointerCapture).not.toHaveBeenCalled();
+  }
+
+  // Dragging from the <h2> child inside .settings-drag-handle starts drag and captures on the handle.
+  await act(async () => {
+    heading.dispatchEvent(createPointerEvent("pointerdown", { pointerId: 13, clientX: 300, clientY: 120 }));
+  });
+  expect(panel.classList.contains("is-dragging")).toBe(true);
+  expect(capture.setPointerCapture).toHaveBeenCalledTimes(1);
+  expect(capture.setPointerCapture.mock.instances[0]).toBe(handle);
+  expect(capture.setPointerCapture).toHaveBeenCalledWith(13);
+
+  await act(async () => {
+    handle.dispatchEvent(createPointerEvent("pointermove", { pointerId: 13, clientX: 345, clientY: 150 }));
+  });
+  expect(readPanelOffset(panel)).toEqual({ x: 45, y: 30 });
+});
+
+it("captures on handle, clamps pointermove, ends cleanly on pointerup/pointercancel/lostpointercapture/unmount, and recovers from setPointerCapture throw", async () => {
+  rpc.mockImplementation(async (method) => (method === "settings.get" ? { ...BASE_SETTINGS } : {}));
+  const capture = installPointerCaptureMock();
+  const bounds: PanelRect = { left: 0, top: 32, right: 1200, bottom: 800 };
+  const panelAtZero: PanelRect = { left: 280, top: 100, right: 920, bottom: 700 };
+  installGeometryMock(bounds, panelAtZero);
+  installResizeObserverMock();
+
+  const view = await mountSettings({ wrapInAppShell: true });
+  const panel = view.querySelector<HTMLElement>(".settings-main-panel")!;
+  const handle = view.querySelector<HTMLElement>(".settings-drag-handle")!;
+
+  // setPointerCapture failure rolls back .is-dragging without leaving a stuck drag session.
+  capture.failNextSetPointerCapture(new Error("capture rejected"));
+  await act(async () => {
+    handle.dispatchEvent(createPointerEvent("pointerdown", { pointerId: 1, clientX: 400, clientY: 120 }));
+  });
+  expect(panel.classList.contains("is-dragging")).toBe(false);
+  await act(async () => {
+    handle.dispatchEvent(createPointerEvent("pointermove", { pointerId: 1, clientX: 480, clientY: 180 }));
+  });
+  expect(readPanelOffset(panel)).toEqual({ x: 0, y: 0 });
+
+  // Normal drag + clamped move + pointerup releases capture and stops following moves (also verifies failNextSetPointerCapture is one-shot).
+  await act(async () => {
+    handle.dispatchEvent(createPointerEvent("pointerdown", { pointerId: 2, clientX: 400, clientY: 120 }));
+    handle.dispatchEvent(createPointerEvent("pointermove", { pointerId: 2, clientX: 1200, clientY: -200 }));
+  });
+  const clamped = clampSettingsPanelOffset({
+    bounds,
+    panelAtZero,
+    requested: { x: 800, y: -320 },
+  });
+  expect(readPanelOffset(panel)).toEqual(clamped);
+
+  await act(async () => {
+    handle.dispatchEvent(createPointerEvent("pointerup", { pointerId: 2, clientX: 1200, clientY: -200 }));
+  });
+  expect(panel.classList.contains("is-dragging")).toBe(false);
+  expect(capture.releasePointerCapture).toHaveBeenCalledWith(2);
+  expect(capture.hasPointerCapture.call(handle, 2)).toBe(false);
+
+  await act(async () => {
+    handle.dispatchEvent(createPointerEvent("pointermove", { pointerId: 2, clientX: 100, clientY: 100 }));
+  });
+  expect(readPanelOffset(panel)).toEqual(clamped);
+
+  // pointercancel ends drag and releases capture.
+  await act(async () => {
+    handle.dispatchEvent(createPointerEvent("pointerdown", { pointerId: 3, clientX: 400, clientY: 120 }));
+  });
+  expect(panel.classList.contains("is-dragging")).toBe(true);
+  await act(async () => {
+    handle.dispatchEvent(createPointerEvent("pointercancel", { pointerId: 3 }));
+  });
+  expect(panel.classList.contains("is-dragging")).toBe(false);
+  expect(capture.releasePointerCapture).toHaveBeenCalledWith(3);
+
+  // Direct lostpointercapture ends drag without calling releasePointerCapture again.
+  capture.releasePointerCapture.mockClear();
+  await act(async () => {
+    handle.dispatchEvent(createPointerEvent("pointerdown", { pointerId: 4, clientX: 400, clientY: 120 }));
+  });
+  await act(async () => {
+    capture.dropCaptureAndDispatchLost(handle, 4);
+  });
+  expect(panel.classList.contains("is-dragging")).toBe(false);
+  expect(capture.releasePointerCapture).not.toHaveBeenCalled();
+
+  // Unmount while dragging releases active capture cleanly.
+  await act(async () => {
+    handle.dispatchEvent(createPointerEvent("pointerdown", { pointerId: 5, clientX: 400, clientY: 120 }));
+  });
+  expect(panel.classList.contains("is-dragging")).toBe(true);
+  await unmountSettings();
+  expect(capture.releasePointerCapture).toHaveBeenCalledWith(5);
+});
+
+it("supports touch dragging, preserves offset across sections and scrollTop, never calls onClose/onSectionChange, and resets/clamps on remount", async () => {
+  rpc.mockImplementation(async (method) => (method === "settings.get" ? { ...BASE_SETTINGS } : {}));
+  const capture = installPointerCaptureMock();
+  const geometry = installGeometryMock(
+    { left: 0, top: 32, right: 900, bottom: 480 },
+    { left: 130, top: 35, right: 770, bottom: 445 },
+  );
+  installResizeObserverMock();
+  const onClose = vi.fn();
+  const onSectionChange = vi.fn<(section: SettingsSection) => void>();
+
+  // First mount inside 480px tall advanced-mode viewport clamps immediately to top: 9px.
+  const view = await mountSettings({ wrapInAppShell: true, onClose, onSectionChange });
+  const panel = view.querySelector<HTMLElement>(".settings-main-panel")!;
+  const handle = view.querySelector<HTMLElement>(".settings-drag-handle")!;
+  const pane = view.querySelector<HTMLElement>(".settings-pane")!;
+  expect(readPanelOffset(panel)).toEqual({ x: 0, y: 9 });
+
+  pane.scrollTop = 140;
+  await act(async () => {
+    handle.dispatchEvent(
+      createPointerEvent("pointerdown", {
+        pointerId: 7,
+        pointerType: "touch",
+        isPrimary: true,
+        button: 0,
+        clientX: 300,
+        clientY: 60,
+      }),
+    );
+    handle.dispatchEvent(
+      createPointerEvent("pointermove", {
+        pointerId: 7,
+        pointerType: "touch",
+        isPrimary: true,
+        button: 0,
+        clientX: 350,
+        clientY: 75,
+      }),
+    );
+  });
+  expect(panel.classList.contains("is-dragging")).toBe(true);
+  expect(readPanelOffset(panel)).toEqual({ x: 50, y: 23 }); // clamped bottom: 480 - 12 - 445 = 23
+  expect(pane.scrollTop).toBe(140);
+  expect(onClose).not.toHaveBeenCalled();
+  expect(onSectionChange).not.toHaveBeenCalled();
+
+  await act(async () => {
+    handle.dispatchEvent(
+      createPointerEvent("pointercancel", { pointerId: 7, pointerType: "touch", isPrimary: true }),
+    );
+  });
+  expect(panel.classList.contains("is-dragging")).toBe(false);
+  expect(capture.releasePointerCapture).toHaveBeenCalledWith(7);
+
+  // Section switch preserves offset.
+  await rerenderSettings({ section: "permissions", wrapInAppShell: true, onClose, onSectionChange });
+  expect(readPanelOffset(panel)).toEqual({ x: 50, y: 23 });
+
+  // Closing/unmounting and remounting resets offset to {0, 0} and reclamps against current bounds.
+  await unmountSettings();
+  geometry.setBounds({ left: 0, top: 32, right: 1200, bottom: 800 });
+  geometry.setPanelAtZero({ left: 280, top: 100, right: 920, bottom: 700 });
+  const reopened = await mountSettings({ wrapInAppShell: true, onClose, onSectionChange });
+  expect(readPanelOffset(reopened.querySelector<HTMLElement>(".settings-main-panel")!)).toEqual({
+    x: 0,
+    y: 0,
+  });
+});
+
+it("observes panel and bounds via ResizeObserver, cancels active drag and reclamps on bounds or panel-only resize, avoids unchanged-geometry churn, and disconnects on unmount", async () => {
+  rpc.mockImplementation(async (method) => (method === "settings.get" ? { ...BASE_SETTINGS } : {}));
+  const capture = installPointerCaptureMock();
+  const geometry = installGeometryMock(
+    { left: 0, top: 32, right: 1200, bottom: 800 },
+    { left: 280, top: 100, right: 920, bottom: 700 },
+  );
+  const ro = installResizeObserverMock();
+
+  const view = await mountSettings({ wrapInAppShell: true });
+  const panel = view.querySelector<HTMLElement>(".settings-main-panel")!;
+  const handle = view.querySelector<HTMLElement>(".settings-drag-handle")!;
+  expect(ro.instances).toHaveLength(1);
+  expect(ro.instances[0]!.observed).toContain(panel);
+  expect(ro.instances[0]!.observed).toContain(view);
+
+  // Drag panel down to y = 70.
+  await act(async () => {
+    handle.dispatchEvent(createPointerEvent("pointerdown", { pointerId: 8, clientX: 400, clientY: 120 }));
+    handle.dispatchEvent(createPointerEvent("pointermove", { pointerId: 8, clientX: 460, clientY: 190 }));
+  });
+  expect(readPanelOffset(panel)).toEqual({ x: 60, y: 70 });
+  expect(panel.classList.contains("is-dragging")).toBe(true);
+
+  // Triggering RO with unchanged geometry is a no-op (does not cancel active drag or move panel).
+  await act(async () => {
+    ro.triggerAll();
+  });
+  expect(panel.classList.contains("is-dragging")).toBe(true);
+  expect(readPanelOffset(panel)).toEqual({ x: 60, y: 70 });
+
+  // Panel-only size change (same bounds, taller panel) ends active drag and reclamps.
+  geometry.setPanelAtZero({ left: 280, top: 80, right: 920, bottom: 740 });
+  await act(async () => {
+    ro.triggerAll();
+  });
+  expect(panel.classList.contains("is-dragging")).toBe(false);
+  expect(capture.releasePointerCapture).toHaveBeenCalledWith(8);
+  expect(readPanelOffset(panel)).toEqual({ x: 60, y: 48 }); // 800 - 12 - 740 = 48
+
+  // Bounds resize while dragging ends active drag and reclamps.
+  capture.releasePointerCapture.mockClear();
+  await act(async () => {
+    handle.dispatchEvent(createPointerEvent("pointerdown", { pointerId: 9, clientX: 400, clientY: 120 }));
+  });
+  geometry.setBounds({ left: 0, top: 32, right: 900, bottom: 700 });
+  await act(async () => {
+    ro.triggerAll();
+  });
+  expect(panel.classList.contains("is-dragging")).toBe(false);
+  expect(capture.releasePointerCapture).toHaveBeenCalledWith(9);
+  expect(readPanelOffset(panel)).toEqual({ x: -32, y: -44 }); // freeY=8 => margin=4; x: 900-12-920=-32, y: 32+4-80=-44
+
+  await unmountSettings();
+  expect(ro.instances[0]!.disconnect).toHaveBeenCalledTimes(1);
+});
+
+it("ends active drag on focus-loss lostpointercapture so following buttons:0 pointermove does not move the panel", async () => {
+  rpc.mockImplementation(async (method) => (method === "settings.get" ? { ...BASE_SETTINGS } : {}));
+  const capture = installPointerCaptureMock();
+  installGeometryMock(
+    { left: 0, top: 32, right: 1200, bottom: 800 },
+    { left: 280, top: 100, right: 920, bottom: 700 },
+  );
+  installResizeObserverMock();
+
+  const view = await mountSettings({ wrapInAppShell: true });
+  const panel = view.querySelector<HTMLElement>(".settings-main-panel")!;
+  const handle = view.querySelector<HTMLElement>(".settings-drag-handle")!;
+
+  await act(async () => {
+    handle.dispatchEvent(createPointerEvent("pointerdown", { pointerId: 21, clientX: 400, clientY: 120 }));
+    handle.dispatchEvent(createPointerEvent("pointermove", { pointerId: 21, clientX: 440, clientY: 145 }));
+  });
+  expect(readPanelOffset(panel)).toEqual({ x: 40, y: 25 });
+  expect(panel.classList.contains("is-dragging")).toBe(true);
+
+  await act(async () => {
+    capture.dropCaptureAndDispatchLost(handle, 21);
+    handle.dispatchEvent(
+      createPointerEvent("pointermove", { pointerId: 21, buttons: 0, clientX: 600, clientY: 300 }),
+    );
+  });
+  expect(panel.classList.contains("is-dragging")).toBe(false);
+  expect(readPanelOffset(panel)).toEqual({ x: 40, y: 25 });
+});
+
+it("falls back to .settings-main-overlay bounds when .app-shell is absent", async () => {
+  rpc.mockImplementation(async (method) => (method === "settings.get" ? { ...BASE_SETTINGS } : {}));
+  installPointerCaptureMock();
+  const bounds: PanelRect = { left: 20, top: 0, right: 820, bottom: 500 };
+  const panelAtZero: PanelRect = { left: 100, top: 10, right: 740, bottom: 490 };
+  installGeometryMock(bounds, panelAtZero);
+  const ro = installResizeObserverMock();
+
+  const view = await mountSettings({ wrapInAppShell: false });
+  const overlay = view.querySelector<HTMLElement>(".settings-main-overlay")!;
+  const panel = view.querySelector<HTMLElement>(".settings-main-panel")!;
+  expect(view.classList.contains("app-shell")).toBe(false);
+  expect(ro.instances[0]!.observed).toContain(overlay);
+  expect(ro.instances[0]!.observed).toContain(panel);
+  expect(readPanelOffset(panel)).toEqual({ x: 0, y: 0 });
+
+  // freeY = 500 - 480 = 20 => margin = 10; drag beyond bottom clamps to 500 - 10 - 490 = 0, left clamps to 20 + 12 - 100 = -68.
+  const handle = view.querySelector<HTMLElement>(".settings-drag-handle")!;
+  await act(async () => {
+    handle.dispatchEvent(createPointerEvent("pointerdown", { pointerId: 30, clientX: 300, clientY: 40 }));
+    handle.dispatchEvent(createPointerEvent("pointermove", { pointerId: 30, clientX: -200, clientY: 400 }));
+  });
+  expect(readPanelOffset(panel)).toEqual({ x: -68, y: 0 });
+});
+
+it("cancels active drag and reclamps on window resize, and removes the resize listener on unmount", async () => {
+  rpc.mockImplementation(async (method) => (method === "settings.get" ? { ...BASE_SETTINGS } : {}));
+  const capture = installPointerCaptureMock();
+  const geometry = installGeometryMock(
+    { left: 0, top: 32, right: 1200, bottom: 800 },
+    { left: 280, top: 100, right: 920, bottom: 700 },
+  );
+  installResizeObserverMock();
+  const removeListenerSpy = vi.spyOn(window, "removeEventListener");
+  cleanupFns.push(() => removeListenerSpy.mockRestore());
+
+  const view = await mountSettings({ wrapInAppShell: true });
+  const panel = view.querySelector<HTMLElement>(".settings-main-panel")!;
+  const handle = view.querySelector<HTMLElement>(".settings-drag-handle")!;
+
+  await act(async () => {
+    handle.dispatchEvent(createPointerEvent("pointerdown", { pointerId: 40, clientX: 400, clientY: 120 }));
+    handle.dispatchEvent(createPointerEvent("pointermove", { pointerId: 40, clientX: 460, clientY: 190 }));
+  });
+  expect(panel.classList.contains("is-dragging")).toBe(true);
+  expect(readPanelOffset(panel)).toEqual({ x: 60, y: 70 });
+
+  geometry.setBounds({ left: 0, top: 32, right: 960, bottom: 720 });
+  await act(async () => {
+    window.dispatchEvent(new Event("resize"));
+  });
+  expect(panel.classList.contains("is-dragging")).toBe(false);
+  expect(capture.releasePointerCapture).toHaveBeenCalledWith(40);
+  expect(readPanelOffset(panel)).toEqual({ x: 28, y: 8 }); // x: 960-12-920=28, y: 720-12-700=8
+
+  const getRectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+  cleanupFns.push(() => getRectSpy.mockRestore());
+  await unmountSettings();
+  expect(removeListenerSpy).toHaveBeenCalledWith("resize", expect.any(Function));
+
+  getRectSpy.mockClear();
+  geometry.setBounds({ left: 0, top: 32, right: 700, bottom: 500 });
+  await act(async () => {
+    window.dispatchEvent(new Event("resize"));
+  });
+  expect(getRectSpy).not.toHaveBeenCalled();
+});
+
+it("ignores mismatched pointerId events during active drag and hands off capture cleanly on a second primary pointerdown", async () => {
+  rpc.mockImplementation(async (method) => (method === "settings.get" ? { ...BASE_SETTINGS } : {}));
+  const capture = installPointerCaptureMock();
+  installGeometryMock(
+    { left: 0, top: 32, right: 1200, bottom: 800 },
+    { left: 280, top: 100, right: 920, bottom: 700 },
+  );
+  installResizeObserverMock();
+
+  const view = await mountSettings({ wrapInAppShell: true });
+  const panel = view.querySelector<HTMLElement>(".settings-main-panel")!;
+  const handle = view.querySelector<HTMLElement>(".settings-drag-handle")!;
+
+  await act(async () => {
+    handle.dispatchEvent(createPointerEvent("pointerdown", { pointerId: 50, clientX: 400, clientY: 120 }));
+    handle.dispatchEvent(createPointerEvent("pointermove", { pointerId: 50, clientX: 430, clientY: 140 }));
+  });
+  expect(readPanelOffset(panel)).toEqual({ x: 30, y: 20 });
+  expect(panel.classList.contains("is-dragging")).toBe(true);
+
+  // Mismatched pointerId events must be ignored completely.
+  await act(async () => {
+    handle.dispatchEvent(createPointerEvent("pointermove", { pointerId: 99, clientX: 700, clientY: 400 }));
+    handle.dispatchEvent(createPointerEvent("pointerup", { pointerId: 99, clientX: 700, clientY: 400 }));
+    handle.dispatchEvent(createPointerEvent("pointercancel", { pointerId: 99 }));
+    handle.dispatchEvent(createPointerEvent("lostpointercapture", { pointerId: 99, buttons: 0 }));
+  });
+  expect(panel.classList.contains("is-dragging")).toBe(true);
+  expect(readPanelOffset(panel)).toEqual({ x: 30, y: 20 });
+  expect(capture.releasePointerCapture).not.toHaveBeenCalled();
+
+  // Second primary pointerdown releases the previous capture before capturing the new pointerId.
+  const order: string[] = [];
+  capture.releasePointerCapture.mockImplementationOnce(function (this: HTMLElement, pointerId: number) {
+    order.push(`release:${pointerId}`);
+  });
+  capture.setPointerCapture.mockImplementationOnce(function (this: HTMLElement, pointerId: number) {
+    order.push(`set:${pointerId}`);
+  });
+  await act(async () => {
+    handle.dispatchEvent(createPointerEvent("pointerdown", { pointerId: 51, clientX: 450, clientY: 160 }));
+  });
+  expect(order).toEqual(["release:50", "set:51"]);
+  expect(panel.classList.contains("is-dragging")).toBe(true);
+
+  await act(async () => {
+    handle.dispatchEvent(createPointerEvent("pointermove", { pointerId: 51, clientX: 470, clientY: 175 }));
+  });
+  expect(readPanelOffset(panel)).toEqual({ x: 50, y: 35 });
+});
+
+it("does not cancel an active drag on spurious ResizeObserver delivery after fractional-offset IEEE-754 drift", async () => {
+  rpc.mockImplementation(async (method) => (method === "settings.get" ? { ...BASE_SETTINGS } : {}));
+  const capture = installPointerCaptureMock();
+  const basePanel: PanelRect = { left: 280.1, top: 100.3, right: 920.2, bottom: 700.7 };
+  installGeometryMock({ left: 0, top: 32, right: 1200, bottom: 800 }, basePanel);
+  const ro = installResizeObserverMock();
+
+  const view = await mountSettings({ wrapInAppShell: true });
+  const panel = view.querySelector<HTMLElement>(".settings-main-panel")!;
+  const handle = view.querySelector<HTMLElement>(".settings-drag-handle")!;
+
+  await act(async () => {
+    handle.dispatchEvent(createPointerEvent("pointerdown", { pointerId: 60, clientX: 400.1, clientY: 120.2 }));
+    handle.dispatchEvent(createPointerEvent("pointermove", { pointerId: 60, clientX: 400.3, clientY: 120.5 }));
+  });
+  const shiftedWidth =
+    (basePanel.right + readPanelOffset(panel).x) - (basePanel.left + readPanelOffset(panel).x);
+  const baseWidth = basePanel.right - basePanel.left;
+  expect(Object.is(shiftedWidth, baseWidth)).toBe(false);
+  expect(panel.classList.contains("is-dragging")).toBe(true);
+
+  await act(async () => {
+    ro.triggerAll();
+  });
+  expect(panel.classList.contains("is-dragging")).toBe(true);
+  expect(capture.releasePointerCapture).not.toHaveBeenCalled();
 });
