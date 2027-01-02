@@ -1,6 +1,6 @@
 # 设置页 UI 优化验收证据与评审校准记录（`feat/settings-ui-optimization`）
 
-> 说明：本文记录对 [2027-01-02-settings-ui-optimization-code-review.md](../../superpowers/plans/2027-01-02-settings-ui-optimization-code-review.md) 的独立复核与校准结论、本分支无头门禁实测回执、macOS Electron CDP 真实验收事实（来自 `/tmp/huaanwork-settings-ui-acceptance/facts.json`），以及 5 张新鲜截图的复核与 Owner 目视签收结果。Owner 已于 2027-01-02 签收（`OWNER_VISUAL_APPROVED`），规格 §9 已关闭。Windows 失焦／指针释放事件顺序按规格 §10.4 确认为非阻断后续项。
+> 说明：本文记录对 [2027-01-02-settings-ui-optimization-code-review.md](../../superpowers/plans/2027-01-02-settings-ui-optimization-code-review.md) 的独立复核与校准结论、本分支无头门禁实测回执、macOS Electron CDP 真实验收事实（来自 `/tmp/huaanwork-settings-ui-acceptance/facts.json`），以及截图复核与 Owner 目视签收结果。历史 §4 签收覆盖不含署名的旧截图；Owner 已于 2027-01-02 目视签收 §6.3 当前 5 张含 `made by Amon Miao` 的截图（`OWNER_VISUAL_APPROVED`，见 §6.4），规格 §9 已关闭。`facts.json` 仍保持脚本口径 `PENDING_MANUAL_REVIEW`。Windows 失焦／指针释放事件顺序按规格 §10.4 确认为非阻断后续项。
 
 ## 0. 执行元数据
 
@@ -149,7 +149,23 @@ Owner 于 2027-01-02 裁定不拆分分支，所有后续提交与闭环修复�
 - `04-settings-focus-ring.png`: `219568` bytes, `sha256=db5d8c7f7d08d012b5755ed782302332cc8a8b13c506a163a486b54ceffaee80`
 - `05-settings-confirm-dialog-dragged.png`: `203208` bytes, `sha256=28fa82da9a0b6ca259a784f18a56b552800386b7411c4209e2634798b871bd99`
 
-- **新版截图 Owner 视觉签收状态**：`PENDING_MANUAL_REVIEW`（历史 §4 `OWNER_VISUAL_APPROVED` 仅覆盖不含 `made by Amon Miao` 的旧截图；上述 5 张新版截图待 Owner 最终目视确认后另行决定合并。Owner 已授权将本轮闭环修复提交至 `feat/settings-ui-optimization`，不合并、不推送）。
+- **新版截图 Owner 视觉签收状态**：`OWNER_VISUAL_APPROVED`（2027-01-02；Owner 已目视确认上述 5 张含 `made by Amon Miao` 的当前截图。历史 §4 签收仍只覆盖旧哈希。登记见 §6.4）。
+
+### 6.4 Owner 目视签收（当前含署名截图）
+
+Owner 于 2027-01-02 在评审会话中确认已查看 `/tmp/huaanwork-settings-ui-acceptance/` 当前 5 张 PNG，并授权登记签收。登记前复核：文件字节数与 SHA-256 与本节 §6.3、以及当时 `facts.json` 的 `visualReview.screenshots` 一致；`facts.json` 的 `outcome=PASS`，`visualReview.status` 仍为脚本口径 `PENDING_MANUAL_REVIEW`（脚本不自称看图通过）。
+
+| 截图 | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `01-settings-open-dividers.png` | `265754` | `e60d7212fed199abfa6b2327f6e5cccc2c65b3ec5102537c2654688731c0e391` |
+| `02-settings-scrollbar-model.png` | `264394` | `f3d01ac30f859ee150bb091754368519eafe6d9dd0920c1e990848bac2d67680` |
+| `03-settings-scrollbar-permissions.png` | `364910` | `19df0ab18b4336f5a42d2f7a8ee89b23530e00bcf18e3bd59f98501cc664c4e0` |
+| `04-settings-focus-ring.png` | `219568` | `db5d8c7f7d08d012b5755ed782302332cc8a8b13c506a163a486b54ceffaee80` |
+| `05-settings-confirm-dialog-dragged.png` | `203208` | `28fa82da9a0b6ca259a784f18a56b552800386b7411c4209e2634798b871bd99` |
+
+- **Owner 人工视觉签收状态**：`OWNER_VISUAL_APPROVED`（2027-01-02；覆盖上述当前哈希，含设置导航底部 `made by Amon Miao`）。
+- **签收范围**：确认当前 UI 截图可进入合并决策；不改写历史 §0–§5，不把本次签收写成 Windows 已实测，也不把 `SUI-M3` 左缘焦点环裁切纳入本分支修复范围。
+- **合并授权**：Owner 已授权将本签收记录提交至 `feat/settings-ui-optimization`。是否合并至 `master` 仍待另行授权；本次不合并、不推送。
 
 ## 7. 非阻断跨平台备注
 

@@ -13,7 +13,7 @@
 - **方法**：按 `requesting-code-review` 派发只读评审席，对照规格与计划审核 `c26bee2e43..8c8024e35c`。控制器随后独立复核承重源码、定向测试、typecheck，以及 `/tmp/huaanwork-settings-ui-acceptance/` 中的 CDP facts 与 5 张截图。本轮未重跑 Electron CDP driver，未跑全量 `dsh-plugin-huaanwork test`，未跑根目录 `corepack yarn check`。未修改产品代码。
 - **结论**：**No — 当前不能合并。** 产品实现与方案 A、文件边界和定向测试对齐，未发现 Critical 级功能缺陷。规格 §9 要求自动化与真实浏览器验收都有完整结果；截图人工审查仍待登记，全量 workspace test 与根 `yarn check` 也没有本分支回执。
 - **当前结论（§七，2027-01-02，修复波复审，HEAD `5b4fde1d3a`）**：**With fixes**。上次 3 项 Important 的证据缺口已关闭；`SUI-M5` 撤回。产品交互路径无回退，本轮重跑 `corepack yarn check` exit 0。合并前应去掉 CDP lost-capture 的脚本代释放回退，并改掉规格／计划中的实施前残留句。§一至 §六为对 HEAD `8c8024e35c` 的初评原文，后续复核不覆盖历史。
-- **最新状态（§八，2027-01-02，全分支复核与闭环）**：`SUI-R1`–`SUI-R3` 已闭环，且 `§七` 之后的 3 个提交与闭环修复均已留在当前分支完成验证；代码与自动化／CDP 门禁已达到合并质量基准，已获 Owner 授权提交至 `feat/settings-ui-optimization`（不合并、不推送），仅待 Owner 目视确认新版含署名截图后决定合并。
+- **最新状态（§九，2027-01-02，Owner 签收当前含署名截图）**：Owner 已目视确认 §6.3 当前 5 张含 `made by Amon Miao` 的截图并登记 `OWNER_VISUAL_APPROVED`（见 [acceptance.md](../../evidence/settings-ui-optimization/acceptance.md) §6.4）。代码与自动化／CDP 门禁此前已达标；截图签收这一合并前人工步骤已关闭。是否合并至 `master` 仍待 Owner 另行授权。§一至 §八原文冻结，不改写。
 
 ---
 
@@ -327,3 +327,15 @@ Windows 失焦／指针释放顺序仍按规格 §10.4 作为非阻断后续项�
 
 - **Ready to merge?** **代码与自动化／CDP 门禁已达标；Owner 已授权提交至 `feat/settings-ui-optimization`（不合并、不推送），待 Owner 目视确认新版含署名截图后决定合并。**
 - **剩余人工步骤**：目视确认 `/tmp/huaanwork-settings-ui-acceptance/` 5 张新版 PNG（`made by Amon Miao` 渲染位置与效果），确认后决定是否合并至 `master`。Windows 失焦／指针释放事件顺序按规格 §10.4 维持非阻断后续项。
+
+---
+
+## 九、Owner 签收当前含署名截图（2027-01-02）
+
+> §一至 §八原文冻结，不改写。本节登记 Owner 对当前截图的目视签收。Owner 随后授权将本记录提交至 `feat/settings-ui-optimization`；不授予合并或推送。
+
+- Owner 于 2027-01-02 确认已查看 `/tmp/huaanwork-settings-ui-acceptance/` 当前 5 张 PNG，并要求直接登记签收。
+- 登记前复核：5 张 PNG 的字节数与 SHA-256 与 [acceptance.md](../../evidence/settings-ui-optimization/acceptance.md) §6.3 及当时 `facts.json` 一致；CDP `outcome=PASS`。
+- 签收状态：`OWNER_VISUAL_APPROVED`，覆盖含 `made by Amon Miao` 的当前哈希。历史 §4 签收仍只覆盖旧截图。`facts.json` 继续保持脚本口径 `PENDING_MANUAL_REVIEW`。
+- 规格／计划／验收记录的完成口径已改为指向 acceptance.md §6.3–§6.4，不再把旧签收写成当前截图已签收。
+- **Ready to merge?** 截图签收这一人工步骤已关闭。代码与自动化／CDP 门禁维持 §八结论。是否合并至 `master` 仍待 Owner 另行授权。Windows 失焦／指针释放事件顺序按规格 §10.4 维持非阻断后续项。

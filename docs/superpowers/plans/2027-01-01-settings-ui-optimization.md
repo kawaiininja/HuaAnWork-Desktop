@@ -10,7 +10,7 @@
 
 **Spec:** [设置页遮罩、滚动间距与面板拖拽设计规格](../specs/2027-01-01-settings-ui-optimization-design.md)，最终裁决 Approve with comments；§10 的校准与对抗记录是规格的一部分。
 
-**Plan status:** 已完成并关闭规格 §9（2027-01-02）；Task 1–4、全量无头门禁、macOS Electron CDP 真实验收及 Owner 截图目视签收均已登记至 [docs/evidence/settings-ui-optimization/acceptance.md](../../evidence/settings-ui-optimization/acceptance.md)；Windows 失焦／指针释放事件顺序按 §10.4 确认为非阻断后续项；Owner 已授权提交至 `feat/settings-ui-optimization`（不推送）。
+**Plan status:** 已完成并关闭规格 §9（2027-01-02）；Task 1–4、全量无头门禁、macOS Electron CDP 真实验收，以及 Owner 对含 `made by Amon Miao` 的当前 5 张截图目视签收，均已登记至 [docs/evidence/settings-ui-optimization/acceptance.md](../../evidence/settings-ui-optimization/acceptance.md) §6.3–§6.4；Windows 失焦／指针释放事件顺序按 §10.4 确认为非阻断后续项；Owner 已授权提交至 `feat/settings-ui-optimization`（不推送）。
 
 ---
 
@@ -280,7 +280,7 @@ corepack yarn workspace dsh-plugin-huaanwork prepare:electron-native
 6. 在打开设置前安装一次性 rAF／DOM 观察探针，记录首次呈现矩形；用 `Page.captureScreenshot` 保存透出与焦点环证据。
 7. 自动断言失败返回非零；截图的人工视觉审查结果单独登记，不由脚本自行宣称“看图通过”。
 
-- [x] **Step 3: 执行真实场景并保存事实**（8/8 自动场景 `PASS`，Owner 已于 2027-01-02 目视签收 5 张截图，见 [acceptance.md](../../evidence/settings-ui-optimization/acceptance.md)）
+- [x] **Step 3: 执行真实场景并保存事实**（8/8 自动场景 `PASS`，Owner 已于 2027-01-02 目视签收含 `made by Amon Miao` 的当前 5 张截图，见 [acceptance.md](../../evidence/settings-ui-optimization/acceptance.md) §6.3–§6.4）
 
 ```bash
 node dsh-plugin-huaanwork/scripts/huaanwork-accept-settings-ui.mjs \
@@ -312,7 +312,7 @@ corepack yarn check
 
 记录实际命令、退出码和环境。root `check` 不替代 CDP driver，CDP driver 也不替代 root `check`。
 
-- [x] **Step 5: 最终范围与证据核对**（范围、门禁、CDP 事实与 Owner 签收均已核对，规格 §9 已关闭；Windows 失焦事件顺序确认为非阻断后续项）
+- [x] **Step 5: 最终范围与证据核对**（范围、门禁、CDP 事实与 Owner 对当前含署名截图的签收均已核对，规格 §9 已关闭；Windows 失焦事件顺序确认为非阻断后续项）
 
 1. `git status --short` 只包含已授权文档、本计划列出的产品／测试／脚本改动，以及用户原有改动；无临时 profile、输出 PNG、仓外探针或依赖锁文件漂移。
 2. 对照规格 §4–§8 逐项映射自动化或真实证据；未实测的 Windows 事件顺序保持明确限制。
