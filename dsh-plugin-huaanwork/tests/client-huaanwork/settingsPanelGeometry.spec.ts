@@ -314,4 +314,50 @@ describe("settingsPanelGeometry", () => {
     expect(Object.is(normalized.right, 0)).toBe(true);
     expect(Object.is(normalized.bottom, 0)).toBe(true);
   });
+
+  test("guards IEEE-754 lo > hi inversion on subpixel DOMRects without throwing or jittering", () => {
+    const bounds: PanelRect = {
+      left: 0.2,
+      top: 32.2,
+      right: 300.59999999999997,
+      bottom: 232.59999999999997,
+    };
+    const panelAtZero: PanelRect = {
+      left: 0.22999999999999998,
+      top: 32.23,
+      right: 300.43,
+      bottom: 232.43,
+    };
+
+    const freeX = (bounds.right - bounds.left) - (panelAtZero.right - panelAtZero.left);
+    const marginX = Math.min(SETTINGS_PANEL_SAFE_MARGIN, Math.max(0, freeX / 2));
+    const loX = bounds.left + marginX - panelAtZero.left;
+    const hiX = bounds.right - marginX - panelAtZero.right;
+    expect(freeX).toBeGreaterThanOrEqual(0);
+    expect(loX).toBeGreaterThan(hiX);
+
+    const low = clampSettingsPanelOffset({ bounds, panelAtZero, requested: { x: -100, y: -100 } });
+    const mid = clampSettingsPanelOffset({ bounds, panelAtZero, requested: { x: 0, y: 0 } });
+    const high = clampSettingsPanelOffset({ bounds, panelAtZero, requested: { x: 100, y: 100 } });
+
+    const minX = Math.min(loX, hiX);
+    const maxX = Math.max(loX, hiX);
+    for (const res of [low, mid, high]) {
+      expect(Number.isFinite(res.x)).toBe(true);
+      expect(Number.isFinite(res.y)).toBe(true);
+      expect(res.x).toBeGreaterThanOrEqual(minX);
+      expect(res.x).toBeLessThanOrEqual(maxX);
+    }
+    expect(low.x).toBeCloseTo(high.x, 12);
+    expect(low.x).toBe(minX);
+    expect(high.x).toBe(maxX);
+
+    // Normal free >= 24 case maintains strict lo < hi without inversion.
+    const freeNormalX = (STANDARD_BOUNDS.right - STANDARD_BOUNDS.left) - (CENTERED_PANEL.right - CENTERED_PANEL.left);
+    const marginNormalX = Math.min(SETTINGS_PANEL_SAFE_MARGIN, Math.max(0, freeNormalX / 2));
+    const loNormalX = STANDARD_BOUNDS.left + marginNormalX - CENTERED_PANEL.left;
+    const hiNormalX = STANDARD_BOUNDS.right - marginNormalX - CENTERED_PANEL.right;
+    expect(freeNormalX).toBeGreaterThanOrEqual(24);
+    expect(loNormalX).toBeLessThan(hiNormalX);
+  });
 });

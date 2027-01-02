@@ -45,6 +45,7 @@ function clampAxis(
   const margin = Math.min(safeMargin, Math.max(0, free / 2));
   const lo = bStart + margin - pStart;
   const hi = bEnd - margin - pEnd;
+  // Guard against IEEE-754 1-ULP inversion (lo > hi by ~1e-15) on subpixel DOMRects when margin === free / 2.
   const min = Math.min(lo, hi);
   const max = Math.max(lo, hi);
   return normalizeNumber(Math.min(max, Math.max(min, req)));

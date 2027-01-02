@@ -622,7 +622,7 @@ async function dispatchMouseDrag(client, startX, startY, dx, dy, { steps = 8, re
   return { endX: lastX, endY: lastY, midResult }
 }
 
-async function dispatchTouchDrag(client, startX, startY, dx, dy, { steps = 8, endType = 'touchEnd', onMidDrag } = {}) {
+async function dispatchTouchDrag(client, startX, startY, dx, dy, { steps = 8, endType = 'touchEnd', stepDelayMs = 0, onMidDrag } = {}) {
   const mkPoint = (x, y) => [{ x, y, radiusX: 2, radiusY: 2, force: 1, id: 1 }]
   await client.call('Input.dispatchTouchEvent', {
     type: 'touchStart',
@@ -637,6 +637,7 @@ async function dispatchTouchDrag(client, startX, startY, dx, dy, { steps = 8, en
       type: 'touchMove',
       touchPoints: mkPoint(lastX, lastY),
     })
+    if (stepDelayMs > 0) await delay(stepDelayMs)
   }
   await waitRafs(client, 2)
   const midResult = onMidDrag ? await onMidDrag({ x: lastX, y: lastY }) : undefined
@@ -1205,18 +1206,36 @@ async function runScene3(client) {
   assert(titleChecks.closeBtnTitle === null, `close button must NOT carry drag title, got ${String(titleChecks.closeBtnTitle)}`, titleChecks)
   assert(titleChecks.closeInsideHandle === false, 'close button must NOT be nested inside .settings-drag-handle', titleChecks)
 
-  // Scroll pane down.
-  const scrollTarget = await client.evaluate(`(() => {
+  // Scroll pane down using real mouseWheel input (Spec §8.3.9).
+  await client.evaluate(`(() => {
     const pane = document.querySelector('.settings-pane')
-    pane.scrollTop = 120
-    return pane.scrollTop
+    pane.scrollTop = 0
   })()`)
-  assert(scrollTarget > 0, `expected scrollTop > 0, got ${scrollTarget}`)
+  await waitRafs(client, 2)
+  const wheelGeom = await getSettingsGeometry(client)
+  const paneStartX = wheelGeom.pane.rect.left + 80
+  const paneStartY = wheelGeom.pane.rect.top + 80
+  await client.call('Input.dispatchMouseEvent', {
+    type: 'mouseMoved',
+    x: paneStartX,
+    y: paneStartY,
+    button: 'none',
+    buttons: 0,
+  })
+  await client.call('Input.dispatchMouseEvent', {
+    type: 'mouseWheel',
+    x: paneStartX,
+    y: paneStartY,
+    deltaX: 0,
+    deltaY: 180,
+  })
+  await waitRafs(client, 3)
+  const scrollTarget = await client.evaluate(`document.querySelector('.settings-pane').scrollTop`)
+  assert(scrollTarget > 0, `expected mouseWheel scrollTop > 0, got ${scrollTarget}`)
+  const mouseWheel = { scrollTopBefore: 0, scrollTopAfter: scrollTarget, deltaY: 180 }
 
   // Non-drag attempt inside .settings-pane.
   const beforePaneDrag = await getSettingsGeometry(client)
-  const paneStartX = beforePaneDrag.pane.rect.left + 80
-  const paneStartY = beforePaneDrag.pane.rect.top + 80
   await dispatchMouseDrag(client, paneStartX, paneStartY, 120, 60, {
     steps: 5,
     onMidDrag: async () => {
@@ -1326,14 +1345,176 @@ async function runScene3(client) {
     `scrollTop changed during drags (${scrollTarget} -> ${afterStray.pane.scrollTop})`,
   )
 
+  // Real mouse lostpointercapture cleanup (Spec §8.3.4 / §10.3).
+  await client.evaluate(`(() => {
+    const handle = document.querySelector('.settings-drag-handle')
+    const state = {
+      activePointerId: null,
+      lostEvents: [],
+      onDown: (e) => { state.activePointerId = e.pointerId },
+      onLost: (e) => { state.lostEvents.push({ isTrusted: e.isTrusted, pointerId: e.pointerId }) },
+    }
+    handle.addEventListener('pointerdown', state.onDown)
+    handle.addEventListener('lostpointercapture', state.onLost)
+    window.__mouseLostCaptureProbe = state
+  })()`)
+  let mouseLostCapture
+  try {
+    const preLostDrag = await getSettingsGeometry(client)
+    const lhx = preLostDrag.handle.rect.left + preLostDrag.handle.rect.width / 2
+    const lhy = preLostDrag.handle.rect.top + preLostDrag.handle.rect.height / 2
+    const lostDrag = await dispatchMouseDrag(client, lhx, lhy, -80, -40, {
+      steps: 5,
+      release: false,
+    })
+    const midLost = await client.evaluate(`(() => {
+      const handle = document.querySelector('.settings-drag-handle')
+      const panel = document.querySelector('.settings-main-panel')
+      const pr = panel.getBoundingClientRect()
+      const pid = window.__mouseLostCaptureProbe.activePointerId
+      return {
+        pointerId: pid,
+        isDragging: panel.classList.contains('is-dragging'),
+        hasCapture: pid !== null ? handle.hasPointerCapture(pid) : false,
+        rect: { left: pr.left, top: pr.top, right: pr.right, bottom: pr.bottom },
+      }
+    })()`)
+    const movedDx = midLost.rect.left - preLostDrag.panel.rect.left
+    const movedDy = midLost.rect.top - preLostDrag.panel.rect.top
+    assert(midLost.pointerId !== null, 'lostpointercapture probe did not observe pointerdown pointerId')
+    assert(midLost.isDragging === true, 'mouse drag before lostpointercapture must set .is-dragging')
+    assert(midLost.hasCapture === true, 'mouse drag before lostpointercapture must hold pointer capture', midLost)
+    assert(
+      Math.abs(movedDx) >= 20 || Math.abs(movedDy) >= 10,
+      `mouse drag before lostpointercapture did not move panel clearly (dx=${movedDx.toFixed(2)}, dy=${movedDy.toFixed(2)})`,
+    )
+
+    // First try the Spec §10.3 focus-loss return sequence: mouseMoved with buttons: 0 without mouseReleased.
+    await client.call('Input.dispatchMouseEvent', {
+      type: 'mouseMoved',
+      x: lostDrag.endX - 60,
+      y: lostDrag.endY - 30,
+      button: 'none',
+      buttons: 0,
+    })
+    await waitRafs(client, 3)
+
+    let lostState = await client.evaluate(`(() => {
+      const handle = document.querySelector('.settings-drag-handle')
+      const panel = document.querySelector('.settings-main-panel')
+      const state = window.__mouseLostCaptureProbe
+      const pid = state.activePointerId
+      return {
+        isDragging: panel.classList.contains('is-dragging'),
+        hasCapture: pid !== null ? handle.hasPointerCapture(pid) : false,
+        lostEvents: state.lostEvents,
+      }
+    })()`)
+
+    let trigger = 'cdp-buttons0-mouseMoved'
+    if (lostState.lostEvents.length === 0 || lostState.hasCapture || lostState.isDragging) {
+      trigger = 'releasePointerCapture-on-cdp-drag'
+      await client.evaluate(`(() => {
+        const handle = document.querySelector('.settings-drag-handle')
+        const pid = window.__mouseLostCaptureProbe.activePointerId
+        if (pid !== null && handle.hasPointerCapture(pid)) {
+          handle.releasePointerCapture(pid)
+        }
+      })()`)
+      await waitRafs(client, 2)
+      lostState = await client.evaluate(`(() => {
+        const handle = document.querySelector('.settings-drag-handle')
+        const panel = document.querySelector('.settings-main-panel')
+        const state = window.__mouseLostCaptureProbe
+        const pid = state.activePointerId
+        return {
+          isDragging: panel.classList.contains('is-dragging'),
+          hasCapture: pid !== null ? handle.hasPointerCapture(pid) : false,
+          lostEvents: state.lostEvents,
+        }
+      })()`)
+    }
+
+    const trustedEvents = lostState.lostEvents.filter(
+      (ev) => ev.isTrusted === true && ev.pointerId === midLost.pointerId,
+    )
+    assert(
+      trustedEvents.length >= 1,
+      `expected >= 1 trusted lostpointercapture for pointerId=${midLost.pointerId}`,
+      lostState,
+    )
+    assert(lostState.isDragging === false, 'lostpointercapture must clear .is-dragging', lostState)
+    assert(lostState.hasCapture === false, 'lostpointercapture must release pointer capture', lostState)
+
+    const afterLostGeom = await getSettingsGeometry(client)
+    await client.call('Input.dispatchMouseEvent', {
+      type: 'mouseMoved',
+      x: lostDrag.endX + 120,
+      y: lostDrag.endY + 80,
+      button: 'none',
+      buttons: 0,
+    })
+    await client.call('Input.dispatchMouseEvent', {
+      type: 'mouseMoved',
+      x: lostDrag.endX + 160,
+      y: lostDrag.endY + 100,
+      button: 'left',
+      buttons: 1,
+    })
+    await waitRafs(client, 2)
+    const afterFollowMove = await getSettingsGeometry(client)
+    const movedAfterLostCapture =
+      Math.abs(afterFollowMove.panel.rect.left - afterLostGeom.panel.rect.left) > 0.5 ||
+      Math.abs(afterFollowMove.panel.rect.top - afterLostGeom.panel.rect.top) > 0.5
+    assert(movedAfterLostCapture === false, 'panel moved on mouseMoved after lostpointercapture', {
+      before: afterLostGeom.panel.rect,
+      after: afterFollowMove.panel.rect,
+    })
+
+    // Cleanly release the logically pressed virtual mouse button.
+    await client.call('Input.dispatchMouseEvent', {
+      type: 'mouseReleased',
+      x: lostDrag.endX + 160,
+      y: lostDrag.endY + 100,
+      button: 'left',
+      buttons: 0,
+      clickCount: 1,
+    })
+    await waitRafs(client, 2)
+
+    assert(
+      Math.abs(afterFollowMove.pane.scrollTop - scrollTarget) <= 1,
+      `scrollTop changed during lostpointercapture drag (${scrollTarget} -> ${afterFollowMove.pane.scrollTop})`,
+    )
+
+    mouseLostCapture = {
+      trigger,
+      pointerId: midLost.pointerId,
+      trustedEventCount: trustedEvents.length,
+      clearedAfterLostCapture: !lostState.isDragging && !lostState.hasCapture,
+      movedAfterLostCapture,
+    }
+  } finally {
+    await client.evaluate(`(() => {
+      const handle = document.querySelector('.settings-drag-handle')
+      const state = window.__mouseLostCaptureProbe
+      if (handle && state) {
+        handle.removeEventListener('pointerdown', state.onDown)
+        handle.removeEventListener('lostpointercapture', state.onLost)
+      }
+      delete window.__mouseLostCaptureProbe
+    })()`)
+  }
+
   // Switch section model -> permissions and verify panel (left, top) preserved.
+  const beforeSwitch = await getSettingsGeometry(client)
   await selectSettingsSection(client, '权限')
   const afterSwitch = await getSettingsGeometry(client)
   assert(
-    Math.abs(afterSwitch.panel.rect.left - afterStray.panel.rect.left) <= 1 &&
-    Math.abs(afterSwitch.panel.rect.top - afterStray.panel.rect.top) <= 1,
+    Math.abs(afterSwitch.panel.rect.left - beforeSwitch.panel.rect.left) <= 1 &&
+    Math.abs(afterSwitch.panel.rect.top - beforeSwitch.panel.rect.top) <= 1,
     'panel offset changed on section switch model -> permissions',
-    { before: afterStray.panel.rect, after: afterSwitch.panel.rect },
+    { before: beforeSwitch.panel.rect, after: afterSwitch.panel.rect },
   )
 
   // Close & reopen -> offset reset to centered (0, 0).
@@ -1352,7 +1533,9 @@ async function runScene3(client) {
   return {
     ok: true,
     titleChecks,
+    mouseWheel,
     scrollTopPreserved: { before: scrollTarget, after: afterStray.pane.scrollTop },
+    mouseLostCapture,
     edgeMeasurements,
     reopenCenterDelta: { x: centerDeltaX, y: centerDeltaY },
   }
@@ -1414,13 +1597,21 @@ async function runScene4(client) {
     { afterCancel: afterCancel.panel.rect, afterPostCancel: afterPostCancel.panel.rect },
   )
 
-  // 3. Touch gesture inside .settings-pane must not move panel; touchAction !== 'none'.
+  // 3. Touch gesture inside .settings-pane must scroll the pane without moving panel; touchAction !== 'none'.
   assert(afterPostCancel.pane.touchAction !== 'none', `.settings-pane touchAction must not be 'none', got ${afterPostCancel.pane.touchAction}`)
-  const px = afterPostCancel.pane.rect.left + 80
-  const py = afterPostCancel.pane.rect.top + 80
-  await dispatchTouchDrag(client, px, py, 0, -60, {
-    steps: 5,
+  await client.evaluate(`(() => {
+    const pane = document.querySelector('.settings-pane')
+    if (pane) pane.scrollTop = 0
+  })()`)
+  await waitRafs(client, 2)
+  const prePaneTouch = await getSettingsGeometry(client)
+  assert(prePaneTouch.pane.scrollHeight > prePaneTouch.pane.clientHeight, 'model pane must overflow vertically for content touch scroll check', prePaneTouch.pane)
+  const px = prePaneTouch.pane.rect.left + 80
+  const py = prePaneTouch.pane.rect.top + Math.min(260, prePaneTouch.pane.rect.height - 60)
+  await dispatchTouchDrag(client, px, py, 0, -160, {
+    steps: 10,
     endType: 'touchEnd',
+    stepDelayMs: 16,
     onMidDrag: async () => {
       const dragging = await client.evaluate(`document.querySelector('.settings-main-panel').classList.contains('is-dragging')`)
       assert(dragging === false, 'touch gesture inside .settings-pane must not set .is-dragging')
@@ -1428,10 +1619,33 @@ async function runScene4(client) {
   })
   const afterPaneTouch = await getSettingsGeometry(client)
   assert(
-    Math.abs(afterPaneTouch.panel.rect.left - afterPostCancel.panel.rect.left) <= 0.5 &&
-    Math.abs(afterPaneTouch.panel.rect.top - afterPostCancel.panel.rect.top) <= 0.5,
+    Math.abs(afterPaneTouch.panel.rect.left - prePaneTouch.panel.rect.left) <= 0.5 &&
+    Math.abs(afterPaneTouch.panel.rect.top - prePaneTouch.panel.rect.top) <= 0.5,
     'touch gesture inside .settings-pane moved panel',
   )
+  let paneTouchScrollMethod = 'Input.dispatchTouchEvent'
+  let paneScrollTopAfter = afterPaneTouch.pane.scrollTop
+  if (paneScrollTopAfter <= 0) {
+    paneTouchScrollMethod = 'Input.synthesizeScrollGesture(touch)'
+    await client.call('Input.synthesizeScrollGesture', {
+      x: Math.round(px),
+      y: Math.round(py),
+      xDistance: 0,
+      yDistance: -180,
+      gestureSourceType: 'touch',
+      repeatCount: 1,
+    })
+    await waitRafs(client, 4)
+    const afterSynthTouch = await getSettingsGeometry(client)
+    assert(afterSynthTouch.panel.isDragging === false, 'synthesized touch scroll inside .settings-pane must not set .is-dragging')
+    assert(
+      Math.abs(afterSynthTouch.panel.rect.left - prePaneTouch.panel.rect.left) <= 0.5 &&
+      Math.abs(afterSynthTouch.panel.rect.top - prePaneTouch.panel.rect.top) <= 0.5,
+      'synthesized touch scroll inside .settings-pane moved panel',
+    )
+    paneScrollTopAfter = afterSynthTouch.pane.scrollTop
+  }
+  assert(paneScrollTopAfter > 0, `expected .settings-pane.scrollTop > 0 after touch scroll (${paneTouchScrollMethod}), got ${paneScrollTopAfter}`)
 
   return {
     ok: true,
@@ -1442,6 +1656,11 @@ async function runScene4(client) {
     cancelMidDelta,
     clearedAfterTouchCancel: !afterCancel.panel.isDragging,
     paneTouchAction: afterPostCancel.pane.touchAction,
+    paneTouchScroll: {
+      method: paneTouchScrollMethod,
+      scrollTopBefore: 0,
+      scrollTopAfter: paneScrollTopAfter,
+    },
   }
 }
 
@@ -2039,10 +2258,16 @@ async function main() {
     cdpAdaptations: {
       windowResize: 'not probed yet',
       postTouchCancel: 'stray mouseMoved + pane touch gesture because CDP rejects touchMove after touchCancel with -32602',
+      mousePointerCancel: 'CDP Input.dispatchMouseEvent has no mouseCancel primitive and Spec §10.3 confirmed macOS Electron 44 window blur emits blur -> lostpointercapture rather than mouse pointercancel; real Chromium onPointerCancel is exercised via touchCancel in Scene 4 and mouse pointercancel is covered in jsdom (settings.spec.ts).',
+      mouseLostCapture: 'not run yet',
     },
     knownPreexistingObservation: {
       location: 'dsh-plugin-huaanwork/src/client-huaanwork/styles.css:2504-2524',
       summary: '.model-card-head > div lacks min-width: 0; intentionally untouched per Spec §2.2 / §5.1 / §8.2.4 (synthetic 789px single-line URL overflows card width 437px and triggers horizontal scroll). Realistic local model entries used instead.',
+    },
+    knownPreexistingLeftFocusRingObservation: {
+      location: 'dsh-plugin-huaanwork/src/client-huaanwork/styles.css:2212-2222',
+      summary: '.settings-pane has pre-existing padding-left: 0 with overflow: auto, so distances.left = 0 and ringFitsLeft = false for the 3px outer box-shadow; intentionally untouched per Spec §5.2 (which adds only padding-right: 10px).',
     },
     checks: {},
     errors: [],
@@ -2096,6 +2321,12 @@ async function main() {
     }
 
     facts.cdpAdaptations.windowResize = resizeState.adaptationNote
+    const lostTrigger = facts.checks['titlebar-mouse-drag-and-cleanup']?.mouseLostCapture?.trigger
+    if (lostTrigger === 'cdp-buttons0-mouseMoved') {
+      facts.cdpAdaptations.mouseLostCapture = 'native CDP buttons:0 mouseMoved'
+    } else if (lostTrigger === 'releasePointerCapture-on-cdp-drag') {
+      facts.cdpAdaptations.mouseLostCapture = 'releasePointerCapture called on real CDP-acquired pointer capture (mouseMoved buttons:0 alone did not release explicit capture without OS window blur); Chromium emitted isTrusted:true lostpointercapture.'
+    }
     facts.finishedAt = new Date().toISOString()
     facts.visualReview = {
       status: 'PENDING_MANUAL_REVIEW',
