@@ -10,7 +10,7 @@
 
 **Spec:** [设置页遮罩、滚动间距与面板拖拽设计规格](../specs/2027-01-01-settings-ui-optimization-design.md)，最终裁决 Approve with comments；§10 的校准与对抗记录是规格的一部分。
 
-**Plan status:** 已落档，待 Owner 评审；本文不构成实施、自动提交、推送、建 PR、合并或发布授权。
+**Plan status:** 已完成并关闭规格 §9（2027-01-02）；Task 1–4、全量无头门禁、macOS Electron CDP 真实验收及 Owner 截图目视签收均已登记至 [docs/evidence/settings-ui-optimization/acceptance.md](../../evidence/settings-ui-optimization/acceptance.md)；Windows 失焦／指针释放事件顺序按 §10.4 确认为非阻断后续项；Owner 已授权提交至 `feat/settings-ui-optimization`（不推送）。
 
 ---
 
@@ -81,7 +81,7 @@
 - Create: `dsh-plugin-huaanwork/tests/client-huaanwork/appSettings.spec.tsx`
 - Modify: `dsh-plugin-huaanwork/tests/client-huaanwork/styles-generated.spec.ts`
 
-- [ ] **Step 1: 写 App 行为与局部 CSS 红测**
+- [x] **Step 1: 写 App 行为与局部 CSS 红测**
 
 新增小体量真实 App 挂载套件，复用 `skill-discovery-ui.spec.tsx` 的 RPC／WS／登录夹具形态，但 helper 保持本文件局部，不抽通用测试框架。覆盖：
 
@@ -92,7 +92,7 @@
 
 静态样式红测只增加：主设置专用 overlay `z-index: 30`、`.shell` 设置打开态下分隔条 `visibility: hidden` 与 `pointer-events: none`。不得在本任务提前加入 Task 2／3 的样式断言。
 
-- [ ] **Step 2: 运行红测并确认失败原因**
+- [x] **Step 2: 运行红测并确认失败原因**
 
 ```bash
 corepack yarn workspace dsh-plugin-huaanwork test \
@@ -102,7 +102,7 @@ corepack yarn workspace dsh-plugin-huaanwork test \
 
 预期：新增隔离、capture 主动释放和双入口用例失败；既有列宽纯函数与其他样式测试不应被修改成跳过。
 
-- [ ] **Step 3: 实现局部层级与统一列拖拽收尾**
+- [x] **Step 3: 实现局部层级与统一列拖拽收尾**
 
 1. 主设置根节点增加 `settings-main-overlay`，保留共享 `settings-overlay`。
 2. `.shell` 按 `settingsOpen` 增加局部状态类；只隐藏／禁用当前已渲染的分隔条，不改变其条件渲染。
@@ -110,7 +110,7 @@ corepack yarn workspace dsh-plugin-huaanwork test \
 4. 收尾先使旧 session 失效，再按实际捕获状态释放，清引用与视觉态；不得回滚列宽。普通打开与快捷键打开均依赖同一状态驱动清理。
 5. CSS 只增加主设置 z30 和设置打开态分隔条隔离，不调整共享 overlay 或分隔条原 z20。
 
-- [ ] **Step 4: 生成样式并跑绿测**
+- [x] **Step 4: 生成样式并跑绿测**
 
 ```bash
 corepack yarn workspace dsh-plugin-huaanwork gen:styles
@@ -136,11 +136,11 @@ corepack yarn workspace dsh-plugin-huaanwork typecheck
 - Modify: `dsh-plugin-huaanwork/tests/client-huaanwork/settings.spec.ts`
 - Modify: `dsh-plugin-huaanwork/tests/client-huaanwork/styles-generated.spec.ts`
 
-- [ ] **Step 1: 扩展共享 pane 红测**
+- [x] **Step 1: 扩展共享 pane 红测**
 
 在现有 `keeps the settings content pane at one viewport-bounded height when sections change` 用例中保留原高度／同节点断言，并新增 `padding-right: 10px`、`scrollbar-gutter: stable`。静态样式测试同步检查未新增嵌套滚动容器相关规则、未修改全局滚动条皮肤。
 
-- [ ] **Step 2: 运行红测**
+- [x] **Step 2: 运行红测**
 
 ```bash
 corepack yarn workspace dsh-plugin-huaanwork test \
@@ -150,7 +150,7 @@ corepack yarn workspace dsh-plugin-huaanwork test \
 
 预期：只有新增间距／gutter 断言失败，原 `560px / 70vh / auto` 和同节点断言仍通过。
 
-- [ ] **Step 3: 只修改 `.settings-pane` 并重新生成**
+- [x] **Step 3: 只修改 `.settings-pane` 并重新生成**
 
 增加 `padding-right: 10px` 与 `scrollbar-gutter: stable`。保持高度、最大高度、overflow、flex、左侧 140px 导航和模型／权限子组件不变；不设置非 auto 的 `scrollbar-width` / `scrollbar-color`。
 
@@ -158,7 +158,7 @@ corepack yarn workspace dsh-plugin-huaanwork test \
 corepack yarn workspace dsh-plugin-huaanwork gen:styles
 ```
 
-- [ ] **Step 4: 跑绿测并登记真实验收缺口**
+- [x] **Step 4: 跑绿测并登记真实验收缺口**
 
 ```bash
 corepack yarn workspace dsh-plugin-huaanwork test \
@@ -183,7 +183,7 @@ corepack yarn workspace dsh-plugin-huaanwork test \
 - Modify: `dsh-plugin-huaanwork/tests/client-huaanwork/settings.spec.ts`
 - Modify: `dsh-plugin-huaanwork/tests/client-huaanwork/styles-generated.spec.ts`
 
-- [ ] **Step 1: 先写纯几何红测**
+- [x] **Step 1: 先写纯几何红测**
 
 定义不依赖 DOM／React 的普通矩形与偏移输入，测试 `clampSettingsPanelOffset`：
 
@@ -194,7 +194,7 @@ corepack yarn workspace dsh-plugin-huaanwork test \
 5. 用 480px 高示例矩形验证 `y = lo ≈ 9`，不要求视觉居中；测试使用公式关系，不断言真实字体下面板必须恰好 410px。
 6. 输入负偏移、极小边界和面板尺寸变化后的新 `panelAtZero`，结果均为有限数值且无 min／max 反转抖动。
 
-- [ ] **Step 2: 实现纯函数并跑绿**
+- [x] **Step 2: 实现纯函数并跑绿**
 
 ```bash
 corepack yarn workspace dsh-plugin-huaanwork test \
@@ -203,7 +203,7 @@ corepack yarn workspace dsh-plugin-huaanwork test \
 
 纯函数只实现规格公式，不读取 DOM、不处理 pointer、不创建 React 状态。
 
-- [ ] **Step 3: 写 Settings 组件红测与本地 mock**
+- [x] **Step 3: 写 Settings 组件红测与本地 mock**
 
 先给 `settings.spec.ts` 增加显式 unmount helper，避免重开／卸载用例泄漏 root。局部增加 WeakMap pointer capture mock、可控 `getBoundingClientRect` 和手动触发 ResizeObserver mock。覆盖：
 
@@ -214,7 +214,7 @@ corepack yarn workspace dsh-plugin-huaanwork test \
 5. 默认不实现可选 blur／buttons 兜底；按规格模拟先 lost capture、后 `buttons === 0` move 的返回序列，会话不残留。
 6. 保留现有来源确认、Escape、sourceLocked 和焦点测试，不复制另一套市场业务夹具。
 
-- [ ] **Step 4: 实现标题栏结构与面板位置状态**
+- [x] **Step 4: 实现标题栏结构与面板位置状态**
 
 1. 标题与空白区合并为一个 `flex: 1` 专用拖拽容器，`title="拖动以移动设置窗口"` 只挂在它上面；关闭按钮保持兄弟节点。
 2. 面板以 `position: relative` 和 left/top 展示当前已钳制偏移。不得添加 transform、will-change 或其他会改变 fixed 包含块的属性。
@@ -224,7 +224,7 @@ corepack yarn workspace dsh-plugin-huaanwork test \
 6. Pointer Events 只实现必需的 down／move／up／cancel／lost capture 主路径；session 先失效再 release，避免重入。位置不持久化，不调用业务保存或导航。
 7. 不为市场来源确认框新增 portal，不修改其子组件。
 
-- [ ] **Step 5: 添加局部拖拽样式并生成**
+- [x] **Step 5: 添加局部拖拽样式并生成**
 
 仅为专用容器增加 `touch-action: none`、grab／grabbing、拖中 user-select 与现有 token 的阴影／边框反馈；内容容器保持原有 touch、滚动和文本行为。同步生成样式。
 
@@ -232,7 +232,7 @@ corepack yarn workspace dsh-plugin-huaanwork test \
 corepack yarn workspace dsh-plugin-huaanwork gen:styles
 ```
 
-- [ ] **Step 6: 运行 Task 3 与相邻回归绿测**
+- [x] **Step 6: 运行 Task 3 与相邻回归绿测**
 
 ```bash
 corepack yarn workspace dsh-plugin-huaanwork test \
@@ -259,7 +259,7 @@ corepack yarn workspace dsh-plugin-huaanwork typecheck
 - Verify only: Task 1–3 的产品与测试文件
 - Output: 调用者指定的 `/tmp/huaanwork-settings-ui-acceptance/` 下 facts JSON 与 PNG；不提交临时 profile、截图或运行产物
 
-- [ ] **Step 1: 构建真实 advanced App**
+- [x] **Step 1: 构建真实 advanced App**
 
 ```bash
 corepack yarn workspace dsh-plugin-huaanwork build
@@ -268,7 +268,7 @@ corepack yarn workspace dsh-plugin-huaanwork prepare:electron-native
 
 若基线构建失败，先区分缺产物／环境问题和本特性回归；不得删测试、绕过签名／许可证门禁或修改市场／AA 版本来求绿。
 
-- [ ] **Step 2: 新增独立 CDP 验收 driver**
+- [x] **Step 2: 新增独立 CDP 验收 driver**
 
 参照 `huaanwork-accept-progress-sidebar.mjs` 的隔离 profile、真实 `lib/main.js` 启动和 CDP 连接方式，但不复制其生产模型配置依赖。脚本必须：
 
@@ -280,7 +280,7 @@ corepack yarn workspace dsh-plugin-huaanwork prepare:electron-native
 6. 在打开设置前安装一次性 rAF／DOM 观察探针，记录首次呈现矩形；用 `Page.captureScreenshot` 保存透出与焦点环证据。
 7. 自动断言失败返回非零；截图的人工视觉审查结果单独登记，不由脚本自行宣称“看图通过”。
 
-- [ ] **Step 3: 执行真实场景并保存事实**
+- [x] **Step 3: 执行真实场景并保存事实**（8/8 自动场景 `PASS`，Owner 已于 2027-01-02 目视签收 5 张截图，见 [acceptance.md](../../evidence/settings-ui-optimization/acceptance.md)）
 
 ```bash
 node dsh-plugin-huaanwork/scripts/huaanwork-accept-settings-ui.mjs \
@@ -300,7 +300,7 @@ node dsh-plugin-huaanwork/scripts/huaanwork-accept-settings-ui.mjs \
 
 任一必需真实场景未执行、自动断言失败或截图未人工审查，都不得勾选完成；环境不可用应如实记为 BLOCKED，而不是 UNIT 通过替代。
 
-- [ ] **Step 4: 运行完整自动化门禁**
+- [x] **Step 4: 运行完整自动化门禁**
 
 真实 GUI 进程关闭后再运行，避免资源与门禁相互干扰：
 
@@ -312,7 +312,7 @@ corepack yarn check
 
 记录实际命令、退出码和环境。root `check` 不替代 CDP driver，CDP driver 也不替代 root `check`。
 
-- [ ] **Step 5: 最终范围与证据核对**
+- [x] **Step 5: 最终范围与证据核对**（范围、门禁、CDP 事实与 Owner 签收均已核对，规格 §9 已关闭；Windows 失焦事件顺序确认为非阻断后续项）
 
 1. `git status --short` 只包含已授权文档、本计划列出的产品／测试／脚本改动，以及用户原有改动；无临时 profile、输出 PNG、仓外探针或依赖锁文件漂移。
 2. 对照规格 §4–§8 逐项映射自动化或真实证据；未实测的 Windows 事件顺序保持明确限制。
